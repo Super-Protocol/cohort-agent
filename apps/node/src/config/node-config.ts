@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { type PackPeer, TrustStore } from '@cohort-agent/peer-attestation';
 import {
@@ -53,6 +54,16 @@ export interface NodeConfig {
    * (architecture 1.1).
    */
   readonly recordsMcpUrl: string | null;
+  /**
+   * The directory of this image's corpus this deployment's dataset is in, or `null`.
+   *
+   * Resolved the way `records-mcp` resolves the same thing — `COHORT_DATASET_DIR`, else the pack's
+   * `trust.boundary.datasetId` under `COHORT_DATA_ROOT` — because it is the same pointer, and the
+   * chart gives every container of a Pod the same two values so that only the pack differs
+   * (ADR-007 item 6). What `node` reads out of it is a laboratory's identifier set, which MCP does
+   * not serve (SUP-1246); the Clinic's notes it still reaches only through `records-mcp`.
+   */
+  readonly datasetDirectory: string | null;
   /**
    * The typed study brief out of the signed pack, or `null` in a deployment that asks nothing.
    *
@@ -137,6 +148,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
+    datasetDirectory: datasetDirectoryOf(env, pack.trust.boundary.datasetId ?? null),
     study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,
     studyBriefFile: env.COHORT_STUDY_BRIEF ?? null,
     driver: {
@@ -191,4 +203,23 @@ function integer(raw: string | undefined, fallback: number, name: string): numbe
   if (!Number.isInteger(value) || value < 0)
     throw new NodeConfigError(`${name} must be a non-negative integer, got ${raw}`);
   return value;
+}
+
+/**
+ * Where this organization's dataset lives inside the image.
+ *
+ * The same resolution `records-mcp` makes, including the check on the id: a dataset id is a
+ * boundary token, and `join` *normalises* `..` rather than refusing it, so the pattern is what
+ * keeps a pointer inside the corpus root and not the path arithmetic. The two components have to
+ * agree about which packs are acceptable, or one would serve a dataset the other refuses.
+ */
+function datasetDirectoryOf(env: NodeJS.ProcessEnv, datasetId: string | null): string | null {
+  const explicit = env.COHORT_DATASET_DIR;
+  if (explicit !== undefined && explicit !== '') return explicit;
+  const dataRoot = env.COHORT_DATA_ROOT;
+  if (datasetId === null || dataRoot === undefined || dataRoot === '') return null;
+  if (!/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(datasetId)) {
+    throw new NodeConfigError(`the pack names a dataset this node will not look for: ${datasetId}`);
+  }
+  return join(dataRoot, datasetId);
 }

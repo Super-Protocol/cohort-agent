@@ -208,6 +208,10 @@ export class Cohort {
         nodeRequests,
         receiptsDirectory,
         recordsMcpUrl: records === null ? null : `${originOf(records)}/mcp`,
+        // The same pointer both containers get on a deployment: `records-mcp` serves it when it
+        // holds notes and stays inert when it holds identifiers, and `node` reads the identifier
+        // set out of it (SUP-1246).
+        datasetDirectory: datasetDirectory ?? null,
         studyBriefFile: options.studyBriefs?.[organization] ?? null,
         model: endpoint?.model ?? null,
         autostartDriver: options.autostartDriver === true,
@@ -412,6 +416,7 @@ async function startNode(args: {
   nodeRequests: string[];
   receiptsDirectory: string;
   recordsMcpUrl: string | null;
+  datasetDirectory: string | null;
   studyBriefFile: string | null;
   model: PackModel | null;
   autostartDriver: boolean;
@@ -431,6 +436,7 @@ async function startNode(args: {
     receiptsDirectory: args.receiptsDirectory,
     model: args.model,
     recordsMcpUrl: args.recordsMcpUrl,
+    datasetDirectory: args.datasetDirectory,
     study: null,
     studyBriefFile: args.studyBriefFile,
     driver: { autostart: args.autostartDriver, readinessIntervalMs: 25, readinessTimeoutMs: 1_500 },

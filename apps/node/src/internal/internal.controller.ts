@@ -1,5 +1,5 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, CohortResult, SchemaName } from '@cohort-agent/schemas';
+import type { CohortCriteria, CohortResult, LabRequest, SchemaName } from '@cohort-agent/schemas';
 import {
   type HandshakeDecision,
   inspectEnvelope,
@@ -234,10 +234,8 @@ export class InternalController {
         return await this.#onPsiRound(envelope, session);
       case 'CohortResult':
         return this.#onResult(payload as unknown as CohortResult, session);
-      default:
-        // A `LabRequest` opens the laboratory's half, which no reference policy permits yet
-        // (ADR-003's `RunPsi` follow-up). Refusing by role is a decision, not a gap.
-        return refuse(exchangeHash, 'not-accepted-by-this-role');
+      case 'LabRequest':
+        return await this.#onLabRequest(payload as unknown as LabRequest, session);
     }
   }
 
@@ -291,6 +289,27 @@ export class InternalController {
       this.driver.respondToCriteria({ criteria, session: admittedSession }),
     );
     return { accepted: true, exchangeHash: criteria.exchangeHash, schema: 'CohortCriteria' };
+  }
+
+  /**
+   * A `LabRequest` stands the laboratory's half of a PSI run up (SUP-1246).
+   *
+   * Acknowledged rather than answered with a round: the protocol's first message is the Clinic's,
+   * and the laboratory's work here is to have its setup message ready before that arrives. An
+   * organization that holds notes instead of identifiers refuses by role, which is a decision.
+   */
+  async #onLabRequest(request: LabRequest, session: GateSession): Promise<A2aAcknowledgement> {
+    try {
+      await this.psi.answerLabRequest({
+        sessionId: session.id ?? '',
+        callerHost: session.callerHost ?? '',
+        labRequest: request,
+      });
+      return { accepted: true, exchangeHash: request.exchangeHash, schema: 'LabRequest' };
+    } catch (cause) {
+      this.#logger.warn(`a LabRequest was refused: ${messageOf(cause)}`);
+      return refuse(request.exchangeHash, 'not-accepted-by-this-role');
+    }
   }
 
   async #onPsiRound(envelope: unknown, session: GateSession): Promise<unknown> {

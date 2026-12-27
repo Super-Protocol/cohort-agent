@@ -5,7 +5,7 @@ import {
   exchangeHash,
   parseExchangeRequest,
 } from '@cohort-agent/boundary';
-import { PeerVerifier, type PinnedChannel, svidOf } from '@cohort-agent/peer-attestation';
+import { hexDigest, PeerVerifier, type PinnedChannel, svidOf } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import {
   type CounterProposal,
@@ -73,6 +73,11 @@ interface Challenge {
 @Injectable()
 export class OutboundHandshakeService {
   readonly #logger = new Logger(OutboundHandshakeService.name);
+  /**
+   * The chain this node presented, by the **hex** spelling of the exchange hash — the spelling an
+   * A2A message names, so a caller asks with the one it has (`admitted-session.ts`).
+   */
+  readonly #presented = new Map<string, PassportChain>();
 
   // Every dependency is named explicitly rather than inferred from its type, the
   // same way the gate does it (SUP-1242): a container that resolves differently
@@ -234,6 +239,38 @@ export class OutboundHandshakeService {
   }
 
   /**
+   * The passport chain this node presented for an exchange, for the one message that has to carry
+   * it again: `LabRequest` names the chain the responder admitted and the gateway compares it
+   * against the session's (`request-basis`).
+   *
+   * `undefined` for an exchange this node did not initiate, or one whose chain has been evicted —
+   * both of which make a `LabRequest` unsendable rather than sendable with a chain nobody agreed
+   * to, which is the fail-closed direction.
+   */
+  presentedChain(exchangeHash: string): PassportChain | undefined {
+    return this.#presented.get(hexDigest(exchangeHash));
+  }
+
+  /**
+   * Keep a chain, bounded.
+   *
+   * A node runs a handful of exchanges at a time and presents one chain per handshake round, so
+   * the cap is simply what stops a long-lived process from holding chains it will never present
+   * again. Insertion order is eviction order; a re-admission of the same exchange replaces its
+   * entry rather than adding one.
+   */
+  #remember(exchangeHash: string, chain: PassportChain): void {
+    const key = hexDigest(exchangeHash);
+    this.#presented.delete(key);
+    this.#presented.set(key, chain);
+    while (this.#presented.size > PRESENTED_CHAIN_LIMIT) {
+      const oldest = this.#presented.keys().next();
+      if (oldest.done === true) break;
+      this.#presented.delete(oldest.value);
+    }
+  }
+
+  /**
    * One hello/prove round against a peer's gate, over the pinned channel.
    *
    * The passport is issued for *this* round, before the hello: it is bound to the
@@ -253,6 +290,11 @@ export class OutboundHandshakeService {
         purpose: request.context.purpose,
       });
       passportChain = presented.chain;
+      // Kept because the caller needs it again: a `LabRequest` carries the chain the responder
+      // admitted (architecture 5.1), and the gateway compares it against the session's. It is not
+      // put on the decision — the decision is the *responder's* document and echoing a caller's own
+      // tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
+      this.#remember(hash, passportChain);
     } catch (cause) {
       return this.errorFrom(cause, hash);
     }
@@ -502,3 +544,6 @@ function transportReason(what: string, cause: unknown): string {
 }
 
 const UNKNOWN_HASH = `sha256/${'A'.repeat(43)}`;
+
+/** How many presented chains one node keeps. Exchanges are few and short-lived. */
+const PRESENTED_CHAIN_LIMIT = 64;

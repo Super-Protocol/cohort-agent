@@ -43,5 +43,13 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out ./
+
+# The corpus, for the same reason `records-mcp` carries it: in the image, so the deployment digest
+# covers the data as well as the code, and every file under it carries a `SYNTHETIC DATA` header
+# (ADR-007 item 8). `node` reads a different half of it than MCP does — a laboratory's dataset is a
+# set of pseudonymous identifiers, which the PSI party reads and MCP is inert for (SUP-1246), while
+# the Clinic's notes `node` reaches only through MCP and never off this path. Both containers carry
+# the whole corpus so that both attest the same data and the chart can give them the same pointer.
+COPY data/synthetic ./data/synthetic
 USER node
 CMD ["node", "dist/main.js"]

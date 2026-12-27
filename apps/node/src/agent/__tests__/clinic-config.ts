@@ -37,6 +37,7 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     receiptsDirectory: '/does/not/exist',
     model: null,
     recordsMcpUrl: null,
+    datasetDirectory: null,
     study: null,
     studyBriefFile: null,
     driver: { autostart: false, readinessIntervalMs: 50, readinessTimeoutMs: 1_000 },

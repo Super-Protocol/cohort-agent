@@ -10,10 +10,14 @@ import {
   type PsiSessionFacts,
 } from '@cohort-agent/psi';
 import { jcs, SPAN, sha256Hex } from '@cohort-agent/receipts';
+import type { LabRequest } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { admittedSessionOf } from '../egress/admitted-session.js';
 
 import { EgressService } from '../egress/egress.service.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { IdentifierSetProvider } from './identifier-set.provider.js';
 import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-round.js';
 
 /**
@@ -28,8 +32,11 @@ import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-ro
  * the PSI server and learns nothing. That assignment follows from the transport: the admitted
  * caller is the only side that can open a request, round 1 is the client's set by definition, and
  * the storyboard's result is the requester's to report onward ("the result reaches Pharma only
- * through the egress gateway"). The Lab-as-client reading of architecture 5.1 needs a `LabRequest`
- * to bootstrap, and a `LabRequest` carries the passport chain SUP-1247 issues.
+ * through the egress gateway"), which the CTO accepted on 2026-12-27.
+ *
+ * A `LabRequest` is what puts the responder's half up before round 1 arrives (`answerLabRequest`),
+ * so the setup message — the expensive step — is computed while the Clinic is still blinding its
+ * own set rather than on the round trip.
  *
  * What this service does **not** do is decide to run: the criteria, the cohort handle and the
  * identifiers come from the local agent over MCP (SUP-1248). It is handed an admitted session and
@@ -46,7 +53,61 @@ export class PsiSessionService implements OnModuleDestroy {
   constructor(
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(EgressService) private readonly egress: EgressService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(IdentifierSetProvider) private readonly identifiers: IdentifierSetProvider,
   ) {}
+
+  /**
+   * A `LabRequest` from an admitted caller: stand the responder half up for the cohort it names.
+   *
+   * This is the message architecture 5.1 puts between the Clinic's decision that a laboratory is
+   * needed and the protocol itself, and standing the party up here is what makes the setup message
+   * precomputed rather than paid for on the round trip (architecture 5.4).
+   *
+   * The authority is the agreement this node made itself, not the message: `AdmittedExchangeStore`
+   * is asked whether *this* caller on *this* gate session holds an admitted exchange with this
+   * hash, and the scope comes out of the proposal this node's own Cedar engine permitted. A
+   * cohort handle and an exchange hash are both in the published session bundle, so neither is a
+   * capability (SUP-1248's store, written for the same reason).
+   */
+  async answerLabRequest(args: LabRequestArgs): Promise<PsiSessionFacts> {
+    const request = args.labRequest;
+    const admitted = this.admitted.find(request.exchangeHash, args.callerHost, args.sessionId);
+    if (admitted === null) {
+      throw new PsiSessionError(BINDING_REFUSAL, 'no admitted exchange matches this lab request');
+    }
+    if (!admitted.proposal.attributeClasses.includes(request.attributeClass)) {
+      this.#logger.warn(`a lab request named an attribute class outside the admitted scope`);
+      throw new PsiSessionError(BINDING_REFUSAL, 'the attribute class is outside the admitted scope');
+    }
+
+    const set = this.identifiers.set;
+    if (set === null) {
+      // A role statement, not a refusal of the caller: this organization holds notes rather than
+      // identifiers, so there is nothing here to intersect. Said plainly, because a Clinic that
+      // received a lab request is a misconfigured pack and not an attack.
+      throw new PsiSessionError('this organization holds no identifier set to intersect');
+    }
+
+    const session = admittedSessionOf({
+      // The gate issues its session id after this node's decision, so the agreement cannot carry
+      // it and the envelope is where it comes from (`AdmittedExchangeStore`). The same splice
+      // `InternalController` makes for an inbound `CohortCriteria`.
+      decision: { ...admitted.decision, sessionId: args.sessionId },
+      proposal: admitted.proposal,
+      peerSpiffeId: admitted.callerSpiffeId,
+      cohortHandle: request.cohortHandle,
+      policyHash: admitted.decision.policyHash ?? '',
+      alsoAdmits: ['psi-cardinality'],
+    });
+    // No `peerSetSize`: the Clinic's set size is not in a `LabRequest` — `PsiRound` carries no
+    // sizes either (architecture 5.1) — so the guard is given this node's own size and nothing
+    // invented. With `DataStructure::Raw` the setup message is the same whatever client size it was
+    // asked for, so there is nothing to declare it for.
+    const facts = await this.prepareResponder({ session, identifiers: set.identifiers });
+    this.#logger.log(`lab request for ${request.cohortHandle}: a responder is prepared`);
+    return facts;
+  }
 
   /**
    * Stand up the responder half for a cohort handle, which computes the setup message.
@@ -72,10 +133,33 @@ export class PsiSessionService implements OnModuleDestroy {
         inputs: args.identifiers,
         ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
       });
-      this.#prepared.set(handle, { party, session: args.session });
+      this.#prepared.set(handle, { party, session: args.session, preparedAt: Date.now() });
+      this.#evictStale();
       return party.facts;
     } finally {
       this.#preparing.delete(handle);
+    }
+  }
+
+  /**
+   * Release responders that were prepared and never used, and bound how many are held at once.
+   *
+   * Called when one is prepared, which is the only moment the set grows: a node with no traffic has
+   * nothing to clean up, and one with traffic cleans up on the next request rather than on a timer
+   * nothing else needs.
+   */
+  #evictStale(now = Date.now()): void {
+    for (const [handle, prepared] of [...this.#prepared]) {
+      if (now - prepared.preparedAt >= PREPARED_RESPONDER_TTL_MS) {
+        this.#logger.warn('a prepared PSI responder expired before its round arrived');
+        this.release(handle);
+      }
+    }
+    while (this.#prepared.size > PREPARED_RESPONDER_LIMIT) {
+      const oldest = this.#prepared.keys().next();
+      if (oldest.done === true) break;
+      this.#logger.warn('a prepared PSI responder was dropped to stay within the limit');
+      this.release(oldest.value);
     }
   }
 
@@ -370,7 +454,22 @@ const BINDING_REFUSAL = 'no PSI session of this node matches this round';
 interface PreparedResponder {
   readonly party: PsiServerParty;
   readonly session: AdmittedSession;
+  readonly preparedAt: number;
 }
+
+/**
+ * How long a responder waits for the round 1 it was prepared for.
+ *
+ * A `LabRequest` stands a party up and round 1 follows within the same exchange, so the wait is
+ * seconds; the bound is the gate's own session lifetime, after which the session the party belongs
+ * to is gone anyway. Without it an admitted peer could ask for a responder it never uses — a fresh
+ * cohort handle each time — and pin a PSI key and this organization's whole identifier set for the
+ * life of the process.
+ */
+export const PREPARED_RESPONDER_TTL_MS = 15 * 60_000;
+
+/** How many responders one node keeps at once, whatever their age. */
+export const PREPARED_RESPONDER_LIMIT = 16;
 
 export interface PrepareResponderArgs {
   readonly session: AdmittedSession;
@@ -378,6 +477,13 @@ export interface PrepareResponderArgs {
   readonly identifiers: readonly string[];
   /** The peer's declared set size, if the exchange declared one. */
   readonly peerSetSize?: number;
+}
+
+/** A `LabRequest` and what the gate established about the caller that sent it. */
+export interface LabRequestArgs {
+  readonly sessionId: string;
+  readonly callerHost: string;
+  readonly labRequest: LabRequest;
 }
 
 /** What the gate establishes about a caller, and the envelope it forwarded. */

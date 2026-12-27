@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
-import { type PsiSessionError, PsiSessionService } from '../psi/psi-session.service.js';
+import { PREPARED_RESPONDER_LIMIT, type PsiSessionError, PsiSessionService } from '../psi/psi-session.service.js';
 import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer, readCommittedPack } from '../testing/index.js';
 
 /**
@@ -381,6 +381,64 @@ describe('private set intersection between two admitted nodes', () => {
     ).resolves.toMatchObject({ protocol: 'ecdh-psi-p256' });
     psiOf(cohort.peer('lab-a')).release(handle);
   }, 60_000);
+
+  it('releases a responder that was prepared and never used', async () => {
+    // A `LabRequest` stands a responder up and round 1 follows within the same exchange. One that
+    // never arrives must not pin a PSI key and this organization's whole identifier set for the
+    // life of the process — an admitted peer gets a fresh cohort handle every handshake, so it
+    // could ask without bound.
+    const psi = psiOf(cohort.peer('lab-a'));
+    const handles: string[] = [];
+    for (let index = 0; index <= PREPARED_RESPONDER_LIMIT; index += 1) {
+      const handle = randomBytes(16).toString('hex');
+      handles.push(handle);
+      const decision = await cohort.peer('clinic').handshake.initiate({
+        peerOrganization: 'lab-a',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL },
+      });
+      await psi.prepareResponder({
+        session: sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic'),
+        identifiers: identifierSet({ count: 4, offset: index }),
+      });
+    }
+
+    // The oldest went when the limit was passed, and the newest is still there.
+    const oldest = handles[0] ?? '';
+    const newest = handles.at(-1) ?? '';
+    await expect(
+      psi.prepareResponder({
+        session: sessionOf(
+          cohort.peer('lab-a'),
+          await cohort.peer('clinic').handshake.initiate({
+            peerOrganization: 'lab-a',
+            datasetId: 'clinic-records',
+            proposal: { ...CLINIC_PROPOSAL },
+          }),
+          oldest,
+          'clinic',
+        ),
+        identifiers: identifierSet({ count: 4, offset: 0 }),
+      }),
+    ).resolves.toMatchObject({ protocol: 'ecdh-psi-p256' });
+    await expect(
+      psi.prepareResponder({
+        session: sessionOf(
+          cohort.peer('lab-a'),
+          await cohort.peer('clinic').handshake.initiate({
+            peerOrganization: 'lab-a',
+            datasetId: 'clinic-records',
+            proposal: { ...CLINIC_PROPOSAL },
+          }),
+          newest,
+          'clinic',
+        ),
+        identifiers: identifierSet({ count: 4, offset: 0 }),
+      }),
+    ).rejects.toThrow(/already prepared/);
+
+    for (const handle of [...handles, oldest]) psi.release(handle);
+  }, 120_000);
 
   it('refuses a second prepare for a handle whose first prepare is still computing', async () => {
     const handle = randomBytes(16).toString('hex');

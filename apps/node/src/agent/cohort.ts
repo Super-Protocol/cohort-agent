@@ -104,7 +104,26 @@ export interface AssembleArgs {
  */
 export type AssembledAssessment = Omit<CohortAssessment, 'conclusionSpanId'>;
 
+/**
+ * An assessment and the cohort behind it.
+ *
+ * The references are **not** part of `CohortAssessment`: that document is session state the
+ * dashboard renders (SUP-1249), and a list of the Clinic's local record references is the one
+ * thing in this run that names patients. They travel separately to the one caller that needs
+ * them — the PSI party, which hashes them into the shared identifier space and never keeps the
+ * references themselves (SUP-1246).
+ */
+export interface AssembledCohort {
+  readonly assessment: AssembledAssessment;
+  /** Local references of the notes that satisfied every criterion, in corpus order. */
+  readonly references: readonly string[];
+}
+
 export function assembleAssessment(args: AssembleArgs): AssembledAssessment {
+  return assembleCohort(args).assessment;
+}
+
+export function assembleCohort(args: AssembleArgs): AssembledCohort {
   const { criteria, findings } = args;
 
   // The funnel, criterion by criterion in the order Pharma asked for them. The
@@ -145,23 +164,26 @@ export function assembleAssessment(args: AssembleArgs): AssembledAssessment {
   });
 
   return {
-    datasetId: args.datasetId,
-    exchangeHash: args.exchangeHash,
-    notesConsidered: args.notesConsidered,
-    notesRead: read.size,
-    truncated: args.truncated,
-    notesRefused: args.notesRefused,
-    matchingCount: standing.length,
-    dropout,
-    coverage,
-    missingAttributeClasses,
-    decision,
-    // `LabRequest` carries exactly one attribute class (architecture 5.1), so the
-    // first missing class is the one this request is about; a second one would be
-    // a second request, which is SUP-1246's loop and not a different decision.
-    ...(decision === 'needs-lab' && missingAttributeClasses[0] !== undefined
-      ? { labRequest: { attributeClass: missingAttributeClasses[0] } }
-      : {}),
+    references: standing.map((finding) => finding.noteId),
+    assessment: {
+      datasetId: args.datasetId,
+      exchangeHash: args.exchangeHash,
+      notesConsidered: args.notesConsidered,
+      notesRead: read.size,
+      truncated: args.truncated,
+      notesRefused: args.notesRefused,
+      matchingCount: standing.length,
+      dropout,
+      coverage,
+      missingAttributeClasses,
+      decision,
+      // `LabRequest` carries exactly one attribute class (architecture 5.1), so the
+      // first missing class is the one this request is about; a second one would be
+      // a second request, which is SUP-1246's loop and not a different decision.
+      ...(decision === 'needs-lab' && missingAttributeClasses[0] !== undefined
+        ? { labRequest: { attributeClass: missingAttributeClasses[0] } }
+        : {}),
+    },
   };
 }
 
