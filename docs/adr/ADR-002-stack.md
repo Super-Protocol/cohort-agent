@@ -21,7 +21,8 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   `@super-protocol/swarm-attestation`, SUP-1259 — the `@swarm-cloud` npm scope is not ours);
   `undici` `Agent` for the pinned channel;
   `@super-protocol/attestation-wasm` 0.1.1 and `attestation-common` 0.1.1 for the root quote;
-  `@cedar-policy/cedar-wasm` 4.16.0; `@openmined/psi.js` 2.0.6 as the default pending SUP-1239;
+  `@cedar-policy/cedar-wasm` 4.16.0; `@openmined/psi.js` 2.0.6 with `DataStructure::Raw` in
+  cardinality mode (measured in SUP-1239, architecture 5.4);
   `jose` 6.x and `@peculiar/x509` for JWS, JWT and certificates; `@opentelemetry/api` 1.10 and
   `@opentelemetry/sdk-node` 0.303; `@a2a-js/sdk` 1.3; `@modelcontextprotocol/sdk` 1.32.
 - **Model**: the Confidential Router's OpenAI-compatible `/v1` (production model
@@ -60,6 +61,7 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   published recording is non-production use. The `gate`, `node`, `records-mcp` and
   `dashboard` images must not depend on them, so the application itself is usable in
   production under Apache-2.0.
-- The PSI package must be swappable after SUP-1239 without touching `node`; it exposes one
-  interface (`PsiParty`) and nothing from the library leaks out.
+- The PSI package must be swappable without touching `node` — the WebAssembly binding ships;
+  a native binding is the follow-up SUP-1239 left open; it exposes one interface (`PsiParty`)
+  and nothing from the library leaks out.
 - Every runtime dependency appears in the image SBOM by exact version (ADR-007).
