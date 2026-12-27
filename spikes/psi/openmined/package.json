@@ -1,0 +1,9 @@
+{
+  "name": "cohort-agent-psi-openmined",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@openmined/psi.js": "2.0.6"
+  }
+}

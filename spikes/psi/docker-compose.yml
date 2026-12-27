@@ -1,0 +1,44 @@
+# Two containers, two organizations, one mutually authenticated TLS channel.
+# `docker compose run --rm psi-client` computes the intersection and prints it.
+services:
+  psi-server:
+    build:
+      context: ./openmined
+    image: psi-spike/openmined:2.0.6
+    environment:
+      SERVER_SET_SIZE: "${SERVER_SET_SIZE:-10000}"
+      SERVER_SET_OFFSET: "${SERVER_SET_OFFSET:-0}"
+      PSI_FPR: "${PSI_FPR:-1e-9}"
+      PSI_DATA_STRUCTURE: "${PSI_DATA_STRUCTURE:-GCS}"
+      PSI_REVEAL: "${PSI_REVEAL:-true}"
+    volumes:
+      - ./certs:/certs:ro
+    networks: [psi]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  psi-client:
+    build:
+      context: ./openmined
+    image: psi-spike/openmined:2.0.6
+    command: ["node", "src/client.mjs"]
+    environment:
+      PSI_SERVER_HOST: psi-server
+      CLIENT_SET_SIZE: "${CLIENT_SET_SIZE:-10000}"
+      CLIENT_SET_OFFSET: "${CLIENT_SET_OFFSET:-5000}"
+      EXPECTED_INTERSECTION: "${EXPECTED_INTERSECTION:--1}"
+      PSI_REVEAL: "${PSI_REVEAL:-true}"
+      RUN_LABEL: "${RUN_LABEL:-run}"
+    volumes:
+      - ./certs:/certs:ro
+    networks: [psi]
+    depends_on:
+      psi-server:
+        condition: service_healthy
+
+networks:
+  psi:
+    driver: bridge

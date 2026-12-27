@@ -1,0 +1,6 @@
+results/
+certs/*.key
+certs/*.crt
+certs/*.srl
+node_modules/
+__pycache__/
