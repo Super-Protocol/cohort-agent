@@ -125,8 +125,13 @@ describe('three peers, three outcomes', () => {
     });
 
     it('does not admit a session anywhere', async () => {
-      await propose('lab-b');
-      expect(cohort.peer('lab-b').sessions.find('whatever')).toBeNull();
+      const labB = cohort.peer('lab-b');
+      const decision = await propose('lab-b');
+      expect(decision.sessionId).toBeUndefined();
+      // The store itself, not a lookup of an id nobody was ever given: Lab B's
+      // gate holds no session at all. An id the gate never issued is refused
+      // whatever the store holds, so asking about one says nothing about it.
+      expect(labB.sessions.live()).toEqual([]);
     });
   });
 
@@ -141,12 +146,19 @@ describe('three peers, three outcomes', () => {
     it("never reaches Lab C's gate or its node", async () => {
       const labC = cohort.peer('lab-c');
       const before = labC.nodeRequests.length;
+      // Both windows are taken around this proposal alone. Lab C also calls the
+      // Clinic further down, and as a requester it evaluates its own boundary
+      // before it sends anything, so a count over the whole run would say what
+      // the order of the cases is and not what this one proves.
+      const spansBefore = labC.receipts.spans.length;
       await propose('lab-c');
       // The hello is never sent: the evidence and identity fetches happened, and
       // then the digest check refused, so Lab C saw two well-known reads and no
       // handshake at all.
       expect(labC.nodeRequests.slice(before)).toEqual([]);
-      expect(labC.receipts.named(SPAN.handshakePolicyEvaluate)).toHaveLength(0);
+      expect(
+        labC.receipts.spans.slice(spansBefore).filter((span) => span.name === SPAN.handshakePolicyEvaluate),
+      ).toEqual([]);
     });
 
     it('records which digest was observed and which the officer approved', async () => {

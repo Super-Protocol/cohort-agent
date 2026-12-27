@@ -51,4 +51,18 @@ export class SessionStore {
   forget(id: string): void {
     this.#sessions.delete(id);
   }
+
+  /**
+   * Every session this gate currently holds.
+   *
+   * `find` can only answer about an id somebody already has, so it cannot say
+   * "this handshake admitted nothing" — a refused handshake hands back no id, and
+   * a lookup of one that was never issued passes whatever the store does. This
+   * is the store's own state, which is what that claim is about; the gate's
+   * request path does not read it, the suites do, and the session budget (Q13,
+   * SUP-1244) is what will.
+   */
+  live(now = Date.now()): readonly AdmittedSession[] {
+    return [...this.#sessions.values()].filter((session) => now <= session.expiresAt);
+  }
 }
