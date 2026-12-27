@@ -1,0 +1,15 @@
+# A deployment that terminates TLS at its own Ingress rather than at the cloud
+# gateway. The second hostname field appears, and the exclusion annotation has to
+# name it too.
+hostname: clinic.conf-apps.example.test
+images:
+  gate:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  node:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  recordsMcp:
+    digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+ingress:
+  tls:
+    enabled: true
+    secretName: cohort-agent-tls

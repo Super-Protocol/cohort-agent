@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+#
+# The chart tests the catalog would run, run here first (ADR-007 item 5): helm
+# lint, a golden render per case, and the invariants the listing depends on and a
+# render can break silently.
+#
+#   listing/tests/run.sh            # lint + render + diff + invariants
+#   UPDATE=1 listing/tests/run.sh   # rewrite the goldens after an intended change
+#
+# Run from anywhere; paths resolve against the repository root.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+cd "$root"
+
+chart=listing/chart
+cases=listing/tests/cases
+golden=listing/tests/golden
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+
+# One release name and namespace for every case. Neither reaches an object name
+# that a peer or the listing depends on; they are fixed so a golden says which
+# listing it belongs to and a diff between two cases is a diff of the chart.
+RELEASE=cohort
+NAMESPACE=cohort-agent
+
+# `limits.py` is the one check that needs a real YAML parser: it reads resource
+# quantities out of the render rather than grepping for them, because a listing
+# patch that lowers a request is the same outage and only the parsed render sees
+# it. PyYAML is present on the GitHub runner image; the install is the fallback,
+# pinned like everything else these workflows run.
+python3 -c 'import yaml' 2>/dev/null ||
+  pip install --quiet --disable-pip-version-check 'pyyaml==6.0.3'
+
+update="${UPDATE:-}"
+failures=0
+note() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+pass() { printf '  ok    %s\n' "$*"; }
+fail() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
+
+# Which pack fixture a case renders with. The pack is a JSON document and goes in
+# with `--set-file`, so the case files stay readable and the bytes the chart
+# writes are the bytes of the fixture.
+pack_for() {
+  case "$1" in
+    lab-a) printf '%s/pack-lab-a.json' "$cases" ;;
+    *) printf '%s/pack-clinic.json' "$cases" ;;
+  esac
+}
+
+render() {
+  local name="$1"
+  helm template "$RELEASE" "$chart" \
+    --namespace "$NAMESPACE" \
+    --values "$cases/$name.yaml" \
+    --set-file "organizationPack=$(pack_for "$name")" \
+    --include-crds --skip-tests
+}
+
+note "helm lint"
+for name in clinic lab-a existing-pull-secret tls tag-render; do
+  if helm lint "$chart" \
+      --values "$cases/$name.yaml" \
+      --set-file "organizationPack=$(pack_for "$name")" > "$out/lint-$name.txt" 2>&1; then
+    pass "$name"
+  else
+    fail "$name"
+    sed 's/^/        /' "$out/lint-$name.txt"
+  fi
+done
+
+note "render against golden"
+for name in clinic lab-a existing-pull-secret tls tag-render; do
+  if ! render "$name" > "$out/$name.yaml" 2> "$out/$name.err"; then
+    fail "$name (render)"
+    sed 's/^/        /' "$out/$name.err"
+    continue
+  fi
+  if [ -n "$update" ]; then
+    cp "$out/$name.yaml" "$golden/$name.yaml"
+    pass "$name (golden written)"
+  elif diff -u "$golden/$name.yaml" "$out/$name.yaml" > "$out/$name.diff"; then
+    pass "$name"
+  else
+    fail "$name"
+    sed 's/^/        /' "$out/$name.diff"
+  fi
+done
+
+# A render that failed leaves nothing to assert about, and every check below
+# would then pass vacuously.
+if [ "$failures" -ne 0 ]; then
+  printf '\n%s check(s) failed\n' "$failures"
+  exit 1
+fi
+
+note "a render has no hostname outside the two places the listing excludes"
+# Everything organization-specific is in a Secret and the hostname is in a
+# ConfigMap whose `/data` is excluded, so the only other place the hostname may
+# appear is the Ingress rule (and its TLS host list, where TLS is on). Anywhere
+# else is a field that varies between two deployments of one listing version and
+# is not declared as varying.
+for name in clinic lab-a tls; do
+  host=$(awk '/^hostname:/ { print $2; exit }' "$cases/$name.yaml")
+  # Drop every Secret document first: a Secret is lifted out of the manifests
+  # before they are attested, so what is in one cannot move a digest.
+  # The three shapes that are allowed to carry it, matched whole: the
+  # ConfigMap's `hostname`, the Ingress rule's `host`, and an entry of the TLS
+  # host list. Anything else that mentions the hostname is reported.
+  allowed="^[0-9]+:[[:space:]]+(hostname: |- host: |- )\"?${host//./\\.}\"?$"
+  unexpected=$(python3 "$here/documents.py" --drop-kind Secret < "$out/$name.yaml" \
+    | grep -n -F -- "$host" \
+    | grep -v -E "$allowed" || true)
+  if [ -z "$unexpected" ]; then
+    pass "$name"
+  else
+    fail "$name: the hostname appears where nothing excludes it"
+    printf '%s\n' "$unexpected" | sed 's/^/        /'
+  fi
+done
+
+note "two organizations render the same manifests"
+# The whole of ADR-007 item 6 in one check: with the hostname masked and the
+# Secrets dropped, two deployments of this chart are byte-identical, so one
+# listing version has one evidence digest per collecting-cloud API build.
+clinic_masked="$out/clinic.masked"
+lab_masked="$out/lab-a.masked"
+python3 "$here/documents.py" --drop-kind Secret < "$out/clinic.yaml" \
+  | sed 's/clinic\.conf-apps\.example\.test/HOSTNAME/g' > "$clinic_masked"
+python3 "$here/documents.py" --drop-kind Secret < "$out/lab-a.yaml" \
+  | sed 's/lab-a\.conf-apps\.example\.test/HOSTNAME/g' > "$lab_masked"
+if diff -u "$clinic_masked" "$lab_masked" > "$out/organizations.diff"; then
+  pass "clinic and lab-a differ in the hostname and the Secrets alone"
+else
+  fail "clinic and lab-a render different manifests"
+  sed 's/^/        /' "$out/organizations.diff"
+fi
+
+note "every container is admissible on a cluster space"
+# A LimitRange the cloud writes refuses a container whose request is not its
+# limit, or whose request is under 100m / 128Mi — at admission, so the Pod never
+# exists and the hostname answers 503. See `limits.py`.
+for name in clinic tag-render; do
+  if output=$(python3 "$here/limits.py" < "$out/$name.yaml" 2>&1); then
+    pass "$name: $output"
+  else
+    fail "$name"
+    printf '%s\n' "$output" | sed 's/^/        /'
+  fi
+done
+
+note "invariants"
+assert_contains() {
+  if grep -qF -- "$2" "$1"; then pass "$3"; else fail "$3"; fi
+}
+assert_absent() {
+  if grep -qF -- "$2" "$1"; then fail "$3"; else pass "$3"; fi
+}
+
+# Every image a deployment runs is pinned by digest. A moving tag leaves the
+# manifests, and therefore the attested digest, unchanged while the software is
+# replaced.
+if [ "$(grep -c 'image: ghcr.io/super-protocol/cohort-agent/[a-z-]*@sha256:' "$out/clinic.yaml")" -eq 3 ]; then
+  pass "all three images are pinned by digest"
+else
+  fail "all three images are pinned by digest"
+fi
+assert_absent "$out/clinic.yaml" 'image: ghcr.io/super-protocol/cohort-agent/gate:' "no tag reference where a digest was given"
+
+# The exclusions the listing mirrors in `evidence.exclude`.
+assert_contains "$out/clinic.yaml" 'swarm.io/exclude-evidence-fields: "/data"' "the public ConfigMap excludes its data"
+assert_contains "$out/clinic.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host"' "the Ingress excludes its host"
+assert_contains "$out/tls.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host,/spec/tls/0/hosts/0"' "the TLS render excludes both hostname fields"
+
+# Without an ingressClassName the Ingress is created, the cloud registers the
+# hostname and writes its DNS, and nothing serves it.
+assert_contains "$out/clinic.yaml" 'ingressClassName: nginx' "the Ingress names an ingress class"
+
+# The node's localhost surface — the identity document the gate republishes, the
+# exchange decision and `handshake/initiate` — must not be routable.
+assert_absent "$out/clinic.yaml" '/internal' "no route to the node's internal surface"
+assert_absent "$out/clinic.yaml" "containerPort: 8081" "the node publishes no container port"
+assert_absent "$out/clinic.yaml" "containerPort: 8082" "records-mcp publishes no container port"
+
+# One replica, because the node's identity keys are generated in the process and
+# are non-extractable: a second replica would publish a second set of keys on one
+# hostname.
+assert_contains "$out/clinic.yaml" 'replicas: 1' "one replica"
+
+# The pull secret is a deploy-time credential, not part of the listing.
+assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"
+assert_absent "$out/existing-pull-secret.yaml" 'type: kubernetes.io/dockerconfigjson' "no pull secret is rendered when one already exists"
+assert_contains "$out/existing-pull-secret.yaml" '- name: ghcr-pull' "an existing pull secret is referenced by name"
+
+note "a pack without a policy set is refused"
+if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
+      --values "$cases/clinic.yaml" \
+      --set-file 'organizationPack=listing/tests/cases/pack-no-policies.json' 2>&1); then
+  fail "a pack with no policies rendered anyway"
+else
+  if printf '%s' "$render_error" | grep -q 'carries no `policies`'; then
+    pass "refused, naming what is missing"
+  else
+    fail "refused for the wrong reason"
+    printf '%s\n' "$render_error" | sed 's/^/        /'
+  fi
+fi
+
+note "a render without a hostname is refused"
+if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
+      --set-file 'organizationPack=listing/tests/cases/pack-clinic.json' 2>&1); then
+  fail "a render with no hostname succeeded"
+else
+  if printf '%s' "$render_error" | grep -q 'hostname is required'; then
+    pass "refused, naming what is missing"
+  else
+    fail "refused for the wrong reason"
+    printf '%s\n' "$render_error" | sed 's/^/        /'
+  fi
+fi
+
+printf '\n'
+if [ "$failures" -ne 0 ]; then
+  printf '%s check(s) failed\n' "$failures"
+  exit 1
+fi
+printf 'all checks passed\n'

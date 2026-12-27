@@ -1,0 +1,17 @@
+# The same chart, a different organization, a different hostname — and nothing
+# else. `run.sh` diffs this render against `clinic.yaml`'s with the hostname
+# masked and the Secrets dropped, and the two have to be identical: that is what
+# gives one listing version one evidence digest (ADR-007 item 6), and it is the
+# check that catches an organization-specific value creeping into the Pod spec.
+#
+# `organizationPack` is injected by `run.sh` from `cases/pack-lab-a.json`.
+hostname: lab-a.conf-apps.example.test
+images:
+  gate:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  node:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  recordsMcp:
+    digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+imagePullSecret:
+  dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"bGFiLWE6Zml4dHVyZQ=="}}}'
