@@ -1,0 +1,28 @@
+{
+  "name": "@cohort-agent/source",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=22.0.0 <23"
+  },
+  "scripts": {
+    "build": "pnpm nx run-many -t build",
+    "typecheck": "pnpm nx run-many -t typecheck",
+    "test": "pnpm nx run-many -t test",
+    "lint": "pnpm exec biome check .",
+    "lint-fix": "pnpm exec biome check --write .",
+    "format": "pnpm exec biome format --write .",
+    "format:check": "pnpm exec biome format .",
+    "clean": "pnpm nx reset"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.10",
+    "@types/node": "^22.10.0",
+    "nx": "21.5.2",
+    "typescript": "~5.9.2",
+    "vitest": "^3.0.0"
+  }
+}

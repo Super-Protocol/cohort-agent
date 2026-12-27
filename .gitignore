@@ -2,7 +2,9 @@ node_modules/
 dist/
 out-tsc/
 coverage/
+test-output/
 .nx/
 *.log
+*.tsbuildinfo
 .env
 .env.*

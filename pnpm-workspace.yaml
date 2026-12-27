@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+  - packages/vendor/*
+
+# The PSI spike (SUP-1239) under spikes/ is a throwaway workspace with its own
+# lockfile; it is kept for the record and must not join this workspace.
+
+# Install scripts are opt-in. Only the two build tools that need one are allowed,
+# so an added dependency cannot start running code at install time unnoticed.
+allowBuilds:
+  esbuild: true
+  nx: true

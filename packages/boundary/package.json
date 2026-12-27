@@ -1,0 +1,27 @@
+{
+  "name": "@cohort-agent/boundary",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Cedar boundary engine: schema, AuthZEN mapping, pre-checks, policy sets and the meaning hash.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.lib.json",
+    "typecheck": "tsc -b tsconfig.spec.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cohort-agent/receipts": "workspace:*",
+    "@cohort-agent/schemas": "workspace:*"
+  }
+}
