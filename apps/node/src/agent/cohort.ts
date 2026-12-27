@@ -125,7 +125,11 @@ export function assembleAssessment(args: AssembleArgs): AssembledAssessment {
       finding.attributeClassesPresent.includes(attributeClass),
     ).length;
     const probedUnread = (args.probeMatches.get(attributeClass) ?? []).filter((noteId) => !read.has(noteId)).length;
-    return { attributeClass, notesReporting, covered: notesReporting > 0 || probedUnread > 0 };
+    return {
+      attributeClass,
+      notesReporting,
+      covered: notesReporting >= coverageFloor(read.size) || probedUnread > 0,
+    };
   });
 
   const missingAttributeClasses = coverage
@@ -201,4 +205,29 @@ function decide(args: {
  */
 export function countBand(count: number, k: number): 'below-k' | 'at-or-above-k' {
   return count < k ? 'below-k' : 'at-or-above-k';
+}
+
+/**
+ * How many notes must report an attribute class before the dataset is held to record it.
+ *
+ * A share, not one note. "Is this fact in these records" is a question about the dataset, and
+ * `notesReporting > 0` made it a question about the most generous reading of a single note:
+ * against the live Confidential Router one note in 120 claiming `biomarker.x.presence` present was
+ * enough to turn `needs-lab` into `answerable`, and the decision flapped between the two across
+ * identical runs (SUP-1278, measured). The extraction prompt now disambiguates the sentence that
+ * caused that reading; this is the rule that stops one note deciding it either way.
+ *
+ * Five per cent separates the two cases by a wide margin and is not a tuned number: in the
+ * committed corpus a class the notes genuinely record is reported by 65 to 100 per cent of them
+ * (every note states an age, 79 of 120 carry the C50 code), and a class they do not record is
+ * reported by none. The floor of one keeps a handful of notes behaving as before, where a share
+ * means nothing.
+ *
+ * `notesReporting` travels in the assessment beside `covered`, so the number behind the verdict is
+ * on the node's own screen and not only in this function.
+ */
+const COVERAGE_MIN_SHARE = 0.05;
+
+function coverageFloor(notesRead: number): number {
+  return Math.max(1, Math.ceil(notesRead * COVERAGE_MIN_SHARE));
 }

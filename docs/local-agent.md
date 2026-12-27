@@ -166,6 +166,23 @@ Four things make that true, in descending order of how much work they do:
    | `seed` | `1248` | Fixed, so an endpoint that honours it answers the same way twice. |
    | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | A batch of ten notes' findings fits well inside it; a truncated completion does not parse and the batch is refused rather than half-counted. |
 
+5. **An id is copied, never composed.** Every id a completion carries is either a key the request
+   listed or a value named in a list printed in the same message, and the prompt says which field
+   each list belongs to. The first version of these prompts put the criteria and the attribute
+   classes next to each other with nothing saying which field each belonged to — and `age.band` is
+   in both — and the live Router answered `criterionId` from the wrong list on every call. The
+   plan's ids are now the **keys** of two objects rather than values the model restates, because a
+   model asked to restate an id in a value position restated the whole criterion line
+   (`"dx.primary eq c50"`). Both were measured, before and after (SUP-1278).
+
+What a live run does **not** reproduce is the cohort *count*: the model's plan picks the narrowing
+terms, so how many notes are read varies, and its reading of `age.band` matches an age to the
+nearest band label rather than to the band's range. Measured cohorts of 45, 45 and 46 against the
+corpus's own 47, with `dx.primary` and `therapy.line` exact over thirty readings. The exact 47 is
+the deterministic suite's assertion, where the reading is code; the live suite asserts the decision
+and the shapes of that defect — nothing systematically refused, a cohort that is not empty, and no
+criterion that removed every candidate.
+
    A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
    reorder floating-point reductions whatever the seed says. That is why point 1
    is first on this list and the verification of the claim is a test that runs the
@@ -191,6 +208,19 @@ prompt:
 The agent's free-text reasoning never reaches the egress gateway. That holds
 structurally, in three layers, and each is tested:
 
+- **An answer about ids nobody asked for is refused, not trimmed.** A finding whose `criterionId`
+  or `attributeClassesPresent` names something this request did not send is dropped *and the note
+  is counted as unread*. That is not fussiness: against the live Confidential Router the model
+  answered every `criterionId` with an id from the attribute-class list, the old code kept the
+  entry because an unknown id has no closed domain to check it against, every criterion then found
+  no value, every note fell out at the first criterion, and the run reported a cohort of **zero**
+  with nothing refused — a wrong answer that read as a healthy one (SUP-1278). A value outside a
+  *known* criterion's domain is still only dropped: the id was asked for, so that is the right
+  question answered with a wrong value, and the criterion simply does not match.
+- **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
+  when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
+  a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to
+  `answerable`, and the decision flapped across identical live runs.
 - **There is no field for it.** Every output of the agent (`CohortPlan`,
   `NoteFinding`, `CohortAssessment`) is typed, and every string in it is a
   boundary token. A test walks an assessment and asserts that of every string

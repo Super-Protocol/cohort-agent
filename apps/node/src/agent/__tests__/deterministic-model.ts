@@ -57,8 +57,15 @@ export class DeterministicModel implements ModelPort {
  * passing as an answer.
  */
 function plan(user: string): string {
-  const attributeClasses = linesAfter(user, 'Requested attribute classes:').map((line) => line.replace(/^-\s*/, ''));
-  const criterionIds = linesAfter(user, 'Criteria:').map((line) => line.replace(/^-\s*/, '').split(' ')[0] ?? '');
+  // The headings the planning prompt prints. Parsed rather than assumed, so a change to the
+  // prompt that this stand-in has not followed shows up as a rejected plan instead of as a
+  // coincidence (SUP-1278 changed both).
+  const attributeClasses = linesAfter(user, 'Attribute class ids — the keys of "probeTerms":').map((line) =>
+    line.replace(/^-\s*/, ''),
+  );
+  const criterionIds = linesAfter(user, 'Criterion ids — the keys of "narrowingTerms", with what each asks for:').map(
+    (line) => line.replace(/^-\s*/, '').split(' ')[0] ?? '',
+  );
 
   const probeTerms: Record<string, string[]> = {
     'dx.c50': ['c50', 'carcinoma of the breast'],
@@ -72,14 +79,12 @@ function plan(user: string): string {
   };
 
   return `${JSON.stringify({
-    probes: attributeClasses.map((attributeClass) => ({
-      attributeClass,
-      terms: probeTerms[attributeClass] ?? [attributeClass],
-    })),
-    narrowing: criterionIds.map((criterionId) => ({
-      criterionId,
-      terms: narrowingTerms[criterionId] ?? [criterionId],
-    })),
+    probeTerms: Object.fromEntries(
+      attributeClasses.map((attributeClass) => [attributeClass, probeTerms[attributeClass] ?? [attributeClass]]),
+    ),
+    narrowingTerms: Object.fromEntries(
+      criterionIds.map((criterionId) => [criterionId, narrowingTerms[criterionId] ?? [criterionId]]),
+    ),
     batchSize: 10,
   })}\n`;
 }
@@ -119,7 +124,10 @@ const AGE_BANDS: ReadonlyArray<[number, number, string]> = [
 ];
 
 function extract(user: string): string {
-  const attributeClasses = (/^Requested attribute classes: (.*)$/m.exec(user)?.[1] ?? '')
+  // The line the extraction prompt states the permitted ids on. Reading the authoritative line
+  // rather than a heading means this stand-in answers with ids the agent asked for, which is what
+  // the conformance check now requires of a real model too (SUP-1278).
+  const attributeClasses = (/^attributeClassesPresent entries must be exactly one of: (.*)$/m.exec(user)?.[1] ?? '')
     .split(',')
     .map((id) => id.trim())
     .filter((id) => id !== '');

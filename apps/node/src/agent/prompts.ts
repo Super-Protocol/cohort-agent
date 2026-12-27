@@ -16,6 +16,12 @@ import { domainOf } from './vocabulary.js';
  *  2. **Never restate a note.** The model is asked for values from a closed
  *     vocabulary, never for a summary, so there is no step in this loop whose
  *     natural output is text about a patient.
+ *  3. **An id is copied, never composed.** Every id a completion carries is either a key the
+ *     request listed or a value named in a list printed in the same message, and the prompt says
+ *     which field each list belongs to. This is not decoration: against the live Confidential
+ *     Router the earlier wording produced `criterionId` values taken from the *attribute class*
+ *     list on every call, which made every criterion drop every note and the cohort zero
+ *     (SUP-1278). The code refuses such an answer now; the prompt is what stops it arising.
  *
  * The prompts are also the determinism contract: with `temperature: 0`,
  * `top_p: 1` and a fixed seed, a fixed corpus and fixed criteria, the same
@@ -27,18 +33,20 @@ export const PLANNING_SYSTEM_PROMPT = [
   'You do not read notes yourself; you choose the search terms another tool will use.',
   '',
   'Answer with a single JSON object and no other text, of exactly this shape:',
-  '{"probes":[{"attributeClass":"<id>","terms":["<phrase>", ...]}],',
-  ' "narrowing":[{"criterionId":"<id>","terms":["<phrase>", ...]}],',
+  '{"probeTerms":{"<attribute class id>":["<phrase>", ...]},',
+  ' "narrowingTerms":{"<criterion id>":["<phrase>", ...]},',
   ' "batchSize":<integer 1-20>}',
   '',
+  'The ids are keys, and the request lists them. Use each list exactly once, copy each id exactly',
+  'as it is given, and add no key that is not in the list it belongs to.',
+  '',
   'Rules:',
-  '- "probes" must contain one entry for every requested attribute class, with terms a note',
-  '  would use if it reported that class. If the notes never use any of them, that class is not',
-  '  recorded here, and saying so is the point of the probe.',
-  '- "narrowing" must contain one entry for every criterion, with terms that would appear in a',
-  '  note satisfying it. Prefer several phrasings of the same fact over one exact phrase.',
-  '- Terms are case-insensitive substrings, 2 to 64 characters, at most 12 per entry.',
-  '- Do not invent attribute classes or criterion ids. Use exactly the ones given.',
+  '- "probeTerms" has one key per attribute class id, with terms a note would use if it reported',
+  '  that class. If the notes never use any of them, that class is not recorded here, and saying',
+  '  so is the point of the probe.',
+  '- "narrowingTerms" has one key per criterion id, with terms that would appear in a note',
+  '  satisfying it. Prefer several phrasings of the same fact over one exact phrase.',
+  '- Terms are case-insensitive substrings, 2 to 64 characters, at most 12 per key.',
 ].join('\n');
 
 export function planningUserPrompt(criteria: CohortCriteria, attributeClasses: readonly string[]): string {
@@ -46,11 +54,11 @@ export function planningUserPrompt(criteria: CohortCriteria, attributeClasses: r
     `Purpose: ${criteria.purpose}`,
     `Output kind: ${criteria.outputKind}`,
     '',
-    'Requested attribute classes:',
+    'Attribute class ids — the keys of "probeTerms":',
     ...criteria.attributeClasses.map((id) => `- ${id}`),
     '',
-    'Criteria:',
-    ...criteria.criteria.map((criterion) => `- ${criterion.id} ${criterion.op} ${describeValue(criterion.value)}`),
+    'Criterion ids — the keys of "narrowingTerms", with what each asks for:',
+    ...criteria.criteria.map((criterion) => `- ${criterion.id} (${criterion.op} ${describeValue(criterion.value)})`),
     '',
     `Attribute classes this organization's policy set declares: ${attributeClasses.join(', ')}`,
     '',
@@ -65,15 +73,24 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   '',
   'Answer with a single JSON object and no other text, of exactly this shape:',
   '{"findings":[{"noteId":"<as given>",',
-  '              "values":[{"criterionId":"<id>","value":"<vocabulary member>"|null}],',
-  '              "attributeClassesPresent":["<id>", ...]}]}',
+  '              "values":[{"criterionId":"<a criterion id>","value":"<a value of that criterion>"|null}],',
+  '              "attributeClassesPresent":["<an attribute class id>", ...]}]}',
+  '',
+  'The request gives you two different lists of ids, and they are not interchangeable:',
+  '- the **criterion ids** are the only ids "criterionId" may take;',
+  '- the **attribute class ids** are the only ids "attributeClassesPresent" may contain.',
+  'An id from one list is never valid in the other, even where the two lists share a name.',
+  'A finding that uses an id from the wrong list is discarded and the note is counted as unread.',
   '',
   'Rules:',
   '- One entry per note you were given, in the order you were given them.',
-  '- "value" must be a member of that criterion\'s vocabulary, or null when the note does not',
+  '- "values" has one entry per criterion id, in the order the criteria are listed.',
+  '- "value" must be a member of that criterion\'s own value list, or null when the note does not',
   '  state it. Never a value you inferred from something other than the note.',
-  '- "attributeClassesPresent" lists only the requested attribute classes this note actually',
-  '  reports a value for. A class the note does not mention is simply absent from the list.',
+  '- "attributeClassesPresent" lists only the attribute classes this note actually reports a value',
+  '  for. A class the note states no value for is absent from the list — including when the note',
+  '  says the measurement was not done, not requested, not reported or not available. A statement',
+  '  that something was not measured is not a value for it.',
   '- Never quote, summarise or paraphrase a note. Report values, nothing else.',
 ].join('\n');
 
@@ -83,10 +100,20 @@ export function extractionUserPrompt(args: {
   notes: readonly { noteId: string; text: string }[];
 }): string {
   return [
-    'Criteria and their vocabularies:',
+    // The permitted ids per field, before anything else and in the field's own words. Without
+    // this the live Router answered `criterionId` with the attribute-class ids — the two lists sat
+    // next to each other with nothing saying which belonged to which field, and `age.band` is in
+    // both, which is very likely what made them look interchangeable (SUP-1278).
+    `criterionId must be exactly one of: ${args.criterionIds.join(', ')}`,
+    `attributeClassesPresent entries must be exactly one of: ${args.attributeClasses.join(', ')}`,
+    '',
+    'Criteria, with the only values each may take:',
     ...args.criterionIds.map((id) => `- ${id}: ${(domainOf(id) ?? []).join(' | ') || '(no closed domain)'}`),
     '',
-    `Requested attribute classes: ${args.attributeClasses.join(', ')}`,
+    'Attribute classes to report presence for:',
+    ...args.attributeClasses.map((id) => `- ${id}`),
+    '',
+    `Reminder: criterionId is one of ${args.criterionIds.join(', ')} and nothing else.`,
     '',
     'Notes:',
     ...args.notes.map((note) => ['', `=== ${note.noteId} ===`, note.text].join('\n')),

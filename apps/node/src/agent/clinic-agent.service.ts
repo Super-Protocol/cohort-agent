@@ -67,7 +67,7 @@ export class ClinicAgentService {
       throw new Error('this organization holds no dataset; there is nothing for a local agent to read');
     }
 
-    const plan = await this.#plan(criteria);
+    const { plan } = await this.#plan(criteria);
 
     // 1. Probe for every requested attribute class, over the whole corpus. A class
     //    with no hit anywhere is one this dataset does not record — and that is a
@@ -80,12 +80,12 @@ export class ClinicAgentService {
     // notes it left out are notes nobody looked at. `records-mcp` reports it, so the agent carries
     // it through to the decision rather than reading a short list as the whole corpus.
     let truncated = false;
-    for (const probe of plan.probes) {
-      const result = await this.#tool('list_cohort_candidates', { terms: probe.terms, limit: TOOL_LIMIT }, () =>
-        this.records.listCohortCandidates(probe.terms, TOOL_LIMIT),
+    for (const [attributeClass, terms] of Object.entries(plan.probeTerms)) {
+      const result = await this.#tool('list_cohort_candidates', { terms, limit: TOOL_LIMIT }, () =>
+        this.records.listCohortCandidates(terms, TOOL_LIMIT),
       );
       probeMatches.set(
-        probe.attributeClass,
+        attributeClass,
         result.candidates.map((candidate) => candidate.noteId),
       );
       notesConsidered = Math.max(notesConsidered, result.noteCount);
@@ -96,7 +96,7 @@ export class ClinicAgentService {
     //    decided by extraction, so narrowing only bounds how much is read, and a
     //    narrowing that is too tight shows up as `notesRead < notesConsidered`
     //    rather than as a count that is quietly short.
-    const narrowingTerms = [...new Set(plan.narrowing.flatMap((entry) => entry.terms))];
+    const narrowingTerms = [...new Set(Object.values(plan.narrowingTerms).flat())];
     const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
     );
@@ -241,7 +241,7 @@ export class ClinicAgentService {
     return result;
   }
 
-  async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
+  async #plan(criteria: CohortCriteria): Promise<{ plan: CohortPlan; source: 'model' | 'fallback' }> {
     const attributeClasses = this.config.attributeClasses;
     let plan = fallbackPlan(criteria);
     let source: 'model' | 'fallback' = 'fallback';
@@ -274,10 +274,10 @@ export class ClinicAgentService {
         'agent.plan_source': source,
         'agent.plan_hash': await sha256OfJson(plan as never),
         'agent.criteria_hash': await sha256OfJson(criteria as never),
-        'agent.probe_classes': plan.probes.map((probe) => probe.attributeClass),
+        'agent.probe_classes': Object.keys(plan.probeTerms),
       },
     });
-    return plan;
+    return { plan, source };
   }
 
   async #extract(
@@ -306,22 +306,50 @@ export class ClinicAgentService {
     }
 
     const asked = new Set(notes.map((note) => note.noteId));
+    const wantedCriteria = new Set(criterionIds);
+    const wantedClasses = new Set(attributeClasses);
     const findings: NoteFinding[] = [];
     const seen = new Set<string>();
+    let nonConforming = 0;
     for (const finding of parsed.data.findings) {
       // A finding about a note that was not in this batch is dropped: the model
       // does not get to add records to a cohort.
       if (!asked.has(finding.noteId) || seen.has(finding.noteId)) continue;
       seen.add(finding.noteId);
+
+      // An id nobody asked for refuses the whole finding, and the note is counted as unread.
+      //
+      // This is the check that was missing. The previous version *dropped* an unrecognised
+      // `criterionId` — `domainOf` answers `undefined` for one, and the filter kept the entry on
+      // `?? true` — so when the live Router answered every `criterionId` with an attribute-class
+      // id, every criterion found no value, every note fell out at the first criterion, and the
+      // run reported a cohort of zero with `notesRefused: 0`. A wrong answer read as a healthy
+      // one. An answer about ids this node never sent is not a partial answer; it is an answer to
+      // a different question, and counting it is what makes the run red (SUP-1278).
+      const unknownCriterion = finding.values.find((value) => !wantedCriteria.has(value.criterionId));
+      const unknownClass = finding.attributeClassesPresent.find((id) => !wantedClasses.has(id));
+      if (unknownCriterion !== undefined || unknownClass !== undefined) {
+        nonConforming += 1;
+        continue;
+      }
+
       findings.push({
         noteId: finding.noteId,
+        // A value outside a criterion's own closed domain is dropped rather than refusing the
+        // finding: the id is one that was asked for, so this is an answer to the right question
+        // with a wrong value in it, and the criterion then simply does not match.
         values: finding.values.filter(
           (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
-        attributeClassesPresent: finding.attributeClassesPresent.filter((id) => attributeClasses.includes(id)),
+        attributeClassesPresent: [...finding.attributeClassesPresent],
       });
     }
 
+    if (nonConforming > 0) {
+      // Named, with the first offending id, because a systematically wrong answer is a prompt
+      // problem and the id is what identifies which list the model read from.
+      this.#logger.warn(`${nonConforming} finding(s) named an id this request did not send; those notes are refused`);
+    }
     return { findings, refused: notes.length - findings.length };
   }
 }
@@ -336,17 +364,15 @@ export class ClinicAgentService {
  * note does not say.
  */
 export function fallbackPlan(criteria: CohortCriteria): CohortPlan {
-  const probes = criteria.attributeClasses.map((attributeClass) => ({
-    attributeClass,
-    terms: [attributeClass, attributeClass.replaceAll('.', ' ')],
-  }));
-  const narrowing = criteria.criteria.map((criterion) => ({
-    criterionId: criterion.id,
-    terms: termsOf(criterion),
-  }));
+  const probeTerms: Record<string, string[]> = {};
+  for (const attributeClass of criteria.attributeClasses) {
+    probeTerms[attributeClass] = [attributeClass, attributeClass.replaceAll('.', ' ')];
+  }
+  const narrowingTerms: Record<string, string[]> = {};
+  for (const criterion of criteria.criteria) narrowingTerms[criterion.id] = termsOf(criterion);
   return {
-    probes: probes.length > 0 ? probes : [{ attributeClass: 'unspecified', terms: ['unspecified'] }],
-    narrowing: narrowing.length > 0 ? narrowing : [{ criterionId: 'unspecified', terms: ['unspecified'] }],
+    probeTerms: Object.keys(probeTerms).length > 0 ? probeTerms : { unspecified: ['unspecified'] },
+    narrowingTerms: Object.keys(narrowingTerms).length > 0 ? narrowingTerms : { unspecified: ['unspecified'] },
     batchSize: 10,
   };
 }
@@ -360,13 +386,20 @@ function termsOf(criterion: CohortCriteria['criteria'][number]): string[] {
 
 /** A plan must be about the request: no attribute class or criterion nobody asked for. */
 function coversRequest(plan: CohortPlan, criteria: CohortCriteria): boolean {
-  const classes = new Set(criteria.attributeClasses);
-  const ids = new Set(criteria.criteria.map((criterion) => criterion.id));
-  if (plan.probes.some((probe) => !classes.has(probe.attributeClass))) return false;
-  if (plan.narrowing.some((entry) => !ids.has(entry.criterionId))) return false;
-  const probed = new Set(plan.probes.map((probe) => probe.attributeClass));
-  const narrowed = new Set(plan.narrowing.map((entry) => entry.criterionId));
-  return [...classes].every((id) => probed.has(id)) && [...ids].every((id) => narrowed.has(id));
+  return (
+    sameIds(Object.keys(plan.probeTerms), criteria.attributeClasses) &&
+    sameIds(
+      Object.keys(plan.narrowingTerms),
+      criteria.criteria.map((criterion) => criterion.id),
+    )
+  );
+}
+
+/** The same set of ids, in either order: a plan keyed by something else is not this plan. */
+function sameIds(got: readonly string[], wanted: readonly string[]): boolean {
+  if (got.length !== wanted.length) return false;
+  const expected = new Set(wanted);
+  return got.every((id) => expected.has(id));
 }
 
 /**
