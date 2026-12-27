@@ -11,10 +11,13 @@ These came out of reading the code and running it, and are worth carrying into
 2. **The server's setup message is cacheable, the response is not.** The setup
    message is a function of the server's set, the server's key and the *assumed*
    client set size only — it does not depend on the client's data. A node can
-   compute it once per peer-class and keep it, which in the measured 100k case
-   removes about half the online cost. The catch: the false-positive rate is
-   sized for the assumed client set size, so caching means fixing a declared
-   maximum and padding or rejecting above it.
+   compute it once per peer class and keep it, which removes 78 s of the
+   measured 291 s at 100k and 7.9 s of the 29 s at 10k — a bit over a quarter of
+   the wall clock, and more than half of what the server itself spends. The
+   catch: with GCS or `BloomFilter` the container is sized for the assumed
+   client set size, so caching means fixing a declared maximum and padding or
+   rejecting above it. With `Raw` there is nothing to size, so the cached setup
+   message is valid for any client set.
 3. **`fpr` is per query, not per element.** `CreateSetupMessage(fpr, n, …)` sizes
    the container so that *any* query of `n` items has probability `fpr` of
    producing at least one false positive. `1e-9` costs little and makes a false

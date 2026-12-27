@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
   echo "that size — see the defects below. The \`Raw\` rows are the recommended"
   echo "configuration."
   echo
-  node bench/summarize.mjs
+  node bench/summarize.mjs | sed 's/^## /### /'
   echo
   cat findings-parts/30-candidates-and-comparison.md
   echo

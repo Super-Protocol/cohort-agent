@@ -170,7 +170,7 @@ The 100k GCS rows are at `fpr = 1e-6` because `1e-9` does not run at
 that size — see the defects below. The `Raw` rows are the recommended
 configuration.
 
-## OpenMined PSI 2.0.6 — `@openmined/psi.js`, WebAssembly
+### OpenMined PSI 2.0.6 — `@openmined/psi.js`, WebAssembly
 
 | n (both sides) | container | fpr | mode | reps | correct | server setup | server process | client request | client intersect | total | on the wire | host load |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -183,7 +183,7 @@ configuration.
 | 100,000 | `Raw` | 1e-9 | intersection | 2 | yes | 78.5 s | 67.0 s | 78.4 s | 67.3 s | 291.4 s | 10.0 MB | 1.1 |
 | 100,000 | `Raw` | 1e-9 | cardinality | 2 | yes | 78.3 s | 67.2 s | 78.5 s | 67.3 s | 291.5 s | 10.0 MB | 1.1 |
 
-## Microsoft APSI 2.0.0
+### Microsoft APSI 2.0.0
 
 | sender set | receiver set | params | reps | matches correct | SenderDB build | online query | R→S | S→R | host load |
 |---|---|---|---|---|---|---|---|---|---|
@@ -191,7 +191,7 @@ configuration.
 | 100,000 | 11,041 | `1M-11041.json` | 3 | yes | 2.4 s | 1.3 s | 2.0 MB | 1.8 MB | 1.46 |
 | 100,000 | 1 | `100K-1.json` | 3 | yes | 1.4 s | 123 ms | 209 KB | 228 KB | 1.39 |
 
-## private-join-and-compute @1727ca6
+### private-join-and-compute @1727ca6
 
 | n (both sides) | reps | ok | cardinality correct | Paillier keygen | round 1 | rounds 2–3 | total | C→S | S→C | host load |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -393,10 +393,13 @@ These came out of reading the code and running it, and are worth carrying into
 2. **The server's setup message is cacheable, the response is not.** The setup
    message is a function of the server's set, the server's key and the *assumed*
    client set size only — it does not depend on the client's data. A node can
-   compute it once per peer-class and keep it, which in the measured 100k case
-   removes about half the online cost. The catch: the false-positive rate is
-   sized for the assumed client set size, so caching means fixing a declared
-   maximum and padding or rejecting above it.
+   compute it once per peer class and keep it, which removes 78 s of the
+   measured 291 s at 100k and 7.9 s of the 29 s at 10k — a bit over a quarter of
+   the wall clock, and more than half of what the server itself spends. The
+   catch: with GCS or `BloomFilter` the container is sized for the assumed
+   client set size, so caching means fixing a declared maximum and padding or
+   rejecting above it. With `Raw` there is nothing to size, so the cached setup
+   message is valid for any client set.
 3. **`fpr` is per query, not per element.** `CreateSetupMessage(fpr, n, …)` sizes
    the container so that *any* query of `n` items has probability `fpr` of
    producing at least one false positive. `1e-9` costs little and makes a false
