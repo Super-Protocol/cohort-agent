@@ -110,7 +110,7 @@ out of scope).
 | Configuration bug rendered as a decision | Pre-checks and engine errors are ERROR, never DECLINED | None material | Developer |
 | Policy set swapped on a node | Officer signature over the manifest; meaning hash in every receipt; peers compare | A deployer with the officer's private key; organizational, out of scope | CEO (process) |
 | Identity-by-publication rather than quote-level key binding | Mutual observation in receipts; upgrade path to `NodeRequestEnvelope` | Two-party collusion | CTO (platform roadmap) |
-| Root quote verification depends on BSL-licensed WASM | Confine to tools if needed | License question | CEO (SUP-1260) |
+| Root quote verification depends on BUSL-1.1 WASM | Confined to `pin-root` and `verify`; runtime images never import it (SUP-1260) | Production use of those two tools by third parties before 2028-01-01 | Closed for the pitch; relicensing is a separate product decision |
 | Cluster-scoped RBAC in a peer cloud | Platform caveat, stated | Trust in the cloud operator for that one claim | Platform |
 
 ## Sentences that may not be spoken

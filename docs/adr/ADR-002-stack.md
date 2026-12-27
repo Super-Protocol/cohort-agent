@@ -30,8 +30,9 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   `{repo, commit, path}` and a CI job that fails when the copy differs from upstream at that
   commit, and skips with a visible notice when no token to read the INTERNAL upstream is
   available (fork PRs). It is replaced by the npm dependency the day the package is published,
-  in one PR. swarm-cloud is INTERNAL with license "Other": vendoring is acceptable only while
-  this repository is private; going public needs the license decision in SUP-1260.
+  in one PR. The verifier library is released under Apache-2.0 as
+  `@super-protocol/swarm-attestation` (SUP-1260, 2026-12-27; publishing is SUP-1259); the
+  vendored copy is acceptable until that package is on npm.
 
 ## Alternatives considered
 
@@ -52,9 +53,13 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
 ## Consequences
 
 - The Developer works in a familiar layout; CI recipes port from swarm-cloud.
-- `@super-protocol/attestation-wasm` and `@super-protocol/attestation-common` are both BSL-1.0;
-  their place in an open reference application is the CEO's call (SUP-1260). Both can be
-  confined to the `pin-root` tool and `verify` if needed.
+- `@super-protocol/attestation-wasm` and `@super-protocol/attestation-common` are licensed
+  under the Business Source License 1.1 (their `package.json` says `BSL-1.0`, which is the
+  Boost license; the label is wrong and is fixed in SUP-1263). BUSL allows non-production use
+  only, so they are confined to the `pin-root` tool and `verify` (SUP-1260): verifying a
+  published recording is non-production use. The `gate`, `node`, `records-mcp` and
+  `dashboard` images must not depend on them, so the application itself is usable in
+  production under Apache-2.0.
 - The PSI package must be swappable after SUP-1239 without touching `node`; it exposes one
   interface (`PsiParty`) and nothing from the library leaks out.
 - Every runtime dependency appears in the image SBOM by exact version (ADR-007).
