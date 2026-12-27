@@ -4,7 +4,7 @@ import { PeerVerifier, TrustStore } from '@cohort-agent/peer-attestation';
 import { buildPack } from '@cohort-agent/peer-attestation/testing';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
-import { RecordingReceipts } from '../../__tests__/recording-receipts.js';
+import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
 import { RouterModelClient } from '../model/router-model.client.js';
 import { clinicConfig } from './clinic-config.js';

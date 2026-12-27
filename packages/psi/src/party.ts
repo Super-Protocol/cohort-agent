@@ -20,6 +20,16 @@ export const PSI_PROTOCOL = 'ecdh-psi-p256';
 export const PSI_LIBRARY = '@openmined/psi.js';
 export const PSI_DATA_STRUCTURE = 'raw';
 
+/**
+ * How many messages the protocol is, as the paragraph above states it.
+ *
+ * Exported because a screen reports progress through the exchange (SUP-1249) and
+ * the number has to come from the code that runs it rather than from the screen:
+ * a dashboard that knew "two" on its own would keep saying two after this file
+ * stopped being true.
+ */
+export const PSI_ROUNDS = 2;
+
 /** What a receipt records about the protocol. No value from the session is in here. */
 export interface PsiSessionFacts {
   readonly protocol: typeof PSI_PROTOCOL;

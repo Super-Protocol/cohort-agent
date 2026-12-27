@@ -8,8 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
 import { CLINIC_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
-import { Cohort } from './harness.js';
-import type { RecordingReceipts } from './recording-receipts.js';
+import { Cohort } from '../testing/cohort.js';
+import type { RecordingReceipts } from '../testing/recording-receipts.js';
 
 /**
  * What starts a session on a real deployment, and what carries an answer back.

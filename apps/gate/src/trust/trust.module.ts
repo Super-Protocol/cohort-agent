@@ -1,10 +1,18 @@
 import { readFile } from 'node:fs/promises';
-import { NonceStore, PeerVerifier, RecordingReceiptEmitter, TrustStore } from '@cohort-agent/peer-attestation';
+import {
+  NonceStore,
+  PeerVerifier,
+  type ReceiptEmitter,
+  RecordingReceiptEmitter,
+  TrustStore,
+  tapReceipts,
+} from '@cohort-agent/peer-attestation';
 import { Global, Logger, Module } from '@nestjs/common';
 import { type GateConfig, loadGateConfig } from '../config/gate-config.js';
 import { GATE_CONFIG } from '../config/gate-config.token.js';
 import type { VerifiedCaller } from '../handshake/handshake.service.js';
-import { RECEIPTS } from '../receipts/receipts.token.js';
+import { RECEIPT_SINK, RECEIPTS } from '../receipts/receipts.token.js';
+import { InboundVerdicts } from '../session/inbound-verdicts.service.js';
 import { SessionStore } from '../session/session.store.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.token.js';
 
@@ -35,16 +43,26 @@ import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.t
         return store;
       },
     },
+    InboundVerdicts,
     {
       // Replaced by the signing OpenTelemetry processor when packages/receipts lands
       // (SUP-1244). The span content is already what ADR-006 fixes.
+      provide: RECEIPT_SINK,
+      useFactory: (): ReceiptEmitter => new RecordingReceiptEmitter(),
+    },
+    {
+      // Whatever the transport, the emitter the gate hands out is tapped: the
+      // inbound verdicts the public status page serves are projected from the
+      // spans the verification wrote, not recorded a second time by a request
+      // handler (SUP-1249).
       provide: RECEIPTS,
-      useFactory: () => new RecordingReceiptEmitter(),
+      inject: [RECEIPT_SINK, InboundVerdicts],
+      useFactory: (sink: ReceiptEmitter, inbound: InboundVerdicts): ReceiptEmitter => tapReceipts(sink, inbound),
     },
     {
       provide: PeerVerifier,
       inject: [TrustStore, RECEIPTS, CHANNEL_OPTIONS],
-      useFactory: (trust: TrustStore, receipts: RecordingReceiptEmitter, channelOptions: ChannelOptionsFactory) =>
+      useFactory: (trust: TrustStore, receipts: ReceiptEmitter, channelOptions: ChannelOptionsFactory) =>
         new PeerVerifier({ trust, receipts, channelOptions }),
     },
     {
@@ -64,6 +82,15 @@ import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.t
       useFactory: () => () => ({}),
     },
   ],
-  exports: [GATE_CONFIG, TrustStore, RECEIPTS, PeerVerifier, NonceStore, SessionStore, CHANNEL_OPTIONS],
+  exports: [
+    GATE_CONFIG,
+    TrustStore,
+    RECEIPTS,
+    PeerVerifier,
+    NonceStore,
+    SessionStore,
+    InboundVerdicts,
+    CHANNEL_OPTIONS,
+  ],
 })
 export class TrustModule {}

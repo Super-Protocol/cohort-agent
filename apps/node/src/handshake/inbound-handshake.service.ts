@@ -63,19 +63,22 @@ export class InboundHandshakeService {
     try {
       hash = await exchangeHash(exchangeRequest);
     } catch (cause) {
-      return this.errorFrom(cause, UNKNOWN_HASH);
+      return this.errorFrom(cause, UNKNOWN_HASH, caller.hostname);
     }
 
     // The gate already compared the body against the hash its hello announced;
     // doing it again costs nothing and means the node's receipt records a hash it
     // computed rather than one it was handed.
     if (hash !== caller.exchangeHash) {
-      return this.finish({
-        outcome: 'ERROR',
-        stage: 'error.protocol',
-        reason: `the request hashes to ${hash} where the admitted caller was attested for ${caller.exchangeHash}`,
-        exchangeHash: hash,
-      });
+      return this.finish(
+        {
+          outcome: 'ERROR',
+          stage: 'error.protocol',
+          reason: `the request hashes to ${hash} where the admitted caller was attested for ${caller.exchangeHash}`,
+          exchangeHash: hash,
+        },
+        caller.hostname,
+      );
     }
 
     const mismatch = this.principalMismatch(caller, exchangeRequest) ?? (await this.envelopeMismatch(caller));
@@ -84,7 +87,10 @@ export class InboundHandshakeService {
       // policies do not read `principal.*` today, so the decision would not move
       // — but the receipt and the replay would name somebody else's principal,
       // and a session that cannot be attributed is worse than no session.
-      return this.finish({ outcome: 'ERROR', stage: 'error.pre-check', reason: mismatch, exchangeHash: hash });
+      return this.finish(
+        { outcome: 'ERROR', stage: 'error.pre-check', reason: mismatch, exchangeHash: hash },
+        caller.hostname,
+      );
     }
 
     // The scope the request claims, checked against the chain that grants it,
@@ -93,16 +99,19 @@ export class InboundHandshakeService {
     try {
       const checked = await this.passports.verify({ caller, request: exchangeRequest, exchangeHash: hash });
       if (!checked.ok) {
-        return this.finish({
-          outcome: 'BLOCKED',
-          stage: `passport.${checked.stage}` as HandshakeStage,
-          reason: `${checked.reason}: ${checked.detail}`,
-          exchangeHash: hash,
-        });
+        return this.finish(
+          {
+            outcome: 'BLOCKED',
+            stage: `passport.${checked.stage}` as HandshakeStage,
+            reason: `${checked.reason}: ${checked.detail}`,
+            exchangeHash: hash,
+          },
+          caller.hostname,
+        );
       }
       passport = checked.admitted;
     } catch (cause) {
-      return this.errorFrom(cause, hash);
+      return this.errorFrom(cause, hash, caller.hostname);
     }
 
     try {
@@ -114,19 +123,22 @@ export class InboundHandshakeService {
       });
 
       if (evaluation.decision === 'permit') {
-        const decision = this.finish({
-          outcome: 'ADMITTED',
-          stage: 'boundary.admitted',
-          reason: evaluation.authzen.context.reason_user.en,
-          exchangeHash: hash,
-          policyHash: evaluation.policyHash,
-          evaluation: evaluation.authzen,
-          passport,
-        });
+        const decision = this.finish(
+          {
+            outcome: 'ADMITTED',
+            stage: 'boundary.admitted',
+            reason: evaluation.authzen.context.reason_user.en,
+            exchangeHash: hash,
+            policyHash: evaluation.policyHash,
+            evaluation: evaluation.authzen,
+            passport,
+          },
+          caller.hostname,
+        );
         // What was agreed, kept, so a later message on this session can be held to it rather than
         // to its own contents (SUP-1248). The gate issues the session id after this answer, so the
-        // id is not here; the caller, the exchange and the proposal are, and those are the three
-        // facts an inbound message is bound against.
+        // id is not here; the caller, the exchange and the proposal are, and those are what an
+        // inbound message is bound against.
         this.admitted.record({ caller, request: exchangeRequest, decision });
         return decision;
       }
@@ -137,17 +149,20 @@ export class InboundHandshakeService {
         receipts: this.receipts,
       });
 
-      return this.finish({
-        outcome: 'DECLINED',
-        stage: 'boundary.responder',
-        reason: evaluation.authzen.context.reason_user.en,
-        exchangeHash: hash,
-        policyHash: evaluation.policyHash,
-        evaluation: evaluation.authzen,
-        ...(counterProposal === undefined ? {} : { counterProposal }),
-      });
+      return this.finish(
+        {
+          outcome: 'DECLINED',
+          stage: 'boundary.responder',
+          reason: evaluation.authzen.context.reason_user.en,
+          exchangeHash: hash,
+          policyHash: evaluation.policyHash,
+          evaluation: evaluation.authzen,
+          ...(counterProposal === undefined ? {} : { counterProposal }),
+        },
+        caller.hostname,
+      );
     } catch (cause) {
-      return this.errorFrom(cause, hash);
+      return this.errorFrom(cause, hash, caller.hostname);
     }
   }
 
@@ -199,21 +214,38 @@ export class InboundHandshakeService {
     return undefined;
   }
 
-  private errorFrom(cause: unknown, hash: string): HandshakeDecision {
+  private errorFrom(cause: unknown, hash: string, hostname?: string): HandshakeDecision {
     const stage: HandshakeStage =
       cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
-    return this.finish({
-      outcome: 'ERROR',
-      stage,
-      reason: cause instanceof Error ? cause.message : String(cause),
-      exchangeHash: hash,
-    });
+    return this.finish(
+      {
+        outcome: 'ERROR',
+        stage,
+        reason: cause instanceof Error ? cause.message : String(cause),
+        exchangeHash: hash,
+      },
+      hostname,
+    );
   }
 
-  private finish(decision: HandshakeDecision): HandshakeDecision {
+  /**
+   * The closing receipt. `peer.hostname` is the caller the gate attested and
+   * `exchange.hash` the request this outcome is about, so a reader can tell whose
+   * outcome it is and the session view can join it to its Cedar evaluation
+   * (SUP-1249). Absent before the envelope parsed, because then there is no
+   * caller to name.
+   */
+  private finish(decision: HandshakeDecision, hostname?: string): HandshakeDecision {
     this.receipts.emit({
       name: SPAN.handshakeOutcome,
-      attributes: { outcome: decision.outcome, stage: decision.stage, reason: decision.reason },
+      attributes: {
+        outcome: decision.outcome,
+        stage: decision.stage,
+        reason: decision.reason,
+        'exchange.hash': decision.exchangeHash,
+        side: 'responder',
+        ...(hostname === undefined ? {} : { 'peer.hostname': hostname }),
+      },
       status: decision.outcome === 'ERROR' ? 'error' : 'ok',
     });
     return decision;

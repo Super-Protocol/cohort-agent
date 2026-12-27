@@ -54,6 +54,23 @@ export class NodeClient {
     return response.json();
   }
 
+  /**
+   * The node's reduced session status, for the public status page (SUP-1249).
+   *
+   * `null` when the node has no session to report yet: a node that has written no
+   * receipt answers 503, and that is a state the board renders rather than an
+   * error to log.
+   */
+  async publicStatus(): Promise<unknown | null> {
+    const url = new URL('/internal/public-status', this.config.nodeUrl);
+    const response = await fetch(url, { headers: { accept: 'application/json' } });
+    if (response.status === 503) return null;
+    if (!response.ok) {
+      throw new Error(`node answered ${response.status} for GET /internal/public-status`);
+    }
+    return response.json();
+  }
+
   /** Forwards an exchange request. Only ever called after `prove` succeeded. */
   async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
     return this.#post('/internal/exchange', body);

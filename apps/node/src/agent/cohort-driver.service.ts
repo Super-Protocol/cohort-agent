@@ -1,5 +1,5 @@
 import type { AdmittedSession, DraftCohortResult } from '@cohort-agent/egress';
-import { hexDigest, PinnedChannel, type PinnedChannelOptions } from '@cohort-agent/peer-attestation';
+import { hexDigest, PeerVerifier, PinnedChannel, type PinnedChannelOptions } from '@cohort-agent/peer-attestation';
 import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
@@ -8,6 +8,7 @@ import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
 import { EgressService } from '../egress/egress.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
 import type { CohortAssessment } from './contracts.js';
@@ -49,11 +50,13 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(CHANNEL_OPTIONS) private readonly channelOptions: ChannelOptionsFactory,
+    @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(OutboundHandshakeService) private readonly handshake: OutboundHandshakeService,
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(ClinicAgentService) private readonly clinic: ClinicAgentService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
+    @Inject(SessionProjection) private readonly projection: SessionProjection,
   ) {}
 
   /**
@@ -146,10 +149,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const session = admittedSessionOf({
       decision,
       proposal,
-      // The peer's own SPIFFE id is in the identity document the verifier read; what the session
-      // needs it for is the trust domain, which *is* the evidence hostname (architecture 1.2), and
-      // the digest segment is not compared by anything downstream of here.
-      peerSpiffeId: `spiffe://${hostname}/cohort-agent/node/${'0'.repeat(12)}`,
+      // The peer's own id, out of the identity document the verifier read during the handshake a
+      // moment ago. Asked for rather than synthesised: the digest segment of a SPIFFE id is the
+      // peer's deployment digest, and a placeholder there would be a value on a session that looks
+      // like a fact and is not. The verdict is inside its cache window, so this costs no network.
+      peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
       policyHash: decision.policyHash ?? '',
     });
@@ -189,6 +193,10 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   async respondToCriteria(args: { criteria: CohortCriteria; session: AdmittedSession }): Promise<CohortAssessment> {
     const assessment = await this.clinic.assess(args.criteria);
     this.sessions.recordAssessment(assessment);
+    // How many notes stayed inside, for the perimeter frame of the node's own screen (SUP-1249).
+    // No span counts them: `agent.tool.call` names a tool and two hashes, so the number is the
+    // node's to state.
+    this.projection.countInside('note', assessment.notesRead);
     if (assessment.decision !== 'answerable') {
       this.#logger.log(
         `${args.criteria.exchangeHash}: ${assessment.decision}; the result waits on a laboratory (SUP-1246)`,
@@ -264,6 +272,10 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
         schema: 'CohortResult',
         envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),
         session: outbound,
+        // One result per exchange, which is what this path sends: the Clinic answers an exchange
+        // once and then the session is spent. It is **not** the session budget of ADR-004 item 7 —
+        // three results per passport chain and ten per requester and day (Q13) — which has no
+        // counter in `apps/node` yet and is where this argument will come from.
         budget: { remainingForChain: 1, remainingForDay: 1 },
       },
       vocabulary: { criterionIds: assessment.dropout.map((entry) => entry.criterionId) },
@@ -298,6 +310,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       await sleep(this.config.driver.readinessIntervalMs);
     }
     return true;
+  }
+
+  /**
+   * The SPIFFE id in a peer's identity document, as this node's verifier observed it.
+   *
+   * Falls back to the trust domain alone when the verdict is not to hand — which is what the
+   * session actually compares (`PsiSessionService` reads the trust domain out of it, and the trust
+   * domain *is* the evidence hostname, architecture 1.2) — rather than inventing a digest.
+   */
+  async #spiffeIdOf(hostname: string): Promise<string> {
+    const verdict = await this.verifier.verifyPeer(hostname);
+    if (verdict.outcome === 'VERIFIED') return verdict.peer.identity.spiffeId;
+    this.#logger.warn(`${hostname} has no verified identity document to take a SPIFFE id from`);
+    return `spiffe://${hostname}/cohort-agent/node/${'0'.repeat(12)}`;
   }
 
   async #evidenceReadable(hostname: string): Promise<boolean> {

@@ -60,6 +60,7 @@ const DATASET = {
 const ORGS = [
   {
     id: 'pharma',
+    displayName: 'Pharma',
     role: 'sponsor',
     cloud: 'recording-cloud-1',
     dataset: null,
@@ -76,6 +77,7 @@ const ORGS = [
   },
   {
     id: 'clinic',
+    displayName: 'Clinic',
     role: 'clinic',
     cloud: 'recording-cloud-2',
     dataset: DATASET.id,
@@ -87,6 +89,7 @@ const ORGS = [
   },
   {
     id: 'lab-a',
+    displayName: 'Lab A',
     role: 'laboratory',
     cloud: 'recording-cloud-2',
     dataset: 'lab-a-assays',
@@ -98,6 +101,7 @@ const ORGS = [
   },
   {
     id: 'lab-b',
+    displayName: 'Lab B',
     role: 'laboratory',
     cloud: 'recording-cloud-2',
     dataset: 'lab-b-assays',
@@ -112,6 +116,7 @@ const ORGS = [
   // not an approved one in anybody's pack (ADR-007 item 7).
   {
     id: 'lab-c',
+    displayName: 'Lab C',
     role: 'laboratory',
     cloud: 'recording-cloud-2',
     dataset: 'lab-c-assays',
@@ -135,8 +140,13 @@ function boundaryCedar(org) {
 // slow-changing facts this organization holds about itself and its approved
 // peers. Only a genuine Deny here is DECLINED — a pre-check or an engine failure
 // is an ERROR and never reaches a screen as a privacy decision (ADR-003 item 4).
+//
+// Every policy carries an @summary("…") annotation: the officer's own reading of
+// the rule, which is the line the dashboard renders (SUP-1249). It is part of the
+// Cedar AST, so it travels under the same meaning hash as the rule it describes.
 
 @id("clinic-aggregates")
+@summary("Release aggregates and ranges when the sample is at least ${org.floor} people, and only over the agreed attribute classes.")
 permit (
   principal,
   action == Cohort::Action::"Exchange",
@@ -149,9 +159,11 @@ permit (
 };
 
 @id("clinic-no-raw-records")
+@summary("Never release a raw record.")
 forbid (principal, action, resource) when { context.rawRecords };
 
 @id("clinic-no-free-text")
+@summary("Never release free text.")
 forbid (principal, action, resource) when { context.freeText };
 
 // The passport scope, as policy. Present in every organization's set, so that
@@ -159,9 +171,11 @@ forbid (principal, action, resource) when { context.freeText };
 // too and \`verify\` can replay it (ADR-003 item 5).
 
 @id("within-passport-ceiling")
+@summary("Never act above the maximum sample size the presented passport carries.")
 forbid (principal, action, resource) when { context.minSampleSize > context.passportKMax };
 
 @id("within-passport-floor")
+@summary("Never act below the minimum sample size the presented passport carries.")
 forbid (principal, action, resource) when { context.minSampleSize < context.passportKMin };
 `;
 }
@@ -259,6 +273,7 @@ function trustSection(org) {
     peers: ORGS.filter((peer) => peer.id !== org.id).map((peer) => ({
       hostname: hostname(peer.id),
       organization: peer.id,
+      displayName: peer.displayName,
       cloud: peer.cloud,
       cloudBuild: CLOUD_BUILD,
     })),
@@ -272,6 +287,7 @@ function trustSection(org) {
     // signature covers it (architecture 1, ADR-003 item 7).
     boundary: {
       role: org.role,
+      displayName: org.displayName,
       evidenceDigest: org.digest,
       cloud: org.cloud,
       cloudBuild: CLOUD_BUILD,

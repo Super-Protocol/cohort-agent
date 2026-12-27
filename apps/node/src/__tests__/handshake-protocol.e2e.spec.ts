@@ -4,7 +4,7 @@ import type { ExchangeRequest } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { CLINIC_PROPOSAL, Cohort, hostnameOf, readCommittedPack, rootPassportFor } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort, hostnameOf, readCommittedPack, rootPassportFor } from '../testing/index.js';
 
 /**
  * The inbound handshake as a protocol: what a caller cannot do to a gate.

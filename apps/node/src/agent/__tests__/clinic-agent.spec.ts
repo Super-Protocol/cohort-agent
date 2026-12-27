@@ -1,7 +1,7 @@
 import { SPAN } from '@cohort-agent/receipts';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { RecordingReceipts } from '../../__tests__/recording-receipts.js';
+import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ClinicAgentService, fallbackPlan } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import type { ModelPort } from '../model/model.port.js';

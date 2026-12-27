@@ -17,6 +17,7 @@ export {
   PSI_DATA_STRUCTURE,
   PSI_LIBRARY,
   PSI_PROTOCOL,
+  PSI_ROUNDS,
   type PsiClientParty,
   type PsiParty,
   type PsiPartyOptions,

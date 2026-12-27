@@ -193,6 +193,70 @@ spec:
               readOnly: true
           resources:
             {{- toYaml .Values.resources.recordsMcp | nindent 12 }}
+{{- if .Values.dashboard.enabled }}
+{{- /*
+        The demo dashboard (SUP-1249, ADR-009). Read-only: it reads this Pod's
+        node and gate over loopback and the other organizations' public status
+        pages, and it has no write path, no database and nothing to persist.
+
+        It is the one container here that reaches the network outbound, and only
+        to the status pages named in `dashboard.peerStatusUrls`.
+*/}}
+        - name: dashboard
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.dashboard "key" "dashboard") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: PORT
+              value: {{ .Values.ports.dashboard | quote }}
+            - name: HOSTNAME
+              value: "0.0.0.0"
+            - name: COHORT_NODE_URL
+              value: http://127.0.0.1:{{ .Values.ports.node }}
+            - name: COHORT_GATE_URL
+              value: http://127.0.0.1:{{ .Values.ports.gate }}
+            {{/*
+            Through the ConfigMap, not as values here: which organizations this
+            board reads, and in what order, differ between two deployments of
+            one listing version, and a Pod spec that carried them would measure
+            differently per organization (ADR-007 item 6).
+            */}}
+            - name: COHORT_PEER_STATUS_URLS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: dashboardPeerStatusUrls
+            - name: COHORT_BOARD_ORDER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: dashboardBoardOrder
+            - name: COHORT_BOARD_POLL_MS
+              value: {{ .Values.dashboard.pollIntervalMs | quote }}
+            - name: COHORT_BOARD_TIMEOUT_MS
+              value: {{ .Values.dashboard.requestTimeoutMs | quote }}
+          ports:
+            - name: board
+              containerPort: {{ .Values.ports.dashboard }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources.dashboard | nindent 12 }}
+{{- end }}
       volumes:
         - name: pack
           secret:

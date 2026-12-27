@@ -532,10 +532,18 @@ own**, over a session the Clinic opens in the other direction — the same path 
 laboratory — because by the time there is something to say the caller holds no open request.
 
 An inbound `CohortCriteria` is bound to what this node admitted, as a `PsiRound` is: the caller
-host and the session id come from the gate's envelope, the exchange hash from the message, and all
-three are compared against the agreement the responder recorded when its own engine permitted it
+host and the session id come from the gate's envelope, the exchange hash from the message, and they
+are compared against the agreement the responder recorded when its own engine permitted it
 (`AdmittedExchangeStore`). An exchange hash names a proposal and not a peer, so without that any
-admitted organization could make this node read its notes for an exchange it never agreed to.
+admitted organization could make this node read its notes for an exchange it never agreed to. The
+session id binds on first use rather than from the start, because the gate issues it after the
+node's decision; a caller that handshakes again has one current agreement, not two.
+
+What the agent concluded reaches the screen through the one session document
+(`GET /internal/session`, section 7 of ADR-009): `SessionViewService` reads the node's own session
+state for the conclusion, the typed assessment and the sponsor's verdict, and its receipts for
+what they count. The exact cohort count is in that document and in no other — the status a gate
+publishes is the reduced one.
 
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
@@ -755,6 +763,22 @@ entity set, walks the passport chain against the stored handshake proofs, re-has
 against `egress.message` spans and prints the storyboard's lines. It runs in about a second with
 collateral cached (Cedar replay is milliseconds; the root quote check is what needs collateral).
 Anything it cannot prove it prints as "not proven", never as silence.
+
+### 7.2 What a node says about its own session
+
+The demo dashboard renders live node state, so a node publishes two documents (ADR-009, SUP-1249),
+both projected from the receipts above and from the signed pack:
+
+| Document | Served at | Carries |
+|---|---|---|
+| `PublicNodeStatus` | `GET /public/status` on the gate, unauthenticated | identity from the pack, the boundary from the signed policy set with each rule's `@summary` line, the verdicts this side reached about other nodes (the node's outbound half merged with the gate's inbound half), handshake outcomes, and the schema and hash of every typed message that crossed |
+| `NodeSessionState` | `GET /internal/session` on the node, localhost only | the public document plus the inside of the perimeter: counts, the model calls, and the agent's own conclusion |
+
+The split is the boundary applied to the screen: what an organization is willing to say about
+itself in public is enough to draw its card, and nothing derived from a record leaves the Pod. The
+dashboard container reads its own node and its own gate over localhost, the other organizations
+over their public status pages, and composes one board from them — every attestation claim on it
+is some *other* node's verification of the node it describes.
 
 ## 8. Decision 7 — Repository, CI, images, SBOM, listing (ADR-007)
 

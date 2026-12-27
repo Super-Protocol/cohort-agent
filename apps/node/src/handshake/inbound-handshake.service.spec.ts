@@ -14,9 +14,9 @@ import { SPAN } from '@cohort-agent/receipts';
 import type { AdmittedCaller, AdmittedPassport, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
 import { organizationPackSchema } from '@cohort-agent/schemas';
 import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
-import { RecordingReceipts } from '../__tests__/recording-receipts.js';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { PassportCheck, PassportService } from '../passport/passport.service.js';
+import { RecordingReceipts } from '../testing/recording-receipts.js';
 import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
@@ -194,8 +194,16 @@ describe('the responder-side handshake', () => {
     expect(recorded?.callerHost).toBe('clinic.conf-apps.superprotocol.dev');
     expect(recorded?.proposal.minSampleSize).toBe(request.context.minSampleSize);
     expect(recorded?.proposal.attributeClasses).toEqual(request.context.attributeClasses);
-    // And it is only findable for the caller it was admitted for.
-    expect(admitted.find(hexDigest(decision.exchangeHash), 'pharma.conf-apps.superprotocol.dev')).toBeNull();
+    // And it is only findable for the caller it was admitted for, on a session the gate issued.
+    const hash = hexDigest(decision.exchangeHash);
+    expect(admitted.find(hash, 'pharma.conf-apps.superprotocol.dev', 's-1')).toBeNull();
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', '')).toBeNull();
+
+    // The gate issues the session id after this answer, so the first message on the exchange is
+    // what binds it — and a second session cannot then drive the same agreement.
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-2')).toBeNull();
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
   });
 
   it('records nothing for a request it did not admit', async () => {
@@ -204,7 +212,7 @@ describe('the responder-side handshake', () => {
     request.context.minSampleSize = 1;
     const declined = await decide('clinic', request);
     expect(declined.outcome).toBe('DECLINED');
-    expect(admitted.find(hexDigest(declined.exchangeHash), 'clinic.conf-apps.superprotocol.dev')).toBeNull();
+    expect(admitted.find(hexDigest(declined.exchangeHash), 'clinic.conf-apps.superprotocol.dev', 's-1')).toBeNull();
   });
 
   it('admits a request whose principal is the caller the gate attested', async () => {

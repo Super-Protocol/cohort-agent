@@ -1,10 +1,28 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, CohortResult, HandshakeDecision, SchemaName } from '@cohort-agent/schemas';
-import { inspectEnvelope, internalInitiateSchema, SCHEMA_NAMES, sharedValidator } from '@cohort-agent/schemas';
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Logger, Param, Post } from '@nestjs/common';
+import type { CohortCriteria, CohortResult, SchemaName } from '@cohort-agent/schemas';
+import {
+  type HandshakeDecision,
+  inspectEnvelope,
+  internalInitiateSchema,
+  type NodeSessionState,
+  type PublicNodeStatus,
+  SCHEMA_NAMES,
+  sharedValidator,
+} from '@cohort-agent/schemas';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Logger,
+  Post,
+} from '@nestjs/common';
 
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
-import type { CohortAssessment, FeasibilityVerdict } from '../agent/contracts.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -15,6 +33,7 @@ import { InboundHandshakeService } from '../handshake/inbound-handshake.service.
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PsiSessionService } from '../psi/psi-session.service.js';
+import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
 
 /**
  * Why a refusal is an enum.
@@ -75,12 +94,55 @@ export class InternalController {
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(CohortDriverService) private readonly driver: CohortDriverService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
-    @Inject(SessionStateService) private readonly sessions: SessionStateService,
+    // The agent's own session state, which the view below reads for the perimeter.
+    @Inject(SessionStateService) private readonly agentSessions: SessionStateService,
+    @Inject(SessionViewService) private readonly sessions: SessionViewService,
   ) {}
 
   @Get('identity')
   identityDocument(): IdentityDocument {
     return this.identity.document;
+  }
+
+  /**
+   * This node's whole session state, for the dashboard container of this Pod
+   * (SUP-1249).
+   *
+   * Localhost, like everything else here, and deliberately so: it carries the
+   * inside of the perimeter — what the agent read and what it concluded — which
+   * is served to the organization's own screen and to nothing else. What a peer
+   * may see is `GET /internal/public-status`, which the gate publishes.
+   */
+  @Get('session')
+  session(): NodeSessionState {
+    return this.#orNoSession(() => this.sessions.session());
+  }
+
+  /**
+   * The reduced document the gate serves to anybody: identity, boundary, the
+   * verdicts this node reached about its peers, the outcomes of its handshakes.
+   * Nothing derived from a record is in it.
+   */
+  @Get('public-status')
+  publicStatus(): PublicNodeStatus {
+    return this.#orNoSession(() => this.sessions.publicStatus());
+  }
+
+  /**
+   * A node that has written no receipt has no session, and says so with a status
+   * code rather than with an empty document: the dashboard renders "waiting for
+   * the node", and an empty document would have it render a session with nothing
+   * in it, which is a different claim.
+   */
+  #orNoSession<T>(read: () => T): T {
+    try {
+      return read();
+    } catch (cause) {
+      if (cause instanceof NoSessionYet) {
+        throw new HttpException({ status: 'no-session', reason: cause.message }, HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      throw cause;
+    }
   }
 
   /**
@@ -179,25 +241,6 @@ export class InternalController {
     }
   }
 
-  /** The session state the dashboard renders (SUP-1249). Localhost only, never egress. */
-  @Get('session')
-  session(): {
-    organization: string;
-    assessments: readonly CohortAssessment[];
-    verdicts: readonly FeasibilityVerdict[];
-  } {
-    return {
-      organization: this.config.organization,
-      assessments: this.sessions.assessments,
-      verdicts: this.sessions.verdicts,
-    };
-  }
-
-  @Get('session/:exchangeHash/conclusion')
-  conclusion(@Param('exchangeHash') exchangeHash: string): { conclusion: string | null } {
-    return { conclusion: this.sessions.conclusionLine(exchangeHash) };
-  }
-
   /**
    * Bind the criteria to what this node admitted, then acknowledge and run.
    *
@@ -206,17 +249,18 @@ export class InternalController {
    * send criteria for an exchange this node's Cedar engine never permitted and drive 120 note
    * reads and thirteen model calls on it. The egress rules would still refuse the result, but by
    * then the reading and the model calls have happened.
+   *
+   * The session id binds on first use rather than being compared from the start: the gate issues it
+   * after the node's decision, so the agreement cannot carry it (`AdmittedExchangeStore.find`).
    */
   async #onCriteria(criteria: CohortCriteria, session: GateSession): Promise<A2aAcknowledgement> {
     const callerHost = session.callerHost ?? '';
     const sessionId = session.id ?? '';
-    const admitted = this.admitted.find(criteria.exchangeHash, callerHost);
+    const admitted = this.admitted.find(criteria.exchangeHash, callerHost, sessionId);
     if (admitted === null) {
-      this.#logger.warn(`criteria from ${callerHost || '<no caller>'} name an exchange this node has no agreement for`);
-      return refuse(criteria.exchangeHash, 'not-admitted');
-    }
-    if (sessionId === '') {
-      this.#logger.warn('criteria arrived without a session id from the gate');
+      this.#logger.warn(
+        `criteria from ${callerHost || '<no caller>'} on session ${sessionId || '<none>'} match no agreement of this node`,
+      );
       return refuse(criteria.exchangeHash, 'not-admitted');
     }
 
@@ -242,7 +286,10 @@ export class InternalController {
 
     // Acknowledged before the agent runs, and the run is tracked so a failure is not silent and a
     // suite can wait on it (`SessionStateService.settled`).
-    this.sessions.begin(criteria.exchangeHash, this.driver.respondToCriteria({ criteria, session: admittedSession }));
+    this.agentSessions.begin(
+      criteria.exchangeHash,
+      this.driver.respondToCriteria({ criteria, session: admittedSession }),
+    );
     return { accepted: true, exchangeHash: criteria.exchangeHash, schema: 'CohortCriteria' };
   }
 
@@ -271,12 +318,12 @@ export class InternalController {
     // Pharma is the requester, so the result arrives as the answer to its own request and not as
     // an inbound one; this path is for a result pushed on a session Pharma admitted. Bound the
     // same way as criteria are.
-    const admitted = this.admitted.find(result.exchangeHash, session.callerHost ?? '');
+    const admitted = this.admitted.find(result.exchangeHash, session.callerHost ?? '', session.id ?? '');
     if (admitted === null) {
       return refuse(result.exchangeHash, 'not-admitted');
     }
     try {
-      this.sessions.recordVerdict(this.pharma.consume(result));
+      this.agentSessions.recordVerdict(this.pharma.consume(result));
       return { accepted: true, exchangeHash: result.exchangeHash, schema: 'CohortResult' };
     } catch (cause) {
       this.#logger.error(`the result for ${result.exchangeHash} could not be read: ${messageOf(cause)}`);

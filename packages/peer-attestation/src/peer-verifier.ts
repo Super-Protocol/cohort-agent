@@ -127,8 +127,10 @@ export class PeerVerifier {
     const cached = this.#cachedEndpoint(endpoint);
     if (cached !== null) return { outcome: 'VERIFIED', endpoint: cached };
 
+    // Not a peer organization and never rendered as a node card, so the display
+    // name is the one this package can state about it rather than a pack value.
     const verdict = await this.#run(
-      { ...endpoint, organization: 'super-protocol' },
+      { ...endpoint, organization: 'super-protocol', displayName: 'Confidential Router' },
       { requireHardwareBoundSigner: false },
     );
     if (verdict.outcome === 'VERIFIED') this.#endpoints.set(verdict.endpoint, this.#now());

@@ -195,6 +195,13 @@ structurally, in three layers, and each is tested:
   `NoteFinding`, `CohortAssessment`) is typed, and every string in it is a
   boundary token. A test walks an assessment and asserts that of every string
   *value* (`cohort.spec.ts`).
+- **One endpoint, one shape.** `GET /internal/session` is the node's own session document
+  (`nodeSessionSchema`, SUP-1249), and the agent's conclusion reaches the screen through it:
+  `SessionViewService` reads `SessionStateService` for the conclusion line, the typed assessment
+  and the sponsor's verdict, and the projection for what the receipts count. One source for the
+  agent's state, so the line on screen cannot say something the decision does not. The exact
+  cohort count is in that document and in no other: the public status a gate serves is the reduced
+  one, and a test asserts the count is not in it.
 - **The conclusion the dashboard shows is session state, not a receipt.**
   `agent.model.call` records `prompt.hash` and `completion.hash` and no text by
   design, so the agent's conclusion is not recoverable from the receipts — the

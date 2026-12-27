@@ -30,6 +30,15 @@ export interface AdmittedExchange {
   readonly callerSpiffeId: string;
   /** The proposal that was admitted: `k`, the width and the attribute classes come from it. */
   readonly proposal: ExchangeProposal;
+  /**
+   * The gate session this exchange has been used on, once one has.
+   *
+   * The gate issues a session id *after* the node's decision, so it is not knowable when the
+   * agreement is recorded — which is why the first message on an exchange is what binds it. From
+   * the second message on it is compared, so one admitted exchange cannot be driven from two
+   * sessions: a caller that handshakes again gets a new agreement, not a second way into this one.
+   */
+  readonly sessionId?: string;
   /** The decision itself, because the passport on it is what bounds the session's lifetime. */
   readonly decision: HandshakeDecision;
   readonly admittedAt: number;
@@ -97,18 +106,30 @@ export class AdmittedExchangeStore {
   /**
    * The agreement a message can be held to, or `null`.
    *
-   * One answer for every way of being wrong — an exchange nobody admitted, and an exchange
-   * admitted for somebody else — because the caller learns only that this node has no agreement
-   * matching the message, which is what `PsiSessionService` settled on for the same reason.
+   * One answer for every way of being wrong — an exchange nobody admitted, one admitted for
+   * somebody else, and one already in use on another gate session — because the caller learns only
+   * that this node has no agreement matching the message, which is what `PsiSessionService` settled
+   * on for the same reason.
+   *
+   * `sessionId` binds on first use. The gate issues it after the node's decision, so the agreement
+   * cannot carry it from the start; what it can do is refuse to be driven from two sessions at
+   * once, and that is what this does.
    */
-  find(exchangeHash: string, callerHost: string, now = Date.now()): AdmittedExchange | null {
+  find(exchangeHash: string, callerHost: string, sessionId: string, now = Date.now()): AdmittedExchange | null {
     const admitted = this.#admitted.get(exchangeHash);
     if (admitted === undefined) return null;
     if (now - admitted.admittedAt >= this.#ttlMs) {
       this.#admitted.delete(exchangeHash);
       return null;
     }
-    return admitted.callerHost === callerHost ? admitted : null;
+    if (admitted.callerHost !== callerHost) return null;
+    if (sessionId === '') return null;
+    if (admitted.sessionId === undefined) {
+      const bound: AdmittedExchange = { ...admitted, sessionId };
+      this.#admitted.set(exchangeHash, bound);
+      return bound;
+    }
+    return admitted.sessionId === sessionId ? admitted : null;
   }
 
   /** Everything still current. The suites read it; the request path does not. */

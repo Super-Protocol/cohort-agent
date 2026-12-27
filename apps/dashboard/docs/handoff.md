@@ -4,6 +4,12 @@ Everything in `apps/dashboard` is finished design: tokens, components, stories, 
 it to the node. This file says what to wire, where the seams are, and what not to change without
 coming back to the design.
 
+> **SUP-1249 is done; this file is now the record of what was handed over and what was decided.**
+> The wiring itself is `src/server/`, `src/lib/board/compose.ts` and `src/components/board/LiveBoard.tsx`,
+> and the decisions behind it are ADR-009. What stage 3 answered is at the bottom, under
+> *Answered by SUP-1249*; everything above it is the design as it was handed over, unchanged
+> except where it said "SUP-1249 decides".
+
 ## What you inherit
 
 ```
@@ -146,3 +152,81 @@ scene. The data is labelled synthetic so it is allowed, and it would make "the a
 unstructured text" literal instead of implied; against it, moving text under a voice-over competes
 with the conclusion line, which is the hinge of the scene. The conclusion line is in either way.
 Not implemented pending his call.
+
+## Answered by SUP-1249
+
+**Where the state comes from.** Two documents per node, defined in
+`packages/schemas/src/session.ts` and described in ADR-009: `GET /public/status` on the gate,
+which an organization publishes, and `GET /internal/session` on the node, which carries the inside
+of the perimeter and reaches the dashboard container of the same Pod and nothing else. The
+dashboard also reads its own gate's public status, because the inbound half of a session's
+verdicts is the gate's: a caller it blocked never reached the node.
+
+**The transport is a stream.** `/api/board` is a server-sent event stream; the server reads the
+nodes on an interval (`COHORT_BOARD_POLL_MS`, 1s by default) and sends a board only when it
+changed. The node addresses stay on the server, the browser holds one connection for the session,
+and a stalled session produces a quiet stream.
+
+**`act` is derived**, as the design requires: `proof` > `result` > `labs` > `question` >
+`organizations`, each read from what the session has done. There is no control that advances it.
+
+**Absence is enforced, not remembered.** `DemoBoardUnavailable` is rendered whenever the node
+cannot be read, including after a stream drops with a board already on screen — there is a story
+for that case (`Board/LiveBoard`, `StreamDropped`) and it is in the design check.
+
+**A card is only drawn for an organization somebody has verified.** A node cannot check its own
+evidence, so the three claims on a card — fresh evidence, hardware-bound signer, a live channel —
+come from another node's verdict, and the digest on the card is the one a peer observed. This is
+the one place the design and the data had to meet in the middle, and ADR-009 item 2 is the
+result: scene 1 is true only after Pharma and the Clinic have verified each other, which is what
+the end-to-end test drives.
+
+**`CedarRule.text` is an officer-signed annotation.** Every Cedar policy now carries
+`@summary("…")`, the loader refuses a set without one, and the line on the card is the officer's
+own — part of the Cedar AST, under the same meaning hash as the rule it describes.
+
+**The test target.** The design check joined `test`: `pnpm test` runs the composer's unit tests
+and then every story in Chromium with axe, in both themes, and CI installs the browser for it. The
+end-to-end suite is a separate target (`test-e2e`) and a separate CI step, because it stands up
+five nodes and a server.
+
+**The image, and the chart.** `apps/dashboard/Dockerfile` builds the Next.js standalone output;
+`dashboard` is in the `image` matrix of both workflows, and its smoke test starts the server and
+asks it for `/api/healthz` rather than importing a module. The chart gained a `dashboard.enabled`
+container and a second Ingress host, **off by default**: enabling it changes the Deployment spec
+and therefore the listing version's evidence digest, so a deployment that serves a board is a
+different measured version from one that does not. With it off the render is byte-identical, and
+the chart tests render the enabled case as its own golden.
+
+**One design file changed.** `normalizeDigest` in `src/lib/identifiers.ts` now strips the
+`sha256/` framing the application actually writes, and lower-cases only a hex digest: a live
+policy hash was reaching the screen as `sha256/8`, and lower-casing base64url would have printed a
+value nobody signed. Shortening lengths are untouched.
+
+**For the recording (SUP-1252).** The board the Videographer films is the Clinic's: set
+`dashboard.enabled`, give it a hostname of its own, and point `dashboard.peerStatusUrls` at
+Pharma's gate. The `COHORT_BOARD_ORDER` for the storyboard's scene 1 is Pharma then the Clinic.
+The digest of that deployment is not the digest of a node without a board, which is SUP-1251's to
+declare.
+
+**Still open for Denis**, unchanged: whether the raw synthetic notes scroll inside the perimeter
+frame during the question scene. The perimeter is wired for either answer — the conclusion line
+comes from node session state, and the notes would be a second element next to it.
+
+**The PSI panel reads SUP-1246's receipts.** `psi.run` is written once, when a run is over, and
+carries the protocol, the library, this side's input size as a bucket, the result's hash and which
+half of the two-message protocol the node ran. Progress is the `PsiRound` messages that crossed,
+which have receipts of their own, and how many rounds the protocol has comes from `PSI_ROUNDS` in
+`@cohort-agent/psi` — from the code the node runs, not from the screen. `peerSizeBucket` stays
+empty: a peer's input size is on that peer's receipt, which this board does not read.
+
+**`PsiState.matches` is perimeter state, not a receipt attribute.** The cardinality is the number
+the egress gateway rounds and thresholds before it may leave, so `psi.run` carries its hash and
+nothing else (architecture 5.4). It reaches the screen the way the agent's conclusion does, from
+the node's own session, and the public status document has no field for it.
+
+**What is wired but has nothing to show yet.** `PerimeterState.inside`, `agentConclusion`,
+`modelCall` and `PassportScopeState` are read the way ADR-006 section 7 names them, and the board
+renders their absence until SUP-1247 and SUP-1248 produce them. `CohortResultState` and the
+`verify` terminal have no producer at all yet: the result is SUP-1248's and the CLI's `--json` line
+mode is SUP-1250's, as this file asked.

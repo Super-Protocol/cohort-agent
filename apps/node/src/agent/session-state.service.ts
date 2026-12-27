@@ -85,6 +85,17 @@ export class SessionStateService {
   }
 
   /**
+   * The line for the most recent assessment of this session.
+   *
+   * What `SessionViewService` reads: one exchange per session in the storyboard, and the screen
+   * shows what the node most recently decided rather than a list it would have to choose from.
+   */
+  latestConclusionLine(): string | null {
+    const latest = this.#assessments.size === 0 ? undefined : [...this.#assessments.keys()].at(-1);
+    return latest === undefined ? null : this.conclusionLine(latest);
+  }
+
+  /**
    * The line the dashboard shows inside the perimeter frame.
    *
    * Rendered from typed state rather than stored as a sentence: the node decided

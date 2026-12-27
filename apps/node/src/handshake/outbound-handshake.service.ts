@@ -100,7 +100,7 @@ export class OutboundHandshakeService {
     // chosen after the request has been hashed.
     const plan = this.passports.plan({ proposal: args.proposal, taskId: args.taskId });
     if ('error' in plan) {
-      return this.error('error.pre-check', plan.error, UNKNOWN_HASH);
+      return this.error('error.pre-check', plan.error, UNKNOWN_HASH, hostname);
     }
 
     let request: ExchangeRequest;
@@ -109,23 +109,26 @@ export class OutboundHandshakeService {
       request = this.buildRequest(args, plan);
       hash = await exchangeHash(request);
     } catch (cause) {
-      return this.errorFrom(cause, UNKNOWN_HASH);
+      return this.errorFrom(cause, UNKNOWN_HASH, hostname);
     }
 
     // 1. Attestation. `PeerVerifier` emits the per-step spans itself.
     const verdict = await this.verifier.verifyPeer(hostname);
     if (verdict.outcome !== 'VERIFIED') {
-      return this.finish({
-        outcome: verdict.outcome === 'ERROR' ? 'ERROR' : 'BLOCKED',
-        stage: `attestation.${verdict.stage}` as HandshakeStage,
-        reason: `${verdict.reason}: ${verdict.detail}`,
-        exchangeHash: hash,
-      });
+      return this.finish(
+        {
+          outcome: verdict.outcome === 'ERROR' ? 'ERROR' : 'BLOCKED',
+          stage: `attestation.${verdict.stage}` as HandshakeStage,
+          reason: `${verdict.reason}: ${verdict.detail}`,
+          exchangeHash: hash,
+        },
+        hostname,
+      );
     }
 
     const channel = this.verifier.channelFor(hostname);
     if (channel === null) {
-      return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash);
+      return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash, hostname);
     }
 
     // The passport is addressed to the workload this node just attested, by the
@@ -142,28 +145,38 @@ export class OutboundHandshakeService {
         receipts: this.receipts,
       });
     } catch (cause) {
-      return this.errorFrom(cause, hash);
+      return this.errorFrom(cause, hash, hostname);
     }
     if (requesterEvaluation.decision === 'deny') {
-      return this.finish({
-        outcome: 'DECLINED',
-        stage: 'boundary.requester',
-        reason: requesterEvaluation.authzen.context.reason_user.en,
-        exchangeHash: hash,
-        policyHash: requesterEvaluation.policyHash,
-        evaluation: requesterEvaluation.authzen,
-      });
+      return this.finish(
+        {
+          outcome: 'DECLINED',
+          stage: 'boundary.requester',
+          reason: requesterEvaluation.authzen.context.reason_user.en,
+          exchangeHash: hash,
+          policyHash: requesterEvaluation.policyHash,
+          evaluation: requesterEvaluation.authzen,
+        },
+        hostname,
+      );
     }
 
     // 3. The hash crosses the boundary, then the body and the passport chain.
     const leg: Leg = { channel, hostname, audience, plan };
     const decision = await this.exchange(leg, request, hash);
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
-      return this.finish(decision);
+      return this.finish(decision, hostname);
     }
 
-    // 4. One counter-proposal, evaluated once.
-    return this.finish(await this.followCounterProposal(leg, request, decision, decision.counterProposal));
+    // 4. One counter-proposal, evaluated once. What it moved is recorded with the
+    //    outcome: the offer is in the response body and in no span, so without it
+    //    a reader of the receipts sees a refusal with no trace of what was
+    //    refused (SUP-1249).
+    return this.finish(await this.followCounterProposal(leg, request, decision, decision.counterProposal), hostname, {
+      field: 'minSampleSize',
+      from: request.context.minSampleSize,
+      to: decision.counterProposal.minSampleSize,
+    });
   }
 
   private async followCounterProposal(
@@ -178,7 +191,7 @@ export class OutboundHandshakeService {
       raised = applyCounterProposal(request, counterProposal);
       raisedHash = await exchangeHash(raised);
     } catch (cause) {
-      return this.errorFrom(cause, declined.exchangeHash);
+      return this.errorFrom(cause, declined.exchangeHash, leg.hostname);
     }
 
     let evaluation: BoundaryEvaluation;
@@ -190,7 +203,7 @@ export class OutboundHandshakeService {
         receipts: this.receipts,
       });
     } catch (cause) {
-      return this.errorFrom(cause, raisedHash);
+      return this.errorFrom(cause, raisedHash, leg.hostname);
     }
 
     if (evaluation.decision === 'deny') {
@@ -254,10 +267,10 @@ export class OutboundHandshakeService {
         exchangeHash: hash,
       });
     } catch (cause) {
-      return this.error('error.protocol', `the hello to ${hostname} failed: ${messageOf(cause)}`, hash);
+      return this.error('error.protocol', `the hello to ${hostname} failed: ${messageOf(cause)}`, hash, hostname);
     }
 
-    const refusal = this.refusalOf(answer, hash);
+    const refusal = this.refusalOf(answer, hash, hostname);
     if (refusal !== undefined) return refusal;
 
     const challenge = challengeOf(answer);
@@ -266,6 +279,7 @@ export class OutboundHandshakeService {
         'error.protocol',
         `${hostname} answered the hello with neither a challenge nor a refusal`,
         hash,
+        hostname,
       );
     }
 
@@ -284,14 +298,14 @@ export class OutboundHandshakeService {
         passportChain,
       });
     } catch (cause) {
-      return this.error('error.protocol', `the proof to ${hostname} failed: ${messageOf(cause)}`, hash);
+      return this.error('error.protocol', `the proof to ${hostname} failed: ${messageOf(cause)}`, hash, hostname);
     }
 
     // A node-side refusal — a passport this peer would not accept — comes back as
     // the node's own decision under the gate's BLOCKED, so the decision is read
     // first and the attestation-shaped refusal only when there is none.
     if (!hasDecision(proved)) {
-      const proveRefusal = this.refusalOf(proved, hash);
+      const proveRefusal = this.refusalOf(proved, hash, hostname);
       if (proveRefusal !== undefined) return proveRefusal;
     }
 
@@ -304,16 +318,19 @@ export class OutboundHandshakeService {
    * `AttestationStage` and `AttestationReason`, so the two sides' receipts name
    * the same step.
    */
-  private refusalOf(answer: unknown, hash: string): HandshakeDecision | undefined {
+  private refusalOf(answer: unknown, hash: string, hostname: string): HandshakeDecision | undefined {
     if (answer === null || typeof answer !== 'object') return undefined;
     const value = answer as Record<string, unknown>;
     if (value.outcome !== 'BLOCKED' && value.outcome !== 'ERROR') return undefined;
-    return this.finish({
-      outcome: value.outcome,
-      stage: `attestation.${String(value.stage)}` as HandshakeStage,
-      reason: `${String(value.reason)}: ${String(value.detail ?? '')}`.trim(),
-      exchangeHash: hash,
-    });
+    return this.finish(
+      {
+        outcome: value.outcome,
+        stage: `attestation.${String(value.stage)}` as HandshakeStage,
+        reason: `${String(value.reason)}: ${String(value.detail ?? '')}`.trim(),
+        exchangeHash: hash,
+      },
+      hostname,
+    );
   }
 
   /** The node's own decision, as the callee's node produced it and its gate relayed it. */
@@ -327,6 +344,7 @@ export class OutboundHandshakeService {
           .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
           .join('; ')}`,
         hash,
+        hostname,
       );
     }
     const decision = parsed.data;
@@ -378,10 +396,10 @@ export class OutboundHandshakeService {
     });
   }
 
-  private errorFrom(cause: unknown, hash: string): HandshakeDecision {
+  private errorFrom(cause: unknown, hash: string, hostname?: string): HandshakeDecision {
     const stage: HandshakeStage =
       cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
-    return this.error(stage, messageOf(cause), hash);
+    return this.error(stage, messageOf(cause), hash, hostname);
   }
 
   /**
@@ -390,19 +408,50 @@ export class OutboundHandshakeService {
    * two apart, which is why the outcome is a separate value and not a DECLINED
    * with a different reason.
    */
-  private error(stage: HandshakeStage, reason: string, hash: string): HandshakeDecision {
+  private error(stage: HandshakeStage, reason: string, hash: string, hostname?: string): HandshakeDecision {
     this.#logger.error(`handshake ERROR at ${stage}: ${reason}`);
-    return this.finish({ outcome: 'ERROR', stage, reason, exchangeHash: hash });
+    return this.finish({ outcome: 'ERROR', stage, reason, exchangeHash: hash }, hostname);
   }
 
-  private finish(decision: HandshakeDecision): HandshakeDecision {
+  /**
+   * The closing receipt of one handshake.
+   *
+   * `peer.hostname` and `exchange.hash` are on it because a reader has to be able
+   * to tell *whose* outcome this is: a session contacts several laboratories, the
+   * peer verifier writes `handshake.outcome` with a hostname of its own, and the
+   * session view joins the Cedar evaluation to its outcome on the exchange hash
+   * (SUP-1249). Without them the three outcomes of the storyboard are three spans
+   * that cannot be told apart. `counter.*` is what the single counter-proposal
+   * moved: the offer travelled in a response body and in no span at all.
+   */
+  private finish(decision: HandshakeDecision, hostname?: string, counter?: CounterMove): HandshakeDecision {
     this.receipts.emit({
       name: SPAN.handshakeOutcome,
-      attributes: { outcome: decision.outcome, stage: decision.stage, reason: decision.reason },
+      attributes: {
+        outcome: decision.outcome,
+        stage: decision.stage,
+        reason: decision.reason,
+        'exchange.hash': decision.exchangeHash,
+        // Which half of the handshake this outcome is, in the vocabulary
+        // `handshake.policy.evaluate` already uses: a node decides inbound
+        // requests and makes outbound ones in the same session.
+        side: 'requester',
+        ...(hostname === undefined ? {} : { 'peer.hostname': hostname }),
+        ...(counter === undefined
+          ? {}
+          : { 'counter.field': counter.field, 'counter.from': counter.from, 'counter.to': counter.to }),
+      },
       status: decision.outcome === 'ERROR' ? 'error' : 'ok',
     });
     return decision;
   }
+}
+
+/** What a counter-proposal moved, as the outcome receipt records it. */
+interface CounterMove {
+  readonly field: string;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** What one leg of a task needs: where it goes, who it is addressed to, what scope it carries. */

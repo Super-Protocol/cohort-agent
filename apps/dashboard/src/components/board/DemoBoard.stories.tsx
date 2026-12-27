@@ -51,6 +51,17 @@ export const Scene4TheResult: Story = { args: { state: boardResult } };
 /** 1:10–1:30 — verify over the session's receipts. */
 export const Scene5TheProof: Story = { args: { state: boardProof } };
 
+/**
+ * A session that has started and in which nothing has been verified yet.
+ *
+ * The header is on screen — the node answered, and the clock is its own — and the
+ * frame below it is empty. No card, because no organization has been verified by
+ * anybody, and no channel between cards that are not there.
+ */
+export const NothingVerifiedYet: Story = {
+  args: { state: { ...boardOrganizations, organizations: [], header: { ...boardOrganizations.header, pinned: [] } } },
+};
+
 /** The dashboard has no state yet. Nothing is drawn in its place. */
 export const NodeUnreachable: Story = {
   render: () => <DemoBoardUnavailable reason="unreachable" />,

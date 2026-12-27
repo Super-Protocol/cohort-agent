@@ -6,6 +6,12 @@ import type { SessionHeaderState } from '@/lib/session';
 import { PinnedDigest } from './PinnedDigest';
 import { UtcClock } from './UtcClock';
 
+function nodeClock(observedAt: string | undefined): Date | undefined {
+  if (observedAt === undefined) return undefined;
+  const at = new Date(observedAt);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+}
+
 export interface DemoHeaderProps {
   state: SessionHeaderState;
   /** Frozen clock for stories and for the design check. */
@@ -28,7 +34,10 @@ export function DemoHeader({ state, now, className }: DemoHeaderProps) {
       )}
     >
       <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
-        <UtcClock startedAt={state.startedAt} now={now} />
+        {/* The node's clock when it last answered, or a frozen one in stories.
+            With neither, `UtcClock` falls back to the browser's — which is the
+            case only before the first event has arrived. */}
+        <UtcClock startedAt={state.startedAt} now={now ?? nodeClock(state.observedAt)} />
         {state.speedFactor ? (
           <div className="flex flex-col">
             <span className="text-eyebrow font-medium uppercase text-muted-foreground">{copy.header.speedLabel}</span>

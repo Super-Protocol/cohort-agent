@@ -7,6 +7,7 @@ import { HealthController } from './health.controller.js';
 import { IdentityController } from './identity/identity.controller.js';
 import { IdentityDocumentService } from './identity/identity-document.service.js';
 import { NodeClient } from './node/node-client.service.js';
+import { PublicStatusController } from './session/public-status.controller.js';
 import { TrustModule } from './trust/trust.module.js';
 
 /**
@@ -16,7 +17,7 @@ import { TrustModule } from './trust/trust.module.js';
  */
 @Module({
   imports: [TrustModule],
-  controllers: [HealthController, IdentityController, HandshakeController, A2aController],
+  controllers: [HealthController, IdentityController, HandshakeController, A2aController, PublicStatusController],
   providers: [IdentityDocumentService, HandshakeService, NodeClient],
 })
 export class AppModule {}

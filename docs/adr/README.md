@@ -10,6 +10,7 @@
 | [ADR-006](ADR-006-receipts.md) | Receipts: signed OpenTelemetry spans, evidence binding, bundle, verify |
 | [ADR-007](ADR-007-repository-ci-images-listing.md) | Repository layout, CI, image build, SBOM, listing, Lab C version |
 | [ADR-008](ADR-008-threat-model.md) | Threat model walk-through of the storyboard |
+| [ADR-009](ADR-009-dashboard-on-live-node-state.md) | Demo dashboard on live node state: two documents per node, every attestation claim a peer's verification |
 
 Each record has Context, Decision, Alternatives considered, Consequences. The overview and the
 open-questions table are in [`../architecture.md`](../architecture.md).

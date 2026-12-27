@@ -32,6 +32,9 @@ importers:
 
   apps/dashboard:
     dependencies:
+      '@cohort-agent/schemas':
+        specifier: workspace:*
+        version: link:../../packages/schemas
       '@fontsource-variable/geist':
         specifier: 6.0.1
         version: 6.0.1
@@ -60,6 +63,9 @@ importers:
         specifier: 3.7.3
         version: 3.7.3
     devDependencies:
+      '@cohort-agent/node':
+        specifier: workspace:*
+        version: link:../node
       '@storybook/addon-a11y':
         specifier: 11.1.0
         version: 11.1.0(storybook@11.1.0(@types/react@19.1.9)(react@19.1.10))

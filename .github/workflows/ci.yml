@@ -43,6 +43,12 @@ jobs:
       - name: BUSL packages stay out of the service images
         run: ./.github/scripts/check-busl-closure.sh
 
+      # The dashboard's `test` target mounts every story in a real Chromium and
+      # checks it with axe (SUP-1249), and its end-to-end suite drives one. The
+      # browser is pinned by the `playwright` version in the lockfile.
+      - name: Install Chromium for the dashboard checks
+        run: pnpm --filter @cohort-agent/dashboard exec playwright install --with-deps chromium
+
       - name: Typecheck
         run: pnpm nx run-many -t typecheck --output-style=stream
 
@@ -61,6 +67,24 @@ jobs:
       # that. A corpus edited by hand fails here (ADR-007 item 8, SUP-1248).
       - name: The committed synthetic corpus is what its generator produces
         run: node data/synthetic/generate.mjs --check
+
+      # Five real nodes, the production dashboard server and a browser, in one
+      # process: the storyboard's three outcomes on the screen that gets filmed.
+      # Its own step because it is the slow one, and because the video it writes
+      # is the template for the stage-4 recording (SUP-1252).
+      - name: Dashboard end to end
+        run: pnpm nx run @cohort-agent/dashboard:test-e2e --output-style=stream
+
+      - name: Keep the recording
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dashboard-three-outcomes
+          path: |
+            apps/dashboard/test-results/**/*.webm
+            apps/dashboard/test-results/**/*.png
+          if-no-files-found: warn
+          retention-days: 14
 
   images:
     name: image build (${{ matrix.app }})
@@ -90,6 +114,16 @@ jobs:
                 if (dataset.notes.length !== dataset.descriptor.noteCount) process.exit(1);
                 console.log(dataset.descriptor.datasetId, dataset.notes.length);
               "
+          # A Next.js server listens forever like the services do, so the smoke
+          # starts it and asks it for its own liveness route rather than
+          # importing a module: what can break in this image is the traced
+          # standalone output, and only running it finds that out.
+          - app: dashboard
+            smoke: >-
+              node apps/dashboard/server.js &
+              for i in $(seq 1 30); do
+              node -e "fetch('http://127.0.0.1:3000/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+              && exit 0; sleep 1; done; exit 1
           - app: verify
             smoke: node /app/dist/cli.js --help
     steps:

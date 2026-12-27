@@ -2,7 +2,7 @@ import { SESSION_HEADER } from '@cohort-agent/gate';
 import { SPAN } from '@cohort-agent/receipts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CLINIC_PROPOSAL, Cohort } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
 
 /**
  * The three outcomes of the storyboard, reproduced by five real nodes in one

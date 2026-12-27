@@ -12,23 +12,31 @@ export class StubNode {
   #server: Server;
   #port = 0;
   #answer: (path: string, body: unknown) => unknown;
+  /** A status code for a path the node refuses to answer normally, e.g. 503. */
+  #statusFor: (path: string) => number | undefined;
   /**
    * What `GET /internal/identity` serves. `null` makes the node answer 503, which is what it
    * does before its keys exist.
    */
   #identity: unknown;
 
-  private constructor(answer: (path: string, body: unknown) => unknown, identity: unknown) {
+  private constructor(
+    answer: (path: string, body: unknown) => unknown,
+    identity: unknown,
+    statusFor: (path: string) => number | undefined,
+  ) {
     this.#answer = answer;
     this.#identity = identity;
+    this.#statusFor = statusFor;
     this.#server = createServer();
   }
 
   static async create(
     answer: (path: string, body: unknown) => unknown = () => ({ outcome: 'ADMITTED' }),
     identity: unknown = null,
+    statusFor: (path: string) => number | undefined = () => undefined,
   ): Promise<StubNode> {
-    const stub = new StubNode(answer, identity);
+    const stub = new StubNode(answer, identity, statusFor);
     await stub.#start();
     return stub;
   }
@@ -66,9 +74,16 @@ export class StubNode {
       request.on('end', () => {
         const raw = Buffer.concat(chunks).toString('utf8');
         const body = raw.length > 0 ? JSON.parse(raw) : null;
-        this.requests.push({ path: request.url ?? '', body });
+        const path = request.url ?? '';
+        this.requests.push({ path, body });
+        const status = this.#statusFor(path);
+        if (status !== undefined) {
+          response.writeHead(status, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ status: 'no-session' }));
+          return;
+        }
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(this.#answer(request.url ?? '', body)));
+        response.end(JSON.stringify(this.#answer(path, body)));
       });
     });
     await new Promise<void>((resolve) => this.#server.listen(0, '127.0.0.1', () => resolve()));

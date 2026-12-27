@@ -6,7 +6,7 @@ import { buildPack, FakePeer, HARDWARE_BOUND, TOKEN_SIGNER } from '@cohort-agent
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { RecordingReceipts } from '../../__tests__/recording-receipts.js';
+import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ModelUnavailableError } from '../model/model.port.js';
 import { RouterModelClient } from '../model/router-model.client.js';
 import { clinicConfig } from './clinic-config.js';

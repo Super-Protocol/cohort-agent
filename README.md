@@ -102,7 +102,8 @@ Stage 3 of SUP-1237. Done: the workspace, peer attestation and the inbound gate 
 egress gateway and signed receipts (SUP-1244), the Cedar boundary engine and the handshake
 (SUP-1243), the agent passport with scope-narrowing delegation (SUP-1247, `packages/passport`),
 private set intersection between admitted nodes (SUP-1246, `packages/psi`), the first-cut Helm
-chart (SUP-1269), and the synthetic corpus, the MCP server and the local agent over it
-(SUP-1248). The dashboard on live node state, the `verify` CLI over a receipt bundle and the
-marketplace listing are the rest of stages 3 and 4; each directory carries a README naming the
-issue that fills it.
+chart (SUP-1269), the demo dashboard on live node state (SUP-1249), where a node publishes a
+public status its gate serves and a session document its own screen reads, and the synthetic
+corpus, the MCP server and the local agent over it (SUP-1248). The `verify` CLI over a receipt
+bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries a README
+naming the issue that fills it.

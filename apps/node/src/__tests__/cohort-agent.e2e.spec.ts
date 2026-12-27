@@ -1,6 +1,6 @@
 import { hexDigest } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import type { CohortCriteria } from '@cohort-agent/schemas';
+import { type CohortCriteria, nodeSessionSchema, publicNodeStatusSchema } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
@@ -10,8 +10,8 @@ import type { CohortAssessment } from '../agent/contracts.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
 import { SESSION_HEADER } from '../egress/session-header.js';
-import { Cohort, hostnameOf, type Peer } from './harness.js';
-import type { RecordingReceipts } from './recording-receipts.js';
+import { Cohort, hostnameOf, type Peer } from '../testing/cohort.js';
+import type { RecordingReceipts } from '../testing/recording-receipts.js';
 
 /**
  * Pharma asks, the Clinic reads its own notes, and the Clinic decides a laboratory is needed — end
@@ -110,6 +110,55 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
     );
   });
 
+  /**
+   * The one `GET /internal/session`, carrying both halves: #16's document from the receipts and
+   * this issue's assessment from the node's own session state (CTO, 2026-12-27). The exact count
+   * is in it, because the perimeter is where a count may be — the public status the gate serves
+   * carries none of this.
+   */
+  it('serves the assessment and the conclusion on the node’s own session document', async () => {
+    const response = await fetch(`${clinic.nodeOrigin}/internal/session`);
+    expect(response.ok).toBe(true);
+    const document = nodeSessionSchema.parse(await response.json());
+
+    expect(document.perimeter?.assessment).toMatchObject({
+      datasetId: 'clinic-records',
+      decision: 'needs-lab',
+      notesConsidered: 120,
+      notesRead: 120,
+      truncated: false,
+      matchingCount: 47,
+      missingAttributeClasses: ['biomarker.x.presence'],
+      labRequest: { attributeClass: 'biomarker.x.presence' },
+    });
+    expect(document.perimeter?.agentConclusion).toBe(
+      'biomarker.x.presence is not recorded in these notes; a laboratory is needed',
+    );
+    // The notes the agent read, which no span counts.
+    expect(document.perimeter?.inside).toContainEqual({ kind: 'note', label: 'Clinical notes read', count: 120 });
+  });
+
+  /**
+   * And none of it on the document a gate publishes: the count, the conclusion and the dataset's
+   * size are the inside of the perimeter, and the public status is the reduced document
+   * (`publicNodeStatusSchema`).
+   */
+  it('publishes none of the perimeter on the status a gate serves', async () => {
+    const response = await fetch(`${clinic.gateOrigin}/public/status`);
+    expect(response.ok).toBe(true);
+    const published = JSON.stringify(publicNodeStatusSchema.parse(await response.json()));
+
+    expect(published).not.toContain('perimeter');
+    expect(published).not.toContain('assessment');
+    expect(published).not.toContain('biomarker.x.presence is not recorded');
+    const numbers: number[] = [];
+    JSON.parse(published, (_key, value) => {
+      if (typeof value === 'number') numbers.push(value);
+      return value as unknown;
+    });
+    expect(numbers).not.toContain(47);
+  });
+
   it('writes the agent’s steps as receipts on the Clinic’s side', () => {
     const receipts = clinic.receipts as RecordingReceipts;
     expect(receipts.named(SPAN.agentPlan)).toHaveLength(1);
@@ -186,6 +235,38 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
 
       await clinic.sessionState.quiet();
       expect((clinic.receipts as RecordingReceipts).named(SPAN.agentToolCall).length).toBe(before);
+    });
+
+    /**
+     * A caller that handshakes again has **one** current agreement, not two: the second admission
+     * replaces the first, and the exchange then binds to whichever session next uses it. So the
+     * newest session works and the one it replaced does not — which is the behaviour, and the
+     * reason the store overwrites rather than accumulating.
+     *
+     * What this does *not* claim is protection against a forged session id: the gate refuses one
+     * it never issued before the node sees it. What the binding bounds is an agreement being
+     * driven from two of a caller's own sessions at once, and that is asserted at the store in
+     * `inbound-handshake.service.spec.ts`, where both ids can be held.
+     */
+    it('gives a caller that handshakes again one current agreement, not two', async () => {
+      const before = clinic.sessions.live().length;
+      const again = await pharma.driver.open('clinic');
+      expect(again.decision?.outcome).toBe('ADMITTED');
+      const sessions = clinic.sessions.live();
+      expect(sessions.length).toBe(before + 1);
+
+      const newest = sessions.at(-1)?.id ?? '';
+      const replaced = sessions[0]?.id ?? '';
+      expect(newest).not.toBe(replaced);
+
+      // The newest session binds the re-admitted agreement.
+      await expect(post(newest, forged({ exchangeHash }))).resolves.toMatchObject({ accepted: true });
+      await clinic.sessionState.quiet();
+      // And the one it replaced is no longer a way into it.
+      await expect(post(replaced, forged({ exchangeHash }))).resolves.toMatchObject({
+        accepted: false,
+        reason: 'not-admitted',
+      });
     });
 
     it('refuses criteria that arrive with no session the gate issued', async () => {
