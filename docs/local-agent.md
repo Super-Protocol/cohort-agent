@@ -70,15 +70,22 @@ channel its evidence was verified on.
 | Part | Where | Decides |
 |---|---|---|
 | `records-mcp` | `apps/records-mcp` | Nothing. Three read-only tools over the organization's notes. |
-| The model | Confidential Router | What a note *says*, as members of a closed vocabulary, and which terms would find a fact in prose. |
-| `ClinicAgentService` | `apps/node/src/agent` | Everything else: what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
+| The model | Confidential Router | What a note *says* — a member of a closed vocabulary, or the number the note states where the vocabulary's members are bands over one — and which terms would find a fact in prose. |
+| `ClinicAgentService` | `apps/node/src/agent` | Everything else: which band a stated number falls in, what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
 
 That split is the answer to "can an agent be trusted at a privacy boundary". The
 model reads prose and reports vocabulary members; **the decision is computed**
 (`apps/node/src/agent/cohort.ts`), so a reviewer can check it and a test can pin
-it down. A completion that does not parse, names a value outside a criterion's
-domain, or reports on a note that was not in the batch is dropped and counted —
-it never becomes a cohort member quietly.
+it down.
+
+The line between the two is drawn at arithmetic, and SUP-1278 is why it is drawn
+there and not a step later. `age.band`'s members are bands over an age, and the
+note states the age as a number: asking the live Router for the band asked it to
+read 53 out of a note *and* put 53 in a band, and the band is the part it got
+wrong — 53 came back as `55-64`, 42 as `45-54`, consistently enough to move the
+cohort and never the same way twice. So the model is asked for the number and
+`normaliseValue` (`apps/node/src/agent/vocabulary.ts`) bands it. An answer this
+node will not take is handled in §5a.
 
 ## 3. The MCP server
 
@@ -172,10 +179,62 @@ Four things make that true, in descending order of how much work they do:
    whole agent against the live Router twice
    (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
 
+## 5a. What the agent takes from a completion, and what it refuses
+
+SUP-1278 is the reason this section exists. The opt-in live suite caught the
+agent reporting a cohort of **0** with `notesRefused: 0`, `needs-lab`, and the
+right missing attribute class — a run whose every number looked healthy and whose
+cohort was nobody. The Router had answered every `criterionId` with an **attribute
+class** id, because a run hands the model two lists of lower-case dotted tokens
+and, on the committed brief, they even share a member (`age.band`). `dx.c50` has
+no closed domain, so the entry passed the vocabulary filter; `dx.primary` was then
+on no note; the first criterion removed all 120. A wrong answer had become a
+plausible one, and the thing that made it plausible was that the agent *dropped*
+what it would not accept instead of refusing it.
+
+So the rule is drawn at whether the answer to a criterion is missing or merely
+surplus:
+
+| What the completion did | What the agent does |
+|---|---|
+| Named a `criterionId` this request never sent | **Refuses the finding**; the note is counted in `notesRefused` |
+| Gave a value outside its criterion's closed vocabulary | **Refuses the finding**; same count |
+| Reported a note that was not in the batch, or reported one twice | Drops it — the model does not add records to a cohort |
+| Reported an attribute class nobody asked about (`dx.c34` beside the requested `dx.c50`) | Drops that class, keeps the note, logs it — surplus cannot change the coverage of a class that *was* asked about |
+| Stated the number for a banded criterion | Bands it (`normaliseValue`) |
+| Stated a number no band covers | `null` — a fact the request's vocabulary cannot express is a non-match, not a refusal |
+| Wrapped the findings differently than asked (bare array, an array around the object, `findings` as a single finding, one object per note, an array it never closes) | Unwraps and reads them |
+| Did not parse, or did not match the published shape | Refuses the whole batch |
+
+The last two are not the same leniency twice. Wrapping is not content: every one
+of those shapes carries exactly the findings that were asked for, they were all
+observed from the live Router over the committed corpus, and refusing ten notes
+over a missing pair of braces costs the cohort ten notes for a reason nobody
+watching the run would call a failure. What is never tolerated is what the
+findings *say* — that still goes through `noteFindingsSchema` and then through the
+checks on the ids it names.
+
+The planning call failed the same way and failed closed. Asked for `probes` keyed
+by attribute class and `narrowing` keyed by criterion id, the Router answered
+`{"criterionId": "dx.primary eq c50"}` — the whole line from the prompt, not the
+id on it — and `coversRequest` refused the plan, so **every live run silently used
+the deterministic fallback**. The prompt now carries the plan's shape with this
+request's ids already in their fields and asks the model to change nothing but the
+terms: an id the model never has to place cannot be misplaced, and what is left for
+it to decide is the terms, which is the part of a plan a model is actually for.
+
+One more thing the fallback had been hiding. A model plans in the phrasings a note
+would use — "second-line systemic therapy" — and this corpus states that same fact
+eight other ways, so a plan that reads only its own phrasings leaves matching notes
+unread and the cohort comes out short with nothing in the assessment saying why.
+The narrowing the agent sends is therefore the union of the plan's terms **and the
+deterministic plan's**: a plan may widen what is read and may not narrow it below
+what a run without a model would have read.
+
 ## 6. The prompts
 
 Committed in `apps/node/src/agent/prompts.ts`, so a reviewer reads the same words
-the model did and the deployment digest covers them. Two rules are in every
+the model did and the deployment digest covers them. Three rules are in every
 prompt:
 
 1. **Answer with JSON of this shape and nothing else.** Every completion is parsed
@@ -185,6 +244,12 @@ prompt:
 2. **Never restate a note.** The model is asked for values from a closed
    vocabulary, never for a summary, so no step of this loop has prose about a
    patient as its natural output.
+3. **Every id belongs to exactly one list, and the prompt says which list and
+   quotes the id.** Added in SUP-1278, for the reason §5a gives: a run sends two
+   lists of lower-case dotted tokens that share a member, and nothing in the old
+   prompts said which field each list's ids belonged in. Each list now names its
+   field, each id is quoted so it cannot be read as part of the line it sits on,
+   and the plan's ids are not the model's to place at all.
 
 ## 7. The guardrail
 

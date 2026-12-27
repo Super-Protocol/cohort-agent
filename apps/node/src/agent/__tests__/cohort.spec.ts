@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { assembleAssessment, countBand, satisfies } from '../cohort.js';
 import type { NoteFinding } from '../contracts.js';
+import { normaliseValue } from '../vocabulary.js';
 
 const EXCHANGE_HASH = `sha256/${'A'.repeat(43)}`;
 
@@ -204,5 +205,40 @@ describe('countBand', () => {
     expect(countBand(47, 10)).toBe('at-or-above-k');
     expect(countBand(10, 10)).toBe('at-or-above-k');
     expect(countBand(9, 10)).toBe('below-k');
+  });
+});
+
+/**
+ * The arithmetic that was the model's and is now the agent's (SUP-1278). `age.band`'s members are
+ * bands over a number the note states, and the live Confidential Router put 53 in `55-64` often
+ * enough to move the cohort — so the model is asked for the number and this is what bands it.
+ */
+describe('normaliseValue', () => {
+  it('puts a whole number in the band it falls inside, including at either bound', () => {
+    expect(normaliseValue('age.band', '35')).toBe('35-44');
+    expect(normaliseValue('age.band', '44')).toBe('35-44');
+    expect(normaliseValue('age.band', '45')).toBe('45-54');
+    expect(normaliseValue('age.band', '53')).toBe('45-54');
+    expect(normaliseValue('age.band', '54')).toBe('45-54');
+    expect(normaliseValue('age.band', '55')).toBe('55-64');
+    expect(normaliseValue('age.band', '74')).toBe('65-74');
+  });
+
+  it('leaves a band the model named itself exactly as reported', () => {
+    expect(normaliseValue('age.band', '45-54')).toBe('45-54');
+  });
+
+  it('answers nothing for a number no band covers', () => {
+    // A fact the note states that this request's vocabulary cannot express: a non-match, and
+    // deliberately not an answer the node refuses — the note was read correctly.
+    expect(normaliseValue('age.band', '92')).toBeNull();
+    expect(normaliseValue('age.band', '12')).toBeNull();
+  });
+
+  it('leaves a criterion with no bands untouched, including a number', () => {
+    expect(normaliseValue('dx.primary', 'c50')).toBe('c50');
+    expect(normaliseValue('dx.primary', '50')).toBe('50');
+    // A criterion id is a boundary token, and an inherited member name is one.
+    expect(normaliseValue('constructor', 'c50')).toBe('c50');
   });
 });

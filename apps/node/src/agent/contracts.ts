@@ -68,9 +68,16 @@ export type CohortPlan = z.infer<typeof cohortPlanSchema>;
  * What the model read out of one note.
  *
  * `value: null` means "this note does not state it", which is a different answer
- * from "it states something that is not in the vocabulary" — the latter is
- * dropped by `parseFindings` and counted, because a value outside the closed
- * vocabulary is exactly what must not become a cohort member silently.
+ * from "it states something that is not in the vocabulary" — the latter refuses
+ * the whole finding in `ClinicAgentService`, and the note is counted in
+ * `notesRefused`, because a value outside the closed vocabulary is exactly what
+ * must not become a cohort member silently *or* pass for a note that does not
+ * match (SUP-1278).
+ *
+ * `criterionId` and the members of `attributeClassesPresent` are both boundary
+ * tokens, so the schema cannot tell one list's id from the other's; the agent
+ * checks each against the ids this request actually sent, and an answer about
+ * anything else refuses the finding too.
  */
 export const noteFindingSchema = z
   .object({

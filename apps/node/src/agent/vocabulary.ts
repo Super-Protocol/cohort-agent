@@ -48,6 +48,57 @@ export function domainOf(criterionId: string): readonly string[] | undefined {
 }
 
 /**
+ * Criteria whose vocabulary members are bands over a whole number a note states.
+ *
+ * Separated from `DOMAINS` because of what it changes about the asking. `age.band` is the one
+ * criterion here whose answer is not in the note: the note says `Age / sex 53 / M`, and `45-54` is
+ * the result of putting 53 in a band. The live Confidential Router does that unreliably — it
+ * answered 53 as `55-64`, 42 as `45-54` and 63 as `65-74`, consistently enough to move the cohort
+ * and never the same way twice (SUP-1278) — and there is no reason it should have been asked:
+ * which band a number falls in is arithmetic, and the whole premise of this agent is that the
+ * model reads prose while the arithmetic is computed where a reviewer can check it
+ * (docs/local-agent.md §2). So the model is asked for the number the note states, and
+ * {@link normaliseValue} puts it in its band.
+ *
+ * A `Map` for the same reason as `DOMAINS`: a criterion id is a boundary token.
+ */
+const NUMERIC_BANDS = new Map<string, readonly { low: number; high: number; member: string }[]>([
+  [
+    'age.band',
+    [
+      { low: 35, high: 44, member: '35-44' },
+      { low: 45, high: 54, member: '45-54' },
+      { low: 55, high: 64, member: '55-64' },
+      { low: 65, high: 74, member: '65-74' },
+    ],
+  ],
+]);
+
+/** The bands of a criterion whose value is a number a note states, or `undefined` for any other. */
+export function bandsOf(criterionId: string): readonly { low: number; high: number; member: string }[] | undefined {
+  return NUMERIC_BANDS.get(criterionId);
+}
+
+/**
+ * The vocabulary member an extracted value stands for.
+ *
+ * A whole number reported for a banded criterion is put in its band here. Everything else is
+ * returned exactly as reported, including a band the model named directly — a model that answers
+ * `45-54` has answered a vocabulary member and is not corrected.
+ *
+ * A number that falls in no band is `null`: the note states an age this request's vocabulary has
+ * no member for, which is a fact that cannot satisfy a criterion written in that vocabulary. It is
+ * deliberately not treated as an answer this node refuses — the model read the note correctly and
+ * the request simply has no band for what it read.
+ */
+export function normaliseValue(criterionId: string, value: string): string | null {
+  const bands = NUMERIC_BANDS.get(criterionId);
+  if (bands === undefined || !/^\d{1,3}$/.test(value)) return value;
+  const number = Number(value);
+  return bands.find((band) => number >= band.low && number <= band.high)?.member ?? null;
+}
+
+/**
  * The vocabulary the egress gateway checks a message against: the signed
  * attribute classes of this organization plus the committed criterion vocabulary.
  */

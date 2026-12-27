@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { PeerVerifier, TrustStore } from '@cohort-agent/peer-attestation';
 import { buildPack } from '@cohort-agent/peer-attestation/testing';
+import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
@@ -87,14 +88,25 @@ describe.skipIf(!live)('the local agent against the live Confidential Router', (
    * moved between takes would make the number on screen a different number.
    */
   it('reaches the same conclusion as the deterministic run', async () => {
-    const { agent } = await liveAgent();
+    const { agent, receipts } = await liveAgent();
     const assessment = await agent.assess(committedCriteria());
 
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
     expect(assessment.notesConsidered).toBe(120);
-    expect(assessment.matchingCount).toBe(47);
+    // Asserted before the count, and deliberately: a batch the Router could not answer — a 502 on
+    // the way out, a completion that did not parse — is the one thing that moves this count while
+    // everything else about the run stays identical, and it should report itself as the refusal it
+    // is rather than as a wrong number. `notesRefused` a multiple of the batch size is that.
     expect(assessment.notesRefused).toBe(0);
+    // SUP-1278: a count of 0 reached by refusing nothing is what a green run looked like when the
+    // Router answered every criterion id with an attribute class. The count and the refusals are
+    // one assertion — either without the other can be true of a run that read nothing.
+    expect(assessment.matchingCount).toBe(47);
+    // And the plan is the model's. Every live run fell back to the deterministic plan while the
+    // planner was emitting ids nobody asked for, which `coversRequest` refuses; the fallback's
+    // wider narrowing is then what kept the count looking plausible (SUP-1278).
+    expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('model');
   }, 600_000);
 
   it('reaches it again on a second run, with the same count', async () => {

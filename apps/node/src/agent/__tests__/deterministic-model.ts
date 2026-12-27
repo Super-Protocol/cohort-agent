@@ -50,6 +50,11 @@ export class DeterministicModel implements ModelPort {
 /**
  * A plan of the shape `PLANNING_SYSTEM_PROMPT` asks for.
  *
+ * The ids are taken from the skeleton the user prompt carries rather than read out of a list, for
+ * the same reason the prompt carries one: a model that fills in a skeleton cannot put an attribute
+ * class where a criterion id belongs, and a stand-in that reconstructed the ids some other way
+ * would not be standing in for the model this agent now asks (SUP-1278).
+ *
  * The narrowing terms are deliberately wide — `carcinoma` is in every note of
  * this corpus — because a feasibility count over a subset of the records is a
  * count that is quietly short, and the assessment reports
@@ -57,8 +62,9 @@ export class DeterministicModel implements ModelPort {
  * passing as an answer.
  */
 function plan(user: string): string {
-  const attributeClasses = linesAfter(user, 'Requested attribute classes:').map((line) => line.replace(/^-\s*/, ''));
-  const criterionIds = linesAfter(user, 'Criteria:').map((line) => line.replace(/^-\s*/, '').split(' ')[0] ?? '');
+  const skeleton = skeletonIn(user);
+  const attributeClasses = skeleton.probes.map((probe) => probe.attributeClass);
+  const criterionIds = skeleton.narrowing.map((entry) => entry.criterionId);
 
   const probeTerms: Record<string, string[]> = {
     'dx.c50': ['c50', 'carcinoma of the breast'],
@@ -111,23 +117,16 @@ const THERAPY_LINES: ReadonlyArray<[RegExp, string]> = [
   [/treatment-naive/i, 'first'],
 ];
 
-const AGE_BANDS: ReadonlyArray<[number, number, string]> = [
-  [35, 44, '35-44'],
-  [45, 54, '45-54'],
-  [55, 64, '55-64'],
-  [65, 74, '65-74'],
-];
-
 function extract(user: string): string {
-  const attributeClasses = (/^Requested attribute classes: (.*)$/m.exec(user)?.[1] ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter((id) => id !== '');
+  const attributeClasses = quotedIdsAfter(user, 'ATTRIBUTE CLASSES');
 
   const findings = notesIn(user).map(({ noteId, text }) => {
     const values: Array<{ criterionId: string; value: string | null }> = [
       { criterionId: 'dx.primary', value: firstMatch(DIAGNOSIS_CODES, text) },
-      { criterionId: 'age.band', value: bandOf(text) },
+      // The number the note states, not the band it falls in: putting it in a band is the agent's
+      // arithmetic now, and a stand-in that answered the band would be standing in for a model this
+      // agent no longer asks (SUP-1278).
+      { criterionId: 'age.band', value: ageOf(text) },
       { criterionId: 'therapy.line', value: firstMatch(THERAPY_LINES, text) },
     ];
 
@@ -136,7 +135,7 @@ function extract(user: string): string {
     // here because it is in no note: the corpus never mentions it, and that is the
     // fact the Clinic's agent is meant to discover.
     if (attributeClasses.includes('dx.c50') && firstMatch(DIAGNOSIS_CODES, text) === 'c50') present.push('dx.c50');
-    if (attributeClasses.includes('age.band') && bandOf(text) !== null) present.push('age.band');
+    if (attributeClasses.includes('age.band') && ageOf(text) !== null) present.push('age.band');
 
     return { noteId, values, attributeClassesPresent: present };
   });
@@ -163,27 +162,34 @@ function firstMatch(table: ReadonlyArray<[RegExp, string]>, text: string): strin
   return null;
 }
 
-function bandOf(text: string): string | null {
-  const age = Number(/Age \/ sex\s+(\d+)/.exec(text)?.[1] ?? Number.NaN);
-  if (!Number.isFinite(age)) return null;
-  for (const [low, high, band] of AGE_BANDS) if (age >= low && age <= high) return band;
-  return null;
+function ageOf(text: string): string | null {
+  return /Age \/ sex\s+(\d+)/.exec(text)?.[1] ?? null;
 }
 
-function linesAfter(text: string, heading: string): string[] {
+/** The plan skeleton `planningUserPrompt` ends with, as the object the model is asked to fill in. */
+function skeletonIn(user: string): {
+  probes: { attributeClass: string }[];
+  narrowing: { criterionId: string }[];
+} {
+  const start = user.indexOf('{');
+  if (start < 0) throw new Error('the planning prompt carried no skeleton to fill in');
+  return JSON.parse(user.slice(start)) as {
+    probes: { attributeClass: string }[];
+    narrowing: { criterionId: string }[];
+  };
+}
+
+/** The quoted ids of a `- "<id>"` list under a heading of the extraction prompt. */
+function quotedIdsAfter(text: string, heading: string): string[] {
   const start = text.indexOf(heading);
   if (start < 0) return [];
-  const lines: string[] = [];
+  const ids: string[] = [];
   for (const line of text.slice(start + heading.length).split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed === '') {
-      if (lines.length > 0) break;
-      continue;
-    }
-    if (!trimmed.startsWith('-')) break;
-    lines.push(trimmed);
+    const id = /^-\s*"([^"]+)"/.exec(line.trim())?.[1];
+    if (id !== undefined) ids.push(id);
+    else if (ids.length > 0) break;
   }
-  return lines;
+  return ids;
 }
 
 /** A model that answers whatever it is told to, for the refusal paths. */
