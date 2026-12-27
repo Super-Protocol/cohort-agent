@@ -13,7 +13,7 @@ import {
   type NoteFinding,
   noteFindingsSchema,
 } from './contracts.js';
-import { MODEL, type ModelPort } from './model/model.port.js';
+import { MODEL, type ModelPort, ModelUnavailableError } from './model/model.port.js';
 import {
   EXTRACTION_SYSTEM_PROMPT,
   extractionUserPrompt,
@@ -21,7 +21,7 @@ import {
   planningUserPrompt,
 } from './prompts.js';
 import { RECORDS, type RecordsPort } from './records.client.js';
-import { domainOf } from './vocabulary.js';
+import { domainOf, normaliseValue } from './vocabulary.js';
 
 /** The narrowing and probe calls ask for at most this many notes at a time. */
 const TOOL_LIMIT = 500;
@@ -46,9 +46,10 @@ const TOOL_LIMIT = 500;
  *  2. **Read** (`agent.tool.call`, one per call). Probe the corpus for each
  *     requested attribute class, narrow to candidates, read them.
  *  3. **Extract and conclude** (`agent.model.call`, then `agent.conclusion`). The
- *     model reports vocabulary members per note; `assembleAssessment` computes
- *     the count, the dropout and the coverage, and the coverage is what decides
- *     whether a laboratory is needed.
+ *     model reports vocabulary members per note — or, where a criterion's values are bands over a
+ *     number the note states, that number, which `normaliseValue` bands here rather than in the
+ *     completion; `assembleAssessment` computes the count, the dropout and the coverage, and the
+ *     coverage is what decides whether a laboratory is needed.
  */
 @Injectable()
 export class ClinicAgentService {
@@ -67,7 +68,7 @@ export class ClinicAgentService {
       throw new Error('this organization holds no dataset; there is nothing for a local agent to read');
     }
 
-    const { plan } = await this.#plan(criteria);
+    const plan = await this.#plan(criteria);
 
     // 1. Probe for every requested attribute class, over the whole corpus. A class
     //    with no hit anywhere is one this dataset does not record — and that is a
@@ -92,11 +93,24 @@ export class ClinicAgentService {
       truncated ||= result.truncated;
     }
 
-    // 2. Narrow, then read. The union of the plan's narrowing terms: a criterion is
-    //    decided by extraction, so narrowing only bounds how much is read, and a
-    //    narrowing that is too tight shows up as `notesRead < notesConsidered`
-    //    rather than as a count that is quietly short.
-    const narrowingTerms = [...new Set(Object.values(plan.narrowingTerms).flat())];
+    // 2. Narrow, then read. The union of the plan's narrowing terms and the deterministic
+    //    plan's: a criterion is decided by extraction, so narrowing only bounds how much is
+    //    read, and a plan may *widen* that but not narrow it below what a run without a model
+    //    would have read.
+    //
+    //    The floor is the recall of the count, not belt and braces. A model plans in the
+    //    phrasings a note would use — "second-line systemic therapy" — and this corpus states the
+    //    same fact eight other ways, so a plan that reads only its own phrasings leaves matching
+    //    notes unread and the cohort comes out short; `notesRead < notesConsidered` says a short
+    //    read happened but not that the count is wrong because of it, and the two readings of the
+    //    same corpus differed by 37 notes between plans (SUP-1278). The deterministic terms are
+    //    the criterion values themselves, so every note stating a value anyone asked about is read
+    //    whatever the model thought of.
+    const narrowingTerms = [
+      ...new Set(
+        [...Object.values(plan.narrowingTerms), ...Object.values(fallbackPlan(criteria).narrowingTerms)].flat(),
+      ),
+    ];
     const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
     );
@@ -228,6 +242,26 @@ export class ClinicAgentService {
     return completion.text;
   }
 
+  /**
+   * The same completion, asked for once more when the endpoint could not be reached.
+   *
+   * Not leniency about an answer — a completion that arrived and did not parse is a refusal and
+   * stays one. This is about the ones that never arrived: a `fetch failed` or a 502 from the Router
+   * costs a batch every note in it, which is ten notes out of the cohort and a live run that reads
+   * as a wrong count rather than as the outage it was (seen twice on 2026-12-27, SUP-1278). One
+   * retry, with the identical request so the prompt hash is the same, and both calls recorded —
+   * the bundle should show that the endpoint was asked twice, not hide it.
+   */
+  async #completeOnce(request: { system: string; user: string }, what: string): Promise<string> {
+    try {
+      return await this.#complete(request);
+    } catch (cause) {
+      if (!(cause instanceof ModelUnavailableError)) throw cause;
+      this.#logger.warn(`${what} could not be asked for (${messageOf(cause)}); asking once more`);
+      return await this.#complete(request);
+    }
+  }
+
   async #tool<T>(tool: string, args: Record<string, unknown>, call: () => Promise<T>): Promise<T> {
     const result = await call();
     this.receipts.emit({
@@ -241,16 +275,16 @@ export class ClinicAgentService {
     return result;
   }
 
-  async #plan(criteria: CohortCriteria): Promise<{ plan: CohortPlan; source: 'model' | 'fallback' }> {
+  async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
     const attributeClasses = this.config.attributeClasses;
     let plan = fallbackPlan(criteria);
     let source: 'model' | 'fallback' = 'fallback';
 
     try {
-      const completion = await this.#complete({
-        system: PLANNING_SYSTEM_PROMPT,
-        user: planningUserPrompt(criteria, attributeClasses),
-      });
+      const completion = await this.#completeOnce(
+        { system: PLANNING_SYSTEM_PROMPT, user: planningUserPrompt(criteria, attributeClasses) },
+        'a plan',
+      );
       const parsed = cohortPlanSchema.safeParse(parseJsonObject(completion));
       if (parsed.success && coversRequest(parsed.data, criteria)) {
         plan = parsed.data;
@@ -277,7 +311,7 @@ export class ClinicAgentService {
         'agent.probe_classes': Object.keys(plan.probeTerms),
       },
     });
-    return { plan, source };
+    return plan;
   }
 
   async #extract(
@@ -287,10 +321,10 @@ export class ClinicAgentService {
   ): Promise<{ findings: NoteFinding[]; refused: number }> {
     let text: string;
     try {
-      text = await this.#complete({
-        system: EXTRACTION_SYSTEM_PROMPT,
-        user: extractionUserPrompt({ criterionIds, attributeClasses, notes }),
-      });
+      text = await this.#completeOnce(
+        { system: EXTRACTION_SYSTEM_PROMPT, user: extractionUserPrompt({ criterionIds, attributeClasses, notes }) },
+        `a batch of ${notes.length} notes`,
+      );
     } catch (cause) {
       // A batch the model could not read is a batch of refused notes, not a batch
       // of non-matching ones: the count is reported short and `notesRefused` says
@@ -299,7 +333,7 @@ export class ClinicAgentService {
       return { findings: [], refused: notes.length };
     }
 
-    const parsed = noteFindingsSchema.safeParse(parseJsonObject(text));
+    const parsed = noteFindingsSchema.safeParse(parseFindings(text));
     if (!parsed.success) {
       this.#logger.warn(`an extraction answer did not match the published shape; ${notes.length} notes refused`);
       return { findings: [], refused: notes.length };
@@ -311,44 +345,64 @@ export class ClinicAgentService {
     const findings: NoteFinding[] = [];
     const seen = new Set<string>();
     let nonConforming = 0;
+    let surplusClasses = 0;
     for (const finding of parsed.data.findings) {
       // A finding about a note that was not in this batch is dropped: the model
       // does not get to add records to a cohort.
       if (!asked.has(finding.noteId) || seen.has(finding.noteId)) continue;
       seen.add(finding.noteId);
 
-      // An id nobody asked for refuses the whole finding, and the note is counted as unread.
+      // A `criterionId` nobody asked for refuses the whole finding, and the note is counted as
+      // unread.
       //
       // This is the check that was missing. The previous version *dropped* an unrecognised
       // `criterionId` — `domainOf` answers `undefined` for one, and the filter kept the entry on
       // `?? true` — so when the live Router answered every `criterionId` with an attribute-class
       // id, every criterion found no value, every note fell out at the first criterion, and the
       // run reported a cohort of zero with `notesRefused: 0`. A wrong answer read as a healthy
-      // one. An answer about ids this node never sent is not a partial answer; it is an answer to
-      // a different question, and counting it is what makes the run red (SUP-1278).
+      // one. An answer about a criterion this node never sent is not a partial answer; it is an
+      // answer to a different question, and counting it is what makes the run red (SUP-1278).
       const unknownCriterion = finding.values.find((value) => !wantedCriteria.has(value.criterionId));
-      const unknownClass = finding.attributeClassesPresent.find((id) => !wantedClasses.has(id));
-      if (unknownCriterion !== undefined || unknownClass !== undefined) {
+      if (unknownCriterion !== undefined) {
         nonConforming += 1;
         continue;
       }
 
+      // The arithmetic the model is no longer asked to do: a whole number reported for a criterion
+      // whose values are bands becomes the band it falls in, here rather than in the completion.
+      const values = finding.values.map((value) => ({
+        criterionId: value.criterionId,
+        value: value.value === null ? null : normaliseValue(value.criterionId, value.value),
+      }));
       findings.push({
         noteId: finding.noteId,
         // A value outside a criterion's own closed domain is dropped rather than refusing the
         // finding: the id is one that was asked for, so this is an answer to the right question
         // with a wrong value in it, and the criterion then simply does not match.
-        values: finding.values.filter(
+        values: values.filter(
           (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
-        attributeClassesPresent: [...finding.attributeClassesPresent],
+        // An attribute class nobody asked about is the other case, and it is *dropped* rather than
+        // refusing the note. It cannot change the coverage of a class that was asked about, so
+        // refusing it throws away a note that was read correctly — asked for `dx.c50`, the live
+        // Router reports `dx.c34` on a note coded C34, about one note per run, and refusing those
+        // made the cohort depend on their happening not to match (SUP-1278 review).
+        attributeClassesPresent: finding.attributeClassesPresent.filter((id) => wantedClasses.has(id)),
       });
+      surplusClasses += finding.attributeClassesPresent.filter((id) => !wantedClasses.has(id)).length;
     }
 
     if (nonConforming > 0) {
-      // Named, with the first offending id, because a systematically wrong answer is a prompt
-      // problem and the id is what identifies which list the model read from.
-      this.#logger.warn(`${nonConforming} finding(s) named an id this request did not send; those notes are refused`);
+      // Named, with the count, because a systematically wrong answer is a prompt problem: one
+      // finding is the model slipping, every finding is the two id lists having looked like one.
+      this.#logger.warn(
+        `${nonConforming} finding(s) named a criterion this request did not send; those notes are refused`,
+      );
+    }
+    if (surplusClasses > 0) {
+      // Said out loud rather than silently filtered: silence about what a completion contained is
+      // what let SUP-1278 read as a healthy run for as long as it did.
+      this.#logger.warn(`${surplusClasses} reported attribute class(es) nobody asked about; those entries are ignored`);
     }
     return { findings, refused: notes.length - findings.length };
   }
@@ -411,14 +465,111 @@ function sameIds(got: readonly string[], wanted: readonly string[]): boolean {
  * out of here is parsed against a zod schema, and anything else is a refusal.
  */
 function parseJsonObject(text: string): unknown {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
+  const value = parseJsonValue(text);
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+/**
+ * The first complete JSON value in a completion, object or array.
+ *
+ * Bounded by the bracket that matches the one it opens with rather than by the last bracket in the
+ * text, so a model that follows its answer with a second one, or with prose containing a brace,
+ * does not turn a good answer into an unparseable one. Each opening is tried in turn, because the
+ * live Router sometimes opens an array it never closes and then answers the asked-for object
+ * inside it (SUP-1278) — the object is a complete answer and the stray bracket is not part of it.
+ */
+function parseJsonValue(text: string): unknown {
+  const starts = [text.indexOf('{'), text.indexOf('[')].filter((index) => index >= 0).sort((a, b) => a - b);
+  for (const start of starts) {
+    const end = matchingBracket(text, start);
+    if (end < 0) continue;
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch {
+      // Not a complete value after all; the next opening may begin one.
+    }
   }
+  return null;
+}
+
+/** The index of the bracket closing the one at `start`, or -1 when the text never closes it. */
+function matchingBracket(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const character = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === '{' || character === '[') depth += 1;
+    else if (character === '}' || character === ']') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The findings of an extraction completion, however the model wrapped them.
+ *
+ * Asked for one `{"findings":[...]}`, the live Router answers with that about eleven calls in
+ * twelve — and with the bare array of findings, with that object inside an array, with `findings`
+ * as a single finding rather than a list, or with one such object per note in a row, for the rest
+ * (SUP-1278, measured over the committed corpus three times). Every one of those carries exactly
+ * the findings that were asked for, differently wrapped.
+ *
+ * So the wrapping is unwrapped, under one rule: the findings are every object the completion's
+ * JSON holds that is not itself a wrapper around more of them. It is the tolerance
+ * `parseJsonValue` already extends to prose and code fences, for the same reason — refusing a
+ * batch of ten notes over a missing pair of braces is a failure nobody watching the run would call
+ * one, and it costs the cohort ten notes.
+ *
+ * What is **not** tolerated is the content. Whatever comes out of here goes through
+ * `noteFindingsSchema` and then through the checks on the ids it names, and the agent's own
+ * `notesRefused` is what reports whatever did not survive them.
+ */
+function parseFindings(text: string): unknown {
+  const findings: unknown[] = [];
+  for (const value of jsonValuesIn(text)) findings.push(...findingsIn(value));
+  return { findings };
+}
+
+/** Every complete JSON value in a completion, in order; a value that does not parse is skipped. */
+function* jsonValuesIn(text: string): Generator<unknown> {
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character !== '{' && character !== '[') continue;
+    const end = matchingBracket(text, index);
+    if (end < 0) continue;
+    try {
+      const value: unknown = JSON.parse(text.slice(index, end + 1));
+      yield value;
+      index = end;
+    } catch {
+      // Not a complete value after all; the next opening inside it may begin one.
+    }
+  }
+}
+
+/**
+ * The findings inside a parsed value: a list, a single one, or one nested under `findings`.
+ *
+ * A finding is recognised by carrying a `noteId`, so that a model which adds a remark of its own
+ * beside the answer does not make the batch unparseable. Nothing is accepted on that basis — a
+ * `noteId` is all this decides, and what the finding *says* is the schema's to judge next.
+ */
+function findingsIn(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(findingsIn);
+  if (value === null || typeof value !== 'object') return [];
+  const nested = (value as { findings?: unknown }).findings;
+  if (nested !== undefined) return findingsIn(nested);
+  return typeof (value as { noteId?: unknown }).noteId === 'string' ? [value] : [];
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {

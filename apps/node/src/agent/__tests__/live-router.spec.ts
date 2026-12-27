@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { PeerVerifier, TrustStore } from '@cohort-agent/peer-attestation';
 import { buildPack } from '@cohort-agent/peer-attestation/testing';
+import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
@@ -80,27 +81,28 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
 }
 
 /**
- * What a live run reproduces, and what it does not.
+ * What a live run reproduces.
  *
- * Measured against `qwen/qwen3-coder-next` on 2026-12-27, after the SUP-1278 fixes, over three
- * consecutive runs of the whole 120-note corpus: `needs-lab` on `biomarker.x.presence` every time,
- * nothing refused or at most a note or two, 120 notes read. Before the fixes the same suite
- * answered a cohort of 0 three times out of three; between the two, with only the prompts fixed,
- * the decision flapped `needs-lab` / `answerable` / `needs-lab` on one note in 120 claiming a class
- * the corpus never mentions (`coverageFloor` in `cohort.ts` is what settled that).
+ * Measured against `qwen/qwen3-coder-next` on 2026-12-27. Before SUP-1278 this suite answered a
+ * cohort of 0 three times out of three. Its first fix made the decision reproducible and left the
+ * count moving — 45, 45 and 46 against the corpus's own 47 — for two reasons it recorded here and
+ * deferred: the model was matching an age to the nearest band *label* rather than to the band's
+ * range, and its plan chose the narrowing terms, so how much of the corpus was read at all varied.
  *
- * The **decision** is reproducible and is what the acceptance asks for. The **count** is not: it
- * moves with two things the model decides. Its plan picks the narrowing terms, so how many notes
- * are read at all varies (120 or 83 of the same corpus — the assessment reports `notesRead` against
- * `notesConsidered`, so a short read is visible rather than silent). And its reading of `age.band`
- * matches an age to the nearest band *label* rather than to the band's range, so a note or two
- * lands in the neighbouring band; measured cohorts of 45, 45 and 46 against the corpus's own 47,
- * with `dx.primary` and `therapy.line` exact over thirty readings.
+ * Both are closed now, and the count is asserted again:
  *
- * So this suite asserts the decision exactly, and otherwise asserts the two *shapes* of the defect
- * it exists for rather than a number it cannot promise: nothing systematically refused, a cohort
- * that is not empty, and no criterion that removed every candidate. The exact 47 is the
- * deterministic suite's assertion, where the reading is code.
+ *  - the model is asked for the **number** the note states and `normaliseValue` derives the band,
+ *    so the one piece of arithmetic in the reading is the node's;
+ *  - the narrowing the agent sends is the union of the plan's terms and the **deterministic
+ *    plan's**, whose terms are the criterion values themselves. A plan may widen what is read and
+ *    may not narrow it, so every note stating a value anyone asked about is read whatever the plan
+ *    thought of — and a note the cohort depends on cannot go unread because the model chose a
+ *    phrasing this corpus does not use.
+ *
+ * Consecutive runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83 read, 47
+ * matching, nothing refused, plan source `model`, and identical dropout shares (`dx.primary`
+ * 0.0482, `age.band` 0.2025, `therapy.line` 0.2540). `notesRead` is not asserted absolutely — the
+ * plan may still widen the read — but the count no longer moves with it.
  */
 
 describe.skipIf(!live)('the local agent against the live Confidential Router', () => {
@@ -109,38 +111,45 @@ describe.skipIf(!live)('the local agent against the live Confidential Router', (
     expect(assessment.notesConsidered).toBe(120);
     expect(assessment.notesRead).toBeGreaterThan(0);
 
-    // A model answering from the wrong list refuses *every* note — 120 of 120 is what this looked
-    // like before SUP-1278. A handful is the model occasionally naming an id it was not sent, and
-    // those notes are excluded from the cohort rather than counted wrongly.
-    expect(assessment.notesRefused).toBeLessThanOrEqual(Math.floor(assessment.notesRead / 10));
+    // Nothing refused, and that is assertable now rather than bounded. A handful used to be the
+    // model naming an attribute class nobody asked about — `dx.c34` beside the requested `dx.c50`,
+    // about one note per run — and that entry is dropped now instead of costing the note. What is
+    // left that can still refuse one is a criterion id from the wrong list, a batch that did not
+    // parse, or an endpoint that could not be reached twice running: each is something a reader
+    // should look at, and each should be legible as a refusal rather than as a short count.
+    expect(assessment.notesRefused).toBe(0);
 
-    // The defect itself, as a floor: a criterion that matched nothing at all produced a cohort of
-    // zero that read as healthy.
-    expect(assessment.matchingCount).toBeGreaterThan(0);
+    // The corpus's own funnel (data/synthetic/README.md: 120 → 79 → 63 → 47), reached with a
+    // language model doing the reading. A count of 0 reached while refusing nothing is what the
+    // defect looked like, so the floor below it is asserted too: a criterion that removed every
+    // candidate is the shape of an answer nobody understood.
+    expect(assessment.matchingCount).toBe(47);
     for (const entry of assessment.dropout) {
       expect(entry.share, `${entry.criterionId} removed every candidate`).toBeLessThan(1);
     }
   };
 
   it('reaches the conclusion the recording rests on', async () => {
-    const { agent } = await liveAgent();
+    const { agent, receipts } = await liveAgent();
     const assessment = await agent.assess(committedCriteria());
 
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
     expectHealthy(assessment);
+    // And the plan is the model's. Every live run used the deterministic fallback while the planner
+    // was emitting whole criterion lines as ids, which `coversRequest` refuses — and the fallback's
+    // wider narrowing was then the only reason the count had any recall at all (SUP-1278).
+    expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('model');
   }, 600_000);
 
-  /**
-   * And again, because "across runs" is the acceptance's own word. The decision and the missing
-   * class are identical; the count is not compared, for the reason recorded above.
-   */
-  it('reaches it again, with the same decision', async () => {
+  /** And again, because "across runs" is the acceptance's own word — count included, now. */
+  it('reaches it again, with the same count', async () => {
     const first = await (await liveAgent()).agent.assess(committedCriteria());
     const second = await (await liveAgent()).agent.assess(committedCriteria());
 
     expect(second.decision).toBe(first.decision);
     expect(second.missingAttributeClasses).toEqual(first.missingAttributeClasses);
+    expect(second.matchingCount).toBe(first.matchingCount);
     expectHealthy(first);
     expectHealthy(second);
   }, 1_200_000);

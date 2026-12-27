@@ -232,4 +232,23 @@ describe('the Router is not called when it cannot be verified', () => {
     const { client } = await stand({ completion: { choices: [] } });
     await expect(client.complete({ system: 's', user: 'u' })).rejects.toThrow(/no choices/);
   });
+
+  /**
+   * A completion that never left is a `ModelUnavailableError` too, and that is not a formality:
+   * `ClinicAgentService` asks once more for an endpoint it could not reach, and it decides that on
+   * the type. The pinned channel retries only GET and HEAD, so a POST that fails in transit arrives
+   * as undici's own `TypeError` — which, unwrapped, made the retry unreachable for the very case it
+   * exists for while a 502 was retried (SUP-1278 review).
+   */
+  it('reports an endpoint it could not reach at all, and says nothing the transport said', async () => {
+    const { client, endpoint } = await stand();
+    // Pinned while the endpoint is up, so what fails is the completion and not the verification.
+    await client.endpoint();
+    await endpoint.close();
+
+    const error: unknown = await client.complete({ system: 's', user: 'u' }).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ModelUnavailableError);
+    expect((error as Error).message).toMatch(/could not be reached for \/v1\/chat\/completions/);
+    expect((error as Error).message).not.toMatch(/fetch failed|ECONNREFUSED|socket/i);
+  });
 });

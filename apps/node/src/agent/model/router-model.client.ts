@@ -100,15 +100,29 @@ export class RouterModelClient implements ModelPort {
     };
     const promptHash = await sha256OfJson(body as never);
 
-    const response = await channel.fetch(new URL(`${model.basePath}/chat/completions`, channel.origin), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        authorization: `Bearer ${model.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
+    // A completion that never left is a `ModelUnavailableError` like any other, and for the same
+    // reason the caller needs: `ClinicAgentService` asks once more for an endpoint it could not
+    // reach, and a batch of notes lost to a dropped connection is ten notes out of the cohort
+    // reading as a wrong count rather than as the outage it was (SUP-1278). This channel retries
+    // only GET and HEAD, so a POST that fails in transit arrives here as undici's own `TypeError`
+    // and nothing else would wrap it.
+    //
+    // The message is fixed, as the status branch below is: whatever a failure carries from outside
+    // the perimeter is not something this code path puts in a log line.
+    let response: Response;
+    try {
+      response = await channel.fetch(new URL(`${model.basePath}/chat/completions`, channel.origin), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: `Bearer ${model.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new ModelUnavailableError(`${facts.host} could not be reached for ${model.basePath}/chat/completions`);
+    }
     if (!response.ok) {
       // The status and nothing from the body: an error body from a model endpoint
       // is the one place prose could re-enter this code path from outside.

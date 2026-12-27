@@ -1,6 +1,6 @@
 import type { CohortCriteria } from '@cohort-agent/schemas';
 
-import { domainOf } from './vocabulary.js';
+import { bandsOf, domainOf } from './vocabulary.js';
 
 /**
  * The prompts, committed.
@@ -22,6 +22,12 @@ import { domainOf } from './vocabulary.js';
  *     Router the earlier wording produced `criterionId` values taken from the *attribute class*
  *     list on every call, which made every criterion drop every note and the cohort zero
  *     (SUP-1278). The code refuses such an answer now; the prompt is what stops it arising.
+ *  4. **The model is asked to read, never to compute.** Where a criterion's values are bands over
+ *     a number a note states, the prompt asks for the number and `normaliseValue` derives the band.
+ *     Asking for `45-54` asked the Router to read 53 out of a note *and* put 53 in a band, and the
+ *     band is the part it got wrong — 53 came back as `55-64`, 42 as `45-54` and 63 as `65-74`,
+ *     consistently enough to move the cohort and never the same way twice (SUP-1278, the residual
+ *     error its first fix left behind and measured).
  *
  * The prompts are also the determinism contract: with `temperature: 0`,
  * `top_p: 1` and a fixed seed, a fixed corpus and fixed criteria, the same
@@ -39,6 +45,10 @@ export const PLANNING_SYSTEM_PROMPT = [
   '',
   'The ids are keys, and the request lists them. Use each list exactly once, copy each id exactly',
   'as it is given, and add no key that is not in the list it belongs to.',
+  '',
+  'The request ends with that object with every key already in place and every term list empty.',
+  'Copy it and change nothing in it but the empty term lists and "batchSize": do not add a key, do',
+  'not remove one, do not reorder them, and do not rewrite one.',
   '',
   'Rules:',
   '- "probeTerms" has one key per attribute class id, with terms a note would use if it reported',
@@ -65,7 +75,32 @@ export function planningUserPrompt(criteria: CohortCriteria, attributeClasses: r
     'Notes in this dataset are hospital discharge summaries written as prose. They state a',
     'diagnosis with an ICD-10 code, an age, a performance status and the line of systemic',
     'therapy, each phrased differently from note to note.',
+    '',
+    'The skeleton to fill in:',
+    planSkeleton(criteria),
   ].join('\n');
+}
+
+/**
+ * The plan's shape with this request's ids already in place as its keys, for the model to fill in.
+ *
+ * Keying the terms by id stopped the Router restating a whole criterion line as an id, and listing
+ * the keys told it which list each belonged to — but it still answered a plan that `coversRequest`
+ * refused often enough for a live run to fall back without the suite noticing, which is how
+ * SUP-1278 went unseen in the first place. An id the model never has to place cannot be misplaced
+ * or mistyped, and what is left for it to decide is the terms, which is the part of a plan a model
+ * is actually for.
+ */
+function planSkeleton(criteria: CohortCriteria): string {
+  return JSON.stringify(
+    {
+      probeTerms: Object.fromEntries(criteria.attributeClasses.map((id) => [id, [] as string[]])),
+      narrowingTerms: Object.fromEntries(criteria.criteria.map((criterion) => [criterion.id, [] as string[]])),
+      batchSize: 10,
+    },
+    null,
+    1,
+  );
 }
 
 export const EXTRACTION_SYSTEM_PROMPT = [
@@ -87,6 +122,9 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   '- "values" has one entry per criterion id, in the order the criteria are listed.',
   '- "value" must be a member of that criterion\'s own value list, or null when the note does not',
   '  state it. Never a value you inferred from something other than the note.',
+  '- Where a criterion asks for the whole number the note states, report that number as a string',
+  '  and stop there. Which band it falls in is not yours to work out — the number is the whole',
+  '  answer, and this application puts it in its band itself.',
   '- "attributeClassesPresent" lists only the attribute classes this note actually reports a value',
   '  for. A class the note states no value for is absent from the list — including when the note',
   '  says the measurement was not done, not requested, not reported or not available. A statement',
@@ -107,17 +145,49 @@ export function extractionUserPrompt(args: {
     `criterionId must be exactly one of: ${args.criterionIds.join(', ')}`,
     `attributeClassesPresent entries must be exactly one of: ${args.attributeClasses.join(', ')}`,
     '',
-    'Criteria, with the only values each may take:',
-    ...args.criterionIds.map((id) => `- ${id}: ${(domainOf(id) ?? []).join(' | ') || '(no closed domain)'}`),
+    'Criteria, with what each value must be:',
+    ...args.criterionIds.map((id) => `- ${id}: ${answerFor(id)}`),
     '',
     'Attribute classes to report presence for:',
     ...args.attributeClasses.map((id) => `- ${id}`),
     '',
     `Reminder: criterionId is one of ${args.criterionIds.join(', ')} and nothing else.`,
     '',
+    // How this corpus phrases the facts, the way `planningUserPrompt` already states what the
+    // notes contain. It is here so "line of systemic therapy" means the same thing to the model as
+    // it does to the criterion: without it the Router read *"Two earlier lines of systemic
+    // treatment have failed; a further regimen begins now"* as a second line on one note and a
+    // third on another, from the same sentence (SUP-1278, measured over the committed corpus).
+    'How this dataset states these facts. Notes are hospital discharge summaries written as prose:',
+    'the age is a whole number, the diagnosis carries an ICD-10 code, and the line of systemic',
+    'therapy is the line the admission is about. A note describing the start of the line that',
+    'followed an earlier one reports that later line, not the earlier one, and a note reporting',
+    'that a number of earlier lines have failed reports the line after them — two earlier lines',
+    'and a regimen beginning now is a third line.',
+    '',
     'Notes:',
     ...args.notes.map((note) => ['', `=== ${note.noteId} ===`, note.text].join('\n')),
   ].join('\n');
+}
+
+/**
+ * What a criterion's `value` must be: a member of its closed value list, or — for a criterion whose
+ * values are bands over a number — the number the note states.
+ *
+ * The second case is the SUP-1278 follow-up. Asking for `45-54` asks the model to read 53 out of a
+ * note *and* put it in a band, and the band is the part it got wrong; asking for the number leaves
+ * it with only the reading, which is what it is for. `normaliseValue` does the rest, and a model
+ * that names a band anyway is still answering a value from the list and is taken at its word.
+ */
+function answerFor(criterionId: string): string {
+  const bands = bandsOf(criterionId);
+  if (bands !== undefined) {
+    return (
+      `the whole number the note states, as a string (this application puts it in one of ` +
+      `${bands.map((band) => band.member).join(' | ')} itself — do not do that yourself)`
+    );
+  }
+  return (domainOf(criterionId) ?? []).join(' | ') || '(no closed domain)';
 }
 
 function describeValue(value: CohortCriteria['criteria'][number]['value']): string {

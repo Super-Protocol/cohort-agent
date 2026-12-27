@@ -94,8 +94,8 @@ channel its evidence was verified on.
 | Part | Where | Decides |
 |---|---|---|
 | `records-mcp` | `apps/records-mcp` | Nothing. Three read-only tools over the organization's notes. |
-| The model | Confidential Router | What a note *says*, as members of a closed vocabulary, and which terms would find a fact in prose. |
-| `ClinicAgentService` | `apps/node/src/agent` | Everything else: what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
+| The model | Confidential Router | What a note *says* — a member of a closed vocabulary, or the number the note states where that criterion's values are bands over one — and which terms would find a fact in prose. |
+| `ClinicAgentService` | `apps/node/src/agent` | Everything else: which band a stated number falls in, what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
 
 That split is the answer to "can an agent be trusted at a privacy boundary". The
 model reads prose and reports vocabulary members; **the decision is computed**
@@ -103,6 +103,16 @@ model reads prose and reports vocabulary members; **the decision is computed**
 it down. A completion that does not parse, names a value outside a criterion's
 domain, or reports on a note that was not in the batch is dropped and counted —
 it never becomes a cohort member quietly.
+
+The line between the two is drawn at **arithmetic**, and SUP-1278 is why it is
+drawn there and not a step later. `age.band`'s values are bands over an age and
+the note states the age as a number, so asking the Router for the band asked it to
+read 53 out of a note *and* put 53 in a band — and the band is the part it got
+wrong: 53 came back as `55-64`, 42 as `45-54`, 63 as `65-74`, consistently enough
+to move the cohort and never the same way twice. The model is asked for the number
+now, and `normaliseValue` (`apps/node/src/agent/vocabulary.ts`) derives the band.
+A number no band covers answers `null` — a fact the request's vocabulary cannot
+express is a non-match, not an answer this node refuses.
 
 ## 3. The MCP server
 
@@ -165,7 +175,7 @@ listing parameter for the key (architecture 1, ADR-007 item 6).
 > the same synthetic data and criteria lead to the same "need a lab" decision
 > across runs
 
-Four things make that true, in descending order of how much work they do:
+Six things make that true, in descending order of how much work they do:
 
 1. **The decision is not the model's.** `needs-lab` is computed from the coverage
    of the requested attribute classes over the notes that were read. A model that
@@ -190,6 +200,12 @@ Four things make that true, in descending order of how much work they do:
    | `seed` | `1248` | Fixed, so an endpoint that honours it answers the same way twice. |
    | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | A batch of ten notes' findings fits well inside it; a truncated completion does not parse and the batch is refused rather than half-counted. |
 
+   A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
+   reorder floating-point reductions whatever the seed says. That is why point 1
+   is first on this list and the verification of the claim is a test that runs the
+   whole agent against the live Router twice
+   (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
+
 5. **An id is copied, never composed.** Every id a completion carries is either a key the request
    listed or a value named in a list printed in the same message, and the prompt says which field
    each list belongs to. The first version of these prompts put the criteria and the attribute
@@ -199,24 +215,27 @@ Four things make that true, in descending order of how much work they do:
    model asked to restate an id in a value position restated the whole criterion line
    (`"dx.primary eq c50"`). Both were measured, before and after (SUP-1278).
 
-What a live run does **not** reproduce is the cohort *count*: the model's plan picks the narrowing
-terms, so how many notes are read varies, and its reading of `age.band` matches an age to the
-nearest band label rather than to the band's range. Measured cohorts of 45, 45 and 46 against the
-corpus's own 47, with `dx.primary` and `therapy.line` exact over thirty readings. The exact 47 is
-the deterministic suite's assertion, where the reading is code; the live suite asserts the decision
-and the shapes of that defect — nothing systematically refused, a cohort that is not empty, and no
-criterion that removed every candidate.
+6. **The reading is the model's and the arithmetic is not**, and what is read is not the model's to
+   narrow. The two reasons the count did not reproduce when the ids were first fixed — measured
+   cohorts of 45, 45 and 46 against the corpus's own 47 — were both of that kind, and both are
+   closed. `age.band` asks for the number the note states and the node derives the band (§2). And
+   the narrowing the agent sends is the union of the plan's terms **and the deterministic plan's**,
+   whose terms are the criterion values themselves: a plan may widen what is read and may not
+   narrow it. A model plans in the phrasings a note would use — "second-line systemic therapy" —
+   and this corpus states that fact eight other ways, so a plan that reads only its own phrasings
+   left matching notes unread and the cohort came out short; `notesRead < notesConsidered` said a
+   short read had happened but not that the count was wrong because of it.
 
-   A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
-   reorder floating-point reductions whatever the seed says. That is why point 1
-   is first on this list and the verification of the claim is a test that runs the
-   whole agent against the live Router twice
-   (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
+   Consecutive live runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83
+   read, 47 matching, nothing refused, plan source `model`, identical dropout shares. **The live
+   suite asserts the count again** (`matchingCount === 47`) and asserts `notesRefused === 0`;
+   `notesRead` is not asserted absolutely — a plan may still widen the read, and the count no
+   longer moves with it.
 
 ## 6. The prompts
 
 Committed in `apps/node/src/agent/prompts.ts`, so a reviewer reads the same words
-the model did and the deployment digest covers them. Two rules are in every
+the model did and the deployment digest covers them. Three rules are in every
 prompt:
 
 1. **Answer with JSON of this shape and nothing else.** Every completion is parsed
@@ -226,21 +245,32 @@ prompt:
 2. **Never restate a note.** The model is asked for values from a closed
    vocabulary, never for a summary, so no step of this loop has prose about a
    patient as its natural output.
+3. **Read, never compute.** Where a criterion's values are bands over a number a
+   note states, the prompt asks for the number and the node derives the band (§2,
+   §5 point 6). Reading 53 out of a note is what a model is for; deciding that 53
+   is `45-54` is not, and it was the whole of the residual error in the count.
 
 ## 7. The guardrail
 
 The agent's free-text reasoning never reaches the egress gateway. That holds
 structurally, in three layers, and each is tested:
 
-- **An answer about ids nobody asked for is refused, not trimmed.** A finding whose `criterionId`
-  or `attributeClassesPresent` names something this request did not send is dropped *and the note
-  is counted as unread*. That is not fussiness: against the live Confidential Router the model
-  answered every `criterionId` with an id from the attribute-class list, the old code kept the
-  entry because an unknown id has no closed domain to check it against, every criterion then found
-  no value, every note fell out at the first criterion, and the run reported a cohort of **zero**
-  with nothing refused — a wrong answer that read as a healthy one (SUP-1278). A value outside a
-  *known* criterion's domain is still only dropped: the id was asked for, so that is the right
-  question answered with a wrong value, and the criterion simply does not match.
+- **An answer about a criterion nobody asked about is refused, not trimmed.** A finding naming a
+  `criterionId` this request did not send is dropped *and the note is counted as unread*. That is
+  not fussiness: against the live Confidential Router the model answered every `criterionId` with
+  an id from the attribute-class list, the old code kept the entry because an unknown id has no
+  closed domain to check it against, every criterion then found no value, every note fell out at
+  the first criterion, and the run reported a cohort of **zero** with nothing refused — a wrong
+  answer that read as a healthy one (SUP-1278). A value outside a *known* criterion's domain is
+  still only dropped: the id was asked for, so that is the right question answered with a wrong
+  value, and the criterion simply does not match.
+- **A surplus attribute class is dropped, and the note stands.** The rule above is deliberately not
+  symmetric. An unasked criterion id means a criterion's answer is *missing*; an unasked attribute
+  class is surplus and cannot change the coverage of a class that was asked about. Asked for
+  `dx.c50`, the live Router reports `dx.c34` on a note coded C34, about one note per run — refusing
+  those threw away notes that had been read correctly and made the cohort depend on their happening
+  not to match. The entry is filtered out, the count of them is logged, and `notesRefused` is left
+  meaning what it says, which is why the live suite can assert it is zero.
 - **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
   when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
   a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to
