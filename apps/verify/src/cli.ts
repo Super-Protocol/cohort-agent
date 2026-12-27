@@ -12,6 +12,11 @@ import { pinRoot } from './pin-root/pin-root.js';
 const USAGE = `usage:
   cohort-agent policy pin-root <cloud-hostname> [--cloud <name>] [--operator <id>] [--out <file>] [--offline]
   cohort-agent verify <bundle-directory>
+
+  --offline  dry run: check the quote's integrity and its binding to the root's key without
+             reaching Intel's collateral, Super Protocol's measurement registry or Microsoft
+             Azure Attestation. Those clauses are reported as not evaluated, which means the
+             root is never pinned — a pin needs every clause.
 `;
 
 async function main(argv: string[]): Promise<number> {
