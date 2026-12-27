@@ -68,6 +68,29 @@ each of them:
 The test that matters most renders the chart for two organizations, masks the
 hostname, drops the Secrets and diffs: the result has to be empty.
 
+## What the first two deployments measured
+
+Two deployments of this chart on `cohort-dev` on 2026-12-27 (SUP-1269), as `clinic` and `lab-a`
+with different hostnames, different organization packs, different officer keys and different
+policy sets, published **the same** Deployment Evidence digest,
+`bba21bbf8ac7c22197082e1a343cafca09eaa3e68992ce5aa310c1014fed02cc`. Replacing both packs and
+re-rendering left the marketplace's own `renderDigest` unchanged, which is the Secret placement
+witnessed rather than argued.
+
+Two other things that deployment taught, both now asserted by `../tests/run.sh`:
+
+- **Request must equal limit.** A cluster space is created with a LimitRange whose
+  `maxLimitRequestRatio` is 1 and whose floor is 100m / 128Mi. A container that asks for less than
+  its limit is refused *at admission*: no Pod is created, the ReplicaSet reports `FailedCreate`,
+  and what an operator sees is a hostname answering 503. The first render of this chart broke that
+  rule.
+- **A container that exits is a Pod that restarts forever.** `records-mcp` is inert, not absent;
+  it serves `/healthz` on localhost and stays up.
+
+A third is not the chart's to fix: nothing outside the Pod can reach `/internal/*` on a published
+cluster space, which is what makes the gate's monopoly real and also means a handshake has to be
+started by the node itself (architecture 2.3 and 2.7).
+
 ## The public surface, and the surface that must stay private
 
 The Ingress routes `/` to `gate`, and everything `gate` serves is

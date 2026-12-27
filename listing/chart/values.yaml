@@ -76,16 +76,23 @@ service:
   type: ClusterIP
   port: 8080
 
+# Request equals limit for every container, and neither is below 100m / 128Mi.
+# That is not a style: a cluster space is created with a LimitRange whose
+# `maxLimitRequestRatio` is 1 and whose floor is 100m / 128Mi, so a container
+# that asks for less than its limit is refused **at admission** — the Pod is
+# never created, the ReplicaSet reports `FailedCreate`, and what an operator sees
+# is a hostname answering 503. Measured on `cohort-dev` on 2026-12-27, which is
+# how the first render of this chart was found to be inadmissible.
 resources:
   gate:
-    requests: { cpu: 100m, memory: 192Mi }
-    limits: { cpu: 500m, memory: 512Mi }
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 250m, memory: 512Mi }
   node:
-    requests: { cpu: 250m, memory: 384Mi }
-    limits: { cpu: "1", memory: 1Gi }
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: 500m, memory: 1Gi }
   recordsMcp:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits: { cpu: 250m, memory: 256Mi }
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 100m, memory: 256Mi }
 
 # The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
 # published, not kept, and a node that restarts starts a new session anyway.

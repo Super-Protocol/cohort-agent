@@ -26,6 +26,14 @@ trap 'rm -rf "$out"' EXIT
 RELEASE=cohort
 NAMESPACE=cohort-agent
 
+# `limits.py` is the one check that needs a real YAML parser: it reads resource
+# quantities out of the render rather than grepping for them, because a listing
+# patch that lowers a request is the same outage and only the parsed render sees
+# it. PyYAML is present on the GitHub runner image; the install is the fallback,
+# pinned like everything else these workflows run.
+python3 -c 'import yaml' 2>/dev/null ||
+  pip install --quiet --disable-pip-version-check 'pyyaml==6.0.3'
+
 update="${UPDATE:-}"
 failures=0
 note() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -129,6 +137,19 @@ else
   fail "clinic and lab-a render different manifests"
   sed 's/^/        /' "$out/organizations.diff"
 fi
+
+note "every container is admissible on a cluster space"
+# A LimitRange the cloud writes refuses a container whose request is not its
+# limit, or whose request is under 100m / 128Mi — at admission, so the Pod never
+# exists and the hostname answers 503. See `limits.py`.
+for name in clinic tag-render; do
+  if output=$(python3 "$here/limits.py" < "$out/$name.yaml" 2>&1); then
+    pass "$name: $output"
+  else
+    fail "$name"
+    printf '%s\n' "$output" | sed 's/^/        /'
+  fi
+done
 
 note "invariants"
 assert_contains() {
