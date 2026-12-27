@@ -19,5 +19,10 @@
     "build": "tsc -b tsconfig.lib.json",
     "typecheck": "tsc -b tsconfig.spec.json",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@cohort-agent/schemas": "workspace:*",
+    "ajv": "^8.17.1",
+    "canonicalize": "5.1.0"
   }
 }

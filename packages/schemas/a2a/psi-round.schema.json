@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://super-protocol.com/cohort-agent/a2a/psi-round.schema.json",
+  "title": "PsiRound",
+  "description": "Clinic and Lab, both directions. Opaque protocol bytes. Set sizes are deliberately absent (architecture 5.4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "cohortHandle",
+    "protocol",
+    "round",
+    "payload"
+  ],
+  "properties": {
+    "messageType": { "const": "PsiRound" },
+    "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },
+    "cohortHandle": { "$ref": "common.schema.json#/$defs/cohortHandle" },
+    "protocol": { "type": "string", "enum": ["ecdh-psi-p256"] },
+    "round": { "type": "integer", "minimum": 1, "maximum": 2 },
+    "payload": { "$ref": "common.schema.json#/$defs/base64" }
+  }
+}

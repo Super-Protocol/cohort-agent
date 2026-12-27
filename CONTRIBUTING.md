@@ -43,6 +43,24 @@ pnpm test                        # vitest per project
 Node 22 LTS (`.nvmrc`), TypeScript strict, ESM. Relative imports carry the `.js`
 extension, which is what `module: nodenext` requires of an ESM package.
 
+Three things about the tooling are worth knowing before they bite:
+
+- The NestJS projects transform their tests with **SWC**, not esbuild
+  (`apps/*/vitest.config.mts`). NestJS resolves a constructor dependency from the
+  `design:paramtypes` metadata TypeScript emits for a decorated class, and
+  esbuild does not emit it — a controller would be constructed with `undefined`
+  for every injected service, and the failure reads as a bug in the service. The
+  services also name every dependency with `@Inject`, so the container does not
+  depend on the transform alone.
+- `policies/` is excluded from Biome. Those files are covered by a privacy
+  officer's signature over a manifest of file digests, so a formatter rewriting
+  one would invalidate a human signature as a side effect of a lint run.
+  `policies/README.md` has the signing tool and the regeneration script.
+- Every hash in this repository is written `sha256/<base64url>`, the framing the
+  platform's evidence bundle uses, and is taken over the RFC 8785 canonical form
+  by one canonicaliser (`jcs` in `@cohort-agent/peer-attestation`). Two spellings
+  of one digest is two answers to one question.
+
 An image builds from the repository root:
 
 ```bash
@@ -53,6 +71,36 @@ docker buildx build -f apps/gate/Dockerfile --provenance=false --sbom=false -t c
 an index with attestation manifests, and the digest the build prints is then not
 the digest a listing declares and a cloud resolves (ADR-007 item 4). CI sets
 them for every push.
+
+## Who owns what
+
+Stage 2 is three issues over one workspace, and the boundaries matter:
+
+| Area | Issue |
+|---|---|
+| `packages/peer-attestation`, `apps/gate`, `apps/verify/pin-root`, the vendored verifier | SUP-1242 |
+| `packages/egress`, `packages/receipts`, the A2A message schemas in `packages/schemas/a2a` | SUP-1244 |
+| `packages/boundary`, `apps/node`, the handshake and boundary documents in `packages/schemas`, `policies/` | SUP-1243 |
+
+A seam between two of them is a port, not a second implementation: the handshake
+consumes the attestation verdict, the receipt vocabulary and the identity
+document builder rather than re-deriving any of them.
+
+## Policies
+
+`policies/<org>/` holds one organization's signed Cedar policy set and its
+organization pack. Load or re-sign one with:
+
+```bash
+node packages/boundary/dist/cli/main.js check policies/clinic --pack policies/clinic/pack.json
+```
+
+The engine refuses a policy set whose officer signature does not verify, whose
+file manifest does not describe the files on disk, or whose approved meaning hash
+is not the meaning of the policies it loaded. A node refuses to start in any of
+those cases: a policy set that cannot be verified is not a weaker boundary, it is
+no boundary. `loadPolicySet` cannot produce one an engine accepts — only
+`verifyPolicySet` can, which is the signature check.
 
 ## Honesty rule
 

@@ -4,15 +4,14 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 
 import { AppModule } from './app.module.js';
+import { loadNodeConfig } from './config/node-config.js';
 
-const DEFAULT_PORT = 8081;
-
-async function bootstrap(): Promise<void> {
+const bootstrap = async (): Promise<void> => {
+  const config = await loadNodeConfig();
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
-  const port = Number(process.env.NODE_PORT ?? DEFAULT_PORT);
   // Localhost only: every request from a peer arrives through the gate.
-  await app.listen(port, '127.0.0.1');
-  Logger.log(`node listening on 127.0.0.1:${port}`, 'Bootstrap');
-}
+  await app.listen(config.port, '127.0.0.1');
+  Logger.log(`node for ${config.organization} listening on 127.0.0.1:${config.port}`, 'Bootstrap');
+};
 
 await bootstrap();

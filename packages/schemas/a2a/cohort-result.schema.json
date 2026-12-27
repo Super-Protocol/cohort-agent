@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://super-protocol.com/cohort-agent/a2a/cohort-result.schema.json",
+  "title": "CohortResult",
+  "description": "Lab to Clinic to Pharma. Ranges and hashes only; a count is either a bucket or suppressed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "cohortHandle",
+    "cohortSize",
+    "dropoutFactor",
+    "provenance"
+  ],
+  "properties": {
+    "messageType": { "const": "CohortResult" },
+    "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },
+    "cohortHandle": { "$ref": "common.schema.json#/$defs/cohortHandle" },
+    "cohortSize": {
+      "oneOf": [
+        { "$ref": "common.schema.json#/$defs/countRange" },
+        { "$ref": "common.schema.json#/$defs/suppressed" }
+      ]
+    },
+    "dropoutFactor": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterionId", "share"],
+        "properties": {
+          "criterionId": { "$ref": "common.schema.json#/$defs/token" },
+          "share": { "$ref": "common.schema.json#/$defs/shareRange" }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policyHash", "receiptSpanIds"],
+      "properties": {
+        "psiResultHash": { "$ref": "common.schema.json#/$defs/sha256" },
+        "policyHash": { "$ref": "common.schema.json#/$defs/sha256" },
+        "receiptSpanIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "common.schema.json#/$defs/spanId" }
+        }
+      }
+    }
+  }
+}

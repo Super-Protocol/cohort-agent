@@ -1,4 +1,5 @@
 import { createPrivateKey } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { cryptoProvider } from '@peculiar/x509';
@@ -68,6 +69,7 @@ export class FakePeer {
   #bundle: AttestationBundle;
   #identity: IdentityDocument | null;
   #port = 0;
+  #upstream: string | null = null;
 
   private constructor(args: {
     hostname: string;
@@ -146,6 +148,23 @@ export class FakePeer {
   }
 
   /**
+   * Put a real gate behind this peer's TLS, as the cloud gateway does.
+   *
+   * Everything but `/.well-known/swarm-evidence` is then forwarded to `origin`,
+   * so the identity document and the handshake endpoints are the live
+   * application's and only the platform's Deployment Evidence stays a fixture —
+   * which is the one thing a local process cannot produce, because it is signed
+   * by a cloud's PKI against a hardware quote.
+   *
+   * The node behind the gate has to be configured with this peer's hostname and
+   * `evidenceDigestHex`, or the verifier will refuse the document it serves for
+   * naming a different deployment — which is the check working.
+   */
+  forwardTo(origin: string | null): void {
+    this.#upstream = origin;
+  }
+
+  /**
    * Serves a different TLS leaf from now on, under the same TLS chain.
    *
    * This is the rotation a pinned channel must refuse: the hostname, the chain and the CA are
@@ -195,6 +214,10 @@ export class FakePeer {
           response.end(JSON.stringify(this.#bundle));
           return;
         }
+        if (this.#upstream !== null) {
+          void this.#forward(request, response);
+          return;
+        }
         if (request.url === '/.well-known/cohort-agent/identity.json') {
           if (this.#identity === null) {
             response.writeHead(404).end();
@@ -209,6 +232,30 @@ export class FakePeer {
     );
     await new Promise<void>((resolve) => this.#server.listen(0, '127.0.0.1', () => resolve()));
     this.#port = (this.#server.address() as AddressInfo).port;
+  }
+
+  /** Proxy one request to the gate behind this peer, headers and body included. */
+  async #forward(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const upstream = this.#upstream;
+    if (upstream === null) {
+      response.writeHead(502).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    try {
+      const answer = await fetch(new URL(request.url ?? '/', upstream), {
+        method: request.method,
+        headers: { 'content-type': request.headers['content-type'] ?? 'application/json' },
+        ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+      });
+      const text = await answer.text();
+      response.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'application/json' });
+      response.end(text);
+    } catch (error) {
+      response.writeHead(502, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: (error as Error).message }));
+    }
   }
 }
 

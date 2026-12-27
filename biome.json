@@ -10,7 +10,8 @@
       "!spikes",
       "!packages/vendor",
       "!**/*.cedar",
-      "!**/*.cedarschema"
+      "!**/*.cedarschema",
+      "!policies"
     ],
     "ignoreUnknown": true
   },

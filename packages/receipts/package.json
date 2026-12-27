@@ -21,6 +21,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.10.0"
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/otlp-transformer": "0.303.0",
+    "@opentelemetry/resources": "^2.0.0",
+    "@opentelemetry/sdk-trace-base": "^2.0.0",
+    "canonicalize": "5.1.0",
+    "jose": "^6.1.3"
+  },
+  "devDependencies": {
+    "@cohort-agent/egress": "workspace:*"
+  },
+  "bin": {
+    "cohort-receipts": "./dist/bin/bundle.js"
   }
 }

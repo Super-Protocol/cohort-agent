@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "JSON Schemas and runtime validators shared across the node, the gate and verify.",
+  "description": "A2A message schemas and the handshake and boundary documents, shared by the node, the gate and verify.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -13,7 +13,8 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    }
+    },
+    "./a2a/*": "./a2a/*"
   },
   "scripts": {
     "build": "tsc -b tsconfig.lib.json",
@@ -21,6 +22,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
+    "ajv": "^8.17.1",
     "zod": "^4.1.8"
-  }
+  },
+  "files": [
+    "dist",
+    "a2a"
+  ]
 }

@@ -1,0 +1,92 @@
+{
+  "version": "1",
+  "organization": "clinic",
+  "officer": {
+    "kid": "nm3Ipl8QP7XGlC154zumfYc9P3gTLU-wkOUqIKSfD_A",
+    "jwk": {
+      "kid": "nm3Ipl8QP7XGlC154zumfYc9P3gTLU-wkOUqIKSfD_A",
+      "kty": "EC",
+      "x": "CmlrkxdN4oqwMLqfAppn6JyaOskjvGRdAoPw1_60h5o",
+      "y": "TES1HOQRy39qIfVKo1Wr0Y4dGbBoRRpAbk0DxgX3ja0",
+      "crv": "P-256",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  },
+  "trust": {
+    "version": "1",
+    "organization": "clinic",
+    "roots": [],
+    "peers": [
+      {
+        "hostname": "pharma.conf-apps.superprotocol.dev",
+        "organization": "pharma",
+        "cloud": "recording-cloud-1",
+        "cloudBuild": "api-6d36444"
+      },
+      {
+        "hostname": "lab-a.conf-apps.superprotocol.dev",
+        "organization": "lab-a",
+        "cloud": "recording-cloud-2",
+        "cloudBuild": "api-6d36444"
+      },
+      {
+        "hostname": "lab-b.conf-apps.superprotocol.dev",
+        "organization": "lab-b",
+        "cloud": "recording-cloud-2",
+        "cloudBuild": "api-6d36444"
+      },
+      {
+        "hostname": "lab-c.conf-apps.superprotocol.dev",
+        "organization": "lab-c",
+        "cloud": "recording-cloud-2",
+        "cloudBuild": "api-6d36444"
+      }
+    ],
+    "approvedDigests": [
+      {
+        "hostname": "pharma.conf-apps.superprotocol.dev",
+        "cloudBuild": "api-6d36444",
+        "listingVersion": "v0.1.0",
+        "digest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942"
+      },
+      {
+        "hostname": "clinic.conf-apps.superprotocol.dev",
+        "cloudBuild": "api-6d36444",
+        "listingVersion": "v0.1.0",
+        "digest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942"
+      },
+      {
+        "hostname": "lab-a.conf-apps.superprotocol.dev",
+        "cloudBuild": "api-6d36444",
+        "listingVersion": "v0.1.0",
+        "digest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942"
+      },
+      {
+        "hostname": "lab-b.conf-apps.superprotocol.dev",
+        "cloudBuild": "api-6d36444",
+        "listingVersion": "v0.1.0",
+        "digest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942"
+      },
+      {
+        "hostname": "lab-c.conf-apps.superprotocol.dev",
+        "cloudBuild": "api-6d36444",
+        "listingVersion": "v0.1.0",
+        "digest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942"
+      }
+    ],
+    "boundary": {
+      "role": "clinic",
+      "evidenceDigest": "45ef61b522120f996faeeacf7f8308650dbd39b27acbce1a116da63f72868942",
+      "cloud": "recording-cloud-2",
+      "cloudBuild": "api-6d36444",
+      "datasetId": "clinic-records",
+      "passportScope": {
+        "depth": 1,
+        "kMin": 10,
+        "kMax": 20
+      }
+    }
+  },
+  "trustSignature": "eyJhbGciOiJFUzI1NiIsImtpZCI6Im5tM0lwbDhRUDdYR2xDMTU0enVtZlljOVAzZ1RMVS13a09VcUlLU2ZEX0EiLCJ0eXAiOiJKT1NFIn0.eyJhcHByb3ZlZERpZ2VzdHMiOlt7ImNsb3VkQnVpbGQiOiJhcGktNmQzNjQ0NCIsImRpZ2VzdCI6IjQ1ZWY2MWI1MjIxMjBmOTk2ZmFlZWFjZjdmODMwODY1MGRiZDM5YjI3YWNiY2UxYTExNmRhNjNmNzI4Njg5NDIiLCJob3N0bmFtZSI6InBoYXJtYS5jb25mLWFwcHMuc3VwZXJwcm90b2NvbC5kZXYiLCJsaXN0aW5nVmVyc2lvbiI6InYwLjEuMCJ9LHsiY2xvdWRCdWlsZCI6ImFwaS02ZDM2NDQ0IiwiZGlnZXN0IjoiNDVlZjYxYjUyMjEyMGY5OTZmYWVlYWNmN2Y4MzA4NjUwZGJkMzliMjdhY2JjZTFhMTE2ZGE2M2Y3Mjg2ODk0MiIsImhvc3RuYW1lIjoiY2xpbmljLmNvbmYtYXBwcy5zdXBlcnByb3RvY29sLmRldiIsImxpc3RpbmdWZXJzaW9uIjoidjAuMS4wIn0seyJjbG91ZEJ1aWxkIjoiYXBpLTZkMzY0NDQiLCJkaWdlc3QiOiI0NWVmNjFiNTIyMTIwZjk5NmZhZWVhY2Y3ZjgzMDg2NTBkYmQzOWIyN2FjYmNlMWExMTZkYTYzZjcyODY4OTQyIiwiaG9zdG5hbWUiOiJsYWItYS5jb25mLWFwcHMuc3VwZXJwcm90b2NvbC5kZXYiLCJsaXN0aW5nVmVyc2lvbiI6InYwLjEuMCJ9LHsiY2xvdWRCdWlsZCI6ImFwaS02ZDM2NDQ0IiwiZGlnZXN0IjoiNDVlZjYxYjUyMjEyMGY5OTZmYWVlYWNmN2Y4MzA4NjUwZGJkMzliMjdhY2JjZTFhMTE2ZGE2M2Y3Mjg2ODk0MiIsImhvc3RuYW1lIjoibGFiLWIuY29uZi1hcHBzLnN1cGVycHJvdG9jb2wuZGV2IiwibGlzdGluZ1ZlcnNpb24iOiJ2MC4xLjAifSx7ImNsb3VkQnVpbGQiOiJhcGktNmQzNjQ0NCIsImRpZ2VzdCI6IjQ1ZWY2MWI1MjIxMjBmOTk2ZmFlZWFjZjdmODMwODY1MGRiZDM5YjI3YWNiY2UxYTExNmRhNjNmNzI4Njg5NDIiLCJob3N0bmFtZSI6ImxhYi1jLmNvbmYtYXBwcy5zdXBlcnByb3RvY29sLmRldiIsImxpc3RpbmdWZXJzaW9uIjoidjAuMS4wIn1dLCJib3VuZGFyeSI6eyJjbG91ZCI6InJlY29yZGluZy1jbG91ZC0yIiwiY2xvdWRCdWlsZCI6ImFwaS02ZDM2NDQ0IiwiZGF0YXNldElkIjoiY2xpbmljLXJlY29yZHMiLCJldmlkZW5jZURpZ2VzdCI6IjQ1ZWY2MWI1MjIxMjBmOTk2ZmFlZWFjZjdmODMwODY1MGRiZDM5YjI3YWNiY2UxYTExNmRhNjNmNzI4Njg5NDIiLCJwYXNzcG9ydFNjb3BlIjp7ImRlcHRoIjoxLCJrTWF4IjoyMCwia01pbiI6MTB9LCJyb2xlIjoiY2xpbmljIn0sIm9yZ2FuaXphdGlvbiI6ImNsaW5pYyIsInBlZXJzIjpbeyJjbG91ZCI6InJlY29yZGluZy1jbG91ZC0xIiwiY2xvdWRCdWlsZCI6ImFwaS02ZDM2NDQ0IiwiaG9zdG5hbWUiOiJwaGFybWEuY29uZi1hcHBzLnN1cGVycHJvdG9jb2wuZGV2Iiwib3JnYW5pemF0aW9uIjoicGhhcm1hIn0seyJjbG91ZCI6InJlY29yZGluZy1jbG91ZC0yIiwiY2xvdWRCdWlsZCI6ImFwaS02ZDM2NDQ0IiwiaG9zdG5hbWUiOiJsYWItYS5jb25mLWFwcHMuc3VwZXJwcm90b2NvbC5kZXYiLCJvcmdhbml6YXRpb24iOiJsYWItYSJ9LHsiY2xvdWQiOiJyZWNvcmRpbmctY2xvdWQtMiIsImNsb3VkQnVpbGQiOiJhcGktNmQzNjQ0NCIsImhvc3RuYW1lIjoibGFiLWIuY29uZi1hcHBzLnN1cGVycHJvdG9jb2wuZGV2Iiwib3JnYW5pemF0aW9uIjoibGFiLWIifSx7ImNsb3VkIjoicmVjb3JkaW5nLWNsb3VkLTIiLCJjbG91ZEJ1aWxkIjoiYXBpLTZkMzY0NDQiLCJob3N0bmFtZSI6ImxhYi1jLmNvbmYtYXBwcy5zdXBlcnByb3RvY29sLmRldiIsIm9yZ2FuaXphdGlvbiI6ImxhYi1jIn1dLCJyb290cyI6W10sInZlcnNpb24iOiIxIn0.AAC-q9GBfC-h3EASmePtVntgJ5d_N_64OO6D8Jm7wAAZ11MVGMZOKNVpMvkGeE0sRq8Bi7IAn6Ap7Oy1cwTEUQ"
+}

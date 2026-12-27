@@ -16,9 +16,16 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
 
 1. **Layout**: `apps/{node,gate,records-mcp,dashboard,verify}`,
    `packages/{peer-attestation,boundary,egress,passport,receipts,psi,schemas,vendor/swarm-attestation}`,
-   `policies/{pharma,clinic,lab-a,lab-b}`, `data/synthetic/`, `listing/{app.yaml,chart,versions/labc}`,
-   `docs/{architecture.md,adr/}`, `.github/workflows/`. One Helm chart, `cohort-agent`, one
-   listing component.
+   `policies/{pharma,clinic,lab-a,lab-b,lab-c}`, `data/synthetic/`,
+   `listing/{app.yaml,chart,versions/labc}`, `docs/{architecture.md,adr/}`, `.github/workflows/`.
+   One Helm chart, `cohort-agent`, one listing component.
+
+   `policies/lab-c/` is the fifth organization and was added in SUP-1243, because
+   the end-to-end suite needs a Lab C node to block. Its policy set is **identical
+   in meaning** to Lab A's — a test asserts that the two meaning hashes are equal
+   — which is the point of the scene: Lab C is refused for the listing version it
+   runs, not for its boundary, and the policy files have to say so out loud rather
+   than having Lab C quietly borrow Lab A's directory.
 2. **Branches and PRs**: `main` is the trunk (no `develop`: a single-product repository), feature
    branches `feature/SUP-<n>-<desc>`, squash merges, CTO merges, no tool attribution anywhere,
    English only. Release tags `v<semver>`.

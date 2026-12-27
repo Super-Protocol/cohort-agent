@@ -59,6 +59,22 @@ pnpm lint && pnpm typecheck && pnpm build && pnpm test
 
 `CONTRIBUTING.md` has the conventions, the branch and review rules and the image build.
 
+## Try the three outcomes
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm nx run @cohort-agent/node:test
+```
+
+`apps/node/src/__tests__/three-peers.e2e.spec.ts` stands five nodes up in one process — each a
+real `gate` and a real `node` behind a TLS front — with the committed organization packs and
+the committed, officer-signed policy sets, and the Clinic puts the same proposal to three
+laboratories. The only fixture under them is the platform's Deployment Evidence, which is
+signed by a cloud's PKI against a hardware quote and cannot be produced locally; the pinned
+channel, the evidence and identity checks, the nonce, the ES256 handshake proof, both Cedar
+engines and the receipts are the real thing.
+
 ## Documents
 
 - `docs/architecture.md` — the architecture design document.
@@ -66,6 +82,8 @@ pnpm lint && pnpm typecheck && pnpm build && pnpm test
 
 ## Status
 
-Stage 2 of SUP-1237: workspace, boundary engine and handshake. The dashboard, the MCP
-server over synthetic notes, PSI, the passport, the `verify` CLI and the marketplace
-listing are stages 3 and 4; the directories carry a README naming the issue that fills them.
+Stage 2 of SUP-1237: the workspace, peer attestation and the inbound gate (SUP-1242), the
+egress gateway and signed receipts (SUP-1244), and the Cedar boundary engine and the handshake
+(SUP-1243). The dashboard, the MCP server over synthetic notes, PSI, the passport, the
+`verify` CLI over a receipt bundle and the marketplace listing are stages 3 and 4; each
+directory carries a README naming the issue that fills it.

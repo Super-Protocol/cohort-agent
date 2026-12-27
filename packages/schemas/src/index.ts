@@ -1,10 +1,33 @@
 /**
- * JSON Schemas and runtime validators shared by the node, the gate and `verify`:
- * the A2A data parts, the identity document, the policy-set manifest, the
- * approved-digest list and the receipt-bundle manifest.
+ * Two families of document, one package.
  *
- * Each schema is declared once with zod and exported both as a parser (runtime
- * validation inside the services) and as a JSON Schema (published next to the
- * application so a reviewer can check a document without running the code).
+ * The **messages** that carry data across an organization boundary — the JSON
+ * Schemas in `a2a/`, their TypeScript shapes, the validators and the A2A DataPart
+ * discipline — are ADR-004 and architecture 5.1, owned by SUP-1244.
+ *
+ * The **documents** the handshake and the boundary are built from — the AuthZEN
+ * exchange request, the node's handshake decision, the admitted-caller envelope,
+ * the identity document, the policy-set manifest and the organization pack — are
+ * ADR-001 and ADR-003, owned by SUP-1243. They are declared with zod and
+ * exported both as parsers and as JSON Schema, so a document that passes the
+ * published schema is a document the code accepts.
  */
-export const PACKAGE_NAME = '@cohort-agent/schemas';
+
+// SUP-1243 — the handshake and boundary documents.
+export * from './authzen.js';
+export * from './common.js';
+// SUP-1244 — the A2A messages.
+export * from './envelope.js';
+export * from './handshake.js';
+export * from './json-schema.js';
+export * from './policy-set.js';
+export {
+  allMessageSchemas,
+  commonSchema,
+  type JsonSchema,
+  messageSchema,
+  SCHEMA_DIR,
+  SCHEMA_FILES,
+} from './registry.js';
+export * from './types.js';
+export * from './validator.js';

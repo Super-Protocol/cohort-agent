@@ -1,0 +1,12 @@
+{
+  "_warning": "DEMONSTRATION KEY. The privacy officer of this organization is fictional and so is this key. A real organizational PKI for officer signatures is out of scope (ADR-008).",
+  "_officer": "lab-a privacy officer (demonstration)",
+  "kid": "agB-elgfbBS49osKMrYWaB0ru-tqBxR8aGbk47PQ_f4",
+  "kty": "EC",
+  "x": "gvjbzHVX8ReV4bqjCmaAy1HVb9uAfSFMUWPaqRsvDr8",
+  "y": "6L7zNWFeLXJjWKP-KZQSNcgxdFaADMMOd4Yc8d7lJY0",
+  "crv": "P-256",
+  "d": "Kidg6SuzE1dbsb2pyGH-TQm0GE3K5xsqtAFiekGfjQI",
+  "alg": "ES256",
+  "use": "sig"
+}
