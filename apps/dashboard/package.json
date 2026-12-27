@@ -14,9 +14,13 @@
     "check-contrast": "node scripts/check-contrast.mjs",
     "design-check:light": "VITE_THEME=light vitest run --project=storybook --maxWorkers=2",
     "design-check:dark": "VITE_THEME=dark vitest run --project=storybook --maxWorkers=2",
-    "build-review": "vite build --config vite.review.config.ts"
+    "build-review": "vite build --config vite.review.config.ts",
+    "test": "vitest run --project=unit && pnpm run design-check",
+    "test-unit": "vitest run --project=unit",
+    "test-e2e": "vitest run --project=e2e"
   },
   "dependencies": {
+    "@cohort-agent/schemas": "workspace:*",
     "@fontsource-variable/geist": "6.0.1",
     "@fontsource-variable/geist-mono": "6.0.1",
     "@radix-ui/react-tooltip": "1.5.3",
@@ -28,6 +32,7 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
+    "@cohort-agent/node": "workspace:*",
     "@storybook/addon-a11y": "11.1.0",
     "@storybook/addon-docs": "11.1.0",
     "@storybook/addon-vitest": "11.1.0",
@@ -57,6 +62,13 @@
         "outputs": [
           "{projectRoot}/.next"
         ]
+      },
+      "test-e2e": {
+        "dependsOn": [
+          "build",
+          "^build"
+        ],
+        "cache": false
       }
     }
   }

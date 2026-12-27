@@ -1,0 +1,332 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  blockedAtDigest,
+  digests,
+  handshake,
+  host,
+  publicStatus,
+  type StatusOptions,
+  session,
+  verified,
+} from '@/test/node-documents';
+import { composeBoard } from './compose';
+
+/**
+ * What the screen is allowed to say.
+ *
+ * Each case here is a claim the design makes and the composer has to keep: that
+ * no attestation badge is self-reported, that a section with no live source is
+ * absent rather than defaulted, and that the act follows the session. A failure
+ * here is a screen that would have claimed something no node said.
+ */
+describe('composing the board from node documents', () => {
+  const clinicStatus: StatusOptions = {
+    organization: 'clinic',
+    displayName: 'Clinic',
+    role: 'clinic',
+    datasetId: 'clinic-records',
+    approvedPeers: [
+      { organization: 'pharma', displayName: 'Pharma', hostname: host('pharma'), cloudBuild: 'api-6d36444' },
+      { organization: 'lab-a', displayName: 'Lab A', hostname: host('lab-a'), cloudBuild: 'api-6d36444' },
+      { organization: 'lab-c', displayName: 'Lab C', hostname: host('lab-c'), cloudBuild: 'api-6d36444' },
+    ],
+  };
+
+  describe('attestation claims are never self-reported', () => {
+    it('leaves an organization off the board until somebody has verified it', () => {
+      // The Clinic's own session, with nothing verified in either direction. It
+      // knows its own digest from its signed pack — and a card would also claim
+      // its evidence is fresh and its signer hardware-bound, which it cannot
+      // check about itself.
+      const board = composeBoard({ own: session({ ...clinicStatus }), peers: [] });
+
+      expect(board.organizations).toEqual([]);
+      expect(board.header.pinned).toEqual([]);
+      expect(board.act).toBe('organizations');
+    });
+
+    it("builds the viewing node's own card from the peer's verdict about it", () => {
+      const own = session({ ...clinicStatus, peerVerdicts: [verified('pharma')] });
+      const pharma = publicStatus({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        peerVerdicts: [verified('clinic')],
+      });
+
+      const board = composeBoard({ own, peers: [pharma] });
+
+      const clinic = board.organizations.find((node) => node.hostname === host('clinic'));
+      expect(clinic).toMatchObject({
+        name: 'Clinic',
+        evidenceDigest: digests.honest,
+        signerHardwareBound: true,
+        evidenceFresh: true,
+        channelEstablished: true,
+      });
+      // The boundary on the card is the organization's own signed policy set,
+      // which is the part of the card it can answer for.
+      expect(clinic?.rules?.[0]?.text).toContain('Release aggregates and ranges');
+      expect(clinic?.policyApprovedBy).toContain('privacy officer');
+    });
+
+    it('reports the digest a peer observed, not the one the node reports about itself', () => {
+      const own = session({ ...clinicStatus, peerVerdicts: [verified('pharma')] });
+      // Pharma observed the Clinic attesting to a digest nobody approved.
+      const pharma = publicStatus({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        peerVerdicts: [blockedAtDigest('clinic')],
+      });
+
+      const board = composeBoard({ own, peers: [pharma] });
+
+      expect(board.organizations.find((node) => node.hostname === host('clinic'))).toMatchObject({
+        evidenceDigest: digests.labC,
+        // Still on a channel: the claim is "party to a live pinned channel", and
+        // the Clinic holds one to Pharma whatever Pharma concluded about it.
+        channelEstablished: true,
+      });
+    });
+
+    it('orders the organizations for the one frame that shows two cards', () => {
+      const own = session({ ...clinicStatus, peerVerdicts: [verified('pharma')] });
+      const pharma = publicStatus({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        peerVerdicts: [verified('clinic')],
+      });
+
+      const board = composeBoard({ own, peers: [pharma], order: [host('pharma'), host('clinic')] });
+
+      expect(board.organizations.map((node) => node.name)).toEqual(['Pharma', 'Clinic']);
+    });
+  });
+
+  describe('the three outcomes', () => {
+    const own = (verdicts: ReturnType<typeof verified>[], handshakes: ReturnType<typeof handshake>[]) =>
+      session({ ...clinicStatus, peerVerdicts: verdicts, handshakes });
+
+    it('passes all four steps for an ADMITTED peer', () => {
+      const board = composeBoard({ own: own([verified('lab-a')], [handshake('lab-a')]), peers: [] });
+
+      const admitted = board.peers[0];
+      expect(admitted?.outcome).toBe('ADMITTED');
+      expect(admitted?.peer.name).toBe('Lab A');
+      expect(admitted?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'pass', 'pass']);
+      expect(admitted?.diagnostic).toBeUndefined();
+      expect(admitted?.digestMismatch).toBeUndefined();
+      expect(board.act).toBe('labs');
+    });
+
+    it("fails only the boundary step for a DECLINED peer, with the engine's own line", () => {
+      const declined = handshake('lab-b', {
+        outcome: 'DECLINED',
+        stage: 'boundary.responder',
+        reason: 'No boundary policy permits the proposed exchange.',
+        cedar: {
+          decision: 'deny',
+          policyIds: [],
+          engineVersion: 'cedar 4.7',
+          side: 'responder',
+          round: 0,
+        },
+        counterProposal: { field: 'minSampleSize', from: 10, to: 50, refusedBy: 'within-passport-ceiling' },
+      });
+
+      const board = composeBoard({ own: own([verified('lab-b')], [declined]), peers: [] });
+
+      const peer = board.peers[0];
+      expect(peer?.outcome).toBe('DECLINED');
+      expect(peer?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'pass', 'fail']);
+      expect(peer?.steps.at(-1)?.detail).toBe('No boundary policy permits the proposed exchange.');
+      expect(peer?.diagnostic).toMatchObject({
+        decision: false,
+        reason: 'No boundary policy permits the proposed exchange.',
+        policyIds: [],
+        engineVersion: 'cedar 4.7',
+        counterProposal: { field: 'minSampleSize', from: 10, to: 50 },
+      });
+      expect(peer?.digestMismatch).toBeUndefined();
+    });
+
+    it('stops a BLOCKED peer at the digest step and never reaches the boundary', () => {
+      const blocked = handshake('lab-c', {
+        outcome: 'BLOCKED',
+        stage: 'attestation.digest',
+        reason: 'digest.not-approved: lab-c attests to a digest this organization has not approved',
+      });
+
+      const board = composeBoard({ own: own([blockedAtDigest('lab-c')], [blocked]), peers: [] });
+
+      const peer = board.peers[0];
+      expect(peer?.outcome).toBe('BLOCKED');
+      expect(peer?.steps.map((step) => [step.id, step.state])).toEqual([
+        ['evidence', 'pass'],
+        ['chain', 'pass'],
+        ['digest', 'fail'],
+        ['boundary', 'skipped'],
+      ]);
+      expect(peer?.digestMismatch).toEqual({ observed: digests.labC, approved: digests.honest });
+      // The changed line is a build fact and a node cannot diff two images.
+      expect(peer?.digestMismatch?.diff).toBeUndefined();
+      expect(peer?.diagnostic).toBeUndefined();
+    });
+
+    it('reads a stage in either spelling, so a digest refusal is not reported against the first step', () => {
+      // The verifier writes `digest` on its own span; the node's outcome carries
+      // the same stage as `attestation.digest`.
+      const blocked = handshake('lab-c', {
+        outcome: 'BLOCKED',
+        stage: 'attestation.digest',
+        reason: 'digest.not-approved: lab-c attests to a digest this organization has not approved',
+      });
+      const verdict = { ...blockedAtDigest('lab-c'), stage: 'attestation.digest' };
+
+      const board = composeBoard({ own: own([verdict], [blocked]), peers: [] });
+
+      expect(board.peers[0]?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'fail', 'skipped']);
+    });
+
+    it('renders an ERROR without an outcome, because an error is not a decision', () => {
+      const errored = handshake('lab-a', {
+        outcome: 'ERROR',
+        stage: 'error.engine',
+        reason: 'the Cedar engine returned diagnostics errors',
+      });
+
+      const board = composeBoard({ own: own([verified('lab-a')], [errored]), peers: [] });
+
+      expect(board.peers[0]?.outcome).toBeUndefined();
+      expect(board.peers[0]?.steps.at(-1)).toMatchObject({ state: 'fail' });
+    });
+
+    it('marks the step in flight while a handshake has not concluded', () => {
+      const board = composeBoard({
+        own: own([verified('lab-a', { outcome: 'VERIFIED', approvedDigests: [], observedDigest: digests.honest })], []),
+        peers: [],
+      });
+
+      // No handshake yet, so no card in the panel; the act has not moved either.
+      expect(board.peers).toEqual([]);
+      expect(board.act).toBe('organizations');
+    });
+
+    it('keeps the latest handshake per peer, because a card states where things stand', () => {
+      const first = handshake('lab-b', {
+        outcome: 'DECLINED',
+        stage: 'boundary.responder',
+        at: '2026-12-27T14:03:00.000Z',
+      });
+      const second = handshake('lab-b', { outcome: 'ADMITTED', at: '2026-12-27T14:03:30.000Z' });
+
+      const board = composeBoard({ own: own([verified('lab-b')], [first, second]), peers: [] });
+
+      expect(board.peers).toHaveLength(1);
+      expect(board.peers[0]?.outcome).toBe('ADMITTED');
+    });
+  });
+
+  describe('absence renders as absence', () => {
+    it('carries no perimeter, PSI, passport, result or verify section without a source', () => {
+      const board = composeBoard({
+        own: session({ ...clinicStatus, peerVerdicts: [verified('lab-a')], handshakes: [handshake('lab-a')] }),
+        peers: [],
+      });
+
+      expect(board.perimeter).toBeUndefined();
+      expect(board.psi).toBeUndefined();
+      expect(board.passport).toBeUndefined();
+      expect(board.result).toBeUndefined();
+      expect(board.verify).toBeUndefined();
+    });
+
+    it('draws the perimeter from the node that owns it, conclusion included', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('pharma')],
+        crossings: [
+          {
+            direction: 'in',
+            schema: 'CohortCriteria',
+            hash: `sha256/${'E'.repeat(43)}`,
+            summary: 'CohortCriteria',
+            at: '2026-12-27T14:03:01.000Z',
+          },
+        ],
+        perimeter: {
+          inside: [{ kind: 'note', label: 'Clinical notes read', count: 240 }],
+          agentConclusion: 'Biomarker X is not in these records; a laboratory is needed.',
+          modelCall: { calls: 3, signerHardwareBound: false },
+        },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('question');
+      expect(board.perimeter).toMatchObject({
+        nodeName: 'Clinic',
+        nodeHostname: host('clinic'),
+        inside: [{ kind: 'note', count: 240 }],
+        agentConclusion: 'Biomarker X is not in these records; a laboratory is needed.',
+        modelCall: { calls: 3, signerHardwareBound: false },
+      });
+      // Inbound: the criteria reached the Clinic before its agent ran, so a
+      // perimeter populated from egress alone would report an empty boundary.
+      expect(board.perimeter?.crossing).toEqual([
+        expect.objectContaining({ direction: 'in', schema: 'CohortCriteria' }),
+      ]);
+    });
+
+    it('moves to the result act when a result has crossed outbound', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-a')],
+        handshakes: [handshake('lab-a')],
+        crossings: [
+          {
+            direction: 'out',
+            schema: 'CohortResult',
+            hash: `sha256/${'F'.repeat(43)}`,
+            k: 10,
+            width: 20,
+            summary: 'CohortResult',
+            at: '2026-12-27T14:03:40.000Z',
+          },
+        ],
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('result');
+      expect(board.perimeter?.crossing[0]).toMatchObject({ direction: 'out', k: 10, width: 20 });
+    });
+  });
+
+  describe('the header', () => {
+    it('names one pinned digest per organization on the board, each with its cloud build', () => {
+      const own = session({ ...clinicStatus, peerVerdicts: [verified('pharma')] });
+      const pharma = publicStatus({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        peerVerdicts: [verified('clinic')],
+      });
+
+      const board = composeBoard({ own, peers: [pharma], order: [host('pharma'), host('clinic')] });
+
+      expect(board.header.pinned).toEqual([
+        { name: 'Pharma', digest: digests.honest, cloudBuild: 'api-6d36444' },
+        { name: 'Clinic', digest: digests.honest, cloudBuild: 'api-6d36444' },
+      ]);
+      expect(board.header.sessionId).toBe('s-demo');
+      expect(board.header.startedAt).toBe('2026-12-27T14:02:41.000Z');
+      // The indicator is on in exactly one scene of the storyboard, and nothing
+      // on a live board is sped up.
+      expect(board.header.speedFactor).toBeUndefined();
+    });
+  });
+});

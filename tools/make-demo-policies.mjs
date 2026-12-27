@@ -268,6 +268,7 @@ function trustSection(org) {
     peers: ORGS.filter((peer) => peer.id !== org.id).map((peer) => ({
       hostname: hostname(peer.id),
       organization: peer.id,
+      displayName: peer.displayName,
       cloud: peer.cloud,
       cloudBuild: CLOUD_BUILD,
     })),

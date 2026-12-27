@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CLINIC_PROPOSAL, Cohort } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
 
 /**
  * `POST /internal/handshake/initiate` — the one way a handshake is started from

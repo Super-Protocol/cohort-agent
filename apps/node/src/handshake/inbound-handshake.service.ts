@@ -231,6 +231,7 @@ export class InboundHandshakeService {
         stage: decision.stage,
         reason: decision.reason,
         'exchange.hash': decision.exchangeHash,
+        side: 'responder',
         ...(hostname === undefined ? {} : { 'peer.hostname': hostname }),
       },
       status: decision.outcome === 'ERROR' ? 'error' : 'ok',

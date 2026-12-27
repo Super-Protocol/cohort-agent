@@ -45,7 +45,7 @@ import { SessionViewService } from '../session/session-view.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { RecordingReceipts } from './recording-receipts.js';
 
-/** Repository root, from `apps/node/src/__tests__`. */
+/** Repository root, from `apps/node/src/testing`. */
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 export const CLOUD_BUILD = 'api-6d36444';
@@ -67,6 +67,8 @@ export interface Peer {
   /** The TLS front and the platform's Deployment Evidence; the gate is behind it. */
   readonly fake: FakePeer;
   readonly node: INestApplication;
+  /** Where this node listens on localhost — what the dashboard container reads. */
+  readonly nodeOrigin: string;
   readonly gate: INestApplication;
   readonly gateOrigin: string;
   /** The node's localhost surface, which only its own gate can reach. */
@@ -152,6 +154,7 @@ export class Cohort {
         hostname: fake.hostname,
         fake,
         node,
+        nodeOrigin: originOf(node),
         gate,
         gateOrigin: originOf(gate),
         nodeOrigin: originOf(node),

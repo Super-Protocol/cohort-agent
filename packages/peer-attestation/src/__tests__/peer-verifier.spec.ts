@@ -35,7 +35,15 @@ async function harness(options: HarnessOptions = {}) {
     peers:
       options.omit === 'peer'
         ? []
-        : [{ hostname: peer.hostname, organization: 'lab-a', cloud: CLOUD, cloudBuild: CLOUD_BUILD }],
+        : [
+            {
+              hostname: peer.hostname,
+              organization: 'lab-a',
+              displayName: 'Lab A',
+              cloud: CLOUD,
+              cloudBuild: CLOUD_BUILD,
+            },
+          ],
     approvedDigests:
       options.omit === 'digest'
         ? []
@@ -155,7 +163,15 @@ describe('PeerVerifier — a peer that fails a stage is BLOCKED', () => {
       (
         await buildPack({
           roots: [{ cloud: CLOUD, pem: stranger.rootPem }],
-          peers: [{ hostname: peer.hostname, organization: 'lab-a', cloud: CLOUD, cloudBuild: CLOUD_BUILD }],
+          peers: [
+            {
+              hostname: peer.hostname,
+              organization: 'lab-a',
+              displayName: 'Lab A',
+              cloud: CLOUD,
+              cloudBuild: CLOUD_BUILD,
+            },
+          ],
           approvedDigests: [
             {
               hostname: peer.hostname,

@@ -69,6 +69,7 @@ export class SessionViewService {
       ...optional('policy', this.#policy()),
       approvedPeers: this.config.peers.map((peer) => ({
         organization: peer.organization,
+        displayName: peer.displayName,
         hostname: peer.hostname,
         cloudBuild: peer.cloudBuild,
       })),
@@ -178,13 +179,26 @@ export class SessionViewService {
       const decisive = [...evaluations].reverse().find((evaluation) => evaluation.side !== 'responder-probe');
       return {
         peerHostname: outcome.hostname,
-        direction: 'outbound' as const,
+        // The requester's half is outbound, the responder's is inbound. The
+        // dashboard's handshake panel is the peers this node contacted; a peer
+        // that contacted it is on an organization card instead.
+        direction: outcome.side === 'responder' ? ('inbound' as const) : ('outbound' as const),
         outcome: outcome.outcome as HandshakeView['outcome'],
         stage: outcome.stage,
         reason: outcome.reason,
         exchangeHash: outcome.exchangeHash,
         spanId: outcome.spanId,
         ...optional('cedar', decisive),
+        // The policy that refused the offer is the determining policy of the
+        // evaluation that refused it; with no determining policy there is nothing
+        // to attribute the refusal to, and the offer is left off the screen
+        // rather than attributed to the engine in general.
+        ...optional(
+          'counterProposal',
+          outcome.counter === undefined || decisive?.policyIds[0] === undefined
+            ? undefined
+            : { ...outcome.counter, refusedBy: decisive.policyIds[0] },
+        ),
         at: outcome.at.toISOString(),
       };
     });

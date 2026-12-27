@@ -13,9 +13,9 @@ import { SPAN } from '@cohort-agent/receipts';
 import type { AdmittedCaller, AdmittedPassport, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
 import { organizationPackSchema } from '@cohort-agent/schemas';
 import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
-import { RecordingReceipts } from '../__tests__/recording-receipts.js';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { PassportCheck, PassportService } from '../passport/passport.service.js';
+import { RecordingReceipts } from '../testing/recording-receipts.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');

@@ -7,7 +7,7 @@ import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import type { PassportPlan } from '../passport/passport.service.js';
-import { CLINIC_PROPOSAL, Cohort, type Peer } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
 
 /**
  * Pharma → Clinic → Lab A: the chain, and what it refuses (SUP-1247 acceptance).

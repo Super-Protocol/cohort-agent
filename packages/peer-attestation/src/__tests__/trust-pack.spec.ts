@@ -22,7 +22,9 @@ const firstDigest = {
   digest: 'A'.repeat(64),
 };
 
-const peers = [{ hostname: 'lab-a.example', organization: 'lab-a', cloud: 'cloud-1', cloudBuild: 'build-523' }];
+const peers = [
+  { hostname: 'lab-a.example', organization: 'lab-a', displayName: 'Lab A', cloud: 'cloud-1', cloudBuild: 'build-523' },
+];
 const digests = [
   firstDigest,
   { hostname: 'lab-a.example', cloudBuild: 'build-524', listingVersion: 'v0.1.0', digest: 'b'.repeat(64) },

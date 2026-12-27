@@ -289,7 +289,16 @@ export const publicNodeStatusSchema = z
     policy: nodePolicyViewSchema.optional(),
     /** The peers this organization's officer approved, from the pack. */
     approvedPeers: z
-      .array(z.object({ organization: tokenSchema, hostname: hostnameSchema, cloudBuild: tokenSchema }).strict())
+      .array(
+        z
+          .object({
+            organization: tokenSchema,
+            displayName: z.string().min(1),
+            hostname: hostnameSchema,
+            cloudBuild: tokenSchema,
+          })
+          .strict(),
+      )
       .min(0),
     peerVerdicts: z.array(peerVerdictViewSchema),
     handshakes: z.array(handshakeViewSchema),

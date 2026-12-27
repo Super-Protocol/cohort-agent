@@ -42,7 +42,7 @@ async function verifierFor(
   const { pack } = await buildPack({
     organization: 'cohort-dev-check',
     roots: certificates.map((certificate, index) => ({ cloud: 'live', name: `live-root-${index}`, pem: certificate })),
-    peers: [{ hostname: host as string, organization: 'live', cloud: 'live', cloudBuild }],
+    peers: [{ hostname: host as string, organization: 'live', displayName: 'Live peer', cloud: 'live', cloudBuild }],
     approvedDigests: approvedDigests.map((digest) => ({
       hostname: host as string,
       cloudBuild,

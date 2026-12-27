@@ -22,7 +22,21 @@ export class PeerObservations {
   /** Record one receipt. Spans that name no peer are ignored, not guessed about. */
   observe(span: ObservableSpan, at: Date): void {
     const attributes = span.attributes;
-    const peer = this.#peer(text(attributes['peer.hostname']), at);
+    const hostname = text(attributes['peer.hostname']);
+    if (hostname === undefined) return;
+
+    /*
+     * A `handshake.outcome` span names a peer without being an observation of
+     * one: a boundary decision is about a request, and the side that decided it
+     * may never have run a verification — a responder's node decides what its
+     * gate already attested for it. Such a span updates an observation that
+     * exists and creates none, so this is never a list of peers somebody has
+     * "verified" with nothing behind the word.
+     */
+    const peer =
+      span.name === 'handshake.outcome' && !isAttestationStage(text(attributes.stage))
+        ? (this.#byHostname.get(hostname) ?? null)
+        : this.#peer(hostname, at);
     if (peer === null) return;
 
     switch (span.name) {
@@ -85,8 +99,7 @@ export class PeerObservations {
     return this.#byHostname.get(hostname);
   }
 
-  #peer(hostname: string | undefined, at: Date): ObservedPeer | null {
-    if (hostname === undefined) return null;
+  #peer(hostname: string, at: Date): ObservedPeer | null {
     const existing = this.#byHostname.get(hostname);
     if (existing !== undefined) return existing;
     const peer: ObservedPeer = { hostname, at };
@@ -161,6 +174,18 @@ export function attestationOf(outcome: string, stage: string | undefined): 'VERI
   if (outcome === 'BLOCKED') return 'BLOCKED';
   if (outcome === 'ERROR') return 'ERROR';
   return stage?.startsWith('attestation.') === true ? 'BLOCKED' : 'ERROR';
+}
+
+/**
+ * Whether a `handshake.outcome` stage belongs to the attestation pipeline.
+ *
+ * `boundary.*` is the Cedar decision and `error.*` is a failure of this side's own
+ * machinery; everything else — `attestation.digest`, or the gate's bare `proof`
+ * and `pre-check` — is a verdict about the peer.
+ */
+function isAttestationStage(stage: string | undefined): boolean {
+  if (stage === undefined) return false;
+  return !stage.startsWith('boundary.') && !stage.startsWith('error.');
 }
 
 /** `kind/challenge/binding`, as `encodeSignerBinding` writes it. */

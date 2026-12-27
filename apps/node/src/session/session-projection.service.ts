@@ -101,6 +101,10 @@ export class SessionProjection {
           stage: text(attributes.stage) ?? '',
           reason: text(attributes.reason) ?? '',
           exchangeHash,
+          // `requester` is this node asking, `responder` is it answering. Absent
+          // only on a span written before this attribute existed.
+          side: text(attributes.side) === 'responder' ? 'responder' : 'requester',
+          ...pick('counter', counterOf(attributes)),
           spanId,
           at,
         });
@@ -225,11 +229,23 @@ export interface ObservedPolicy {
 export interface ObservedOutcome {
   hostname: string;
   outcome: string;
+  side: 'requester' | 'responder';
+  /** What the single counter-proposal moved, when there was one. */
+  counter?: { field: string; from: number; to: number };
   stage: string;
   reason: string;
   exchangeHash: string;
   spanId: string;
   at: Date;
+}
+
+/** `counter.field` / `counter.from` / `counter.to`, present only on a refused offer. */
+function counterOf(attributes: NodeReceiptSpan['attributes']): { field: string; from: number; to: number } | undefined {
+  const field = text(attributes['counter.field']);
+  const from = number(attributes['counter.from']);
+  const to = number(attributes['counter.to']);
+  if (field === undefined || from === undefined || to === undefined) return undefined;
+  return { field, from, to };
 }
 
 function list(value: unknown): string[] | undefined {

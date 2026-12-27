@@ -104,6 +104,14 @@ export const organizationPackSchema = z
               .object({
                 hostname: hostnameSchema,
                 organization: tokenSchema,
+                /**
+                 * What to call this peer on screen. The officer approves who a
+                 * peer is and what it is named in one signature, so a card for a
+                 * peer whose own status page is unreachable — a blocked one, for
+                 * instance — is still named from something that was approved
+                 * rather than from the peer's own claim (SUP-1249).
+                 */
+                displayName: z.string().min(1).max(40),
                 cloud: tokenSchema,
                 cloudBuild: tokenSchema,
               })
