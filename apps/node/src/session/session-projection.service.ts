@@ -1,5 +1,5 @@
 import { type ObservedPeer, PeerObservations } from '@cohort-agent/peer-attestation';
-import type { CedarDecisionView, CrossingView, PsiView } from '@cohort-agent/schemas';
+import type { CedarDecisionView, CrossingView } from '@cohort-agent/schemas';
 import { Injectable } from '@nestjs/common';
 
 import type { NodeReceiptSpan } from '../receipts/receipts.port.js';
@@ -37,7 +37,8 @@ export class SessionProjection {
   readonly #outcomes = new Map<string, ObservedOutcome>();
   readonly #crossings: CrossingView[] = [];
   readonly #inside = new Map<InsideKind, number>();
-  #psi: PsiView | null = null;
+  #psi: ObservedPsiRun | null = null;
+  #psiMatches: number | null = null;
   #agentConclusion: string | null = null;
   #modelCalls = 0;
 
@@ -129,16 +130,26 @@ export class SessionProjection {
       }
 
       case 'psi.run': {
-        this.#count('psi-round');
+        /*
+         * One span per run, written when the run is over (SUP-1246), carrying
+         * what a published receipt may: the protocol, the library, which side
+         * this node took, its own input size as a bucket and the result's hash.
+         * The cardinality is deliberately not in it, so it is not read here —
+         * it reaches the node's own screen as session state (`psiMatched`).
+         *
+         * A run that failed is recorded like any other step and is not a state
+         * the board has: the PSI panel reports an exchange, and `status: error`
+         * on this span is the session having stopped, which the board shows by
+         * having no result rather than by colouring one.
+         */
+        const side = text(attributes['psi.side']);
         this.#psi = {
-          status: text(attributes['psi.result_hash']) === undefined ? 'running' : 'done',
+          failed: span.status === 'error',
           protocol: text(attributes['psi.protocol']) ?? '',
-          round: number(attributes['psi.round']) ?? this.#inside.get('psi-round') ?? 0,
-          totalRounds: number(attributes['psi.total_rounds']) ?? 0,
-          ...pick('selfSizeBucket', text(attributes['psi.input_size_self_bucket'])),
-          ...pick('peerSizeBucket', text(attributes['psi.input_size_peer_bucket'])),
-          ...pick('matches', number(attributes['psi.matches'])),
-          ...pick('resultHash', text(attributes['psi.result_hash'])),
+          libraryVersion: text(attributes['psi.library_version']),
+          side: side === 'client' || side === 'server' ? side : undefined,
+          selfSizeBucket: text(attributes['psi.input_size_self_bucket']),
+          resultHash: text(attributes['psi.result_hash']),
         };
         return;
       }
@@ -200,8 +211,25 @@ export class SessionProjection {
     return this.#inside;
   }
 
-  get psi(): PsiView | null {
+  /** The completed run this node's receipts describe, if it has run one. */
+  get psi(): ObservedPsiRun | null {
     return this.#psi;
+  }
+
+  /**
+   * The cardinality the intersection returned.
+   *
+   * Session state, like the agent's conclusion and for the same reason: the
+   * receipt carries the result's *hash*, because a receipt is published and this
+   * number is what the egress gateway rounds and thresholds before anything may
+   * carry it out (architecture 5.4). The node's own screen may show it.
+   */
+  psiMatched(matches: number): void {
+    this.#psiMatches = matches;
+  }
+
+  get psiMatches(): number | null {
+    return this.#psiMatches;
   }
 
   get agentConclusion(): string | null {
@@ -217,7 +245,25 @@ export class SessionProjection {
   }
 }
 
+/**
+ * What stayed inside the perimeter, in the design's vocabulary.
+ *
+ * `psi-round` has no producer here on purpose: a round's payload is a message
+ * that *crosses*, and the receipts record the crossing. What stays inside is the
+ * computation, which nothing counts yet — so the board shows no PSI row rather
+ * than a count of something else (SUP-1248 wires the session that has one).
+ */
 export type InsideKind = 'note' | 'model-call' | 'candidate-table' | 'psi-round';
+
+/** What a `psi.run` receipt says about a finished run. */
+export interface ObservedPsiRun {
+  failed: boolean;
+  protocol: string;
+  libraryVersion?: string | undefined;
+  side?: 'client' | 'server' | undefined;
+  selfSizeBucket?: string | undefined;
+  resultHash?: string | undefined;
+}
 
 export interface ObservedPolicy {
   hash: string;

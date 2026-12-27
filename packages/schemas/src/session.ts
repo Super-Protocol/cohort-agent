@@ -187,18 +187,39 @@ export const handshakeViewSchema = z
   })
   .strict();
 
-/** `psi.run` — the private set intersection, rounds and cardinality only. */
+/**
+ * The private set intersection, from what its receipts actually record.
+ *
+ * `psi.run` is written once, when a run is over (SUP-1246), so it describes a
+ * finished run and nothing else; progress through the exchange is the
+ * `PsiRound` messages that crossed the boundary, which have receipts of their
+ * own. Those two are the whole of what a side can say in public.
+ *
+ * **The cardinality is not here.** The intersection size is the number the egress
+ * gateway rounds and thresholds before it may leave, and `psi.run` deliberately
+ * carries only its hash (architecture 5.4, ADR-008). It is session state inside
+ * the perimeter — {@link perimeterViewSchema} — and a status page that published
+ * it would be the one place in this application where a raw count crossed a
+ * boundary without passing the gateway.
+ */
 export const psiViewSchema = z
   .object({
+    /** `done` once the run wrote its receipt; `running` while only its rounds have crossed. */
     status: z.enum(['running', 'done']),
-    /** `psi.protocol`, e.g. `ecdh-psi`. Never the library's package name. */
+    /** `psi.protocol`, e.g. `ecdh-psi-p256`. Never the library's package name. */
     protocol: z.string().min(1),
-    round: z.int().min(0),
-    totalRounds: z.int().min(0),
+    /** `psi.library_version` — which is the library's name, where it belongs. */
+    libraryVersion: z.string().min(1).optional(),
+    /** `psi.side`: which half of the two-message protocol this node ran. */
+    side: z.enum(['client', 'server']).optional(),
+    /**
+     * Rounds of the protocol this node's receipts account for, and how many it
+     * has. `total` comes from the PSI package the node runs, so the number is a
+     * property of the attested code rather than of the screen.
+     */
+    rounds: z.object({ completed: z.int().min(0), total: z.int().min(1) }).strict(),
     /** `psi.input_size_self_bucket` — a bucket, never the exact size. */
     selfSizeBucket: z.string().min(1).optional(),
-    peerSizeBucket: z.string().min(1).optional(),
-    matches: z.int().min(0).optional(),
     /** `psi.result_hash`, in whichever framing the party writes it (SUP-1246). */
     resultHash: payloadHashSchema.optional(),
   })
@@ -283,6 +304,16 @@ export const perimeterViewSchema = z
       .object({ calls: z.int().min(1), signerHardwareBound: z.literal(false) })
       .strict()
       .optional(),
+    /**
+     * The cardinality the private set intersection returned.
+     *
+     * Inside the perimeter for the same reason the conclusion is: `psi.run`
+     * records the result's hash and not the number, because a receipt is
+     * published and this number is the one the egress gateway rounds and
+     * thresholds before anything may carry it out (architecture 5.4). The node's
+     * own screen may show it; no status page does.
+     */
+    psiMatches: z.int().min(0).optional(),
   })
   .strict();
 

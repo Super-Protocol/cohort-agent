@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { type PsiSessionError, PsiSessionService } from '../psi/psi-session.service.js';
-import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer, readCommittedPack } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer, readCommittedPack } from '../testing/index.js';
 
 /**
  * The stage-3 acceptance: two admitted nodes compute an intersection neither of them revealed,

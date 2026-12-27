@@ -281,6 +281,49 @@ describe('composing the board from node documents', () => {
       ]);
     });
 
+    it('shows the PSI exchange without a count, and the count only from its own perimeter', () => {
+      const exchange = {
+        status: 'done' as const,
+        protocol: 'ecdh-psi-p256',
+        libraryVersion: '@openmined/psi.js@2.0.6',
+        side: 'client' as const,
+        rounds: { completed: 2, total: 2 },
+        selfSizeBucket: '100-1000',
+        resultHash: 'c'.repeat(64),
+      };
+
+      const withoutPerimeter = composeBoard({
+        own: session({ ...clinicStatus, peerVerdicts: [verified('lab-a')], psi: exchange }),
+        peers: [],
+      });
+
+      expect(withoutPerimeter.psi).toMatchObject({
+        status: 'done',
+        protocol: 'ecdh-psi-p256',
+        round: 2,
+        totalRounds: 2,
+        selfSizeBucket: '100-1000',
+        resultHash: 'c'.repeat(64),
+      });
+      // The cardinality is the number the egress gateway rounds and thresholds;
+      // `psi.run` carries its hash, so the exchange alone cannot put it on screen.
+      expect(withoutPerimeter.psi?.matches).toBeUndefined();
+      // Nor can a peer's status page: the board reads no peer's perimeter.
+      expect(withoutPerimeter.psi?.peerSizeBucket).toBeUndefined();
+
+      const withPerimeter = composeBoard({
+        own: session({
+          ...clinicStatus,
+          peerVerdicts: [verified('lab-a')],
+          psi: exchange,
+          perimeter: { inside: [{ kind: 'psi-round', label: 'PSI rounds', count: 2 }], psiMatches: 42 },
+        }),
+        peers: [],
+      });
+
+      expect(withPerimeter.psi?.matches).toBe(42);
+    });
+
     it('moves to the result act when a result has crossed outbound', () => {
       const own = session({
         ...clinicStatus,

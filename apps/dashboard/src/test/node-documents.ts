@@ -93,12 +93,13 @@ export function publicStatus(options: StatusOptions): PublicNodeStatus {
   });
 }
 
-export type SessionOptions = StatusOptions & Partial<Pick<NodeSessionState, 'perimeter' | 'crossings'>>;
+export type SessionOptions = StatusOptions & Partial<Pick<NodeSessionState, 'perimeter' | 'crossings' | 'psi'>>;
 
 export function session(options: SessionOptions): NodeSessionState {
   return nodeSessionSchema.parse({
     ...publicStatus(options),
     ...(options.crossings === undefined ? {} : { crossings: options.crossings }),
+    ...(options.psi === undefined ? {} : { psi: options.psi }),
     ...(options.perimeter === undefined ? {} : { perimeter: options.perimeter }),
   });
 }

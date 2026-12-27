@@ -213,8 +213,20 @@ declare.
 frame during the question scene. The perimeter is wired for either answer — the conclusion line
 comes from node session state, and the notes would be a second element next to it.
 
+**The PSI panel reads SUP-1246's receipts.** `psi.run` is written once, when a run is over, and
+carries the protocol, the library, this side's input size as a bucket, the result's hash and which
+half of the two-message protocol the node ran. Progress is the `PsiRound` messages that crossed,
+which have receipts of their own, and how many rounds the protocol has comes from `PSI_ROUNDS` in
+`@cohort-agent/psi` — from the code the node runs, not from the screen. `peerSizeBucket` stays
+empty: a peer's input size is on that peer's receipt, which this board does not read.
+
+**`PsiState.matches` is perimeter state, not a receipt attribute.** The cardinality is the number
+the egress gateway rounds and thresholds before it may leave, so `psi.run` carries its hash and
+nothing else (architecture 5.4). It reaches the screen the way the agent's conclusion does, from
+the node's own session, and the public status document has no field for it.
+
 **What is wired but has nothing to show yet.** `PerimeterState.inside`, `agentConclusion`,
-`modelCall`, `PsiState` and `PassportScopeState` are read from the spans and the session the way
-ADR-006 section 7 names them, and the board renders their absence until SUP-1246, SUP-1247 and
-SUP-1248 produce them. `CohortResultState` and the `verify` terminal have no producer at all yet:
-the result is SUP-1248's and the CLI's `--json` line mode is SUP-1250's, as this file asked.
+`modelCall` and `PassportScopeState` are read the way ADR-006 section 7 names them, and the board
+renders their absence until SUP-1247 and SUP-1248 produce them. `CohortResultState` and the
+`verify` terminal have no producer at all yet: the result is SUP-1248's and the CLI's `--json` line
+mode is SUP-1250's, as this file asked.

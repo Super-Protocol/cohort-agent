@@ -138,6 +138,31 @@ describe('the session projection', () => {
       expect(projection.outcomes[0]).toMatchObject({ side: 'responder', outcome: 'ADMITTED' });
     });
 
+    it('does not invent a peer from a passport refusal either', () => {
+      // A chain this node would not accept is a refusal about a *request*
+      // (SUP-1247), reached after the gate attested the caller and without this
+      // node verifying anything. Published as a verdict it would be an outbound
+      // verification that never ran — and, being the newest verdict about that
+      // caller, the one the board picks, with no observed digest and no card.
+      const projection = new SessionProjection();
+
+      observe(projection, {
+        name: 'handshake.outcome',
+        attributes: {
+          'peer.hostname': 'pharma.conf-apps.superprotocol.dev',
+          outcome: 'BLOCKED',
+          stage: 'passport.claims',
+          reason: 'passport.scope-widened: the presented chain widens the scope it was granted',
+          'exchange.hash': `sha256/${'H'.repeat(43)}`,
+          side: 'responder',
+        },
+      });
+
+      expect(projection.peers).toEqual([]);
+      expect(projection.outcomes).toHaveLength(1);
+      expect(projection.outcomes[0]).toMatchObject({ outcome: 'BLOCKED', stage: 'passport.claims' });
+    });
+
     it('does record a peer from an attestation refusal, which is a verdict about it', () => {
       const projection = new SessionProjection();
 
@@ -252,31 +277,66 @@ describe('the session projection', () => {
       ]);
     });
 
-    it('counts model calls and PSI rounds from their own spans', () => {
+    it('counts model calls from their own spans', () => {
       const projection = new SessionProjection();
 
       observe(projection, { name: 'agent.model.call', attributes: { 'model.name': 'qwen' } });
       observe(projection, { name: 'agent.model.call', attributes: { 'model.name': 'qwen' } });
-      observe(projection, {
-        name: 'psi.run',
-        attributes: { 'psi.protocol': 'ecdh-psi', 'psi.input_size_self_bucket': '100-1000' },
-      });
 
       expect(projection.modelCalls).toBe(2);
       expect(projection.inside.get('model-call')).toBe(2);
-      expect(projection.inside.get('psi-round')).toBe(1);
-      expect(projection.psi).toMatchObject({ status: 'running', protocol: 'ecdh-psi', selfSizeBucket: '100-1000' });
+      // No PSI row from a `psi.run` span: what that span records is a run that
+      // finished, and what stays inside the perimeter is the computation, which
+      // nothing counts yet.
+      expect(projection.inside.get('psi-round')).toBeUndefined();
     });
 
-    it('calls the PSI run done only once a result hash was written', () => {
+    it('reads a PSI run from the attributes its receipt actually carries', () => {
+      // The span SUP-1246 writes, exactly: protocol, library, this side's input
+      // size as a bucket, the result's hash and which half of the protocol ran.
       const projection = new SessionProjection();
 
       observe(projection, {
         name: 'psi.run',
-        attributes: { 'psi.protocol': 'ecdh-psi', 'psi.result_hash': 'c'.repeat(64), 'psi.matches': 42 },
+        attributes: {
+          'psi.protocol': 'ecdh-psi-p256',
+          'psi.library_version': '@openmined/psi.js@2.0.6',
+          'psi.input_size_self_bucket': '100-1000',
+          'psi.result_hash': 'c'.repeat(64),
+          'psi.side': 'client',
+        },
       });
 
-      expect(projection.psi).toMatchObject({ status: 'done', matches: 42, resultHash: 'c'.repeat(64) });
+      expect(projection.psi).toEqual({
+        failed: false,
+        protocol: 'ecdh-psi-p256',
+        libraryVersion: '@openmined/psi.js@2.0.6',
+        side: 'client',
+        selfSizeBucket: '100-1000',
+        resultHash: 'c'.repeat(64),
+      });
+      // The cardinality is not on the receipt and is not invented from one.
+      expect(projection.psiMatches).toBeNull();
+    });
+
+    it('marks a run that failed, which the span status is the only record of', () => {
+      const projection = new SessionProjection();
+
+      observe(projection, {
+        name: 'psi.run',
+        attributes: { 'psi.protocol': 'ecdh-psi-p256', 'psi.result_hash': 'd'.repeat(64) },
+        status: 'error',
+      });
+
+      expect(projection.psi?.failed).toBe(true);
+    });
+
+    it('takes the intersection size from the node, because the receipt carries its hash', () => {
+      const projection = new SessionProjection();
+
+      projection.psiMatched(42);
+
+      expect(projection.psiMatches).toBe(42);
     });
 
     it("takes the agent's conclusion from the node, because no receipt carries it", () => {

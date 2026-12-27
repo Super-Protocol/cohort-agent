@@ -86,3 +86,26 @@ before anything could be drawn:
 - The public status page is a new unauthenticated surface on the gate. It is read-only, it is
   parsed against the published schema by anything that reads it, and what it may contain is
   bounded by this ADR rather than by what happens to be in scope at the time.
+- **The board hostname is the organization's own surface to protect.** The perimeter view never
+  leaves loopback as a *document* — `/internal/session` is reachable from the dashboard container
+  of the Pod and from nowhere on the network — but the dashboard **renders** it, and the chart
+  serves the dashboard on `dashboard.hostname` through an Ingress with no authentication in front
+  of it. Anyone who knows that hostname can therefore read the inside counts, the model calls and
+  the agent's conclusion. For the recording stand, whose every record is synthetic and marked so
+  (ADR-007 item 8), that is acceptable and deliberate. It is a consequence and not an implication:
+  a node that handles anything but synthetic data must not enable the dashboard without an access
+  control in front of that hostname, and the chart is off by default for this reason as much as
+  for the digest.
+- **The cardinality of the intersection is not published.** `psi.run` records the result's *hash*
+  and not the number, because a receipt is published and the count is exactly what the egress
+  gateway rounds and thresholds before it may leave (architecture 5.4). It reaches the screen as
+  session state inside the perimeter, like the agent's conclusion, and the public status document
+  has no field for it — which the schema tests assert, because a field added later would be the
+  one place in this application where a raw count crossed a boundary without the gateway.
+- **A peer's status page is fetched over web-PKI TLS, not over a pinned channel.** Nothing a peer
+  says about itself is treated as attested: the document is parsed against the published schema,
+  the identity and boundary on its card are its own officer's signature, and every attestation
+  claim beside them is a verdict *somebody else* reached over a pinned channel. The card's claims
+  are therefore not transported over the attested channel, and nothing on the screen says they
+  were. A status page that lies can change a display name and a policy summary; it cannot change a
+  digest, a verdict or an outcome, because it is not the source of any of them.

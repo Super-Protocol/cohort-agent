@@ -63,6 +63,12 @@ COHORT_BOARD_TIMEOUT_MS=2000                     # when a node counts as unreach
 enabling it changes the Deployment spec and therefore the evidence digest, so it is a decision a
 deployment makes rather than a default. `listing/chart/README.md` has the values.
 
+The board hostname serves the inside of the perimeter — counts, model calls, the agent's
+conclusion — to anyone who asks, because it renders what `/internal/session` keeps on loopback and
+the Ingress has no authentication in front of it. That is deliberate for a stand whose every record
+is synthetic; a node handling anything else must put an access control in front of that hostname
+(ADR-009, Consequences).
+
 ## The recording
 
 `pnpm test-e2e` stands up five real nodes in one process — real gates, real pinned channels, both

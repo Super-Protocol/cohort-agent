@@ -445,17 +445,30 @@ function perimeterState(own: NodeSessionState): PerimeterState | null {
   return state;
 }
 
+/**
+ * The PSI panel.
+ *
+ * The exchange is public — protocol, rounds, this side's bucket, the result's
+ * hash — and the **cardinality is not**: it comes from the viewing node's own
+ * perimeter, because `psi.run` records the result's hash and not the number
+ * (architecture 5.4). A peer's status page therefore cannot put a count on this
+ * screen, and the panel shows the exchange without one.
+ *
+ * `peerSizeBucket` stays unset: a peer's input size is on that peer's own
+ * `psi.run` receipt, which this board does not read. The panel renders the
+ * absence, and the note under it already says sizes are inferable from message
+ * lengths rather than hidden.
+ */
 function psiState(own: NodeSessionState): PsiState | null {
   if (own.psi === undefined) return null;
   const state: PsiState = {
     status: own.psi.status,
     protocol: own.psi.protocol,
-    round: own.psi.round,
-    totalRounds: own.psi.totalRounds,
+    round: own.psi.rounds.completed,
+    totalRounds: own.psi.rounds.total,
   };
   if (own.psi.selfSizeBucket !== undefined) state.selfSizeBucket = own.psi.selfSizeBucket;
-  if (own.psi.peerSizeBucket !== undefined) state.peerSizeBucket = own.psi.peerSizeBucket;
-  if (own.psi.matches !== undefined) state.matches = own.psi.matches;
+  if (own.perimeter?.psiMatches !== undefined) state.matches = own.perimeter.psiMatches;
   if (own.psi.resultHash !== undefined) state.resultHash = own.psi.resultHash;
   return state;
 }

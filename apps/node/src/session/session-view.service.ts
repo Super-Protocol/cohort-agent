@@ -1,4 +1,5 @@
 import { type ObservedPeer, PeerVerifier, verdictOf } from '@cohort-agent/peer-attestation';
+import { PSI_PROTOCOL, PSI_ROUNDS } from '@cohort-agent/psi';
 import {
   type CedarRuleView,
   type HandshakeView,
@@ -8,8 +9,10 @@ import {
   nodeSessionSchema,
   type PeerVerdictView,
   type PerimeterNodeView,
+  type PsiView,
   type PublicNodeStatus,
   publicNodeStatusSchema,
+  type SchemaName,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable } from '@nestjs/common';
 
@@ -76,7 +79,7 @@ export class SessionViewService {
       peerVerdicts: this.projection.peers.map((peer) => this.#verdict(peer)),
       handshakes: this.#handshakes(),
       crossings: [...this.projection.crossings],
-      ...optional('psi', this.projection.psi),
+      ...optional('psi', this.#psi()),
     });
   }
 
@@ -205,6 +208,43 @@ export class SessionViewService {
   }
 
   /**
+   * The private set intersection, from the receipts of the run and of the rounds
+   * that crossed.
+   *
+   * A `psi.run` receipt is written when a run is over, so it is the `done`
+   * state; before it, the `PsiRound` messages that crossed are what a side can
+   * report, and they are `running`. How many rounds the protocol has comes from
+   * the package the node runs, not from a number this file knows.
+   *
+   * A failed run is absent rather than rendered: the panel reports an exchange
+   * and its result, and the design has no state for a run that stopped — the
+   * receipt still records it, and `verify` is where that is read.
+   */
+  #psi(): PsiView | undefined {
+    const run = this.projection.psi;
+    const crossed = this.projection.crossings.filter((crossing) => crossing.schema === PSI_ROUND).length;
+    if (run === null) {
+      if (crossed === 0) return undefined;
+      return {
+        status: 'running',
+        protocol: PSI_PROTOCOL,
+        rounds: { completed: Math.min(crossed, PSI_ROUNDS), total: PSI_ROUNDS },
+      };
+    }
+    if (run.failed) return undefined;
+    return {
+      status: 'done',
+      protocol: run.protocol === '' ? PSI_PROTOCOL : run.protocol,
+      ...optional('libraryVersion', run.libraryVersion),
+      ...optional('side', run.side),
+      // The run wrote its receipt, so every message of the exchange crossed.
+      rounds: { completed: PSI_ROUNDS, total: PSI_ROUNDS },
+      ...optional('selfSizeBucket', run.selfSizeBucket),
+      ...optional('resultHash', run.resultHash),
+    };
+  }
+
+  /**
    * The inside of the perimeter.
    *
    * Absent until the node has something inside it to report: the counts come from
@@ -217,10 +257,13 @@ export class SessionViewService {
       .map(([kind, count]) => ({ kind, label: INSIDE_LABEL[kind], count }));
     const conclusion = this.projection.agentConclusion;
     const calls = this.projection.modelCalls;
-    if (inside.length === 0 && conclusion === null) return undefined;
+    const matches = this.projection.psiMatches;
+    if (inside.length === 0 && conclusion === null && matches === null) return undefined;
     return {
       inside,
       ...optional('agentConclusion', conclusion),
+      // The cardinality the intersection returned, which no receipt carries.
+      ...optional('psiMatches', matches),
       // The model endpoint is reached over a verified confidential channel, and
       // its evidence signer is not hardware-bound. The screen says so, because
       // ADR-008 does not let that claim be rounded up.
@@ -228,6 +271,9 @@ export class SessionViewService {
     };
   }
 }
+
+/** The A2A message that carries one round, as `message.schema` names it. */
+const PSI_ROUND: SchemaName = 'PsiRound';
 
 const INSIDE_LABEL = {
   note: 'Clinical notes read',

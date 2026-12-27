@@ -111,7 +111,7 @@ version a deployment runs, and "with the dashboard" is one.
 | Value | |
 |---|---|
 | `dashboard.enabled` | Off by default. |
-| `dashboard.hostname` | The host the board is served on. Its **own**, never a path under the gate's: everything on the gate's hostname is protocol surface a peer reads before it trusts anything. Required when enabled. |
+| `dashboard.hostname` | The host the board is served on. Its **own**, never a path under the gate's: everything on the gate's hostname is protocol surface a peer reads before it trusts anything. Required when enabled. **Serve it to the right people.** |
 | `dashboard.peerStatusUrls` | The other organizations' public status pages (`https://<peer>/public/status`). The only addresses the dashboard reaches over the network; its own node and gate it reads over loopback. |
 | `dashboard.boardOrder` | Hostnames in the order the organizations appear on screen. |
 

@@ -1,4 +1,5 @@
 import type { ReceiptAttributeValue, ReceiptEmitter, ReceiptSpan } from './receipts.js';
+import type { AttestationStage } from './types.js';
 
 /**
  * What a side observed about its peers, read off its own receipts.
@@ -193,15 +194,40 @@ export function attestationOf(outcome: string, stage: string | undefined): 'VERI
 }
 
 /**
- * Whether a `handshake.outcome` stage belongs to the attestation pipeline.
+ * The closed attestation vocabulary, as a side writes it on an outcome span.
  *
- * `boundary.*` is the Cedar decision and `error.*` is a failure of this side's own
- * machinery; everything else — `attestation.digest`, or the gate's bare `proof`
- * and `pre-check` — is a verdict about the peer.
+ * Typed as a record over {@link AttestationStage} rather than a list of strings:
+ * a stage added to that union does not compile until it is listed here, and the
+ * failure is at the one place that decides what counts as a verification.
+ */
+const ATTESTATION_STAGES: Record<AttestationStage, true> = {
+  'pre-check': true,
+  'tls-pin': true,
+  evidence: true,
+  digest: true,
+  identity: true,
+  'key-binding': true,
+  proof: true,
+};
+
+/**
+ * Whether a `handshake.outcome` stage is a verdict about the peer.
+ *
+ * An allow-list, not a deny-list, and the difference is a bug this had: the
+ * stages a node writes are open — `boundary.*` for a Cedar decision, `error.*`
+ * for its own machinery, `passport.*` for a chain it would not accept (SUP-1247)
+ * — while the attestation vocabulary is closed. Reading "not a boundary decision"
+ * as "a verification" published a passport refusal as an attestation verdict of a
+ * check the node never ran, under a hostname whose card then had no observed
+ * digest and dropped off the board.
+ *
+ * The node prefixes the stage it relays (`attestation.digest`); the gate writes
+ * it bare (`digest`), because its own verifier produced it.
  */
 function isAttestationStage(stage: string | undefined): boolean {
   if (stage === undefined) return false;
-  return !stage.startsWith('boundary.') && !stage.startsWith('error.');
+  if (stage.startsWith('attestation.')) return true;
+  return Object.hasOwn(ATTESTATION_STAGES, stage);
 }
 
 /** `kind/challenge/binding`, as `encodeSignerBinding` writes it. */
