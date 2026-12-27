@@ -6,6 +6,7 @@ import {
   handshakeDecisionSchema,
   identityDocumentSchema,
   internalExchangeSchema,
+  internalInitiateSchema,
 } from './handshake.js';
 import { organizationPackSchema, policySetManifestSchema } from './policy-set.js';
 
@@ -29,6 +30,7 @@ const DOCUMENT_SCHEMAS = {
   HandshakeDecision: handshakeDecisionSchema,
   AdmittedCaller: admittedCallerSchema,
   InternalExchange: internalExchangeSchema,
+  InternalInitiate: internalInitiateSchema,
   IdentityDocument: identityDocumentSchema,
   PolicySetManifest: policySetManifestSchema,
   OrganizationPack: organizationPackSchema,

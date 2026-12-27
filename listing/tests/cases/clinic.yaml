@@ -1,0 +1,16 @@
+# A deployment as the marketplace renders one: every image by digest, a pull
+# secret (the GHCR packages are private until SUP-1260 makes them public) and no
+# TLS secret of its own, because the cloud gateway terminates TLS in front of it.
+#
+# `organizationPack` is injected by `run.sh` with `--set-file`, from
+# `cases/pack-clinic.json`.
+hostname: clinic.conf-apps.example.test
+images:
+  gate:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  node:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  recordsMcp:
+    digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+imagePullSecret:
+  dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"Zml4dHVyZTpmaXh0dXJl"}}}'

@@ -29,6 +29,18 @@ export const exchangeContextSchema = z
   })
   .strict();
 
+/**
+ * The same context without the three passport fields: what a requester may
+ * propose (ADR-003 item 5). Derived from `exchangeContextSchema` rather than
+ * written out again, so the two cannot drift — the scope fields are the only
+ * difference and the omission says exactly that.
+ */
+export const exchangeProposalSchema = exchangeContextSchema.omit({
+  passportDepth: true,
+  passportKMin: true,
+  passportKMax: true,
+});
+
 export const authZenSubjectSchema = z
   .object({
     type: z.literal('agent'),

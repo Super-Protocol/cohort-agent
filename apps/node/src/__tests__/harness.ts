@@ -57,6 +57,8 @@ export interface Peer {
   readonly node: INestApplication;
   readonly gate: INestApplication;
   readonly gateOrigin: string;
+  /** The node's localhost surface, which only its own gate can reach. */
+  readonly nodeOrigin: string;
   readonly handshake: OutboundHandshakeService;
   readonly receipts: RecordingReceipts;
   readonly gateReceipts: RecordingReceiptEmitter;
@@ -130,6 +132,7 @@ export class Cohort {
         node,
         gate,
         gateOrigin: originOf(gate),
+        nodeOrigin: originOf(node),
         handshake: node.get(OutboundHandshakeService),
         receipts: node.get<NodeReceipts>(RECEIPTS) as RecordingReceipts,
         gateReceipts: gate.get<RecordingReceiptEmitter>(GATE_RECEIPTS),

@@ -1,0 +1,163 @@
+/**
+ * Assemble and sign one organization pack (ADR-007 item 6, architecture 1).
+ *
+ * The committed packs under `policies/` are templates: `trust.roots` is empty
+ * and the evidence digests are placeholders, because a pinned root is a
+ * certificate a human verified a TEE quote for against a live control plane and
+ * an evidence digest can only be read from a real deployment. This is the step
+ * that turns a template into the pack a real deployment runs with:
+ *
+ *   1. `cohort-agent policy pin-root <cloud-control-plane>` — produces the root
+ *      entry, with its quote verdict, for the cloud the peers run in.
+ *   2. deploy once, read `GET …/deployments/<id>/evidence` — produces the
+ *      digests, both this node's own and the ones it approves for its peers.
+ *   3. this script — assembles them with the policy set and signs `trust` with
+ *      the officer's key.
+ *
+ * It writes the pack the chart's `organizationPack` value takes: `policies`
+ * carries the files of the policy set, because the chart renders them into the
+ * same Secret and the node loads them as a directory
+ * (`listing/chart/README.md`).
+ *
+ *   pnpm nx run @cohort-agent/peer-attestation:build   # this script signs with its jcs
+ *   node tools/make-pack.mjs <spec.json>
+ *
+ * The officer key it signs with is **not** committed and must not be: a
+ * signature anybody can reproduce from this repository proves nothing
+ * (`policies/README.md`).
+ */
+import { createHash, createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes } from 'node:crypto';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { jcs } from '../packages/peer-attestation/dist/jcs.js';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** The files a policy set is made of; the node reads the directory the same way. */
+const POLICY_FILES = (directory) =>
+  readdirSync(directory)
+    .filter(
+      (file) =>
+        file.endsWith('.cedar') ||
+        file === 'schema.cedarschema' ||
+        file === 'entities.json' ||
+        file === 'policy-set.json' ||
+        file === 'policy-set.sig',
+    )
+    .sort();
+
+const base64url = (input) => Buffer.from(input).toString('base64url');
+
+/** The RFC 7638 thumbprint of an EC public key, which is every `kid` here. */
+function thumbprint(jwk) {
+  return createHash('sha256')
+    .update(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y }))
+    .digest('base64url');
+}
+
+/** A compact ES256 JWS, as `TrustStore.load` verifies it (SUP-1242). */
+function compactJws(payload, key) {
+  const { d: _private, _warning, _officer, ...jwk } = key;
+  const header = base64url(JSON.stringify({ alg: 'ES256', kid: key.kid, typ: 'JOSE' }));
+  const body = base64url(jcs(payload));
+  const signature = signBytes('sha256', Buffer.from(`${header}.${body}`), {
+    key: createPrivateKey({ key: { ...jwk, d: _private }, format: 'jwk' }),
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${header}.${body}.${signature.toString('base64url')}`;
+}
+
+/**
+ * The one mistake this script exists to catch: a policy set still signed by the
+ * key it was committed with, inside a pack that names another officer. The node
+ * refuses it at start-up, but it refuses it on a cloud, twenty minutes later,
+ * with a message somebody has to go and read.
+ */
+function assertPolicySetSignedBy(directory, key) {
+  const manifest = readFileSync(join(directory, 'policy-set.json'), 'utf8');
+  const [header, body, signature] = readFileSync(join(directory, 'policy-set.sig'), 'utf8').trim().split('.');
+  const { kid } = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+  if (kid !== key.kid) {
+    throw new Error(
+      `${directory}/policy-set.sig was signed by ${kid}, and this pack names officer ${key.kid}.\n` +
+        `Re-sign it first:\n` +
+        `  node packages/boundary/dist/cli/main.js sign ${directory} --key <officer-key.json> ...`,
+    );
+  }
+  if (base64url(jcs(JSON.parse(manifest))) !== body) {
+    throw new Error(`${directory}/policy-set.sig does not cover the ${directory}/policy-set.json on disk`);
+  }
+  const { d: _private, _warning, _officer, ...jwk } = key;
+  const ok = verifyBytes(
+    'sha256',
+    Buffer.from(`${header}.${body}`),
+    { key: createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' },
+    Buffer.from(signature, 'base64url'),
+  );
+  if (!ok) throw new Error(`${directory}/policy-set.sig does not verify under officer ${key.kid}`);
+}
+
+function main(argv) {
+  const specPath = argv[0];
+  if (specPath === undefined) {
+    process.stderr.write('usage: node tools/make-pack.mjs <spec.json>\n');
+    return 2;
+  }
+  const spec = JSON.parse(readFileSync(specPath, 'utf8'));
+  const directory = resolve(repoRoot, spec.policyDirectory);
+  const key = JSON.parse(readFileSync(resolve(dirname(specPath), spec.officerKey), 'utf8'));
+  key.kid ??= thumbprint(key);
+  if (key.kid !== thumbprint(key)) {
+    throw new Error(`the officer key's kid ${key.kid} is not the thumbprint of the key it labels`);
+  }
+
+  assertPolicySetSignedBy(directory, key);
+
+  // Every pinned root comes from `cohort-agent policy pin-root`, which writes
+  // the entry with the quote verdict that made it pinnable. Nothing here may
+  // invent one: a root this script assembled would be a certificate nobody
+  // verified a quote for.
+  const roots = spec.roots.map((path) => JSON.parse(readFileSync(resolve(dirname(specPath), path), 'utf8')));
+  if (roots.length === 0) throw new Error('a pack with no pinned root trusts no cloud; run `policy pin-root` first');
+
+  const trust = {
+    version: '1',
+    organization: spec.organization,
+    roots,
+    peers: spec.peers,
+    approvedDigests: spec.approvedDigests,
+    boundary: spec.boundary,
+  };
+
+  const { d: _private, _warning, _officer, ...publicJwk } = key;
+  const pack = {
+    version: '1',
+    organization: spec.organization,
+    officer: { kid: key.kid, jwk: publicJwk },
+    trust,
+    trustSignature: compactJws(trust, key),
+    policies: Object.fromEntries(
+      POLICY_FILES(directory).map((file) => [file, readFileSync(join(directory, file), 'utf8')]),
+    ),
+  };
+
+  const out = resolve(dirname(specPath), spec.out);
+  writeFileSync(out, `${JSON.stringify(pack, null, 2)}\n`, 'utf8');
+  process.stdout.write(`${spec.organization}: pack written to ${out}\n`);
+  process.stdout.write(`  officer       ${key.kid}\n`);
+  process.stdout.write(`  roots         ${roots.map((root) => root.fingerprint).join(', ')}\n`);
+  process.stdout.write(`  peers         ${spec.peers.map((peer) => peer.hostname).join(', ') || '<none>'}\n`);
+  process.stdout.write(`  approves      ${spec.approvedDigests.length} digest(s)\n`);
+  process.stdout.write(`  own digest    ${spec.boundary.evidenceDigest}\n`);
+  process.stdout.write(`  policy files  ${Object.keys(pack.policies).join(', ')}\n`);
+  return 0;
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (error) {
+  process.stderr.write(`make-pack: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+}

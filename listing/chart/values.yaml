@@ -1,0 +1,98 @@
+# A Cohort Agent node. Two deployments of this chart differ in their hostname and
+# in the contents of one Secret, and in nothing else — that is what lets one
+# listing version have one evidence digest (ADR-007 item 6).
+
+# The evidence hostname: the host this node's Deployment Evidence is published
+# on, the `calleeHost` every handshake proof is bound to, and the node's SPIFFE
+# trust domain. Required; nothing here guesses it.
+#
+# It reaches the containers through a ConfigMap whose `/data` is excluded from
+# the evidence, so the Deployment spec itself carries no hostname at all.
+hostname: ""
+
+# The signed organization pack (ADR-007 item 6): role, pinned roots with their
+# cached collateral, approved peer digests, this node's own evidence digest, the
+# officer's public key and the officer's signature over all of it — plus, under
+# `policies`, the files of the policy set that signature's officer also signed.
+#
+# One sensitive parameter, one Secret, one signature. Set it to the pack JSON as
+# a string; the chart writes those bytes unaltered and never re-serialises them.
+organizationPack: ""
+
+# When set, the only privacy officer whose signature this node accepts. Leave
+# empty to accept the officer the pack itself names, which is the same key —
+# pinning it here is belt and braces for an operator who wants the node to refuse
+# a pack that was re-signed by somebody else.
+officerKid: ""
+
+# This node's instance label inside its organization, and the session the
+# receipts are filed under. Both are part of the rendered spec and therefore of
+# the digest, so they are deliberately not per-deployment knobs: leave them.
+instance: i-01
+sessionId: ""
+
+images:
+  # Every image is declared by digest in the listing and the marketplace rewrites
+  # the rendered spec to it, so `digest` is what a real deployment runs and `tag`
+  # is only for a local render.
+  gate:
+    repository: ghcr.io/super-protocol/cohort-agent/gate
+    tag: ""
+    digest: ""
+  node:
+    repository: ghcr.io/super-protocol/cohort-agent/node
+    tag: ""
+    digest: ""
+  recordsMcp:
+    repository: ghcr.io/super-protocol/cohort-agent/records-mcp
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+
+# Until the GHCR packages go public with the repository (SUP-1260), a deployment
+# needs a pull secret, and it is outside the listing on purpose (ADR-007 item 4).
+# Set `dockerconfigjson` to render one, or `name` to use one that already exists.
+imagePullSecret:
+  dockerconfigjson: ""
+  name: ""
+
+ports:
+  gate: 8080
+  node: 8081
+  recordsMcp: 8082
+
+ingress:
+  enabled: true
+  # Without this the Ingress is created, the cloud registers the hostname and
+  # writes its DNS, and nothing serves it.
+  className: nginx
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+# `node` and `records-mcp` listen on localhost, so only the gate's port is here.
+service:
+  type: ClusterIP
+  port: 8080
+
+resources:
+  gate:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+  node:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  recordsMcp:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 250m, memory: 256Mi }
+
+# The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
+# published, not kept, and a node that restarts starts a new session anyway.
+receipts:
+  sizeLimit: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

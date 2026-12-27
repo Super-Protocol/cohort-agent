@@ -134,6 +134,14 @@ pin-root` has verified the root certificate's embedded TEE quote (section 2.6).
 
 ### 2.3 Outbound: before this node sends anything
 
+The requester's half has to be started by something inside the Pod. Until the local agent starts
+it (SUP-1248), that something is an operator or the demo dashboard, through
+`POST /internal/handshake/initiate` on the node's localhost surface (SUP-1269) — the same surface
+as `/internal/identity`, with no route to it from the Ingress. It takes a peer *organization*, a
+dataset and a proposal, and nothing else: where that organization is, what cloud it runs in and
+which digests are approved for it stay the signed pack's answer, so starting a handshake this way
+relaxes nothing below.
+
 ```mermaid
 sequenceDiagram
   participant N as node (caller)
@@ -676,12 +684,13 @@ data/synthetic/      notes and candidate tables, every file headed "SYNTHETIC DA
 listing/
   app.yaml           the marketplace listing (mirrored to swarm-marketplace-catalog by PR)
   chart/             Helm chart `cohort-agent`
+  tests/             helm lint, golden renders and the one-digest-per-version invariants
   versions/labc/     the Lab C listing version — stand only, never the public catalog
 docs/architecture.md, docs/adr/
 .github/workflows/
   ci.yml             lint, typecheck, unit tests, schema tests, policy tests, verify over a fixture bundle
   image.yml          buildx per app → ghcr.io/super-protocol/cohort-agent/<app>; SBOM (syft, SPDX) attached with oras; digests in the job summary
-  listing-check.yml  the catalog's apps/tests against listing/
+  listing-check.yml  listing/tests/run.sh, plus the catalog's apps/tests against listing/app.yaml
   vendor-check.yml   vendored verifier equals upstream at VENDOR_SOURCE commit; skips with a notice when no token is available
 ```
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { exchangeRequestSchema, exchangeResponseSchema } from './authzen.js';
+import { exchangeProposalSchema, exchangeRequestSchema, exchangeResponseSchema } from './authzen.js';
 import { evidenceDigestSchema, hostnameSchema, sha256Schema, tokenSchema } from './common.js';
 
 /**
@@ -112,6 +112,26 @@ export const internalExchangeSchema = z
   .strict();
 
 /**
+ * The body of `POST /internal/handshake/initiate` — the one way a handshake is
+ * started from outside the node's own process.
+ *
+ * It is not an A2A message and never crosses an organization boundary: the node
+ * listens on localhost, so only something inside the same Pod can post it. It
+ * exists because the requester's half of the handshake has to be driven by
+ * *something*, and until the local agent does it (SUP-1248) the something is an
+ * operator or the demo dashboard. The peer is named by organization rather than
+ * by hostname on purpose — where that organization is, and what to expect of it,
+ * is the signed pack's answer and not the caller's.
+ */
+export const internalInitiateSchema = z
+  .object({
+    peerOrganization: tokenSchema,
+    datasetId: tokenSchema,
+    proposal: exchangeProposalSchema,
+  })
+  .strict();
+
+/**
  * `/.well-known/cohort-agent/identity.json`, as the node builds it and the gate
  * publishes it. The builder and the verifier are
  * `@cohort-agent/peer-attestation` (SUP-1242); this schema is here so `verify`
@@ -141,3 +161,4 @@ export type CounterProposal = z.infer<typeof counterProposalSchema>;
 export type AdmittedCaller = z.infer<typeof admittedCallerSchema>;
 export type InternalExchange = z.infer<typeof internalExchangeSchema>;
 export type IdentityDocument = z.infer<typeof identityDocumentSchema>;
+export type InternalInitiate = z.infer<typeof internalInitiateSchema>;
