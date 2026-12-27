@@ -18,14 +18,17 @@ import type { ExchangeProposal, HandshakeDecision, OutputKind } from '@cohort-ag
  */
 
 /**
- * How long a session may carry messages after it was admitted.
+ * How long a session may carry messages when the decision carries no passport.
  *
- * The gate's own session TTL (`COHORT_SESSION_TTL_MS`, 15 minutes by default) is what actually
- * expires the caller's token, and the node cannot read the gate's environment. SUP-1247's passport
- * carries a real `exp` and this constant goes away with it; until then the node bounds a session
- * by the same 15 minutes rather than treating an admitted session as open-ended.
+ * With a passport the expiry is read from it and this is not used. It survives as the fallback for
+ * the one case the decision schema still allows — an ADMITTED outcome with no `passport` — because
+ * the alternative is treating such a session as open-ended. It matches the gate's own default
+ * session TTL (`COHORT_SESSION_TTL_MS`, 15 minutes), which the node cannot read.
  */
 export const SESSION_LIFETIME_MS = 15 * 60_000;
+
+/** A digest as the A2A schemas write one (`common.schema.json#/$defs/sha256`). */
+const HEX_SHA256 = /^[a-f0-9]{64}$/;
 
 export class AdmittedSessionError extends Error {
   constructor(message: string) {
@@ -72,13 +75,14 @@ export function admittedSessionOf(input: AdmittedSessionInput): AdmittedSession 
     ['exchangeHash', exchangeHash],
     ['policyHash', policyHash],
   ] as const) {
-    // `hexDigest` answers an empty string rather than throwing. An empty hash would be compared
-    // against a message's and never match, so it is refused here instead of read as tampering.
-    if (value === '') throw new AdmittedSessionError(`the handshake's ${name} is not a sha-256 digest`);
+    // `hexDigest` never throws: it answers an empty string for input it cannot decode at all, and
+    // base64 decoding is lenient, so a string that is not a digest comes back as a *short* hex
+    // one. Checking the shape and not just emptiness is what keeps the failure here, where it
+    // names the field, instead of surfacing later as a message the published schema refuses.
+    if (!HEX_SHA256.test(value)) {
+      throw new AdmittedSessionError(`the handshake's ${name} is not a sha-256 digest`);
+    }
   }
-
-  const issuedAt = Date.parse(decision.passport?.issuedAt ?? '');
-  const from = Number.isNaN(issuedAt) ? (input.now ?? Date.now()) : issuedAt;
 
   const outputKinds: OutputKind[] = [proposal.outputKind];
   for (const kind of input.alsoAdmits ?? []) {
@@ -95,12 +99,39 @@ export function admittedSessionOf(input: AdmittedSessionInput): AdmittedSession 
       outputKinds,
       minSampleSize: proposal.minSampleSize,
       roundingWidth: proposal.roundingWidth,
-      notAfter: new Date(from + SESSION_LIFETIME_MS).toISOString(),
+      notAfter: expiryOf(decision, input.now),
     },
-    // SUP-1247 issues the passports. The gateway reads this chain for `LabRequest` and for
-    // nothing else, so a PSI round and a result are bounded without it — and a `LabRequest` is
-    // refused until there is a chain to name, which is the fail-closed direction.
+    // SUP-1247 issues the chain and the responder verifies it, but the chain itself is a local of
+    // the handshake and is not on the decision — the decision carries the passport's identifiers,
+    // hashes and bounds, not the tokens. The gateway reads this chain for `LabRequest` and for
+    // nothing else, so a PSI round and a result are bounded without it, and a `LabRequest` is
+    // refused until there is a chain to name. Surfacing it is SUP-1248's, with the message that
+    // needs it.
     passportChain: [],
     policyHash,
   };
+}
+
+/**
+ * When the session stops being allowed to carry messages.
+ *
+ * The earlier of the passport's own `exp` and the `notAfter` of the scope it was issued under
+ * (ADR-005 item 2 caps `exp - iat` at 15 minutes; a scope's `notAfter` can be further out). A
+ * session may outlive neither: past the token it has no credential, and past the scope it has no
+ * permission, so the bound is the first of the two rather than the one that happens to be named.
+ */
+function expiryOf(decision: HandshakeDecision, now: number | undefined): string {
+  const passport = decision.passport;
+  if (passport === undefined) {
+    return new Date((now ?? Date.now()) + SESSION_LIFETIME_MS).toISOString();
+  }
+  const bounds = [Date.parse(passport.expiresAt), Date.parse(passport.scope.notAfter)].filter(
+    (value) => !Number.isNaN(value),
+  );
+  if (bounds.length === 0) {
+    // The schema parses both as ISO-8601, so this is unreachable through a validated decision and
+    // is here because an unvalidated one must not produce a session that never expires.
+    throw new AdmittedSessionError('the admitted passport carries no readable expiry');
+  }
+  return new Date(Math.min(...bounds)).toISOString();
 }

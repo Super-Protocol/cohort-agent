@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
-import { PsiSessionService } from '../psi/psi-session.service.js';
+import { type PsiSessionError, PsiSessionService } from '../psi/psi-session.service.js';
 import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer, readCommittedPack } from './harness.js';
 
 /**
@@ -243,7 +243,9 @@ describe('private set intersection between two admitted nodes', () => {
         session: clinicSession,
         identifiers: identifierSet({ count: 20, offset: 0 }),
       }),
-    ).rejects.toThrow(/refused the round: refused: no PSI session is prepared/);
+      // Across the real boundary the caller gets the one binding refusal and no hint of which of
+      // the four facts about Lab A's state produced it.
+    ).rejects.toThrow(/refused the round: refused: no PSI session of this node matches this round/);
 
     // And it ran nothing: an unprepared handle is not a session Lab A will start on demand.
     expect(answered()).toBe(before);
@@ -283,26 +285,43 @@ describe('private set intersection between two admitted nodes', () => {
     });
     const admitted = { sessionId: peerSession.sessionId, callerHost: hostnameOf('clinic') };
 
-    // A round that names the right handle and a different exchange. The handle alone is not a
-    // capability: the exchange the handshake admitted is what the session is bounded by.
-    await expect(
-      psiOf(cohort.peer('lab-a')).answerRound1({ ...admitted, envelope: round({ exchangeHash: 'f'.repeat(64) }) }),
-    ).rejects.toThrow(/was not admitted for/);
+    // Four ways to be wrong — a handle nobody prepared, a wrong exchange, a wrong caller, a
+    // wrong session — and one answer to all four. A cohort handle is in the published session
+    // bundle, so four texts would let any admitted organization learn which cohorts are currently
+    // prepared here. The distinction is on the error, which only the node and this suite read.
+    const refusals = [
+      {
+        args: { ...admitted, envelope: round({ cohortHandle: randomBytes(16).toString('hex') }) },
+        detail: /is prepared/,
+      },
+      { args: { ...admitted, envelope: round({ exchangeHash: 'f'.repeat(64) }) }, detail: /was not admitted for/ },
+      { args: { ...admitted, callerHost: hostnameOf('pharma'), envelope: round({}) }, detail: /another peer/ },
+      { args: { ...admitted, sessionId: 'some-other-session', envelope: round({}) }, detail: /not prepared on/ },
+    ];
+    for (const refusal of refusals) {
+      const error = await psiOf(cohort.peer('lab-a'))
+        .answerRound1(refusal.args)
+        .then(
+          () => undefined,
+          (cause: unknown) => cause as PsiSessionError,
+        );
+      expect(error?.message).toBe('no PSI session of this node matches this round');
+      expect(error?.detail).toMatch(refusal.detail);
+    }
 
-    // And the handle is not a capability another organization can present either: the caller and
-    // the session id come from the gate's envelope, which is the thing the gate attested.
-    await expect(
-      psiOf(cohort.peer('lab-a')).answerRound1({
-        sessionId: peerSession.sessionId,
-        callerHost: hostnameOf('pharma'),
-        envelope: round({}),
-      }),
-    ).rejects.toThrow(/prepared for another peer/);
-    await expect(
-      psiOf(cohort.peer('lab-a')).answerRound1({ ...admitted, sessionId: 'some-other-session', envelope: round({}) }),
-    ).rejects.toThrow(/not prepared on/);
+    // A schema refusal names the field and the rule, never the value: the reason travels to the
+    // caller and into a log, and the validator is compiled without Ajv's verbose mode for exactly
+    // that reason.
+    const echoed = await psiOf(cohort.peer('lab-a'))
+      .answerRound1({ ...admitted, envelope: round({ protocol: 'not-a-protocol-but-a-note-about-a-patient' }) })
+      .then(
+        () => undefined,
+        (cause: unknown) => cause as Error,
+      );
+    expect(echoed?.message).toContain('not a PsiRound');
+    expect(echoed?.message).not.toContain('patient');
 
-    // None of the three reached the library, so the responder is still the one that was prepared:
+    // None of the refusals reached the library, so the responder is still the one that was prepared:
     // a second prepare for the handle is refused because the first is still holding it.
     await expect(
       psiOf(cohort.peer('lab-a')).prepareResponder({

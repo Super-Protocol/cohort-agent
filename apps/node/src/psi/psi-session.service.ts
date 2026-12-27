@@ -102,11 +102,7 @@ export class PsiSessionService implements OnModuleDestroy {
   async answerRound1(args: AnswerArgs): Promise<unknown> {
     const round = readPsiRound(args.envelope, { round: 1 });
     const prepared = this.#prepared.get(round.cohortHandle);
-    if (prepared === undefined) {
-      // Deliberately not "unknown handle <x>": a caller learns that this node is not running that
-      // session and nothing about which sessions it is running.
-      throw new PsiSessionError('no PSI session is prepared for this cohort handle');
-    }
+    if (prepared === undefined) this.#refuseBinding('no PSI session is prepared for this cohort handle');
 
     // A cohort handle is an identifier, not a capability: it is in the published session bundle,
     // and an `exchangeHash` names a proposal rather than a peer. So the round is bound to the
@@ -114,13 +110,13 @@ export class PsiSessionService implements OnModuleDestroy {
     // and not to anything the message carries. Without this, any organization with a session of
     // its own could answer, or be answered, for somebody else's cohort.
     if (args.callerHost !== trustDomainOf(prepared.session.peerSpiffeId)) {
-      throw new PsiSessionError('this PSI session was prepared for another peer');
+      this.#refuseBinding('the session was prepared for another peer');
     }
     if (args.sessionId !== prepared.session.sessionId) {
-      throw new PsiSessionError('the round arrived on a session this cohort was not prepared on');
+      this.#refuseBinding('the round arrived on a session this cohort was not prepared on');
     }
     if (round.exchangeHash !== prepared.session.exchangeHash) {
-      throw new PsiSessionError('the round names an exchange this session was not admitted for');
+      this.#refuseBinding('the round names an exchange this session was not admitted for');
     }
 
     const { facts, inputSize } = prepared.party;
@@ -288,6 +284,12 @@ export class PsiSessionService implements OnModuleDestroy {
         });
   }
 
+  /** One text out, the distinction in the log and on the error. Never returns. */
+  #refuseBinding(detail: string): never {
+    this.#logger.warn(`a PsiRound was refused: ${detail}`);
+    throw new PsiSessionError(BINDING_REFUSAL, detail);
+  }
+
   #receipt(args: {
     facts: PsiSessionFacts;
     inputSize: number;
@@ -338,11 +340,32 @@ function trustDomainOf(spiffeId: string): string {
 }
 
 export class PsiSessionError extends Error {
-  constructor(message: string) {
+  /**
+   * What the node knows and the caller is not told.
+   *
+   * A refusal that crosses the boundary carries `message` and nothing else (`/internal/a2a`), so
+   * a distinction that would tell a caller something about this node's state goes here, where the
+   * log and the tests can read it.
+   */
+  readonly detail: string | undefined;
+
+  constructor(message: string, detail?: string) {
     super(message);
     this.name = 'PsiSessionError';
+    this.detail = detail;
   }
 }
+
+/**
+ * The one answer every binding failure gets.
+ *
+ * An unknown handle, a handle prepared for another peer, a round on another session and a round
+ * naming another exchange are four different facts about this node, and four different texts would
+ * let any admitted organization probe which cohorts are running here — cohort handles are in the
+ * published session bundle, so learning that one is *currently prepared* is the part that is not
+ * already public. The caller gets one sentence; the log gets which of the four it was.
+ */
+const BINDING_REFUSAL = 'no PSI session of this node matches this round';
 
 interface PreparedResponder {
   readonly party: PsiServerParty;
