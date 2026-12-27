@@ -1,7 +1,7 @@
 import type { CohortCriteria } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
 
-import { assembleAssessment, countBucket, satisfies } from '../cohort.js';
+import { assembleAssessment, countBand, satisfies } from '../cohort.js';
 import type { NoteFinding } from '../contracts.js';
 
 const EXCHANGE_HASH = `sha256/${'A'.repeat(43)}`;
@@ -92,7 +92,7 @@ describe('assembleAssessment', () => {
     finding('CLN-0003', { 'dx.primary': 'c34', 'age.band': '45-54', 'therapy.line': 'second' }, ['age.band']),
   ];
 
-  const assess = (probeMatches: Record<string, string[]> = {}) =>
+  const assess = (probeMatches: Map<string, readonly string[]> = new Map()) =>
     assembleAssessment({
       datasetId: 'clinic-records',
       exchangeHash: EXCHANGE_HASH,
@@ -122,11 +122,13 @@ describe('assembleAssessment', () => {
    * laboratory is needed — and the class it names is the one that is missing.
    */
   it('decides a laboratory is needed for a class nothing reports', () => {
-    const assessment = assess({
-      'dx.c50': ['CLN-0001', 'CLN-0002'],
-      'age.band': ['CLN-0001', 'CLN-0002', 'CLN-0003'],
-      'biomarker.x.presence': [],
-    });
+    const assessment = assess(
+      new Map([
+        ['dx.c50', ['CLN-0001', 'CLN-0002']],
+        ['age.band', ['CLN-0001', 'CLN-0002', 'CLN-0003']],
+        ['biomarker.x.presence', []],
+      ]),
+    );
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.labRequest).toEqual({ attributeClass: 'biomarker.x.presence' });
@@ -139,7 +141,7 @@ describe('assembleAssessment', () => {
    * read.
    */
   it('treats a probe hit on an unread note as coverage', () => {
-    const assessment = assess({ 'biomarker.x.presence': ['CLN-0400'] });
+    const assessment = assess(new Map([['biomarker.x.presence', ['CLN-0400']]]));
     expect(assessment.missingAttributeClasses).toEqual([]);
     expect(assessment.decision).toBe('answerable');
     expect(assessment.labRequest).toBeUndefined();
@@ -152,7 +154,7 @@ describe('assembleAssessment', () => {
    * the reading has an answer, the reading decides.
    */
   it('does not let a probe overrule the reading of a note that was read', () => {
-    const assessment = assess({ 'biomarker.x.presence': ['CLN-0001', 'CLN-0002', 'CLN-0003'] });
+    const assessment = assess(new Map([['biomarker.x.presence', ['CLN-0001', 'CLN-0002', 'CLN-0003']]]));
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
     expect(assessment.decision).toBe('needs-lab');
   });
@@ -166,7 +168,7 @@ describe('assembleAssessment', () => {
       notesReadIds: [],
       notesRefused: 120,
       findings: [],
-      probeMatches: {},
+      probeMatches: new Map(),
     });
     expect(assessment.decision).toBe('not-answerable');
     expect(assessment.matchingCount).toBe(0);
@@ -180,7 +182,7 @@ describe('assembleAssessment', () => {
    * breaks this.
    */
   it('carries no string that is not a boundary token', () => {
-    const assessment = assess({ 'biomarker.x.presence': [] });
+    const assessment = assess(new Map([['biomarker.x.presence', []]]));
     const offending: string[] = [];
     walkStrings(assessment, (path, value) => {
       if (value === assessment.exchangeHash) return;
@@ -190,13 +192,15 @@ describe('assembleAssessment', () => {
   });
 });
 
-describe('countBucket', () => {
-  it('is the bucket the egress gateway would round to', () => {
-    expect(countBucket(47, 10, 20)).toBe('40-60');
-    expect(countBucket(60, 10, 20)).toBe('60-80');
-  });
-
-  it('says suppressed rather than naming a bucket below k', () => {
-    expect(countBucket(9, 10, 20)).toBe('suppressed:<10');
+/**
+ * The receipt may not carry the count, and it may not carry a range narrower than
+ * the bucket that crossed either — the admitted width is not known at this point
+ * in the run, so the span records only what is true under any of them.
+ */
+describe('countBand', () => {
+  it('says whether the cohort cleared the floor, and nothing more', () => {
+    expect(countBand(47, 10)).toBe('at-or-above-k');
+    expect(countBand(10, 10)).toBe('at-or-above-k');
+    expect(countBand(9, 10)).toBe('below-k');
   });
 });

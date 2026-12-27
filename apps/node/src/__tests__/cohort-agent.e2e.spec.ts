@@ -211,16 +211,16 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
       expect(result.rule).toBe('schema-validation');
     });
 
-    /** A TextPart is refused by the envelope rule, before any schema is tried. */
-    it('refuses the reasoning as a text part', async () => {
-      const result = await clinic.egress.send({
-        peerHostname: '',
-        gateSessionId: '',
+    /** Anything that is not one data part is refused by the envelope rule itself. */
+    it('refuses a payload that is not a data part at all', async () => {
+      const result = await clinic.egress.evaluate({
         schema: 'LabRequest',
         payload: null,
         session: session(),
       });
       expect(result.decision).toBe('reject');
+      if (result.decision !== 'reject') return;
+      expect(result.rule).toBe('envelope-data-parts-only');
     });
 
     it('records every refusal as a receipt that names the rule and holds no prose', () => {

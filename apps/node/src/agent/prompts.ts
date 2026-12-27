@@ -1,6 +1,6 @@
 import type { CohortCriteria } from '@cohort-agent/schemas';
 
-import { CRITERION_DOMAINS } from './vocabulary.js';
+import { domainOf } from './vocabulary.js';
 
 /**
  * The prompts, committed.
@@ -84,7 +84,7 @@ export function extractionUserPrompt(args: {
 }): string {
   return [
     'Criteria and their vocabularies:',
-    ...args.criterionIds.map((id) => `- ${id}: ${(CRITERION_DOMAINS[id] ?? []).join(' | ') || '(no closed domain)'}`),
+    ...args.criterionIds.map((id) => `- ${id}: ${(domainOf(id) ?? []).join(' | ') || '(no closed domain)'}`),
     '',
     `Requested attribute classes: ${args.attributeClasses.join(', ')}`,
     '',

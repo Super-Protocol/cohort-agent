@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { assembleAssessment, countBucket } from './cohort.js';
+import { assembleAssessment, countBand } from './cohort.js';
 import {
   type CohortAssessment,
   type CohortPlan,
@@ -21,7 +21,7 @@ import {
   planningUserPrompt,
 } from './prompts.js';
 import { RECORDS, type RecordsPort } from './records.client.js';
-import { CRITERION_DOMAINS } from './vocabulary.js';
+import { domainOf } from './vocabulary.js';
 
 /** The narrowing and probe calls ask for at most this many notes at a time. */
 const TOOL_LIMIT = 500;
@@ -74,13 +74,16 @@ export class ClinicAgentService {
     //    fact about the records, not about the boundary: the Clinic's policy set
     //    permits exchanging over `biomarker.x.presence`, the notes simply never
     //    report it.
-    const probeMatches: Record<string, string[]> = {};
+    const probeMatches = new Map<string, readonly string[]>();
     let notesConsidered = 0;
     for (const probe of plan.probes) {
       const result = await this.#tool('list_cohort_candidates', { terms: probe.terms, limit: TOOL_LIMIT }, () =>
         this.records.listCohortCandidates(probe.terms, TOOL_LIMIT),
       );
-      probeMatches[probe.attributeClass] = result.candidates.map((candidate) => candidate.noteId);
+      probeMatches.set(
+        probe.attributeClass,
+        result.candidates.map((candidate) => candidate.noteId),
+      );
       notesConsidered = Math.max(notesConsidered, result.noteCount);
     }
 
@@ -132,8 +135,10 @@ export class ClinicAgentService {
         'agent.notes_considered': assessment.notesConsidered,
         'agent.notes_read': assessment.notesRead,
         'agent.notes_refused': assessment.notesRefused,
-        // A bucket, never the count: this bundle is publishable (ADR-006).
-        'agent.matching_count_bucket': countBucket(assessment.matchingCount, kMin, DEFAULT_RECEIPT_WIDTH),
+        // Never the count, and never a range narrower than the one that crossed:
+        // this bundle is publishable (ADR-006, `countBand`).
+        'agent.matching_count_band': countBand(assessment.matchingCount, kMin),
+        'agent.passport_k_min': kMin,
         'agent.missing_attribute_classes': [...assessment.missingAttributeClasses],
         'agent.assessment_hash': await sha256OfJson(assessment as never),
       },
@@ -299,7 +304,7 @@ export class ClinicAgentService {
       findings.push({
         noteId: finding.noteId,
         values: finding.values.filter(
-          (value) => value.value === null || (CRITERION_DOMAINS[value.criterionId]?.includes(value.value) ?? true),
+          (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
         attributeClassesPresent: finding.attributeClassesPresent.filter((id) => attributeClasses.includes(id)),
       });
@@ -308,9 +313,6 @@ export class ClinicAgentService {
     return { findings, refused: notes.length - findings.length };
   }
 }
-
-/** The receipt's bucket width. The admitted width is per session; this is the span's own grid. */
-const DEFAULT_RECEIPT_WIDTH = 20;
 
 /**
  * The plan used when the model cannot be reached or did not answer with one.

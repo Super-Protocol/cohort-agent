@@ -28,12 +28,24 @@ export const CRITERION_VOCABULARY = {
   criterionValues: ['c50', 'c34', 'c18', 'c61', '35-44', '45-54', '55-64', '65-74', 'first', 'second', 'third'],
 } as const;
 
-/** Values each criterion may take, so an extraction can be checked against its own criterion. */
-export const CRITERION_DOMAINS: Readonly<Record<string, readonly string[]>> = {
-  'dx.primary': ['c50', 'c34', 'c18', 'c61'],
-  'age.band': ['35-44', '45-54', '55-64', '65-74'],
-  'therapy.line': ['first', 'second', 'third'],
-};
+/**
+ * Values each criterion may take, so an extraction can be checked against its own criterion.
+ *
+ * A `Map` and not an object literal, and `domainOf` and not an index: a criterion id is a
+ * **boundary token**, which admits `constructor` among other inherited member names, and
+ * `{}['constructor'].includes` is not a function. An object literal here would turn a peer's
+ * choice of criterion id into a thrown `TypeError` in the middle of an assessment.
+ */
+const DOMAINS = new Map<string, readonly string[]>([
+  ['dx.primary', ['c50', 'c34', 'c18', 'c61']],
+  ['age.band', ['35-44', '45-54', '55-64', '65-74']],
+  ['therapy.line', ['first', 'second', 'third']],
+]);
+
+/** The closed domain of a criterion, or `undefined` for one this build declares none for. */
+export function domainOf(criterionId: string): readonly string[] | undefined {
+  return DOMAINS.get(criterionId);
+}
 
 /**
  * The vocabulary the egress gateway checks a message against: the signed

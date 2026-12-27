@@ -3,7 +3,10 @@ import {
   type BudgetState,
   createEgressGateway,
   type EgressDecision,
+  type EgressReceiptAttributes,
+  type EgressRuleId,
   type EgressSendResult,
+  evaluateEgress,
   type SealedEnvelope,
 } from '@cohort-agent/egress';
 import { PeerVerifier } from '@cohort-agent/peer-attestation';
@@ -72,21 +75,40 @@ export class EgressService {
   }
 
   /**
-   * Evaluate the rules and store nothing — what a caller uses to find out whether
-   * a message *would* cross. It still writes a receipt, because a refusal that
-   * left no trace would be the one step of a session a bundle could not account
-   * for.
+   * Evaluate the rules without sending: what a caller uses to find out whether a
+   * message *would* cross.
+   *
+   * A refusal gets its receipt, because a refusal that left no trace would be the
+   * one step of a session a bundle could not account for. An allowed message gets
+   * **neither a receipt nor a place in the bundle**: `egress.message` with
+   * `egress.decision: allow` is the record of a crossing, and `verify` step 7
+   * re-hashes a stored message against exactly that span — so writing one here
+   * would assert a crossing that never happened.
    */
-  async evaluate(args: Omit<SendArgs, 'peerHostname' | 'gateSessionId'>): Promise<EgressSendResult> {
-    return await this.send({ ...args, peerHostname: '', gateSessionId: '' });
+  async evaluate(args: Omit<SendArgs, 'peerHostname' | 'gateSessionId'>): Promise<EgressEvaluation> {
+    const decision = evaluateEgress(
+      {
+        schema: args.schema,
+        envelope: envelopeFor(args.payload),
+        session: args.session,
+        ...(args.budget === undefined ? {} : { budget: args.budget }),
+      },
+      { vocabulary: policyVocabulary(this.config.attributeClasses) },
+    );
+
+    if (decision.decision === 'reject') {
+      this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+      return { decision: 'reject', rule: decision.rule, reason: decision.reason, receipt: decision.receipt };
+    }
+    return {
+      decision: 'allow',
+      messageHash: decision.messageHash,
+      payload: decision.payload,
+      receipt: decision.receipt,
+    };
   }
 
   async #dispatch(args: SendArgs, sealed: SealedEnvelope): Promise<unknown> {
-    if (args.peerHostname === '') {
-      // `evaluate`: the rules ran, nothing is sent. A sealed envelope with no peer
-      // to send it to is not an error, it is the question that was asked.
-      return { delivered: false };
-    }
     const channel = this.verifier.channelFor(args.peerHostname);
     if (channel === null) {
       throw new Error(`there is no pinned channel to ${args.peerHostname}; the peer was not verified in this session`);
@@ -114,6 +136,16 @@ export class EgressService {
     await this.receipts.storeMessage(decision.messageHash, decision.payload satisfies BoundaryMessage);
   }
 }
+
+/** What the rules said, with nothing sent and nothing stored. */
+export type EgressEvaluation =
+  | {
+      decision: 'allow';
+      messageHash: string;
+      payload: BoundaryMessage;
+      receipt: EgressReceiptAttributes;
+    }
+  | { decision: 'reject'; rule: EgressRuleId; reason: string; receipt: EgressReceiptAttributes };
 
 /** The A2A envelope a boundary message travels in: one DataPart, nothing else. */
 export function envelopeFor(payload: unknown): unknown {

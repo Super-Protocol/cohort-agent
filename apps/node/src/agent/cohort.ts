@@ -1,4 +1,3 @@
-import { roundCount } from '@cohort-agent/egress';
 import type { CohortCriteria } from '@cohort-agent/schemas';
 
 import type {
@@ -8,7 +7,7 @@ import type {
   CriterionDropout,
   NoteFinding,
 } from './contracts.js';
-import { CRITERION_DOMAINS } from './vocabulary.js';
+import { domainOf } from './vocabulary.js';
 
 /**
  * Turning findings into a conclusion. Pure, and deliberately so: the model's part
@@ -30,7 +29,7 @@ export function satisfies(criterion: CohortCriteria['criteria'][number], finding
   // A value outside the criterion's closed domain is not a near miss, it is an
   // answer this node does not accept; `parseFindings` has already dropped it, and
   // this is the second gate on the same rule.
-  const domain = CRITERION_DOMAINS[criterion.id];
+  const domain = domainOf(criterion.id);
   if (domain !== undefined && !domain.includes(value)) return false;
 
   switch (criterion.op) {
@@ -79,8 +78,11 @@ export interface AssembleArgs {
    * assay. Coverage is therefore decided by what the **reading** found, and a
    * probe hit only settles a class on a note the reading never looked at: a note
    * the narrowing skipped is a note whose content nobody has an opinion about.
+   *
+   * A `Map`, because an attribute class is a boundary token and an object literal
+   * indexed with one would answer `constructor` with a function (see `domainOf`).
    */
-  readonly probeMatches: Readonly<Record<string, readonly string[]>>;
+  readonly probeMatches: ReadonlyMap<string, readonly string[]>;
 }
 
 export function assembleAssessment(args: AssembleArgs): CohortAssessment {
@@ -103,7 +105,7 @@ export function assembleAssessment(args: AssembleArgs): CohortAssessment {
     const notesReporting = findings.filter((finding) =>
       finding.attributeClassesPresent.includes(attributeClass),
     ).length;
-    const probedUnread = (args.probeMatches[attributeClass] ?? []).filter((noteId) => !read.has(noteId)).length;
+    const probedUnread = (args.probeMatches.get(attributeClass) ?? []).filter((noteId) => !read.has(noteId)).length;
     return { attributeClass, notesReporting, covered: notesReporting > 0 || probedUnread > 0 };
   });
 
@@ -112,7 +114,7 @@ export function assembleAssessment(args: AssembleArgs): CohortAssessment {
     .map((entry) => entry.attributeClass)
     .sort();
 
-  const decision = decide(read.size, missingAttributeClasses);
+  const decision = decide({ notesRead: read.size, extracted: findings.length, missing: missingAttributeClasses });
 
   return {
     datasetId: args.datasetId,
@@ -134,22 +136,38 @@ export function assembleAssessment(args: AssembleArgs): CohortAssessment {
   };
 }
 
-function decide(notesRead: number, missing: readonly string[]): CohortDecision {
-  if (notesRead === 0) return 'not-answerable';
-  return missing.length > 0 ? 'needs-lab' : 'answerable';
+/**
+ * The decision.
+ *
+ * `not-answerable` covers both ways a run can fail to see the records: nothing to
+ * read, and nothing successfully extracted from what was read. The second is the
+ * one that matters — a model outage refuses every batch, which leaves *every*
+ * requested attribute class looking unreported, and a run that then said
+ * "needs-lab" would be asking a laboratory for a class the Clinic records
+ * perfectly well. A conclusion about coverage needs at least one note somebody
+ * actually read.
+ */
+function decide(args: { notesRead: number; extracted: number; missing: readonly string[] }): CohortDecision {
+  if (args.notesRead === 0 || args.extracted === 0) return 'not-answerable';
+  return args.missing.length > 0 ? 'needs-lab' : 'answerable';
 }
 
 /**
- * The bucket a count falls into, written the way a range reads on the boundary.
+ * What the `agent.conclusion` receipt may say about the cohort count.
  *
- * A receipt may not carry the exact count — the session bundle is publishable by
- * construction (ADR-006) — so the `agent.conclusion` span records this instead,
- * the same way `psi.input_size_self_bucket` does for a set size. It is the
- * gateway's own `roundCount`, not a second implementation of it: a receipt that
- * bucketed differently from the message beside it would be worse than no receipt.
+ * Not a bucket. A receipt may not carry the exact count — the session bundle is
+ * publishable by construction (ADR-006) — and it may not carry a *narrower* range
+ * than the one that crossed either: the bucket in the `CohortResult` beside it is
+ * the width the handshake admitted, and a receipt grid of this node's own choosing
+ * could be finer than that and so disclose more than the message did. The node
+ * does not know the admitted width at this point in the run (the responder's
+ * admitted scope reaches the A2A session with the passport, SUP-1247), so the
+ * span records the one thing that is true under any admitted width: whether the
+ * cohort cleared the floor this organization's own policy set delegates.
+ *
+ * The exact count stays in node session state, which never crosses a boundary and
+ * is not part of a bundle.
  */
-export function countBucket(count: number, k: number, width: number): string {
-  if (count < k) return `suppressed:<${k}`;
-  const bucket = roundCount(count, width);
-  return `${bucket.low}-${bucket.high}`;
+export function countBand(count: number, k: number): 'below-k' | 'at-or-above-k' {
+  return count < k ? 'below-k' : 'at-or-above-k';
 }

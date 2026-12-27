@@ -631,14 +631,18 @@ Span names and the attributes `verify` relies on (all under `cohort.*`):
 | `agent.plan` | `agent.plan_source` (`model`/`fallback`), `agent.plan_hash`, `agent.criteria_hash`, `agent.probe_classes` |
 | `agent.tool.call` | `agent.tool`, `agent.tool_arguments_hash`, `agent.tool_result_hash` |
 | `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
-| `agent.conclusion` | `agent.dataset_id`, `agent.decision`, `agent.notes_considered`, `agent.notes_read`, `agent.notes_refused`, `agent.matching_count_bucket`, `agent.missing_attribute_classes`, `agent.assessment_hash` |
+| `agent.conclusion` | `agent.dataset_id`, `agent.decision`, `agent.notes_considered`, `agent.notes_read`, `agent.notes_refused`, `agent.matching_count_band` (`below-k`/`at-or-above-k`), `agent.passport_k_min`, `agent.missing_attribute_classes`, `agent.assessment_hash` |
 
 The four `agent.*` spans are the local agent's steps (SUP-1248) and are written by the agent
 itself, not by the client that reached a tool or an endpoint: reading a note and asking for a
 completion are steps of a run, so the run accounts for them whatever transport served them.
-`agent.conclusion` carries `agent.matching_count_bucket` and not the count, the same way
-`psi.run` carries a bucket and not a set size — the bundle is publishable by construction, and an
-exact cohort count is the one number in a Clinic session that must not be in it.
+`agent.conclusion` carries neither the cohort count nor a bucket of it, only whether the count
+cleared the floor this organization's policy set delegates. A bucket would need the width the
+handshake admitted, which the responder's node does not have at that point in the run (it arrives
+with the passport, SUP-1247), and a grid of the node's own choosing could be finer than the
+bucket that actually crossed — so the span would disclose more than the message beside it. The
+bundle is publishable by construction, and an exact cohort count is the one number in a Clinic
+session that must not be in it.
 
 Resource attributes on every span: `cohort.session_id`, `cohort.node.spiffe_id` (with instance),
 `cohort.node.evidence_digest`, `cohort.node.cloud_build`, `cohort.node.evidence_host` (the

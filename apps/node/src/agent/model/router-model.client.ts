@@ -69,9 +69,19 @@ export class RouterModelClient implements ModelPort {
     const model = this.#model();
     const facts = await this.endpoint();
 
-    const channel = this.verifier.channelFor(facts.host);
+    // A channel is discarded when its leaf changes or when it is closed, and
+    // `verifyModelEndpoint` is the only thing that opens one. So a missing channel
+    // means the endpoint has to be verified again, not that the model is gone for
+    // the life of this process: the facts are forgotten and one fresh pass is
+    // made, which re-pins the leaf and re-checks the evidence and the digest.
+    let channel = this.verifier.channelFor(facts.host);
     if (channel === null) {
-      throw new ModelUnavailableError(`the pinned channel to ${facts.host} was discarded after it verified`);
+      this.#facts = null;
+      await this.endpoint();
+      channel = this.verifier.channelFor(facts.host);
+    }
+    if (channel === null) {
+      throw new ModelUnavailableError(`the pinned channel to ${facts.host} could not be re-established`);
     }
 
     const body = {

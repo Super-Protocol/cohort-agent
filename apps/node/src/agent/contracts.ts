@@ -44,15 +44,19 @@ export const cohortPlanSchema = z
      * would mean the Clinic does not record that class. This is how the agent
      * finds out, rather than being told, that biomarker X is not in the records.
      */
+    // The caps are the message schema's: `CohortCriteria` admits 16 attribute
+    // classes and 32 criteria, and `coversRequest` requires one entry per requested
+    // item, so a tighter cap here would make a larger brief impossible to plan for
+    // and force the deterministic fallback with nobody the wiser.
     probes: z
       .array(z.object({ attributeClass: tokenSchema, terms: termsSchema }).strict())
       .min(1)
-      .max(8),
+      .max(16),
     /** For each criterion, the terms that narrow the corpus before anything is read. */
     narrowing: z
       .array(z.object({ criterionId: tokenSchema, terms: termsSchema }).strict())
       .min(1)
-      .max(8),
+      .max(32),
     /** Notes per extraction call. Bounded: a plan may not ask for the whole corpus at once. */
     batchSize: z.int().min(1).max(20),
   })
@@ -76,7 +80,7 @@ export const noteFindingSchema = z
       .min(0)
       .max(16),
     /** Requested attribute classes this note actually reports a value for. */
-    attributeClassesPresent: z.array(tokenSchema).max(8),
+    attributeClassesPresent: z.array(tokenSchema).max(16),
   })
   .strict();
 

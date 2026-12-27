@@ -170,7 +170,12 @@ structurally, in three layers, and each is tested:
   design, so the agent's conclusion is not recoverable from the receipts — the
   node tells the dashboard what it decided over its localhost surface
   (`SessionStateService`, `apps/dashboard/src/lib/session.ts`). `verify` cannot
-  and does not check that line, and it never crosses a boundary.
+  and does not check that line, and it never crosses a boundary. The exact cohort
+  count lives there too: `agent.conclusion` records only whether the count cleared
+  the floor the policy set delegates (`agent.matching_count_band`), because a
+  bucket would need the admitted width — which the responder does not hold until
+  the passport carries it (SUP-1247) — and a finer grid than the bucket that
+  crossed would make a publishable bundle say more than the message in it.
 - **The gateway refuses it anyway.** The end-to-end suite pushes the reasoning at
   the gateway as prose in a typed field, as an undeclared field and as a non-data
   part, and asserts each refusal, that the message is not stored, and that the

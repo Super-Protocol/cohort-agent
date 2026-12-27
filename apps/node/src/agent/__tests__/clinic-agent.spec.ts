@@ -113,12 +113,14 @@ describe('the Clinic’s local agent over the committed corpus', () => {
 
   /**
    * ADR-006: a session bundle is publishable by construction. The exact cohort
-   * count is the one number in this run that must not be in it, so the receipt
-   * carries the bucket the gateway would round to instead.
+   * count is the one number in this run that must not be in it, and a range
+   * narrower than the bucket that crossed must not be either, so the receipt says
+   * only whether the cohort cleared the floor.
    */
-  it('records a bucket and never the exact count', () => {
+  it('records a band and never the exact count', () => {
     const conclusion = receipts.named(SPAN.agentConclusion)[0];
-    expect(conclusion?.attributes['agent.matching_count_bucket']).toBe('40-60');
+    expect(conclusion?.attributes['agent.matching_count_band']).toBe('at-or-above-k');
+    expect(conclusion?.attributes['agent.passport_k_min']).toBe(10);
     expect(JSON.stringify(receipts.spans)).not.toContain('"47"');
     for (const span of receipts.spans) {
       for (const value of Object.values(span.attributes)) {
@@ -225,6 +227,32 @@ describe('the agent against a model that answers badly', () => {
     expect(assessment.notesRead).toBe(3);
     expect(assessment.notesRefused).toBe(3);
     expect(assessment.matchingCount).toBe(0);
+    expect(assessment.decision).toBe('not-answerable');
+  });
+
+  /**
+   * A criterion id is a boundary token, and `constructor` is one. An object
+   * literal indexed with it answers with a function, and the agent would throw in
+   * the middle of a run; `domainOf` is a `Map`, so the value is simply outside a
+   * domain this build declares nothing for and is kept as reported.
+   */
+  it('survives a finding about a criterion named after an inherited member', async () => {
+    const extraction = JSON.stringify({
+      findings: [
+        {
+          noteId: 'CLN-0001',
+          values: [
+            { criterionId: 'constructor', value: 'c50' },
+            { criterionId: 'dx.primary', value: 'c50' },
+          ],
+          attributeClassesPresent: ['dx.c50'],
+        },
+      ],
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    expect(assessment.notesRead).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
   });
 
   it('refuses a batch the model could not be asked about at all', async () => {
@@ -242,9 +270,13 @@ describe('the agent against a model that answers badly', () => {
     const { agent } = agentOver(failing, new LocalRecords(subset));
     const assessment = await agent.assess(criteria);
     // Whatever the fallback plan's narrowing found was read and then refused: a
-    // batch nobody could be asked about is not a batch of non-matching notes.
+    // batch nobody could be asked about is not a batch of non-matching notes. And
+    // a run that extracted nothing has no opinion about coverage, so it does not
+    // ask a laboratory for a class the Clinic records perfectly well.
     expect(assessment.notesRead).toBeGreaterThan(0);
     expect(assessment.notesRefused).toBe(assessment.notesRead);
     expect(assessment.matchingCount).toBe(0);
+    expect(assessment.decision).toBe('not-answerable');
+    expect(assessment.labRequest).toBeUndefined();
   });
 });

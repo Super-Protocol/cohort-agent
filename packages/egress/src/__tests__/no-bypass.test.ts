@@ -58,11 +58,6 @@ describe('the egress gateway has no bypass', () => {
         'evaluateEgress',
         'messageHash',
         'remainingBudget',
-        // The gateway's own rounding rule. `apps/node` writes the bucket of a count
-        // into the `agent.conclusion` receipt beside the message (SUP-1248), and a
-        // receipt that bucketed differently from the message would be worse than
-        // no receipt — so the rule is exported rather than implemented twice.
-        'roundCount',
         'toSets',
       ].sort(),
     );
