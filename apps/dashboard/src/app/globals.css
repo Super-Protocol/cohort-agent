@@ -1,0 +1,321 @@
+@import "tailwindcss";
+/* Self-hosted, so the filmed screen never waits on a font CDN. Kept directly
+   under the Tailwind import: every @import has to precede any other statement. */
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* Stated rather than detected: the review build runs with its own Vite root, and
+   automatic source detection would then miss every component under src/. */
+@source "../../src";
+@source "../../review";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ---------------------------------------------------------------------------
+   Layer 1 — primitives.
+   The only place a colour literal is allowed in this application.
+   Every primitive that a semantic token maps to has a light and a dark value.
+   --------------------------------------------------------------------------- */
+:root {
+  /* neutrals, cool-shifted so the evidence surfaces read as instrument panels */
+  --n-0: oklch(1 0 0);
+  --n-50: oklch(0.985 0.002 255);
+  --n-100: oklch(0.968 0.003 255);
+  --n-150: oklch(0.945 0.004 255);
+  --n-200: oklch(0.902 0.005 255);
+  --n-300: oklch(0.805 0.008 255);
+  --n-400: oklch(0.645 0.013 255);
+  --n-500: oklch(0.54 0.014 255);
+  --n-600: oklch(0.468 0.016 255);
+  --n-700: oklch(0.372 0.016 255);
+  --n-800: oklch(0.272 0.014 255);
+  --n-850: oklch(0.232 0.012 255);
+  --n-900: oklch(0.208 0.012 255);
+  --n-950: oklch(0.168 0.01 255);
+
+  /* brand blue — the only non-semantic accent on screen */
+  --blue-400: oklch(0.723 0.138 250);
+  --blue-500: oklch(0.606 0.158 250);
+  --blue-600: oklch(0.516 0.162 250);
+  --blue-surface-light: oklch(0.962 0.025 250);
+  --blue-surface-dark: oklch(0.272 0.055 250);
+  --blue-border-light: oklch(0.842 0.082 250);
+  --blue-border-dark: oklch(0.432 0.086 250);
+
+  /* ADMITTED */
+  --green-400: oklch(0.782 0.152 152);
+  --green-600: oklch(0.512 0.142 152);
+  --green-surface-light: oklch(0.958 0.032 152);
+  --green-surface-dark: oklch(0.268 0.052 152);
+  --green-border-light: oklch(0.838 0.088 152);
+  --green-border-dark: oklch(0.422 0.088 152);
+
+  /* DECLINED */
+  --amber-400: oklch(0.822 0.138 82);
+  --amber-600: oklch(0.542 0.124 68);
+  --amber-surface-light: oklch(0.968 0.044 85);
+  --amber-surface-dark: oklch(0.282 0.052 75);
+  --amber-border-light: oklch(0.852 0.098 82);
+  --amber-border-dark: oklch(0.452 0.088 75);
+
+  /* BLOCKED */
+  --red-400: oklch(0.722 0.168 25);
+  --red-600: oklch(0.518 0.192 25);
+  --red-surface-light: oklch(0.958 0.03 25);
+  --red-surface-dark: oklch(0.282 0.068 25);
+  --red-border-light: oklch(0.838 0.112 25);
+  --red-border-dark: oklch(0.452 0.118 25);
+
+  /* synthetic-data marker — deliberately outside the outcome hues */
+  --violet-400: oklch(0.762 0.122 300);
+  --violet-600: oklch(0.512 0.152 300);
+  --violet-surface-light: oklch(0.962 0.028 300);
+  --violet-surface-dark: oklch(0.272 0.058 300);
+  --violet-border-light: oklch(0.842 0.082 300);
+  --violet-border-dark: oklch(0.442 0.086 300);
+
+  --radius: 0.5rem;
+  --stage-width: 1920px;
+  --stage-height: 1080px;
+}
+
+/* ---------------------------------------------------------------------------
+   Layer 2 — semantic. Theme switching remaps this layer only.
+   Light is the theme that gets filmed; dark is maintained in parallel.
+   --------------------------------------------------------------------------- */
+:root {
+  --background: var(--n-50);
+  --foreground: var(--n-900);
+  --surface-1: var(--n-0);
+  --surface-2: var(--n-100);
+  --surface-3: var(--n-150);
+  --muted-foreground: var(--n-600);
+  --faint-foreground: var(--n-500);
+  --border: var(--n-200);
+  --border-strong: var(--n-300);
+  --ring: var(--blue-500);
+
+  --primary: var(--blue-600);
+  --primary-foreground: var(--n-0);
+  --primary-surface: var(--blue-surface-light);
+  --primary-border: var(--blue-border-light);
+
+  --admitted: var(--green-600);
+  --admitted-surface: var(--green-surface-light);
+  --admitted-border: var(--green-border-light);
+
+  --declined: var(--amber-600);
+  --declined-surface: var(--amber-surface-light);
+  --declined-border: var(--amber-border-light);
+
+  --blocked: var(--red-600);
+  --blocked-surface: var(--red-surface-light);
+  --blocked-border: var(--red-border-light);
+
+  --synthetic: var(--violet-600);
+  --synthetic-surface: var(--violet-surface-light);
+  --synthetic-border: var(--violet-border-light);
+
+  /* the perimeter is drawn, not implied: one colour for the line, one for the fill */
+  --perimeter: var(--n-300);
+  --perimeter-surface: var(--n-100);
+  /* the pinned, trusted channel between two attested nodes */
+  --channel: var(--blue-500);
+  /* PSI: bytes that neither side can read */
+  --sealed: var(--n-600);
+
+  /* the verify terminal keeps one appearance in both themes: it is a terminal */
+  --terminal-background: var(--n-950);
+  --terminal-foreground: var(--n-100);
+  --terminal-dim: var(--n-400);
+  --terminal-ok: var(--green-400);
+  --terminal-warn: var(--amber-400);
+  --terminal-fail: var(--red-400);
+}
+
+.dark {
+  --background: var(--n-950);
+  --foreground: var(--n-50);
+  --surface-1: var(--n-900);
+  --surface-2: var(--n-850);
+  --surface-3: var(--n-800);
+  --muted-foreground: oklch(0.702 0.012 255);
+  --faint-foreground: var(--n-400);
+  --border: var(--n-800);
+  --border-strong: var(--n-700);
+  --ring: var(--blue-400);
+
+  --primary: var(--blue-400);
+  --primary-foreground: var(--n-950);
+  --primary-surface: var(--blue-surface-dark);
+  --primary-border: var(--blue-border-dark);
+
+  --admitted: var(--green-400);
+  --admitted-surface: var(--green-surface-dark);
+  --admitted-border: var(--green-border-dark);
+
+  --declined: var(--amber-400);
+  --declined-surface: var(--amber-surface-dark);
+  --declined-border: var(--amber-border-dark);
+
+  --blocked: var(--red-400);
+  --blocked-surface: var(--red-surface-dark);
+  --blocked-border: var(--red-border-dark);
+
+  --synthetic: var(--violet-400);
+  --synthetic-surface: var(--violet-surface-dark);
+  --synthetic-border: var(--violet-border-dark);
+
+  --perimeter: var(--n-700);
+  --perimeter-surface: var(--n-850);
+  --channel: var(--blue-400);
+  --sealed: oklch(0.702 0.012 255);
+
+  --terminal-background: oklch(0.128 0.01 255);
+  --terminal-foreground: var(--n-100);
+  --terminal-dim: var(--n-400);
+  --terminal-ok: var(--green-400);
+  --terminal-warn: var(--amber-400);
+  --terminal-fail: var(--red-400);
+}
+
+/* ---------------------------------------------------------------------------
+   Layer 3 — exposed to Tailwind as utilities (bg-admitted-surface, text-blocked …)
+   --------------------------------------------------------------------------- */
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-ring: var(--ring);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-surface: var(--primary-surface);
+  --color-primary-border: var(--primary-border);
+
+  --color-admitted: var(--admitted);
+  --color-admitted-surface: var(--admitted-surface);
+  --color-admitted-border: var(--admitted-border);
+
+  --color-declined: var(--declined);
+  --color-declined-surface: var(--declined-surface);
+  --color-declined-border: var(--declined-border);
+
+  --color-blocked: var(--blocked);
+  --color-blocked-surface: var(--blocked-surface);
+  --color-blocked-border: var(--blocked-border);
+
+  --color-synthetic: var(--synthetic);
+  --color-synthetic-surface: var(--synthetic-surface);
+  --color-synthetic-border: var(--synthetic-border);
+
+  --color-perimeter: var(--perimeter);
+  --color-perimeter-surface: var(--perimeter-surface);
+  --color-channel: var(--channel);
+  --color-sealed: var(--sealed);
+
+  --color-terminal-background: var(--terminal-background);
+  --color-terminal-foreground: var(--terminal-foreground);
+  --color-terminal-dim: var(--terminal-dim);
+  --color-terminal-ok: var(--terminal-ok);
+  --color-terminal-warn: var(--terminal-warn);
+  --color-terminal-fail: var(--terminal-fail);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+
+  --text-eyebrow: 0.6875rem;
+  --text-eyebrow--line-height: 1rem;
+  --text-eyebrow--letter-spacing: 0.08em;
+
+  --spacing-stage-w: var(--stage-width);
+  --spacing-stage-h: var(--stage-height);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv01", "cv02", "ss03";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Machine-produced values are never set in the body face: a digest, a count,
+     a policy id and a token claim are all read character by character. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore-start lint/complexity/noImportantStyles: a reduced-motion
+       override has to beat the declaration it is overriding, whatever its
+       specificity. Dropping !important here would silently stop honouring the
+       preference. */
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    /* biome-ignore-end lint/complexity/noImportantStyles: see above */
+  }
+}
+
+@layer utilities {
+  /* Step reveal used by the handshake and the verify terminal. Transform and
+     opacity only; the stagger delay is passed as --reveal-delay. */
+  @keyframes reveal-step {
+    from {
+      opacity: 0;
+      transform: translateY(0.375rem);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .animate-reveal-step {
+    animation: reveal-step 220ms ease-out both;
+    animation-delay: var(--reveal-delay, 0ms);
+  }
+
+  @keyframes channel-flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+
+  .animate-channel-flow {
+    animation: channel-flow 1.2s linear infinite;
+  }
+}

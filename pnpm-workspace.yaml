@@ -14,3 +14,29 @@ allowBuilds:
   # Denied on purpose, not merely unlisted: protobufjs' postinstall only prints a warning
   # about version schemes (scripts/postinstall.js), so nothing needs it to run.
   protobufjs: false
+
+# pnpm holds back packages published within its minimum release age. These are the
+# ones admitted anyway, pinned to the exact version that was reviewed: the two
+# self-hosted Geist fonts and the Radix tooltip with its transitive primitives,
+# all pulled in by apps/dashboard (SUP-1245). Adding a line here is a decision to
+# trust a new publish, so it stays a visible list rather than a dropped setting.
+minimumReleaseAgeExclude:
+  - '@fontsource-variable/geist-mono@6.0.1'
+  - '@fontsource-variable/geist@6.0.1'
+  - '@radix-ui/react-arrow@1.1.23'
+  - '@radix-ui/react-dismissable-layer@1.3.1'
+  - '@radix-ui/react-focus-scope@1.4.1'
+  - '@radix-ui/react-id@1.1.9'
+  - '@radix-ui/react-popper@1.5.3'
+  - '@radix-ui/react-portal@1.3.3'
+  - '@radix-ui/react-presence@1.1.17'
+  - '@radix-ui/react-primitive@2.2.6'
+  - '@radix-ui/react-slot@1.5.6'
+  - '@radix-ui/react-tooltip@1.5.3'
+  - '@radix-ui/react-use-callback-ref@1.1.9'
+  - '@radix-ui/react-use-controllable-state@1.3.6'
+  - '@radix-ui/react-use-effect-event@0.0.9'
+  - '@radix-ui/react-use-layout-effect@1.1.8'
+  - '@radix-ui/react-use-size@1.1.10'
+  - '@radix-ui/react-visually-hidden@1.2.19'
+  - '@radix-ui/utils@0.0.8'

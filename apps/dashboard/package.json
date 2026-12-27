@@ -1,0 +1,63 @@
+{
+  "name": "@cohort-agent/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cohort Agent demo dashboard \u2014 the screen that gets filmed (SUP-1245 design, SUP-1249 wiring).",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "design-check": "node scripts/check-contrast.mjs && pnpm run design-check:light && pnpm run design-check:dark",
+    "check-contrast": "node scripts/check-contrast.mjs",
+    "design-check:light": "VITE_THEME=light vitest run --project=storybook --maxWorkers=2",
+    "design-check:dark": "VITE_THEME=dark vitest run --project=storybook --maxWorkers=2",
+    "build-review": "vite build --config vite.review.config.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "6.0.1",
+    "@fontsource-variable/geist-mono": "6.0.1",
+    "@radix-ui/react-tooltip": "1.5.3",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "next": "15.5.31",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "tailwind-merge": "3.7.3"
+  },
+  "devDependencies": {
+    "@storybook/addon-a11y": "11.1.0",
+    "@storybook/addon-docs": "11.1.0",
+    "@storybook/addon-vitest": "11.1.0",
+    "@storybook/nextjs-vite": "11.1.0",
+    "@storybook/react": "11.1.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "22.19.2",
+    "@types/react": "19.1.9",
+    "@types/react-dom": "19.1.7",
+    "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/browser": "4.1.12",
+    "@vitest/browser-playwright": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12",
+    "playwright": "1.66.1",
+    "storybook": "11.1.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "4.1.12"
+  },
+  "license": "Apache-2.0",
+  "nx": {
+    "targets": {
+      "build": {
+        "outputs": [
+          "{projectRoot}/.next"
+        ]
+      }
+    }
+  }
+}
