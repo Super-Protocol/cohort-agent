@@ -8,3 +8,5 @@ spikes
 docs
 listing
 *.log
+.env
+.env.*

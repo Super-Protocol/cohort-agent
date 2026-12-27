@@ -1,6 +1,6 @@
 {
   "repo": "Super-Protocol/swarm-cloud",
-  "commit": "6a10571e",
+  "commit": "6a10571ea75d12e81bdc5d5ad111de3df3c2db20",
   "path": "libs/swarm-attestation",
   "license": "Apache-2.0",
   "replacedBy": "@super-protocol/swarm-attestation",
