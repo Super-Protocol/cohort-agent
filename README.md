@@ -41,7 +41,7 @@ apps/        node, gate, records-mcp, dashboard, verify
 packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas,
              vendor/swarm-attestation
 policies/    one signed Cedar policy set per organization
-data/        synthetic notes and candidate tables, marked as synthetic
+data/        synthetic notes and laboratory identifier sets, marked as synthetic
 listing/     the marketplace listing, the Helm chart, the Lab C version
 docs/        architecture.md and one ADR per decision
 spikes/      the stage-1 spikes, kept for the record
@@ -75,21 +75,35 @@ signed by a cloud's PKI against a hardware quote and cannot be produced locally;
 channel, the evidence and identity checks, the nonce, the ES256 handshake proof, both Cedar
 engines and the receipts are the real thing.
 
+## Try the local agent
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm nx run @cohort-agent/node:test -- --run src/__tests__/cohort-agent.e2e.spec.ts
+```
+
+Pharma asks, the Clinic reads its own 120 synthetic discharge notes through the real MCP server,
+and the Clinic decides that biomarker X is not in those records and a laboratory is needed — the
+hinge of the storyboard's second scene. The one stand-in is the model, because a test cannot
+predict a language model's prose; the planning, the tool loop, the counting and the decision are
+the real code, and `apps/node/src/agent/__tests__/live-router.spec.ts` runs the same agent
+against the live Confidential Router when it is given an endpoint and a key.
+
 ## Documents
 
 - `docs/architecture.md` — the architecture design document.
+- `docs/local-agent.md` — the local agent: MCP, the model dependency, determinism, guardrails.
 - `docs/adr/` — one architecture decision record per decision.
 
 ## Status
 
-Stage 2 of SUP-1237 is done: the workspace, peer attestation and the inbound gate (SUP-1242),
-the egress gateway and signed receipts (SUP-1244), and the Cedar boundary engine and the
-handshake (SUP-1243).
-
-Stage 3 is under way: the agent passport — SPIFFE workload identity and scope-narrowing
-delegation (SUP-1247, `packages/passport`) — and the demo dashboard on live node state
-(SUP-1249), where a node publishes a public status its gate serves and a session document its
-own screen reads, and `apps/dashboard/e2e` drives five real nodes through the storyboard's three
-outcomes and records it. The MCP server over synthetic notes, PSI, the `verify` CLI over a
-receipt bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries
-a README naming the issue that fills it.
+Stage 3 of SUP-1237. Done: the workspace, peer attestation and the inbound gate (SUP-1242), the
+egress gateway and signed receipts (SUP-1244), the Cedar boundary engine and the handshake
+(SUP-1243), the agent passport with scope-narrowing delegation (SUP-1247, `packages/passport`),
+private set intersection between admitted nodes (SUP-1246, `packages/psi`), the first-cut Helm
+chart (SUP-1269), the demo dashboard on live node state (SUP-1249), where a node publishes a
+public status its gate serves and a session document its own screen reads, and the synthetic
+corpus, the MCP server and the local agent over it (SUP-1248). The `verify` CLI over a receipt
+bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries a README
+naming the issue that fills it.

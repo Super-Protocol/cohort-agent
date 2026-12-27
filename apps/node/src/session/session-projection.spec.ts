@@ -27,7 +27,6 @@ describe('the session projection', () => {
     expect(projection.outcomes).toEqual([]);
     expect(projection.crossings).toEqual([]);
     expect(projection.psi).toBeNull();
-    expect(projection.agentConclusion).toBeNull();
     expect(projection.modelCalls).toBe(0);
     expect(projection.inside.size).toBe(0);
   });
@@ -339,12 +338,12 @@ describe('the session projection', () => {
       expect(projection.psiMatches).toBe(42);
     });
 
-    it("takes the agent's conclusion from the node, because no receipt carries it", () => {
+    it('takes the notes it read from the node, because no span counts them', () => {
       const projection = new SessionProjection();
 
-      projection.concluded('Biomarker X is not in these records; a laboratory is needed.');
+      projection.countInside('note', 120);
 
-      expect(projection.agentConclusion).toBe('Biomarker X is not in these records; a laboratory is needed.');
+      expect(projection.inside.get('note')).toBe(120);
     });
   });
 });

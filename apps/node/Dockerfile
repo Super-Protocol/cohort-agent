@@ -28,9 +28,15 @@ RUN pnpm fetch
 FROM fetch AS build
 ARG APP
 COPY . .
-RUN --network=none pnpm install --offline --frozen-lockfile
+# `--trust-lockfile` on the two offline steps: pnpm's supply-chain verification
+# re-applies `minimumReleaseAge` and the trust policy to every lockfile entry by
+# reading the registry metadata mirror, which a `--network=none` stage cannot
+# reach for an entry the fetch stage did not need metadata for. The lockfile is
+# the trusted base here — it was verified with the registry by the `pnpm fetch`
+# above and by CI's own `pnpm install` — so the check is skipped, not weakened.
+RUN --network=none pnpm install --offline --frozen-lockfile --trust-lockfile
 RUN --network=none pnpm nx run ${APP}:build
-RUN --network=none pnpm --filter ${APP} --prod --offline --config.inject-workspace-packages=true deploy /out
+RUN --network=none pnpm --filter ${APP} --prod --offline --trust-lockfile --config.inject-workspace-packages=true deploy /out
 
 # -------------------------------------------------------------- runtime stage
 FROM ${NODE_IMAGE} AS runtime

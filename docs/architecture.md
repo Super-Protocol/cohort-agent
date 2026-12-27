@@ -507,6 +507,44 @@ day), outside the egress function, and the threat model says so (section 9).
 The one-line Lab C patch lives here, in `packages/egress/src/rules/k-threshold.ts`, and that is
 what makes Lab C's digest differ.
 
+### 5.2a What starts a session on a real deployment
+
+Nothing outside a Pod can reach `/internal/*` on a published cluster space, and an unpublished
+space's hostname is not routable in-cluster — measured on `cohort-dev` in SUP-1269. So the only
+thing that can begin the first act is a decision the node makes itself: an officer-signed trigger
+in the pack would put a runbook step inside a signed trust document, and an operator endpoint on
+the gate would reopen the surface the gate exists to close.
+
+The node that holds a **study brief** is therefore the requester (`CohortDriverService`,
+SUP-1248). It acts on the mandate the pack already carries and takes no new parameter: on start it
+waits until its own evidence and the evidence of each organization the brief is addressed to are
+readable — a space that is not published yet is a retry, not a failure — then attests the peer,
+evaluates its own proposal against its own boundary, handshakes, and on ADMITTED sends the
+`CohortCriteria` through the egress gateway. The brief names the organizations it is put to
+because a pack says where a peer is and which digests are approved for it, and nothing in it says
+which peer holds the dataset a brief names.
+
+Two things follow from the 15-second headers timeout of the pinned channel. A `CohortCriteria` is
+**acknowledged at once** and the Clinic's agent runs off the request: a run is one planning call
+plus a model call per batch of notes, and a caller that waited for it would time out after the
+allow receipt had already been written. And the answer therefore travels as a **message of its
+own**, over a session the Clinic opens in the other direction — the same path it uses to reach a
+laboratory — because by the time there is something to say the caller holds no open request.
+
+An inbound `CohortCriteria` is bound to what this node admitted, as a `PsiRound` is: the caller
+host and the session id come from the gate's envelope, the exchange hash from the message, and they
+are compared against the agreement the responder recorded when its own engine permitted it
+(`AdmittedExchangeStore`). An exchange hash names a proposal and not a peer, so without that any
+admitted organization could make this node read its notes for an exchange it never agreed to. The
+session id binds on first use rather than from the start, because the gate issues it after the
+node's decision; a caller that handshakes again has one current agreement, not two.
+
+What the agent concluded reaches the screen through the one session document
+(`GET /internal/session`, section 7 of ADR-009): `SessionViewService` reads the node's own session
+state for the conclusion, the typed assessment and the sponsor's verdict, and its receipts for
+what they count. The exact cohort count is in that document and in no other — the status a gate
+publishes is the reduced one.
+
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
 `records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
@@ -522,7 +560,24 @@ observed `signerBinding` goes into every `agent.model.call` span and `verify` pr
 `model endpoint signer: not hardware-bound` for it. The voice-over may say the model is reached
 over a verified confidential endpoint; it may not say the model endpoint is attested like the
 labs (section 9). Five Router API keys, one per deployment, are minted by a human under a normal
-Router account (SUP-1241) and travel only in the organization pack.
+Router account (SUP-1241) and travel only in the organization pack, in its signed `trust.model`
+section together with the endpoint's base path, the model name and the sampling settings.
+
+A second difference came out of building it (SUP-1248), and it is a difference in kind rather
+than a second waiver: **the Router serves no identity document**.
+`/.well-known/cohort-agent/identity.json` is this application's document, and the Router does not
+run this application. So `verifyModelEndpoint` stops at the platform's own evidence and answers
+with a `VerifiedEndpoint` — the TLS leaf, the bundle, the root, the signer binding and the
+approved digest — which carries no identity and therefore cannot be mistaken for a peer anywhere
+the type is read. A Cohort Agent peer that served no identity document is still BLOCKED.
+
+What runs inside the perimeter is in `docs/local-agent.md`: the three MCP tools, the committed
+prompts, the typed plan and findings, the sampling settings the recording is reproducible under,
+and the three layers that keep the agent's own prose off the boundary. The division of labour is
+the point — the model reports members of a closed vocabulary, and the node *computes* the
+decision (`agent.conclusion`) from the coverage of the requested attribute classes, so "biomarker
+X is not in these records, a laboratory is needed" is arithmetic over typed findings rather than
+a sentence a model wrote.
 
 ### 5.4 PSI party — the measured configuration (SUP-1239)
 
@@ -653,7 +708,21 @@ Span names and the attributes `verify` relies on (all under `cohort.*`):
 | `passport.issue` / `passport.verify` | `token.jti`, `token.parent_jti`, `token.scope_hash`, `token.depth`, `narrowing.ok` |
 | `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` (empty on the responder: in cardinality mode it learns no result), `psi.side` (`client`/`server`) |
 | `egress.message` | `message.schema`, `message.hash` (empty for a rejection: a refused message is not stored), `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining`, `egress.decision`, `egress.rule`, `egress.reason` |
+| `agent.plan` | `agent.plan_source` (`model`/`fallback`), `agent.plan_hash`, `agent.criteria_hash`, `agent.probe_classes` |
+| `agent.tool.call` | `agent.tool`, `agent.tool_arguments_hash`, `agent.tool_result_hash` |
 | `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
+| `agent.conclusion` | `agent.dataset_id`, `agent.decision`, `agent.notes_considered`, `agent.notes_read`, `agent.notes_refused`, `agent.truncated`, `agent.matching_count_band` (`below-k`/`at-or-above-k`), `agent.passport_k_min`, `agent.missing_attribute_classes`, `agent.assessment_hash` |
+
+The four `agent.*` spans are the local agent's steps (SUP-1248) and are written by the agent
+itself, not by the client that reached a tool or an endpoint: reading a note and asking for a
+completion are steps of a run, so the run accounts for them whatever transport served them.
+`agent.conclusion` carries neither the cohort count nor a bucket of it, only whether the count
+cleared the floor this organization's policy set delegates. A bucket would need the width the
+handshake admitted, which the responder's node does not have at that point in the run (it arrives
+with the passport, SUP-1247), and a grid of the node's own choosing could be finer than the
+bucket that actually crossed — so the span would disclose more than the message beside it. The
+bundle is publishable by construction, and an exact cohort count is the one number in a Clinic
+session that must not be in it.
 
 Resource attributes on every span: `cohort.session_id`, `cohort.node.spiffe_id` (with instance),
 `cohort.node.evidence_digest`, `cohort.node.cloud_build`, `cohort.node.evidence_host` (the
@@ -797,7 +866,7 @@ Residual risks and their owners are in ADR-008.
 | Stage | This document's inputs |
 |---|---|
 | 2 — core | ADR-001, 002, 003, 004, 006; `packages/peer-attestation`, `boundary`, `egress`, `receipts`; `apps/gate`, `apps/node` with the handshake and the outcomes; SUP-1259 and SUP-1260 run in parallel; the hardware-bound signer requirement is a **stand** requirement (SUP-1258), not a code switch |
-| 3 — PSI, passport, local agent, dashboard | ADR-005 (`packages/passport`, done in SUP-1247), section 5.4 (SUP-1239 result), `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
+| 3 — PSI, passport, local agent, dashboard | ADR-005 (`packages/passport`, done in SUP-1247), section 5.4 (SUP-1239 result, done in SUP-1246), `records-mcp` and the local agent (done in SUP-1248, `docs/local-agent.md`), Confidential Router as a model dependency; SUP-1258 clouds ready |
 | 4 — verify, listing, deployments, recording | ADR-007, SUP-1251, two deployments to read the digest, Lab C version on the stand in the fixed order |
 
 ## 11. Open questions
@@ -813,10 +882,12 @@ Residual risks and their owners are in ADR-008.
 | Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
 | Q8 | PSI library, measured | Developer (SUP-1239) | stage 3 | Answered 2026-12-27 (`spikes/psi/FINDINGS.md`, merged `f5ecdd5`): `@openmined/psi.js` 2.0.6, `DataStructure::Raw`, cardinality mode, fresh client key per session — section 5.4. Left open, not blocking: speed and build reproducibility of a native binding, needed only if a live 100k × 100k run is ever wanted. Two upstream defect reports are pending Denis's go-ahead (outbound action). |
 | Q9 | Cedar WASM expressiveness, determinism and policy-set hash stability | Developer (SUP-1240) | stage 2 | Answered yes on all three; the meaning hash in 4.5 is the spike's. |
-| Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). |
+| Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). SUP-1248 added two things the implementation needed: the endpoint serves no `identity.json`, so `verifyModelEndpoint` answers with a `VerifiedEndpoint` and stops at the platform's evidence (5.3); and the sampling settings are part of the signed `trust.model` section, because the determinism claim is about them (`docs/local-agent.md` section 5). |
 | Q11 | Hostnames and trust domains | CTO, DevOps | stage 4 | Answered: marketplace-managed `conf-apps.superprotocol.dev`, no zone conflict; hostnames chosen explicitly and frozen for the recording window (SUP-1258 carries it). |
 | Q12 | Platform `quoteVerifier` injection in `verifyHostname`; node-local attestation API | CTO | — | Roadmap, not blocking. The `quoteVerifier` issue is filed in the swarm-cloud tracker by the CTO. |
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Settled 2026-12-27 (SUP-1244, PR #6): 3 `CohortResult` messages per passport chain and 10 per requester and dataset per day, the defaults ADR-004 decision 7 proposed. The counters live in `apps/node`; the gateway refuses when the budget is spent and records it in the `egress.message` receipt (`budget.remaining`). |
+| Q14 | The policy vocabulary (purposes, criterion ids, criterion values) is not in the signed policy set | Developer, raised by SUP-1248 | before stage 4 | Open. Section 5.1 says every enum is drawn from the policy set's vocabulary and `packages/egress` takes one, but the Cedar schema types `purpose` as `String` and has no place for criterion ids or values, so there is nothing in `policies/<org>/` to read them from. Today they are a committed constant in `apps/node/src/agent/vocabulary.ts` — in the image, covered by the digest, not settable by a Secret — and the attribute classes already come from the signed entity set. Fix: a `vocabulary.json` in the policy-set manifest, under the officer's signature, with the meaning hash recomputed. |
+| Q15 | An exchange hash has two spellings on the two halves of the protocol | Developer, raised by SUP-1248 | — | Answered 2026-12-27 (CTO): **not** unified in stage 3. The handshake documents write `sha256/<base64url>` (ADR-001) and the A2A messages write 64 hex (`a2a/common.schema.json`); they are the same 32 bytes in two framings, the crossing is `hexDigest` and `admittedSessionOf` is the one place a node does it (SUP-1247). Unifying the two would touch published schemas and the handshake proof they are compared inside, for no gain the recording needs. |
 
 Nothing in this list is implicit: a question without an owner does not exist here.
 

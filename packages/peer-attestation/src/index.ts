@@ -69,10 +69,12 @@ export {
   type AttestationVerdict,
   type AttestationVerified,
   blocked,
+  type EndpointVerdict,
   errored,
   type IdentityDocument,
   type IdentityDocumentBody,
   type IdentityKeyEntry,
+  type VerifiedEndpoint,
   type VerifiedPeer,
 } from './types.js';
 export { VerdictCache } from './verdict-cache.js';

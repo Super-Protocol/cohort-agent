@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 
 import { type PackPeer, TrustStore } from '@cohort-agent/peer-attestation';
-import { type OrganizationPack, organizationPackSchema, type PackBoundary } from '@cohort-agent/schemas';
+import {
+  type OrganizationPack,
+  organizationPackSchema,
+  type PackBoundary,
+  type PackModel,
+} from '@cohort-agent/schemas';
+
+import { attributeClassesOf } from '../agent/vocabulary.js';
 
 /**
  * The node's configuration: the signed organization pack and where to find it.
@@ -35,6 +42,50 @@ export interface NodeConfig {
   readonly sessionId: string;
   /** Directory the session's receipt store is written under (ADR-006). */
   readonly receiptsDirectory: string;
+  /**
+   * The Confidential Router, from the signed pack. `null` in a deployment with no
+   * model dependency — the laboratories have none and must not be given one.
+   */
+  readonly model: PackModel | null;
+  /**
+   * Where `records-mcp` answers, inside this Pod. `null` where the pack carries no
+   * dataset pointer, which is every organization but the Clinic
+   * (architecture 1.1).
+   */
+  readonly recordsMcpUrl: string | null;
+  /**
+   * The typed study brief out of the signed pack, or `null` in a deployment that asks nothing.
+   *
+   * Unparsed here on purpose: `PharmaAgentService` owns its shape, and the pack schema has no
+   * business re-declaring a document another package validates.
+   */
+  readonly study: Record<string, unknown> | null;
+  /** A study brief read from a file instead — development and the suites (SUP-1248). */
+  readonly studyBriefFile: string | null;
+  /** What drives the opening act on a real deployment (`CohortDriverService`). */
+  readonly driver: DriverConfig;
+  /**
+   * The attribute classes this organization's **signed** entity set declares.
+   *
+   * Read from the policy set rather than from the environment because the Cedar
+   * policies are written against these very entities, so the egress gateway's
+   * vocabulary and the boundary engine agree by construction
+   * (`apps/node/src/agent/vocabulary.ts`).
+   */
+  readonly attributeClasses: readonly string[];
+}
+
+/**
+ * How long the opening act waits for a deployment to appear, and how often it looks.
+ *
+ * A cluster space that is not published yet has no routable hostname, so a peer that is not there
+ * is a retry; the deadline is what keeps the retry from being forever. `autostart: false` is for
+ * the suites, which drive the act by hand so they can assert on its outcome.
+ */
+export interface DriverConfig {
+  readonly autostart: boolean;
+  readonly readinessIntervalMs: number;
+  readonly readinessTimeoutMs: number;
 }
 
 export const NODE_CONFIG = Symbol('NODE_CONFIG');
@@ -77,6 +128,16 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
   return {
     trust,
     boundary: pack.trust.boundary,
+    model: pack.trust.model ?? null,
+    recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
+    study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,
+    studyBriefFile: env.COHORT_STUDY_BRIEF ?? null,
+    driver: {
+      autostart: env.COHORT_DRIVER_AUTOSTART !== 'false',
+      readinessIntervalMs: integer(env.COHORT_DRIVER_INTERVAL_MS, 5_000, 'COHORT_DRIVER_INTERVAL_MS'),
+      readinessTimeoutMs: integer(env.COHORT_DRIVER_TIMEOUT_MS, 10 * 60_000, 'COHORT_DRIVER_TIMEOUT_MS'),
+    },
+    attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
     peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
@@ -87,6 +148,28 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     sessionId: env.COHORT_SESSION_ID ?? `s-${pack.organization}`,
     receiptsDirectory: required(env, 'COHORT_RECEIPTS_DIR'),
   };
+}
+
+/**
+ * The attribute classes out of `entities.json`.
+ *
+ * `BoundaryService` verifies the officer's signature over the same directory at
+ * start-up and a node refuses to start when it does not hold, so by the time any
+ * of this is used the file it came from is signed. Read here as JSON rather than
+ * through the Cedar engine because the configuration is needed before the engine
+ * is built, and a malformed entity set fails the engine's own load a moment later
+ * with a far better message than this could give.
+ */
+async function readAttributeClasses(policyDirectory: string): Promise<string[]> {
+  const path = `${policyDirectory}/entities.json`;
+  let entities: unknown;
+  try {
+    entities = JSON.parse(await readFile(path, 'utf8'));
+  } catch (cause) {
+    throw new NodeConfigError(`${path} cannot be read: ${(cause as Error).message}`);
+  }
+  if (!Array.isArray(entities)) throw new NodeConfigError(`${path} must be a Cedar entity array`);
+  return attributeClassesOf(entities);
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

@@ -36,7 +36,12 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    to read the INTERNAL upstream is present (fork PRs never get secrets).
 4. **Images** (`image.yml`): `docker buildx` per app, base images pinned by digest, `pnpm fetch`
    from the lockfile in its own stage, the build stage with `--network=none` (the only network at
-   build time is the npm registry and the base-image registry). `linux/amd64` only, buildx
+   build time is the npm registry and the base-image registry). The two offline `pnpm` steps pass
+   `--trust-lockfile` (SUP-1248): pnpm's supply-chain verification re-applies `minimumReleaseAge`
+   and the trust policy to every lockfile entry by reading the registry metadata mirror, which a
+   `--network=none` stage cannot reach for an entry the fetch stage needed no metadata for. The
+   lockfile is the trusted base at that point — verified against the registry by `pnpm fetch` in
+   the stage above and by CI's own `pnpm install` — so the check is skipped there, not weakened. `linux/amd64` only, buildx
    `provenance=false` and `sbom=false` set explicitly so the pushed object is a single image
    manifest whose digest is what the listing declares and the cloud resolves. On `v*` tags push
    `ghcr.io/super-protocol/cohort-agent/<app>:<tag>`; on `main` push `:main-<sha>` for the stand.
@@ -73,7 +78,19 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    the Lab C version; deploy Lab C; check `current_version_id` before any later deployment;
    re-creating an honest node afterwards requires republishing the honest version first.
 8. **Synthetic data**: every file under `data/synthetic/` starts with a `SYNTHETIC DATA` header;
-   datasets declare `synthetic: true` in Cedar entities; the dashboard shows the marker.
+   datasets declare `synthetic: true` in Cedar entities; the dashboard shows the marker. Three
+   things were added when the corpus was authored (SUP-1248): it is written by
+   `data/synthetic/generate.mjs` and CI checks the committed files against the generator byte for
+   byte, because the recording's claim is "same data, same criteria, same decision"; the header
+   rule is enforced at run time by `loadDataset` and as a test over every file, not only by
+   convention; and the corpus travels **in the `records-mcp` image** rather than in a volume, so
+   the deployment digest covers the notes as well as the code and the data on screen is the data
+   in the attested workload. `data/synthetic/**/*.json` is excluded from the formatter, because a
+   formatter editing a generated file would break the byte-for-byte check. Which directory of that
+   corpus a deployment serves is the **pack's** `datasetId`, read by `records-mcp` from the pack
+   the chart mounts — not a chart value, which would be rendered into the manifest and make every
+   role attest to a different digest (item 6). The same reasoning puts the study brief in the pack
+   (`trust.study`).
 
 ## Alternatives considered
 

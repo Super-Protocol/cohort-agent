@@ -1,17 +1,24 @@
 import { Module } from '@nestjs/common';
 
+import { loadRecordsConfig, RECORDS_CONFIG, type RecordsConfig } from './config.js';
 import { HealthController } from './health.controller.js';
+import { McpController } from './mcp/mcp.controller.js';
+import { DatasetProvider } from './records/dataset.provider.js';
 
 /**
- * The MCP server's root module.
+ * `records-mcp`: an MCP server over the organization's synthetic notes, reachable
+ * from `node` on the Pod network only (architecture 1.1, ADR-004 item 5).
  *
- * Present in every deployment and inert where the organization pack carries no
- * dataset pointer (architecture 1.1); the tools over the organization's
- * synthetic notes are SUP-1248's. What it does serve today is `/healthz`, on
- * localhost, so a deployed Pod has a container that stays up and says so rather
- * than one that exits and restarts forever (SUP-1269).
+ * It is not registered with the gate, it is not behind the Ingress, and it has no
+ * write path: the raw notes it serves are the inside of the perimeter, and the
+ * only thing that leaves is a typed message through the egress gateway.
+ *
+ * It also answers `/healthz` on localhost, because a container that exits is a Pod
+ * that restarts forever: the server is inert where the pack carries no dataset
+ * pointer, and inert means up and saying so (SUP-1269).
  */
 @Module({
-  controllers: [HealthController],
+  controllers: [HealthController, McpController],
+  providers: [{ provide: RECORDS_CONFIG, useFactory: (): RecordsConfig => loadRecordsConfig() }, DatasetProvider],
 })
 export class AppModule {}

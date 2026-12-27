@@ -86,6 +86,41 @@ export const packBoundarySchema = z
   .strict();
 
 /**
+ * The Confidential Router, as the organization pack declares it (architecture 1
+ * and 5.3).
+ *
+ * It lives inside `trust` beside `modelEndpoint`, which carries the hostname,
+ * cloud and cloud build the endpoint is verified against: those three are what a
+ * verification needs, and these are what a request needs. Both halves are under
+ * the officer's `trustSignature`, the API key included — architecture 1 puts the
+ * key in the pack "and nowhere else", so there is no listing parameter for it and
+ * no second signature to keep in step (ADR-007 item 6).
+ *
+ * The Router is a **model dependency, not a peer**: `requireHardwareBoundSigner`
+ * is waived for this endpoint alone and the observed binding is recorded in every
+ * `agent.model.call` receipt (ADR-004 item 6).
+ */
+export const packModelSchema = z
+  .object({
+    /** The OpenAI-compatible base path on the endpoint host, e.g. `/v1`. */
+    basePath: z.string().regex(/^\/[a-z0-9/_-]*$/, 'must be an absolute path'),
+    /** The model to ask for, as the Router names it, e.g. `qwen/qwen3-coder-next`. */
+    name: z.string().min(1),
+    /** The Router API key. One per deployment, minted by a human (SUP-1241). */
+    apiKey: z.string().min(1),
+    /** Sampling settings the recording is reproducible under (docs/local-agent.md). */
+    sampling: z
+      .object({
+        temperature: z.number().min(0).max(2),
+        topP: z.number().min(0).max(1),
+        seed: z.int(),
+        maxOutputTokens: z.int().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+/**
  * As much of the pack as the node reads. `TrustStore.load` has already verified
  * the officer's signature over `trust` by the time this parses, so everything
  * here is signed; nothing in this schema may be read before that.
@@ -98,6 +133,19 @@ export const organizationPackSchema = z
     trust: z
       .object({
         organization: tokenSchema,
+        /** Absent in a deployment with no model dependency; the labs have none. */
+        model: packModelSchema.optional(),
+        /**
+         * The typed question this organization asks, where it asks one (SUP-1248).
+         *
+         * In the pack and not in a file or a parameter for the reason everything
+         * organization-specific is: a value rendered into the manifest would make
+         * every role attest to a different digest, and "approved digest" would
+         * mean "approved role deployment" (ADR-007 item 6). It is a document, not
+         * a credential — its shape is checked by `studyBriefSchema` in
+         * `apps/node`, which is also what reads it.
+         */
+        study: z.looseObject({}).optional(),
         peers: z
           .array(
             z
@@ -126,5 +174,6 @@ export const organizationPackSchema = z
   .loose();
 
 export type PolicySetManifest = z.infer<typeof policySetManifestSchema>;
+export type PackModel = z.infer<typeof packModelSchema>;
 export type PackBoundary = z.infer<typeof packBoundarySchema>;
 export type OrganizationPack = z.infer<typeof organizationPackSchema>;

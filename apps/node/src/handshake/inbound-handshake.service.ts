@@ -14,6 +14,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 
 /**
  * The responder's half (architecture 2.4).
@@ -24,6 +25,10 @@ import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
  * established itself, and the only thing this service adds is the boundary
  * decision — plus the passport check and, on a first refusal, at most one
  * counter-proposal derived from its own policies.
+ *
+ * An ADMITTED decision is also recorded in `AdmittedExchangeStore`: the responder has to remember
+ * what it agreed to, or a later message on the session can only be checked against itself
+ * (SUP-1248).
  *
  * The order matters: the passport chain is checked **before** the engine. The
  * two `within-passport-*` policies decide on `context.passportKMin` and
@@ -37,6 +42,7 @@ export class InboundHandshakeService {
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(PassportService) private readonly passports: PassportService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
   ) {}
 
   async decide(body: unknown): Promise<HandshakeDecision> {
@@ -117,7 +123,7 @@ export class InboundHandshakeService {
       });
 
       if (evaluation.decision === 'permit') {
-        return this.finish(
+        const decision = this.finish(
           {
             outcome: 'ADMITTED',
             stage: 'boundary.admitted',
@@ -129,6 +135,12 @@ export class InboundHandshakeService {
           },
           caller.hostname,
         );
+        // What was agreed, kept, so a later message on this session can be held to it rather than
+        // to its own contents (SUP-1248). The gate issues the session id after this answer, so the
+        // id is not here; the caller, the exchange and the proposal are, and those are what an
+        // inbound message is bound against.
+        this.admitted.record({ caller, request: exchangeRequest, decision });
+        return decision;
       }
 
       const counterProposal = await proposeCounter({

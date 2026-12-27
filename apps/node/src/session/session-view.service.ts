@@ -1,7 +1,9 @@
 import { type ObservedPeer, PeerVerifier, verdictOf } from '@cohort-agent/peer-attestation';
 import { PSI_PROTOCOL, PSI_ROUNDS } from '@cohort-agent/psi';
 import {
+  type AgentAssessmentView,
   type CedarRuleView,
+  type FeasibilityVerdictView,
   type HandshakeView,
   type NodeIdentityView,
   type NodePolicyView,
@@ -15,7 +17,8 @@ import {
   type SchemaName,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable } from '@nestjs/common';
-
+import type { CohortAssessment } from '../agent/contracts.js';
+import { SessionStateService } from '../agent/session-state.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
@@ -51,6 +54,9 @@ export class SessionViewService {
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
+    // The agent's own session state. The perimeter's conclusion, assessment and verdict are the
+    // node telling its screen what it decided, which no receipt carries (SUP-1248).
+    @Inject(SessionStateService) private readonly agent: SessionStateService,
   ) {}
 
   /**
@@ -220,6 +226,23 @@ export class SessionViewService {
    * and its result, and the design has no state for a run that stopped — the
    * receipt still records it, and `verify` is where that is read.
    */
+  #assessment(): AgentAssessmentView | undefined {
+    const assessment = this.agent.assessments.at(-1);
+    return assessment === undefined ? undefined : assessmentViewOf(assessment);
+  }
+
+  #feasibility(): FeasibilityVerdictView | undefined {
+    const verdict = this.agent.verdicts.at(-1);
+    if (verdict === undefined) return undefined;
+    return {
+      studyId: verdict.studyId,
+      verdict: verdict.verdict,
+      ...optional('cohortSize', verdict.cohortSize),
+      ...optional('suppressedBelow', verdict.suppressedBelow),
+      dropout: verdict.dropout.map((entry) => ({ ...entry })),
+    };
+  }
+
   #psi(): PsiView | undefined {
     const run = this.projection.psi;
     const crossed = this.projection.crossings.filter((crossing) => crossing.schema === PSI_ROUND).length;
@@ -248,20 +271,30 @@ export class SessionViewService {
    * The inside of the perimeter.
    *
    * Absent until the node has something inside it to report: the counts come from
-   * its own spans and the conclusion from its session state, and neither is
-   * invented while the agent has not run (SUP-1248 fills both).
+   * its own spans and the conclusion, the assessment and the verdict from
+   * `SessionStateService`, and none of them is invented while the agent has not run.
+   *
+   * One source for the agent's own state, not two. The conclusion is derived from the assessment
+   * rather than stored beside it, so the line on screen cannot say something the decision does
+   * not (SUP-1248).
    */
   #perimeter(): PerimeterNodeView | undefined {
     const inside = [...this.projection.inside.entries()]
       .filter(([, count]) => count > 0)
       .map(([kind, count]) => ({ kind, label: INSIDE_LABEL[kind], count }));
-    const conclusion = this.projection.agentConclusion;
+    const assessment = this.#assessment();
+    const feasibility = this.#feasibility();
+    const conclusion = this.agent.latestConclusionLine();
     const calls = this.projection.modelCalls;
     const matches = this.projection.psiMatches;
-    if (inside.length === 0 && conclusion === null && matches === null) return undefined;
+    if (inside.length === 0 && conclusion === null && matches === null && feasibility === undefined) {
+      return undefined;
+    }
     return {
       inside,
       ...optional('agentConclusion', conclusion),
+      ...optional('assessment', assessment),
+      ...optional('feasibility', feasibility),
       // The cardinality the intersection returned, which no receipt carries.
       ...optional('psiMatches', matches),
       // The model endpoint is reached over a verified confidential channel, and
@@ -270,6 +303,26 @@ export class SessionViewService {
       ...optional('modelCall', calls > 0 ? { calls, signerHardwareBound: false as const } : undefined),
     };
   }
+}
+
+/**
+ * The agent's conclusion as a typed document.
+ *
+ * The latest of this session: one exchange per session in the storyboard, and the screen shows
+ * what the node most recently decided rather than a list it would have to choose from.
+ */
+function assessmentViewOf(assessment: CohortAssessment): AgentAssessmentView {
+  return {
+    datasetId: assessment.datasetId,
+    decision: assessment.decision,
+    notesConsidered: assessment.notesConsidered,
+    notesRead: assessment.notesRead,
+    notesRefused: assessment.notesRefused,
+    truncated: assessment.truncated,
+    matchingCount: assessment.matchingCount,
+    missingAttributeClasses: [...assessment.missingAttributeClasses],
+    ...optional('labRequest', assessment.labRequest),
+  };
 }
 
 /** The A2A message that carries one round, as `message.schema` names it. */

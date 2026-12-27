@@ -22,6 +22,12 @@
  *   pnpm nx run @cohort-agent/peer-attestation:build   # this script signs with its jcs
  *   node tools/make-pack.mjs <spec.json>
  *
+ * A spec may also carry `modelEndpoint` and `model` (the Confidential Router, with
+ * its API key and sampling settings) and `study` (a path to the typed study brief
+ * the sponsor asks). All three are organization-specific and therefore belong in
+ * the pack and not in a chart value, which would be rendered into the manifest and
+ * make every role attest to a different digest (ADR-007 item 6, SUP-1248).
+ *
  * The officer key it signs with is **not** committed and must not be: a
  * signature anybody can reproduce from this repository proves nothing
  * (`policies/README.md`).
@@ -100,6 +106,18 @@ function assertPolicySetSignedBy(directory, key) {
 }
 
 /**
+ * The study brief, read from the file the spec points at.
+ *
+ * A path and not an inline object, because the brief a deployment asks is the committed one under
+ * `data/synthetic/pharma/` — the same file the suites run against — and a spec that restated it
+ * would be a second copy to keep in step. Its shape is checked by `studyBriefSchema` in
+ * `apps/node`, which is also the only thing that reads it.
+ */
+function readStudy(spec, specPath) {
+  return JSON.parse(readFileSync(resolve(dirname(specPath), spec.study), 'utf8'));
+}
+
+/**
  * The names that end up on screen. `boundary.displayName` is this organization's
  * own; `peers[].displayName` is what it calls each approved peer, which is what a
  * card for a peer whose own status page is unreachable — a blocked one, say — is
@@ -145,12 +163,21 @@ function main(argv) {
   // where an operator can still do something about it.
   assertDisplayNames(spec);
 
+  // Three optional sections, all organization-specific and therefore all in the
+  // pack rather than in a chart value: a value would be rendered into the
+  // manifest and every role would attest to a different digest (ADR-007 item 6,
+  // SUP-1248). `modelEndpoint` is what the Confidential Router is verified
+  // against, `model` is what a request to it needs, and `study` is the typed
+  // question a sponsor asks.
   const trust = {
     version: '1',
     organization: spec.organization,
     roots,
     peers: spec.peers,
     approvedDigests: spec.approvedDigests,
+    ...(spec.modelEndpoint === undefined ? {} : { modelEndpoint: spec.modelEndpoint }),
+    ...(spec.model === undefined ? {} : { model: spec.model }),
+    ...(spec.study === undefined ? {} : { study: readStudy(spec, specPath) }),
     boundary: spec.boundary,
   };
 
@@ -175,6 +202,9 @@ function main(argv) {
   process.stdout.write(`  approves      ${spec.approvedDigests.length} digest(s)\n`);
   process.stdout.write(`  own digest    ${spec.boundary.evidenceDigest}\n`);
   process.stdout.write(`  policy files  ${Object.keys(pack.policies).join(', ')}\n`);
+  process.stdout.write(`  dataset       ${spec.boundary.datasetId ?? '<none>'}\n`);
+  process.stdout.write(`  model         ${trust.model === undefined ? '<none>' : trust.model.name}\n`);
+  process.stdout.write(`  study         ${trust.study === undefined ? '<none>' : trust.study.studyId}\n`);
   return 0;
 }
 

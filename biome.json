@@ -11,7 +11,8 @@
       "!packages/vendor",
       "!**/*.cedar",
       "!**/*.cedarschema",
-      "!policies"
+      "!policies",
+      "!data/synthetic/**/*.json"
     ],
     "ignoreUnknown": true
   },

@@ -276,6 +276,64 @@ export const crossingViewSchema = z
   })
   .strict();
 
+/**
+ * What the local agent concluded, as a typed document rather than as its line of prose
+ * (SUP-1248).
+ *
+ * Inside the perimeter, all of it. `matchingCount` is the exact cohort size, which is the one
+ * number the egress gateway rounds and thresholds before anything may carry it out, so it belongs
+ * here for the same reason {@link perimeterViewSchema}'s `psiMatches` does: the node's own screen
+ * may show it and no status page does. The counts beside it are what makes the number readable —
+ * a cohort of 47 out of 120 notes read is a different statement from 47 out of 12.
+ *
+ * It is **session state and not a receipt**: `agent.conclusion` records a band, a decision and
+ * hashes, never the count (ADR-006 decision 4). So the node tells its own dashboard what it
+ * decided, and `verify` cannot and does not check this document.
+ */
+export const agentAssessmentViewSchema = z
+  .object({
+    /** The dataset the agent read, as the pack's pointer names it. */
+    datasetId: tokenSchema,
+    /** `agent.decision`: what the node concluded, computed from coverage and not written by a model. */
+    decision: z.enum(['answerable', 'needs-lab', 'not-answerable']),
+    /** Notes in the dataset, as the narrowing tool reported it. */
+    notesConsidered: z.int().min(0),
+    notesRead: z.int().min(0),
+    /** Notes whose extraction the vocabulary refused; they never joined the cohort. */
+    notesRefused: z.int().min(0),
+    /** True when a tool answer was cut by its limit, which makes the run `not-answerable`. */
+    truncated: z.boolean(),
+    /** The exact count of notes satisfying every criterion. Bounded on egress, never published. */
+    matchingCount: z.int().min(0),
+    /** Requested attribute classes no note reports — why a laboratory is needed, when one is. */
+    missingAttributeClasses: z.array(tokenSchema),
+    /** The class a laboratory must supply; present exactly when the decision is `needs-lab`. */
+    labRequest: z.object({ attributeClass: tokenSchema }).strict().optional(),
+  })
+  .strict();
+
+/**
+ * What the sponsor made of a `CohortResult` it received (SUP-1248).
+ *
+ * Derived from a message that already crossed a boundary and was already bounded by the sender's
+ * gateway, so nothing here is a count: `cohortSize` is the bucket as it arrived, and a suppressed
+ * answer stays suppressed rather than being given a number for the screen.
+ */
+export const feasibilityVerdictViewSchema = z
+  .object({
+    studyId: tokenSchema,
+    verdict: z.enum(['feasible', 'suppressed', 'below-target']),
+    /** The range as it arrived; absent when the sender suppressed the count. */
+    cohortSize: z
+      .object({ low: z.int().min(0), high: z.int().min(0), width: z.int().min(1) })
+      .strict()
+      .optional(),
+    /** `k` the sender suppressed below, when it did. */
+    suppressedBelow: z.int().min(0).optional(),
+    dropout: z.array(z.object({ criterionId: tokenSchema, low: z.number(), high: z.number() }).strict()),
+  })
+  .strict();
+
 /** What the local agent did inside the perimeter, from this node's own spans. */
 export const perimeterViewSchema = z
   .object({
@@ -314,6 +372,13 @@ export const perimeterViewSchema = z
      * own screen may show it; no status page does.
      */
     psiMatches: z.int().min(0).optional(),
+    /**
+     * The agent's conclusion as a typed document, and the sponsor's reading of a result it
+     * received. Both are session state the node holds (`SessionStateService`, SUP-1248), which is
+     * why they are here and not in {@link publicNodeStatusSchema}.
+     */
+    assessment: agentAssessmentViewSchema.optional(),
+    feasibility: feasibilityVerdictViewSchema.optional(),
   })
   .strict();
 
@@ -391,6 +456,8 @@ export interface PassportScopeView {
   parentScope?: PassportScopeViewScope;
 }
 
+export type AgentAssessmentView = z.infer<typeof agentAssessmentViewSchema>;
+export type FeasibilityVerdictView = z.infer<typeof feasibilityVerdictViewSchema>;
 export type PayloadHash = z.infer<typeof payloadHashSchema>;
 export type CedarRuleView = z.infer<typeof cedarRuleViewSchema>;
 export type NodePolicyView = z.infer<typeof nodePolicyViewSchema>;

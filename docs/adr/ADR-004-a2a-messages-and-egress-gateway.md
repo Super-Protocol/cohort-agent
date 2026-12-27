@@ -34,6 +34,19 @@ the agent needs rich access to notes and a model. The two worlds must not share 
    `node` over the Pod network only; it is not reachable from the Ingress and is not registered
    with the gate. The local agent's tool loop (notes → model → hypothesis) runs entirely inside
    `node`; its only outward-facing output type is `CohortResult`, which must pass the gateway.
+   Built in SUP-1248 (`docs/local-agent.md`): the tools are read-only and annotated so, the
+   transport is stateless Streamable HTTP on localhost, the agent's own outputs are typed
+   documents with no free-text field, and the conclusion the dashboard shows is node session
+   state rather than a receipt, because `agent.model.call` records hashes and no text.
+
+   Two consequences of the 15-second headers timeout of the pinned channel, settled in review:
+   an inbound `CohortCriteria` is **acknowledged as soon as it is validated and bound** and the
+   agent runs off the request, because a run is one planning call plus a model call per batch of
+   notes; and the typed answer therefore travels as a **message of its own** over a session the
+   responder opens in the other direction, since by the time there is one the caller holds no open
+   request. Binding is what makes accepting early safe: caller host and session id from the gate's
+   envelope, exchange hash from the message, all three against the agreement the responder recorded
+   when its own engine permitted it — an exchange hash names a proposal, not a peer.
 6. **Model calls** go to the Confidential Router over a pinned channel after the pinned-root,
    approved-digest and freshness checks (its host and digest are in the pack). The Router is a
    **model dependency, not a peer**: it runs on `azure-prod`, frozen production whose evidence
@@ -41,7 +54,14 @@ the agent needs rich access to notes and a model. The two worlds must not share 
    only, the observed `signerBinding` is recorded in `agent.model.call`, and `verify` prints
    `model endpoint signer: not hardware-bound`. No production roll is requested for a demo. The
    receipt records hashes of prompt and completion, never text. The Router key lives in the
-   organization pack only.
+   organization pack only, with the base path, the model name and the sampling settings, in the
+   signed `trust.model` section.
+
+   SUP-1248 added one thing this decision did not anticipate: the endpoint serves **no identity
+   document**. `identity.json` is this application's document and the Router does not run this
+   application, so `verifyModelEndpoint` answers with a `VerifiedEndpoint` that carries no
+   identity and cannot be read as a peer. That is a difference in kind, not a second waiver: a
+   Cohort Agent peer serving no identity document is still BLOCKED.
 7. **Session budget**: a pure egress function bounds one answer, not a sequence. `apps/node`
    keeps a per-requester, per-dataset budget of `CohortResult` messages per passport chain
    (default 3) and per day (default 10); exhaustion is a Deny with a receipt. Defaults are Q13.

@@ -2,8 +2,11 @@ import {
   type AdmittedSession,
   createEgressGateway,
   type EgressDecision,
+  type EgressReceiptAttributes,
   type EgressRequest,
+  type EgressRuleId,
   type EgressSendResult,
+  evaluateEgress,
   type PolicyVocabulary,
   type SealedEnvelope,
 } from '@cohort-agent/egress';
@@ -84,6 +87,28 @@ export class EgressService {
   }
 
   /**
+   * Run the rules without sending: what a caller uses to find out whether a message *would*
+   * cross (SUP-1248).
+   *
+   * A refusal gets its receipt, because a refusal that left no trace would be the one step of a
+   * session a bundle could not account for. An allowed message gets **neither a receipt nor a
+   * place in the bundle**: `egress.message` with `egress.decision: allow` is the record of a
+   * crossing, and `verify` step 7 re-hashes a stored message against exactly that span — so
+   * writing one here would assert a crossing that never happened.
+   */
+  async evaluate(args: { request: EgressRequest; vocabulary?: Partial<PolicyVocabulary> }): Promise<EgressEvaluation> {
+    const decision = evaluateEgress(args.request, {
+      vocabulary: EgressService.vocabularyOf(args.request.session, args.vocabulary ?? {}),
+    });
+    if (decision.decision === 'reject') {
+      this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+      this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
+      return { decision: 'reject', rule: decision.rule, reason: decision.reason, receipt: decision.receipt };
+    }
+    return { decision: 'allow', messageHash: decision.messageHash, receipt: decision.receipt };
+  }
+
+  /**
    * The vocabulary a message is checked against: the one the handshake admitted.
    *
    * Narrower than a node-wide list on purpose — a message may only name an attribute class *this
@@ -126,3 +151,8 @@ export class EgressService {
     await this.recorder.store.putMessage(decision.messageHash, decision.payload);
   }
 }
+
+/** What the rules said, with nothing sent and nothing stored. */
+export type EgressEvaluation =
+  | { decision: 'allow'; messageHash: string; receipt: EgressReceiptAttributes }
+  | { decision: 'reject'; rule: EgressRuleId; reason: string; receipt: EgressReceiptAttributes };

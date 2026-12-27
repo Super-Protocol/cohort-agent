@@ -1,0 +1,28 @@
+SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.
+
+DISCHARGE SUMMARY
+Record          CLN-0080
+Admitted        28 Feb 2026
+Discharged      08 Mar 2026
+Age / sex       46 / F
+
+DIAGNOSIS
+  Histology confirms invasive carcinoma of the left breast, no special type. Coded C50.9 at this
+  admission; the coding was reviewed with the clinical coder on discharge.
+
+HISTORY
+  46-year-old patient with a background of hypothyroidism on replacement.
+  She was admitted for review of her systemic treatment and for
+  management of treatment-related symptoms.
+
+TREATMENT DURING THIS ADMISSION
+  This admission marks the start of treatment line two.
+  Performance status ECOG 1 on the day of discharge.
+
+INVESTIGATIONS
+  Full blood count, renal and liver profiles within the expected range for
+  treatment. Imaging reviewed at the multidisciplinary meeting. No specialist
+  receptor assays were requested or reported during this admission.
+
+DISPOSITION
+  Discharged to the care of the referring oncologist.

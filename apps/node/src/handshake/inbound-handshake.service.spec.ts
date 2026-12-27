@@ -6,6 +6,7 @@ import { BoundaryEngine, exchangeHash, loadEntityStore, loadPolicySet, verifyPol
 import {
   buildIdentityDocument,
   generateNodeKeys,
+  hexDigest,
   type IdentityDocument,
   identityHashOf,
 } from '@cohort-agent/peer-attestation';
@@ -16,6 +17,7 @@ import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { PassportCheck, PassportService } from '../passport/passport.service.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -149,6 +151,7 @@ const ADMITTED_PASSPORT: AdmittedPassport = {
 describe('the responder-side handshake', () => {
   let service: InboundHandshakeService;
   let receipts: RecordingReceipts;
+  let admitted: AdmittedExchangeStore;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
   /** What the passport check answers. The chain itself is `@cohort-agent/passport`'s suite. */
@@ -167,7 +170,8 @@ describe('the responder-side handshake', () => {
     const passports = {
       verify: async (): Promise<PassportCheck> => passportAnswer,
     } as unknown as PassportService;
-    service = new InboundHandshakeService(receipts, { engine } as unknown as BoundaryService, passports);
+    admitted = new AdmittedExchangeStore();
+    service = new InboundHandshakeService(receipts, { engine } as unknown as BoundaryService, passports, admitted);
   });
 
   const decide = async (organization: string, request: ExchangeRequest, overrides: Partial<AdmittedCaller> = {}) =>
@@ -175,6 +179,41 @@ describe('the responder-side handshake', () => {
       caller: await callerOf(organization, { exchangeHash: await exchangeHash(request), ...overrides }),
       exchangeRequest: request,
     });
+
+  /**
+   * The responder has to remember what it agreed to, or a later message on the session can only be
+   * checked against itself — and a message's contents are not a credential (SUP-1248).
+   */
+  it('records what it admitted, so a later message can be bound to it', async () => {
+    const request = requestFrom('clinic');
+    const decision = await decide('clinic', request);
+    expect(decision.outcome).toBe('ADMITTED');
+
+    const [recorded] = admitted.live();
+    expect(recorded?.exchangeHash).toBe(hexDigest(decision.exchangeHash));
+    expect(recorded?.callerHost).toBe('clinic.conf-apps.superprotocol.dev');
+    expect(recorded?.proposal.minSampleSize).toBe(request.context.minSampleSize);
+    expect(recorded?.proposal.attributeClasses).toEqual(request.context.attributeClasses);
+    // And it is only findable for the caller it was admitted for, on a session the gate issued.
+    const hash = hexDigest(decision.exchangeHash);
+    expect(admitted.find(hash, 'pharma.conf-apps.superprotocol.dev', 's-1')).toBeNull();
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', '')).toBeNull();
+
+    // The gate issues the session id after this answer, so the first message on the exchange is
+    // what binds it — and a second session cannot then drive the same agreement.
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-2')).toBeNull();
+    expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
+  });
+
+  it('records nothing for a request it did not admit', async () => {
+    const request = requestFrom('clinic');
+    // Below the Clinic's own floor, so its engine yields no permit.
+    request.context.minSampleSize = 1;
+    const declined = await decide('clinic', request);
+    expect(declined.outcome).toBe('DECLINED');
+    expect(admitted.find(hexDigest(declined.exchangeHash), 'clinic.conf-apps.superprotocol.dev', 's-1')).toBeNull();
+  });
 
   it('admits a request whose principal is the caller the gate attested', async () => {
     const decision = await decide('clinic', requestFrom('clinic'));

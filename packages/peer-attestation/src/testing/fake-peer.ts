@@ -302,8 +302,9 @@ async function privateKeyPem(key: CryptoKey): Promise<string> {
 /**
  * Connection headers never cross a proxy; everything else does.
  *
- * A cloud gateway relays the caller's headers, and the gate recognises an admitted session by one
- * of them (`x-cohort-session`, SUP-1242). Forwarding only `content-type` would make every request
+ * A cloud gateway relays the caller's headers, and two components behind one recognise a caller by
+ * a header: the gate by the admitted session (`x-cohort-session`, SUP-1242) and the Confidential
+ * Router by the bearer token (SUP-1248). Forwarding only `content-type` would make every request
  * after the handshake arrive as an anonymous one, so a suite would see a 403 that no node refused.
  */
 const HOP_BY_HOP = new Set([

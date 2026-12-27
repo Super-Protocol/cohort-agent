@@ -21,19 +21,29 @@ import {
   TrustStore,
 } from '@cohort-agent/peer-attestation';
 import { buildPack, FakePeer } from '@cohort-agent/peer-attestation/testing';
+import { RECORDS_CONFIG, type RecordsConfig, RecordsMcpModule } from '@cohort-agent/records-mcp';
 import {
   type ExchangeProposal,
   type ExchangeRequest,
   type OrganizationPack,
   organizationPackSchema,
+  type PackModel,
   type PassportChain,
 } from '@cohort-agent/schemas';
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { CompactSign, importJWK } from 'jose';
-
+import { ClinicAgentService } from '../agent/clinic-agent.service.js';
+import { CohortDriverService } from '../agent/cohort-driver.service.js';
+import { MODEL, type ModelPort } from '../agent/model/model.port.js';
+import { PharmaAgentService } from '../agent/pharma-agent.service.js';
+import { SessionStateService } from '../agent/session-state.service.js';
+import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { EgressService } from '../egress/egress.service.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PassportService } from '../passport/passport.service.js';
@@ -86,6 +96,52 @@ export interface Peer {
   readonly nodeRequests: string[];
   /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
   readonly receiptsDirectory: string;
+  /** The records server of this Pod, where the organization holds a dataset. */
+  readonly records: INestApplication | null;
+  readonly clinicAgent: ClinicAgentService;
+  readonly pharmaAgent: PharmaAgentService;
+  readonly sessionState: SessionStateService;
+  readonly driver: CohortDriverService;
+  readonly egress: EgressService;
+  readonly admittedExchanges: AdmittedExchangeStore;
+}
+
+/**
+ * What a particular suite needs on top of a bare pair of containers.
+ *
+ * The defaults are a node with no dataset, no study brief and no model — which is
+ * what the handshake suites want, and what three of the five organizations are in
+ * production. A suite that drives the local agent names the Clinic here and gets
+ * the real `records-mcp` in the same process, over the real MCP transport.
+ */
+export interface CohortOptions {
+  /** Organization to dataset directory, for the Pod's records server. */
+  readonly datasets?: Readonly<Record<string, string>>;
+  /** Organization to study brief file (the typed question the driver puts). */
+  readonly studyBriefs?: Readonly<Record<string, string>>;
+  /** Organization to the model its agent reasons with. */
+  readonly models?: Readonly<Record<string, ModelPort>>;
+  /** Organization to the Confidential Router its pack declares. */
+  readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel }>>;
+  /**
+   * Let the opening act start itself on bootstrap.
+   *
+   * Off by default: a suite that asserts on an outcome has to be holding the promise, and a
+   * handshake that began during `Cohort.start` would race the peer that has not been created yet
+   * (`CohortDriverService.openingAct` is what a suite calls instead).
+   */
+  readonly autostartDriver?: boolean;
+}
+
+/** The `trust.modelEndpoint` half of a pack: what a verification needs. */
+export interface PackModelEndpoint {
+  readonly hostname: string;
+  readonly cloud: string;
+  readonly cloudBuild: string;
+  /** The root of the cloud the endpoint runs in, as the pack pins it. */
+  readonly rootPem: string;
+  /** Lower-case hex, as the pack approves a digest. */
+  readonly evidenceDigest: string;
 }
 
 /**
@@ -103,7 +159,7 @@ export interface Peer {
 export class Cohort {
   readonly #peers = new Map<string, Peer>();
 
-  static async start(organizations: readonly string[]): Promise<Cohort> {
+  static async start(organizations: readonly string[], options: CohortOptions = {}): Promise<Cohort> {
     const cohort = new Cohort();
     const fakes = new Map<string, FakePeer>();
     const packs = new Map<string, OrganizationPack>();
@@ -138,10 +194,25 @@ export class Cohort {
       const fake = fakes.get(organization);
       if (pack === undefined || fake === undefined) throw new Error(`${organization} did not start`);
 
-      const trust = await loadRunTrust(pack, fakes);
+      const endpoint = options.modelEndpoints?.[organization];
+      const trust = await loadRunTrust(pack, fakes, endpoint);
       const nodeRequests: string[] = [];
+      const datasetDirectory = options.datasets?.[organization];
+      const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
       const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
-      const node = await startNode({ organization, pack, trust, channelOptions, nodeRequests, receiptsDirectory });
+      const node = await startNode({
+        organization,
+        pack,
+        trust,
+        channelOptions,
+        nodeRequests,
+        receiptsDirectory,
+        recordsMcpUrl: records === null ? null : `${originOf(records)}/mcp`,
+        studyBriefFile: options.studyBriefs?.[organization] ?? null,
+        model: endpoint?.model ?? null,
+        autostartDriver: options.autostartDriver === true,
+        ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
+      });
       const gate = await startGate({ organization, trust, nodeUrl: originOf(node), channelOptions });
 
       // The cloud gateway in front of the gate: TLS and the platform's evidence.
@@ -169,6 +240,13 @@ export class Cohort {
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
         receiptsDirectory,
+        records,
+        clinicAgent: node.get(ClinicAgentService),
+        pharmaAgent: node.get(PharmaAgentService),
+        sessionState: node.get(SessionStateService),
+        driver: node.get(CohortDriverService),
+        egress: node.get(EgressService),
+        admittedExchanges: node.get(AdmittedExchangeStore),
       });
     }
 
@@ -185,6 +263,7 @@ export class Cohort {
     for (const peer of this.#peers.values()) {
       await peer.gate.close();
       await peer.node.close();
+      await peer.records?.close();
       await peer.fake.close();
     }
   }
@@ -244,7 +323,11 @@ export function readCommittedPack(organization: string): OrganizationPack {
  * carry one. The peers, the approved digests and the boundary section are the
  * committed ones, so what the suite exercises is what the repository declares.
  */
-async function loadRunTrust(pack: OrganizationPack, fakes: Map<string, FakePeer>): Promise<TrustStore> {
+async function loadRunTrust(
+  pack: OrganizationPack,
+  fakes: Map<string, FakePeer>,
+  endpoint?: { trust: PackModelEndpoint; model: PackModel },
+): Promise<TrustStore> {
   const officer = JSON.parse(
     readFileSync(join(repoRoot, 'policies', pack.organization, 'officer-key.demo.json'), 'utf8'),
   ) as Record<string, unknown>;
@@ -260,12 +343,28 @@ async function loadRunTrust(pack: OrganizationPack, fakes: Map<string, FakePeer>
   }
   const own = fakes.get(pack.organization);
   if (own !== undefined) roots.push({ cloud: pack.trust.boundary.cloud, pem: own.rootPem });
+  // The Confidential Router's cloud, pinned like any other: the waiver in
+  // architecture 5.3 is about the *signer binding*, not about the root, so an
+  // endpoint whose cloud this pack does not pin is still refused.
+  if (endpoint !== undefined) roots.push({ cloud: endpoint.trust.cloud, pem: endpoint.trust.rootPem });
 
   const { pack: signed } = await buildPack({
     organization: pack.organization,
     roots,
     peers: [...pack.trust.peers],
-    approvedDigests: pack.trust.approvedDigests as never,
+    approvedDigests: [
+      ...(pack.trust.approvedDigests as unknown[]),
+      ...(endpoint === undefined
+        ? []
+        : [
+            {
+              hostname: endpoint.trust.hostname,
+              cloudBuild: endpoint.trust.cloudBuild,
+              listingVersion: 'router',
+              digest: endpoint.trust.evidenceDigest,
+            },
+          ]),
+    ] as never,
     officer: {
       kid: String(officer.kid),
       publicJwk: { ...officer, d: undefined, _warning: undefined, _officer: undefined } as never,
@@ -274,8 +373,22 @@ async function loadRunTrust(pack: OrganizationPack, fakes: Map<string, FakePeer>
   });
 
   // `buildPack` writes only the trust section it was given, so the boundary half
-  // of the committed pack is put back and signed with it.
-  const trust = { ...signed.trust, boundary: pack.trust.boundary };
+  // of the committed pack is put back and signed with it, together with the model
+  // dependency a suite asked for.
+  const trust = {
+    ...signed.trust,
+    boundary: pack.trust.boundary,
+    ...(endpoint === undefined
+      ? {}
+      : {
+          modelEndpoint: {
+            hostname: endpoint.trust.hostname,
+            cloud: endpoint.trust.cloud,
+            cloudBuild: endpoint.trust.cloudBuild,
+          },
+          model: endpoint.model,
+        }),
+  };
   const trustSignature = await signWithOfficer(trust, officer);
   return await TrustStore.load({ ...signed, trust, trustSignature }, { expectedOfficerKid: String(officer.kid) });
 }
@@ -298,6 +411,11 @@ async function startNode(args: {
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
   receiptsDirectory: string;
+  recordsMcpUrl: string | null;
+  studyBriefFile: string | null;
+  model: PackModel | null;
+  autostartDriver: boolean;
+  modelPort?: ModelPort;
 }): Promise<INestApplication> {
   const config: NodeConfig = {
     trust: args.trust,
@@ -311,16 +429,28 @@ async function startNode(args: {
     port: 0,
     sessionId: `s-${args.organization}`,
     receiptsDirectory: args.receiptsDirectory,
+    model: args.model,
+    recordsMcpUrl: args.recordsMcpUrl,
+    study: null,
+    studyBriefFile: args.studyBriefFile,
+    driver: { autostart: args.autostartDriver, readinessIntervalMs: 25, readinessTimeoutMs: 1_500 },
+    attributeClasses: attributeClassesOf(
+      JSON.parse(readFileSync(join(repoRoot, 'policies', args.organization, 'entities.json'), 'utf8')) as unknown[],
+    ),
   };
 
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  let builder = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(NODE_CONFIG)
     .useValue(config)
     .overrideProvider(CHANNEL_OPTIONS)
     .useValue(args.channelOptions)
     .overrideProvider(RECEIPT_SINK)
-    .useValue(new RecordingReceipts())
-    .compile();
+    .useValue(new RecordingReceipts());
+  // Only the model is ever stood in for, and only when a suite asks: the records
+  // server, the gateway, both Cedar engines and the pinned channel are the real
+  // ones in every suite.
+  if (args.modelPort !== undefined) builder = builder.overrideProvider(MODEL).useValue(args.modelPort);
+  const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication();
   // Counting what reached the node is the only way to assert that a BLOCKED peer
@@ -330,6 +460,20 @@ async function startNode(args: {
     args.nodeRequests.push(request.url ?? '');
     next();
   });
+  await app.init();
+  await app.listen(0, '127.0.0.1');
+  return app;
+}
+
+/** The Pod's records server: the real `records-mcp`, over the committed corpus. */
+async function startRecords(datasetDirectory: string): Promise<INestApplication> {
+  const moduleRef = await Test.createTestingModule({ imports: [RecordsMcpModule] })
+    .overrideProvider(RECORDS_CONFIG)
+    .useValue({ datasetDirectory, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
+    .compile();
+
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  app.useBodyParser('json', { limit: '1mb' });
   await app.init();
   await app.listen(0, '127.0.0.1');
   return app;

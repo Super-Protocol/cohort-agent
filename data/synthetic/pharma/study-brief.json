@@ -1,0 +1,37 @@
+{
+  "SYNTHETIC DATA": "SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.",
+  "studyId": "sp-demo-01",
+  "purpose": "cohort-feasibility",
+  "datasetId": "clinic-records",
+  "peerOrganizations": [
+    "clinic"
+  ],
+  "criteria": [
+    {
+      "id": "dx.primary",
+      "op": "eq",
+      "value": "c50"
+    },
+    {
+      "id": "age.band",
+      "op": "in",
+      "value": [
+        "45-54",
+        "55-64"
+      ]
+    },
+    {
+      "id": "therapy.line",
+      "op": "eq",
+      "value": "second"
+    }
+  ],
+  "attributeClasses": [
+    "dx.c50",
+    "age.band",
+    "biomarker.x.presence"
+  ],
+  "outputKind": "range",
+  "minSampleSize": 10,
+  "roundingWidth": 20
+}

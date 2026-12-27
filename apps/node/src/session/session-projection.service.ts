@@ -39,7 +39,6 @@ export class SessionProjection {
   readonly #inside = new Map<InsideKind, number>();
   #psi: ObservedPsiRun | null = null;
   #psiMatches: number | null = null;
-  #agentConclusion: string | null = null;
   #modelCalls = 0;
 
   /**
@@ -165,19 +164,12 @@ export class SessionProjection {
   }
 
   /**
-   * What the local agent concluded, in its own words.
+   * Count something that stayed inside the perimeter, from the node's own state.
    *
-   * Session state and not a receipt, because `agent.model.call` carries the
-   * hashes of the prompt and the completion and no text, by design (architecture
-   * 7). It is set by the agent that produced it and published only inside the
-   * perimeter: the node's own dashboard reads it on localhost, and the public
-   * status does not carry it.
+   * The agent's *conclusion* is not here: it is derived from the typed assessment that
+   * `SessionStateService` holds, and a copy kept beside it could say something the decision does
+   * not (SUP-1248). This counts what the node knows and no span records — how many notes it read.
    */
-  concluded(conclusion: string): void {
-    this.#agentConclusion = conclusion;
-  }
-
-  /** Count something that stayed inside the perimeter, from the node's own state. */
   countInside(kind: InsideKind, count: number): void {
     this.#inside.set(kind, count);
   }
@@ -230,10 +222,6 @@ export class SessionProjection {
 
   get psiMatches(): number | null {
     return this.#psiMatches;
-  }
-
-  get agentConclusion(): string | null {
-    return this.#agentConclusion;
   }
 
   get modelCalls(): number {
