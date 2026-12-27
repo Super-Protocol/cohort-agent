@@ -20,12 +20,50 @@ env:
   ORAS_SHA256: 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6'
 
 jobs:
+  # A tag push fans out into four build legs and each of them needs a release to
+  # attach its SBOM to. Four `gh release create` calls race: one wins, the others
+  # fail on a release that now exists, and a leg fails *after* its image is
+  # pushed — a tag half published. The draft is created once, here, before any
+  # leg starts; on a `main` push this job is skipped and the legs run anyway.
+  release:
+    name: draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Draft the release for this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Idempotent: a re-run of the workflow for a tag that already has a
+          # release (a published one included) must not fail and must not touch
+          # it. The release notes are written by whoever publishes the draft.
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            echo "release ${GITHUB_REF_NAME} already exists"
+            exit 0
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --draft --verify-tag \
+            --title "${GITHUB_REF_NAME}" \
+            --notes 'Images and SBOMs are attached by the Images workflow.'
+
   build:
     name: ${{ matrix.app }}
+    needs: release
     # A publish, not a build: `workflow_dispatch` from a feature branch would
     # otherwise push `:main-<sha>` from code that never reached the trunk, and the
     # stand pulls that tag. ci.yml is where a branch gets its image built.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    #
+    # `always()` because `release` is skipped on everything but a tag; a tag whose
+    # draft could not be created publishes nothing.
+    if: >-
+      always()
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      && (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -123,15 +161,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # `gh release upload` fails when the tag has no release yet, and a tag
-          # push alone does not create one. A draft is created here and the
-          # release notes are written by whoever publishes it.
-          if ! gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" \
-              --draft --verify-tag \
-              --title "${GITHUB_REF_NAME}" \
-              --notes 'Images and SBOMs are attached by the Images workflow.'
-          fi
+          # The `release` job drafted it before this leg started, so this is only
+          # an upload: four legs, four distinct files, nothing to race over.
           gh release upload "${GITHUB_REF_NAME}" "sbom-${{ matrix.app }}.spdx.json" --clobber
 
   summary:
