@@ -4,4 +4,12 @@
  * loading with the privacy officer's signature, and the meaning hash that
  * travels in handshakes, passports and receipts.
  */
-export const PACKAGE_NAME = '@cohort-agent/boundary';
+export * from './authzen.js';
+export * from './cedar-schema.js';
+export * from './counter-proposal.js';
+export * from './engine.js';
+export * from './entities.js';
+export * from './errors.js';
+export * from './hash.js';
+export * from './policy-set.js';
+export * from './receipts.js';

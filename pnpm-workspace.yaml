@@ -6,9 +6,10 @@ packages:
 # The PSI spike (SUP-1239) under spikes/ is a throwaway workspace with its own
 # lockfile; it is kept for the record and must not join this workspace.
 
-# Install scripts are opt-in. Only the two build tools that need one are allowed,
-# so an added dependency cannot start running code at install time unnoticed.
+# Install scripts are opt-in: only the build tools that need one are allowed, so
+# an added dependency cannot start running code at install time unnoticed.
 allowBuilds:
+  '@swc/core': true
   esbuild: true
   nx: true
   # Denied on purpose, not merely unlisted: protobufjs' postinstall only prints a warning

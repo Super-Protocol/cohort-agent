@@ -1,0 +1,380 @@
+import {
+  applyCounterProposal,
+  BoundaryError,
+  type BoundaryEvaluation,
+  exchangeHash,
+  parseExchangeRequest,
+} from '@cohort-agent/boundary';
+import { PeerVerifier, type PinnedChannel } from '@cohort-agent/peer-attestation';
+import { SPAN } from '@cohort-agent/receipts';
+import {
+  type CounterProposal,
+  type ExchangeProposal,
+  type ExchangeRequest,
+  type HandshakeDecision,
+  type HandshakeStage,
+  handshakeDecisionSchema,
+} from '@cohort-agent/schemas';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+
+import { BoundaryService } from '../boundary/boundary.service.js';
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+
+export interface InitiateArgs {
+  /** The organization to talk to; the pack says where it is and what to expect. */
+  readonly peerOrganization: string;
+  /** The dataset the exchange is about. */
+  readonly datasetId: string;
+  /** What the requester proposes. The passport scope is added from the pack. */
+  readonly proposal: ExchangeProposal;
+}
+
+/** What a peer's gate answers a `HandshakeHello` with (SUP-1242's contract). */
+interface Challenge {
+  readonly nonce: string;
+  readonly calleeHost: string;
+  readonly expiresAt: string;
+}
+
+/**
+ * The caller's half of the handshake (architecture 2.3 and 2.4).
+ *
+ * The order is the whole point:
+ *
+ * 1. The peer is attested first, by `PeerVerifier` over the pinned channel. A
+ *    refusal is BLOCKED and **no A2A message is sent at all** — not even the
+ *    hello, so the peer never learns there was a request.
+ * 2. The requester evaluates its own proposal against its own boundary: "would I
+ *    accept this under my policy?". A refusal here is DECLINED and still nothing
+ *    has crossed.
+ * 3. Only then the `HandshakeHello`, which carries the *hash* of the exchange
+ *    request and not its body, so a callee that blocks the caller has seen no
+ *    request (architecture 2.5). The body travels with the `HandshakeProve`,
+ *    pinned to that hash by the signature.
+ * 4. A responder may answer with one counter-proposal. **The requester bounds the
+ *    loop**: it evaluates a counter-proposal once and follows it at most once,
+ *    whatever the peer sends back the second time. That is deliberately
+ *    requester-side — the side that controls the loop — so a hostile or buggy
+ *    responder cannot make a handshake run forever (ADR-003 item 4).
+ */
+@Injectable()
+export class OutboundHandshakeService {
+  readonly #logger = new Logger(OutboundHandshakeService.name);
+
+  // Every dependency is named explicitly rather than inferred from its type, the
+  // same way the gate does it (SUP-1242): a container that resolves differently
+  // under a test transform than in the image is not worth the brevity.
+  constructor(
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
+    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
+    @Inject(BoundaryService) private readonly boundary: BoundaryService,
+    @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
+  ) {}
+
+  async initiate(args: InitiateArgs): Promise<HandshakeDecision> {
+    const hostname = this.hostnameOf(args.peerOrganization);
+    if (hostname === undefined) {
+      return this.error(
+        'error.protocol',
+        `the pack of ${this.config.organization} knows no peer "${args.peerOrganization}"`,
+        UNKNOWN_HASH,
+      );
+    }
+
+    let request: ExchangeRequest;
+    let hash: string;
+    try {
+      request = this.buildRequest(args);
+      hash = await exchangeHash(request);
+    } catch (cause) {
+      return this.errorFrom(cause, UNKNOWN_HASH);
+    }
+
+    // 1. Attestation. `PeerVerifier` emits the per-step spans itself.
+    const verdict = await this.verifier.verifyPeer(hostname);
+    if (verdict.outcome !== 'VERIFIED') {
+      return this.finish({
+        outcome: verdict.outcome === 'ERROR' ? 'ERROR' : 'BLOCKED',
+        stage: `attestation.${verdict.stage}` as HandshakeStage,
+        reason: `${verdict.reason}: ${verdict.detail}`,
+        exchangeHash: hash,
+      });
+    }
+
+    const channel = this.verifier.channelFor(hostname);
+    if (channel === null) {
+      return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash);
+    }
+
+    // 2. The requester evaluates its own proposal first.
+    let requesterEvaluation: BoundaryEvaluation;
+    try {
+      requesterEvaluation = await this.boundary.engine.evaluate({
+        request,
+        side: 'requester',
+        round: 0,
+        receipts: this.receipts,
+      });
+    } catch (cause) {
+      return this.errorFrom(cause, hash);
+    }
+    if (requesterEvaluation.decision === 'deny') {
+      return this.finish({
+        outcome: 'DECLINED',
+        stage: 'boundary.requester',
+        reason: requesterEvaluation.authzen.context.reason_user.en,
+        exchangeHash: hash,
+        policyHash: requesterEvaluation.policyHash,
+        evaluation: requesterEvaluation.authzen,
+      });
+    }
+
+    // 3. The hash crosses the boundary, then the body.
+    const decision = await this.exchange(channel, hostname, request, hash);
+    if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
+      return this.finish(decision);
+    }
+
+    // 4. One counter-proposal, evaluated once.
+    return this.finish(
+      await this.followCounterProposal(channel, hostname, request, decision, decision.counterProposal),
+    );
+  }
+
+  private async followCounterProposal(
+    channel: PinnedChannel,
+    hostname: string,
+    request: ExchangeRequest,
+    declined: HandshakeDecision,
+    counterProposal: CounterProposal,
+  ): Promise<HandshakeDecision> {
+    let raised: ExchangeRequest;
+    let raisedHash: string;
+    try {
+      raised = applyCounterProposal(request, counterProposal);
+      raisedHash = await exchangeHash(raised);
+    } catch (cause) {
+      return this.errorFrom(cause, declined.exchangeHash);
+    }
+
+    let evaluation: BoundaryEvaluation;
+    try {
+      evaluation = await this.boundary.engine.evaluate({
+        request: raised,
+        side: 'requester',
+        round: 1,
+        receipts: this.receipts,
+      });
+    } catch (cause) {
+      return this.errorFrom(cause, raisedHash);
+    }
+
+    if (evaluation.decision === 'deny') {
+      return {
+        outcome: 'DECLINED',
+        stage: 'boundary.counter-proposal',
+        reason: `counter-proposal of ${counterProposal.minSampleSize}: ${evaluation.authzen.context.reason_user.en}`,
+        exchangeHash: raisedHash,
+        policyHash: evaluation.policyHash,
+        evaluation: evaluation.authzen,
+        counterProposal,
+      };
+    }
+
+    // The requester accepts, so the raised request is put to the responder once.
+    // Whatever comes back, this is the last round: a second counter-proposal is
+    // not followed, so the protocol's length never depends on the peer.
+    const answer = await this.exchange(channel, hostname, raised, raisedHash);
+    if (answer.outcome === 'DECLINED' && answer.counterProposal !== undefined) {
+      const { counterProposal: _ignored, ...final } = answer;
+      return {
+        ...final,
+        stage: 'boundary.counter-proposal',
+        reason: `${answer.reason} (a second counter-proposal was offered and not followed)`,
+      };
+    }
+    return answer;
+  }
+
+  /** One hello/prove round against a peer's gate, over the pinned channel. */
+  private async exchange(
+    channel: PinnedChannel,
+    hostname: string,
+    request: ExchangeRequest,
+    hash: string,
+  ): Promise<HandshakeDecision> {
+    let answer: unknown;
+    try {
+      answer = await this.post(channel, hostname, '/a2a/handshake/hello', {
+        callerHost: this.config.hostname,
+        callerKeyId: this.identity.identityKid,
+        callerPolicyHash: this.boundary.engine.policyHash,
+        callerPolicySigner: this.config.officer.kid,
+        exchangeHash: hash,
+      });
+    } catch (cause) {
+      return this.error('error.protocol', `the hello to ${hostname} failed: ${messageOf(cause)}`, hash);
+    }
+
+    const refusal = this.refusalOf(answer, hash);
+    if (refusal !== undefined) return refusal;
+
+    const challenge = challengeOf(answer);
+    if (challenge === undefined) {
+      return this.error(
+        'error.protocol',
+        `${hostname} answered the hello with neither a challenge nor a refusal`,
+        hash,
+      );
+    }
+
+    let proved: unknown;
+    try {
+      const jws = await this.identity.signProof({
+        nonce: challenge.nonce,
+        calleeHost: challenge.calleeHost,
+        callerHost: this.config.hostname,
+        exchangeHash: hash,
+      });
+      proved = await this.post(channel, hostname, '/a2a/handshake/prove', {
+        nonce: challenge.nonce,
+        jws,
+        exchangeRequest: request,
+      });
+    } catch (cause) {
+      return this.error('error.protocol', `the proof to ${hostname} failed: ${messageOf(cause)}`, hash);
+    }
+
+    const proveRefusal = this.refusalOf(proved, hash);
+    if (proveRefusal !== undefined) return proveRefusal;
+
+    return this.decisionOf(proved, hash, hostname);
+  }
+
+  /**
+   * A `HandshakeRefusal` from the callee's gate: the callee refused *us*, which
+   * is BLOCKED on its side and BLOCKED on ours. Its stage and reason are
+   * `AttestationStage` and `AttestationReason`, so the two sides' receipts name
+   * the same step.
+   */
+  private refusalOf(answer: unknown, hash: string): HandshakeDecision | undefined {
+    if (answer === null || typeof answer !== 'object') return undefined;
+    const value = answer as Record<string, unknown>;
+    if (value.outcome !== 'BLOCKED' && value.outcome !== 'ERROR') return undefined;
+    return this.finish({
+      outcome: value.outcome,
+      stage: `attestation.${String(value.stage)}` as HandshakeStage,
+      reason: `${String(value.reason)}: ${String(value.detail ?? '')}`.trim(),
+      exchangeHash: hash,
+    });
+  }
+
+  /** The node's own decision, as the callee's node produced it and its gate relayed it. */
+  private decisionOf(answer: unknown, hash: string, hostname: string): HandshakeDecision {
+    const value = (answer ?? {}) as Record<string, unknown>;
+    const parsed = handshakeDecisionSchema.safeParse(value.decision);
+    if (!parsed.success) {
+      return this.error(
+        'error.protocol',
+        `${hostname} answered with a decision that does not match the published schema: ${parsed.error.issues
+          .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+          .join('; ')}`,
+        hash,
+      );
+    }
+    const decision = parsed.data;
+    const sessionId = typeof value.sessionId === 'string' ? value.sessionId : undefined;
+    this.#logger.log(`${hostname}: ${decision.outcome} at ${decision.stage}`);
+    return sessionId === undefined ? decision : { ...decision, sessionId };
+  }
+
+  private async post(channel: PinnedChannel, hostname: string, path: string, body: unknown): Promise<unknown> {
+    // `channel.origin`, not the hostname: the channel refuses a request it is not
+    // pinned to, which is how "the connection we checked is the connection we
+    // use" is enforced rather than assumed.
+    const response = await channel.fetch(new URL(path, channel.origin), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    // 403 and 502 are how the gate returns BLOCKED and ERROR; both carry a body.
+    if (!response.ok && response.status !== 403 && response.status !== 502) {
+      throw new Error(`${hostname} answered ${response.status} for ${path}`);
+    }
+    return await response.json();
+  }
+
+  private hostnameOf(organization: string): string | undefined {
+    return this.config.peers.find((peer) => peer.organization === organization)?.hostname;
+  }
+
+  private buildRequest(args: InitiateArgs): ExchangeRequest {
+    const { boundary } = this.config;
+    return parseExchangeRequest({
+      subject: {
+        type: 'agent',
+        id: this.identity.spiffeId,
+        properties: { instance: this.config.instance },
+      },
+      action: { name: 'exchange' },
+      resource: { type: 'dataset', id: args.datasetId },
+      context: {
+        ...args.proposal,
+        passportDepth: boundary.passportScope.depth,
+        passportKMin: boundary.passportScope.kMin,
+        passportKMax: boundary.passportScope.kMax,
+      },
+    });
+  }
+
+  private errorFrom(cause: unknown, hash: string): HandshakeDecision {
+    const stage: HandshakeStage =
+      cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
+    return this.error(stage, messageOf(cause), hash);
+  }
+
+  /**
+   * An ERROR is never rendered as a decision (ADR-001 item 5, ADR-003). It gets a
+   * receipt like everything else, and the caller of this service has to tell the
+   * two apart, which is why the outcome is a separate value and not a DECLINED
+   * with a different reason.
+   */
+  private error(stage: HandshakeStage, reason: string, hash: string): HandshakeDecision {
+    this.#logger.error(`handshake ERROR at ${stage}: ${reason}`);
+    return this.finish({ outcome: 'ERROR', stage, reason, exchangeHash: hash });
+  }
+
+  private finish(decision: HandshakeDecision): HandshakeDecision {
+    this.receipts.emit({
+      name: SPAN.handshakeOutcome,
+      attributes: { outcome: decision.outcome, stage: decision.stage, reason: decision.reason },
+      status: decision.outcome === 'ERROR' ? 'error' : 'ok',
+    });
+    return decision;
+  }
+}
+
+function challengeOf(answer: unknown): Challenge | undefined {
+  if (answer === null || typeof answer !== 'object') return undefined;
+  const value = answer as Record<string, unknown>;
+  if (value.outcome !== 'CHALLENGED') return undefined;
+  const challenge = value.challenge as Record<string, unknown> | undefined;
+  if (
+    challenge === undefined ||
+    typeof challenge.nonce !== 'string' ||
+    typeof challenge.calleeHost !== 'string' ||
+    typeof challenge.expiresAt !== 'string'
+  ) {
+    return undefined;
+  }
+  return { nonce: challenge.nonce, calleeHost: challenge.calleeHost, expiresAt: challenge.expiresAt };
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+const UNKNOWN_HASH = `sha256/${'A'.repeat(43)}`;

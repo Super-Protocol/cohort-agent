@@ -1,0 +1,24 @@
+{
+  "version": "0.1.0",
+  "organization": "clinic",
+  "author": "Cohort Agent reference policies",
+  "approvedBy": "clinic privacy officer (demonstration)",
+  "approvedAt": "2026-12-27T00:00:00.000Z",
+  "cedarLangVersion": "4.7",
+  "mappingVersion": 1,
+  "files": [
+    {
+      "path": "boundary.cedar",
+      "sha256": "sha256/3gkUPASaFP65JqtWUJZ6joBRmpvuHClr7MLuB_ltfVA"
+    },
+    {
+      "path": "entities.json",
+      "sha256": "sha256/JlaSlg2lNMw91oznaCMD1cQ-7McLZRntdPlttJvytUE"
+    },
+    {
+      "path": "schema.cedarschema",
+      "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
+    }
+  ],
+  "meaningHash": "sha256/5Fkme6m99_Li0dDBU2ir2gG-x8UQUUpHP_pgx6OUQfA"
+}

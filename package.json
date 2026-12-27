@@ -20,9 +20,11 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.10",
+    "@swc/core": "^1.16.32",
     "@types/node": "^22.10.0",
     "nx": "21.5.2",
     "typescript": "~5.9.2",
+    "unplugin-swc": "^2.0.0",
     "vitest": "^3.0.0"
   }
 }

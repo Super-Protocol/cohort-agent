@@ -21,7 +21,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.16.0",
+    "@cohort-agent/peer-attestation": "workspace:*",
     "@cohort-agent/receipts": "workspace:*",
-    "@cohort-agent/schemas": "workspace:*"
+    "@cohort-agent/schemas": "workspace:*",
+    "jose": "^6.1.3"
   }
 }

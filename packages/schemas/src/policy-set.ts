@@ -1,0 +1,103 @@
+import { z } from 'zod';
+
+import { evidenceDigestSchema, hostnameSchema, sha256Schema, tokenSchema } from './common.js';
+
+/**
+ * `policy-set.json` — the file manifest the privacy officer signs, because a
+ * human should sign what they read (architecture 4.5, ADR-003 item 6).
+ *
+ * `meaningHash` is the other hash: SHA-256 over JCS of Cedar's own policy AST,
+ * the schema JSON and the Cedar language version. It is the value that travels
+ * in handshakes, passports and receipts, and recording it here is what puts it
+ * under the officer's signature too.
+ */
+export const policySetManifestSchema = z
+  .object({
+    version: z.string(),
+    organization: tokenSchema,
+    author: z.string(),
+    approvedBy: z.string(),
+    approvedAt: z.iso.datetime(),
+    cedarLangVersion: z.string(),
+    /**
+     * Version of the closed AuthZEN-to-Cedar mapping table the policies were
+     * approved against (ADR-003 item 3). The table decides what an action name
+     * and an entity type *mean*, so a change to it must be visible to the
+     * officer who signs this manifest.
+     */
+    mappingVersion: z.int().min(1),
+    files: z.array(z.object({ path: z.string(), sha256: sha256Schema }).strict()).min(1),
+    meaningHash: sha256Schema,
+  })
+  .strict();
+
+/**
+ * The boundary half of the organization pack (architecture 1).
+ *
+ * The pack is one Kubernetes Secret with one officer signature over one `trust`
+ * section; `TrustStore` (SUP-1242) reads the roots, the peers and the approved
+ * digests out of it, and this is the rest — what the **node** needs and the gate
+ * does not. It lives *inside* `trust` on purpose: `trustSignature` covers that
+ * object, so the officer signs the boundary configuration with everything else,
+ * and there is no second signature to keep in step.
+ *
+ * The node's own evidence digest is here rather than in the environment because
+ * an environment value in the Deployment spec is part of what that digest covers
+ * (SUP-1242 review). The hostname is in the environment, where the chart renders
+ * it and `evidence.exclude` keeps it out of the digest (ADR-007 item 5).
+ */
+export const packBoundarySchema = z
+  .object({
+    /** The organization's role, as a Cedar `Agent` attribute. */
+    role: tokenSchema,
+    /** This node's own Deployment Evidence digest, lower-case hex. */
+    evidenceDigest: evidenceDigestSchema,
+    /** The cloud this node runs in and the API build that collects its evidence. */
+    cloud: tokenSchema,
+    cloudBuild: tokenSchema,
+    /** The dataset this organization exchanges over, or null where it has none. */
+    datasetId: tokenSchema.nullable(),
+    /**
+     * The passport scope this node acts under. Stage 2 reads it from the pack;
+     * SUP-1247 replaces it with the scope of the passport the caller presents,
+     * without changing a policy (ADR-003, consequences).
+     */
+    passportScope: z.object({ depth: z.int().min(0), kMin: z.int().min(0), kMax: z.int().min(0) }).strict(),
+  })
+  .strict();
+
+/**
+ * As much of the pack as the node reads. `TrustStore.load` has already verified
+ * the officer's signature over `trust` by the time this parses, so everything
+ * here is signed; nothing in this schema may be read before that.
+ */
+export const organizationPackSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    officer: z.object({ kid: z.string().min(1), jwk: z.record(z.string(), z.unknown()) }).strict(),
+    trust: z
+      .object({
+        organization: tokenSchema,
+        peers: z
+          .array(
+            z
+              .object({
+                hostname: hostnameSchema,
+                organization: tokenSchema,
+                cloud: tokenSchema,
+                cloudBuild: tokenSchema,
+              })
+              .strict(),
+          )
+          .min(0),
+        boundary: packBoundarySchema,
+      })
+      .loose(),
+    trustSignature: z.string().min(1),
+  })
+  .loose();
+
+export type PolicySetManifest = z.infer<typeof policySetManifestSchema>;
+export type PackBoundary = z.infer<typeof packBoundarySchema>;
+export type OrganizationPack = z.infer<typeof organizationPackSchema>;

@@ -45,6 +45,41 @@ export interface PinnedChannelOptions {
    * this stays empty; tests run their own CA.
    */
   tlsCa?: string[];
+  /**
+   * The address to open the socket to, when it is not what DNS says about `hostname`.
+   *
+   * For the end-to-end suites, whose peers answer on the loopback interface under names no
+   * resolver knows. It changes which address the socket goes to and **nothing else**: the SNI
+   * name, the `Host` header and the origin every request must address stay `hostname`, and the
+   * TLS leaf, the Deployment Evidence and the identity document are still checked against it.
+   * A wrong address therefore fails the handshake rather than passing a wrong peer.
+   */
+  connectAddress?: string;
+}
+
+/**
+ * A resolver that answers one address, for `connectAddress`.
+ *
+ * `net.connect` asks for every address at once when `autoSelectFamily` is on,
+ * which it is by default from Node 20, and then expects an array; with the
+ * option off it expects a single address. Both shapes are answered here, because
+ * which one is asked for depends on a Node default rather than on anything this
+ * code chooses.
+ */
+function fixedLookup(
+  address: string,
+): (
+  hostname: string,
+  options: { all?: boolean },
+  callback: (error: NodeJS.ErrnoException | null, address: never, family?: number) => void,
+) => void {
+  return (_hostname, options, callback) => {
+    if (options.all === true) {
+      callback(null, [{ address, family: 4 }] as never);
+      return;
+    }
+    callback(null, address as never, 4);
+  };
 }
 
 const DEFAULTS = {
@@ -91,6 +126,7 @@ export class PinnedChannel {
       connect: {
         servername: options.hostname,
         ca: options.tlsCa,
+        ...(options.connectAddress === undefined ? {} : { lookup: fixedLookup(options.connectAddress) }),
         // Runs on every TLS socket the agent opens, including one opened to replace a
         // keep-alive socket the peer closed. Returning an Error aborts the connection.
         checkServerIdentity: (host: string, cert: PeerCertificate) => this.#checkServerIdentity(host, cert),
