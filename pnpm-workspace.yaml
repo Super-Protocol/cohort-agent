@@ -1,0 +1,11 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+# Install scripts are an explicit decision, not a default. esbuild is vitest's native binary and
+# needs its script; protobufjs ships one that only matters for its gRPC codegen path, and the
+# application uses the A2A SDK's types and its JSON-RPC transport, never gRPC (a gRPC transport
+# would bypass the channel pin, ADR-004 decision 1).
+allowBuilds:
+  esbuild: true
+  protobufjs: false

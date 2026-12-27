@@ -1,0 +1,37 @@
+{
+  "name": "@cohort-agent/receipts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "cohort-receipts": "./dist/bin/bundle.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run --root ../.. packages/receipts/test"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/otlp-transformer": "0.303.0",
+    "@opentelemetry/resources": "^2.0.0",
+    "@opentelemetry/sdk-trace-base": "^2.0.0",
+    "canonicalize": "5.1.0",
+    "jose": "^6.1.3"
+  },
+  "devDependencies": {
+    "@cohort-agent/egress": "workspace:*",
+    "@cohort-agent/schemas": "workspace:*"
+  }
+}

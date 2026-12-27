@@ -24,6 +24,25 @@ over unstructured notes through MCP, and signed OpenTelemetry receipts with a `v
 - `docs/architecture.md` — the architecture design document.
 - `docs/adr/` — one architecture decision record per decision.
 
+## Packages
+
+| Package | What it is |
+|---|---|
+| [`packages/schemas`](packages/schemas) | the JSON Schemas of every message that crosses a boundary, and the A2A DataPart discipline |
+| [`packages/egress`](packages/egress) | the egress gateway: k-threshold, rounding, range-only shares, request basis — the only path from `node` to the network |
+| [`packages/receipts`](packages/receipts) | signed OpenTelemetry spans, the append-only receipt store and the session bundle |
+
+## Working in this repository
+
+```sh
+pnpm install
+pnpm lint         # Biome
+pnpm typecheck    # tsc over the packages and their tests
+pnpm test         # vitest
+```
+
+Node 22 (`.nvmrc`), TypeScript strict, ESM, pnpm workspaces.
+
 ## Status
 
-Stage 1 (design and spikes) of SUP-1237. No code yet.
+Stage 2 (implementation) of SUP-1237.

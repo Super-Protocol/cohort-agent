@@ -591,11 +591,13 @@ Span names and the attributes `verify` relies on (all under `cohort.*`):
 | `handshake.outcome` | `outcome` (ADMITTED/DECLINED/BLOCKED/ERROR), `stage`, `reason` |
 | `passport.issue` / `passport.verify` | `token.jti`, `token.parent_jti`, `token.scope_hash`, `token.depth`, `narrowing.ok` |
 | `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` |
-| `egress.message` | `message.schema`, `message.hash`, `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining` |
+| `egress.message` | `message.schema`, `message.hash` (empty for a rejection: a refused message is not stored), `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining`, `egress.decision`, `egress.rule`, `egress.reason` |
 | `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
 
 Resource attributes on every span: `cohort.session_id`, `cohort.node.spiffe_id` (with instance),
-`cohort.node.evidence_digest`, `cohort.node.cloud_build`.
+`cohort.node.evidence_digest`, `cohort.node.cloud_build`, `cohort.node.evidence_host` (the
+hostname the node's evidence and `identity.json` are served on, so a receipt names the binding of
+section 1.2 without a reader having to derive it from the trust domain).
 
 Binding each span to the issuing node's Deployment Evidence is the chain in 1.2: span → receipt
 key → `identity.json` → served on the evidence host → bound by the peer's observation span

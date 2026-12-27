@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://super-protocol.com/cohort-agent/a2a/lab-request.schema.json",
+  "title": "LabRequest",
+  "description": "Clinic to Lab. One attribute class, an opaque cohort handle, the PSI parameters and the passport chain.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["messageType", "exchangeHash", "cohortHandle", "attributeClass", "psi", "passportChain"],
+  "properties": {
+    "messageType": { "const": "LabRequest" },
+    "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },
+    "cohortHandle": { "$ref": "common.schema.json#/$defs/cohortHandle" },
+    "attributeClass": { "$ref": "common.schema.json#/$defs/token" },
+    "psi": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "dataStructure", "revealIntersection", "outputKind"],
+      "properties": {
+        "protocol": { "type": "string", "enum": ["ecdh-psi-p256"] },
+        "dataStructure": { "type": "string", "enum": ["raw"] },
+        "revealIntersection": { "const": false },
+        "outputKind": { "const": "psi-cardinality" }
+      }
+    },
+    "passportChain": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": { "$ref": "common.schema.json#/$defs/jwt" }
+    }
+  }
+}
