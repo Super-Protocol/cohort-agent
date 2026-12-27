@@ -1,25 +1,18 @@
-import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { type Harness, harness } from './__tests__/harness.js';
 
-import { AppModule } from './app.module.js';
+let current: Harness | null = null;
+
+afterEach(async () => {
+  await current?.close();
+  current = null;
+});
 
 describe('gate health', () => {
-  let app: INestApplication;
-
-  beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
-    await app.init();
-  });
-
-  afterAll(async () => {
-    await app.close();
-  });
-
   it('answers /healthz', async () => {
-    const response = await request(app.getHttpServer()).get('/healthz').expect(200);
+    current = await harness();
+    const response = await request(current.app.getHttpServer()).get('/healthz').expect(200);
     expect(response.body).toEqual({ status: 'ok', component: 'gate' });
   });
 });

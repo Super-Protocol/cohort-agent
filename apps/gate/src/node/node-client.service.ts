@@ -1,0 +1,59 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { GATE_CONFIG, type GateConfig } from '../config/gate-config.token.js';
+
+/**
+ * What the gate hands to `node` once a caller is admitted.
+ *
+ * `node` listens on localhost and trusts this envelope: the gate is the only thing that can
+ * reach it, and it reaches it only after both attestation checks passed. The boundary decision
+ * itself is the node's (SUP-1243); the gate never evaluates a policy.
+ */
+export interface AdmittedCaller {
+  hostname: string;
+  keyId: string;
+  evidenceDigest: string;
+  identityHash: string;
+  tlsFingerprint: string;
+  spiffeId: string;
+  policyHash: string;
+  policySigner: string;
+  exchangeHash: string;
+  /** The `HandshakeProve` JWS, stored in the session bundle (ADR-001 item 2). */
+  proofJws: string;
+}
+
+export interface NodeExchangeResponse {
+  outcome: 'ADMITTED' | 'DECLINED' | 'ERROR';
+  [key: string]: unknown;
+}
+
+@Injectable()
+export class NodeClient {
+  readonly #logger = new Logger(NodeClient.name);
+
+  constructor(@Inject(GATE_CONFIG) private readonly config: GateConfig) {}
+
+  /** Forwards an exchange request. Only ever called after `prove` succeeded. */
+  async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
+    return this.#post('/internal/exchange', body);
+  }
+
+  /** Forwards A2A traffic of an admitted session. */
+  async a2a(body: unknown, session: { id: string; callerHost: string }): Promise<unknown> {
+    return this.#post('/internal/a2a', { session, body });
+  }
+
+  async #post(path: string, body: unknown): Promise<NodeExchangeResponse> {
+    const url = new URL(path, this.config.nodeUrl);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      this.#logger.error(`node answered ${response.status} for ${path}`);
+      return { outcome: 'ERROR', stage: 'node', reason: `node answered ${response.status}` };
+    }
+    return (await response.json()) as NodeExchangeResponse;
+  }
+}

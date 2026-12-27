@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PeerVerifier } from '../peer-verifier.js';
 import { RecordingReceiptEmitter } from '../receipts.js';
+import { FakePeer, TOKEN_SIGNER } from '../testing/fake-peer.js';
+import { buildPack } from '../testing/pack.js';
 import { TrustStore } from '../trust-pack.js';
-import { FakePeer, TOKEN_SIGNER } from './support/fake-peer.js';
-import { buildPack } from './support/pack.js';
 
 const CLOUD = 'recording-cloud-1';
 const CLOUD_BUILD = 'build-523-release';

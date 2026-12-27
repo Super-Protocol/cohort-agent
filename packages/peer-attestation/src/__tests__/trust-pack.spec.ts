@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateNodeKey } from '../keys.js';
+import { FakePeer } from '../testing/fake-peer.js';
+import { buildPack } from '../testing/pack.js';
 import { TrustStore, UnsignedPackError } from '../trust-pack.js';
-import { FakePeer } from './support/fake-peer.js';
-import { buildPack } from './support/pack.js';
 
 const open: FakePeer[] = [];
 afterEach(async () => {

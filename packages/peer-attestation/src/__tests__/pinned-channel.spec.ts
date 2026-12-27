@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { HostMismatchError, PinnedChannel, PinViolationError } from '../pinned-channel.js';
-import { FakePeer } from './support/fake-peer.js';
+import { FakePeer } from '../testing/fake-peer.js';
 
 const open: { peers: FakePeer[]; channels: PinnedChannel[] } = { peers: [], channels: [] };
 

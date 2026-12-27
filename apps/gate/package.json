@@ -12,16 +12,17 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@cohort-agent/peer-attestation": "workspace:*",
+    "@cohort-agent/schemas": "workspace:*",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
-    "reflect-metadata": "^0.2.2",
-    "@cohort-agent/peer-attestation": "workspace:*",
-    "@cohort-agent/schemas": "workspace:*"
+    "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
     "@nestjs/testing": "^11.0.0",
-    "supertest": "^7.0.0",
-    "@types/supertest": "^6.0.0"
+    "@types/express": "^5.0.0",
+    "@types/supertest": "^6.0.0",
+    "supertest": "^7.0.0"
   }
 }

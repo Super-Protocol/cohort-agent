@@ -25,6 +25,11 @@ fixtures reach consumers through the `./fixtures` export, which is why
 `@peculiar/webcrypto` — a fixtures-only dependency, used for the secp256k1
 support Node's own Web Crypto lacks — is a dependency of this package.
 
+`tsconfig.spec.json` turns `noUncheckedIndexedAccess` off for this directory
+alone: the workspace compiles with it on, upstream does not, and one upstream
+test indexes an array without a guard. Relaxing the flag here keeps the copy
+byte-identical, which is the point of the check.
+
 Only `package.json`, the three `tsconfig` files and `vitest.config.mts` are
 ours: upstream's are part of the swarm-cloud Nx graph and resolve a `dist/`
 build this repository does not produce. `vendor-check.yml` compares `src/`

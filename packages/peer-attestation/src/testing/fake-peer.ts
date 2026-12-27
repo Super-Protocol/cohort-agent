@@ -1,7 +1,7 @@
 import { createPrivateKey } from 'node:crypto';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { Crypto } from '@peculiar/webcrypto';
+import { cryptoProvider } from '@peculiar/x509';
 import {
   type AttestationBundle,
   type DeploymentEvidencePayload,
@@ -14,13 +14,11 @@ import {
   type Pki,
   type SignerChallengeFixture,
 } from '@super-protocol/swarm-attestation/fixtures';
-import { hexDigest } from '../../hash.js';
-import { buildIdentityDocument } from '../../identity.js';
-import { generateNodeKeys, type NodeKeys } from '../../keys.js';
-import type { IdentityDocument } from '../../types.js';
-import type { CryptoKey } from '../../webcrypto.js';
-
-const peculiar = new Crypto();
+import { hexDigest } from '../hash.js';
+import { buildIdentityDocument } from '../identity.js';
+import { generateNodeKeys, type NodeKeys } from '../keys.js';
+import type { IdentityDocument } from '../types.js';
+import type { CryptoKey } from '../webcrypto.js';
 
 /** A hardware-bound evidence signer — the only kind a Cohort Agent peer may present. */
 export const HARDWARE_BOUND: SignerChallengeFixture = { type: 'tdx', teeEvidence: true };
@@ -242,7 +240,9 @@ function servedPayload(bundle: AttestationBundle): DeploymentEvidencePayload {
 }
 
 async function privateKeyPem(key: CryptoKey): Promise<string> {
-  const pkcs8 = await peculiar.subtle.exportKey('pkcs8', key as never);
+  // The fixtures generate certificate keys with @peculiar/webcrypto and register it as
+  // @peculiar/x509's provider; only that implementation will export a key it created.
+  const pkcs8 = await cryptoProvider.get().subtle.exportKey('pkcs8', key as never);
   return createPrivateKey({ key: Buffer.from(pkcs8), format: 'der', type: 'pkcs8' })
     .export({ type: 'pkcs8', format: 'pem' })
     .toString();

@@ -1,8 +1,8 @@
 import { X509Certificate } from '@peculiar/x509';
 import { CompactSign } from 'jose';
-import { sha256Of } from '../../hash.js';
-import { type JsonValue, jcsBytes } from '../../jcs.js';
-import { generateNodeKey, type NodeKey } from '../../keys.js';
+import { sha256Of } from '../hash.js';
+import { type JsonValue, jcsBytes } from '../jcs.js';
+import { generateNodeKey, type NodeKey } from '../keys.js';
 import type {
   ApprovedDigest,
   ModelEndpointTrust,
@@ -10,7 +10,7 @@ import type {
   PackPeer,
   PackTrust,
   PinnedRoot,
-} from '../../trust-pack.js';
+} from '../trust-pack.js';
 
 export interface BuildPackOptions {
   organization?: string;
