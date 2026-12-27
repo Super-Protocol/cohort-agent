@@ -1,0 +1,99 @@
+/**
+ * How a machine-produced identifier is shortened on screen.
+ *
+ * Two rules, and they are the whole policy:
+ *
+ * 1. A shortened identifier is always rendered with its full value reachable —
+ *    `title` for the pointer, `aria-label` for the screen reader — so the screen
+ *    abbreviates, never withholds. `shortenedLabel()` builds that pair.
+ * 2. The prefix length is fixed per kind, never per layout. Twelve hex characters
+ *    for a deployment digest, because `digest12` is the same twelve characters the
+ *    SPIFFE ID carries (architecture section 6): the header, the node card and the
+ *    passport then show literally the same string, which is what lets a viewer
+ *    match them by eye.
+ */
+
+export const PREFIX_LENGTH = {
+  /** Deployment Evidence digest — 12 hex chars, grouped 4-4-4. */
+  digest: 12,
+  /** TLS leaf fingerprint — 8, grouped 4-4. */
+  fingerprint: 8,
+  /** Cedar policy meaning hash — 8. */
+  policyHash: 8,
+  /** AuthZEN exchange request hash — 8. */
+  exchangeHash: 8,
+  /** OpenTelemetry span id — 8. */
+  spanId: 8,
+  /** Passport jti — 8. */
+  jti: 8,
+  /** PSI result hash — 8. */
+  psiResultHash: 8,
+} as const;
+
+export type IdentifierKind = keyof typeof PREFIX_LENGTH;
+
+const GROUP_SIZE = 4;
+/** Hair space. Groups digits without implying a separator character. */
+const GROUP_SEPARATOR = ' ';
+
+/** Drops a `sha256:`-style algorithm prefix and lowercases; leaves other text alone. */
+export function normalizeDigest(value: string): string {
+  return value.replace(/^[a-z0-9-]+:/i, '').toLowerCase();
+}
+
+export function shorten(value: string, kind: IdentifierKind): string {
+  const normalized = normalizeDigest(value.trim());
+  const head = normalized.slice(0, PREFIX_LENGTH[kind]);
+  const groups = head.match(new RegExp(`.{1,${GROUP_SIZE}}`, 'g')) ?? [head];
+  return groups.join(GROUP_SEPARATOR);
+}
+
+/** The props every shortened identifier is rendered with. */
+export function shortenedLabel(value: string, kind: IdentifierKind) {
+  return {
+    short: shorten(value, kind),
+    full: normalizeDigest(value.trim()),
+  };
+}
+
+/**
+ * `spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01`
+ * becomes `clinic.conf-apps.superprotocol.dev · node · 7f3a 0b1c 2d3e`.
+ * The instance segment is dropped: it changes on every process start and tells a
+ * viewer nothing the digest does not.
+ */
+export function formatSpiffeId(id: string): string {
+  const withoutScheme = id.replace(/^spiffe:\/\//, '');
+  const [trustDomain, ...segments] = withoutScheme.split('/');
+  const role = segments[1];
+  const digest = segments[2];
+  if (!role || !digest) return trustDomain;
+  return `${trustDomain} · ${role} · ${shorten(digest, 'digest')}`;
+}
+
+/**
+ * A count that left a perimeter is never exact. `40–60` with an en dash, or the
+ * suppression notice when the count fell under k.
+ */
+export function formatCohortSize(
+  size: { kind: 'range'; low: number; high: number } | { kind: 'suppressed'; k: number },
+): string {
+  return size.kind === 'range'
+    ? `${size.low.toLocaleString('en-US')}–${size.high.toLocaleString('en-US')}`
+    : `suppressed (below k=${size.k})`;
+}
+
+/** Elapsed seconds as the header's UTC-anchored stopwatch: `00:42`, `01:30`, `1:02:03`. */
+export function formatElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** `2026-12-27T14:03:11Z` — the only timestamp format on screen. */
+export function formatUtc(date: Date): string {
+  return `${date.toISOString().slice(0, 19)}Z`;
+}

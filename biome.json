@@ -21,6 +21,7 @@
     "lineWidth": 120
   },
   "json": { "formatter": { "lineWidth": 80 } },
+  "css": { "parser": { "tailwindDirectives": true } },
   "linter": {
     "enabled": true,
     "rules": {

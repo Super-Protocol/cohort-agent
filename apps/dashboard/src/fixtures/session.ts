@@ -1,0 +1,387 @@
+/**
+ * FIXTURE DATA — for stories and the design check only.
+ *
+ * Every digest, hash, span id and count below is made up. The dashboard that ships
+ * reads these shapes from live nodes (see `src/lib/session.ts` for where each field
+ * comes from); nothing in this file is ever rendered in a deployment, and no story
+ * may introduce a value that a node could not produce for itself.
+ *
+ * No patient data, no real keys, no real digests: the published prototype is public.
+ */
+import type {
+  BoardState,
+  CohortResultState,
+  NodeSummary,
+  PassportScopeState,
+  PeerHandshake,
+  PerimeterState,
+  PsiState,
+  VerifyLine,
+} from '@/lib/session';
+
+const CLOUD_BUILD = 'api build-523-release';
+const SESSION_ID = '3f1c7a9b4e2d6058';
+export const SESSION_START = '2026-12-27T14:02:41Z';
+/** Frozen clock: 1 minute 30 seconds in, the last frame the header is on screen. */
+export const FROZEN_NOW = new Date('2026-12-27T14:04:11Z');
+
+export const pharma: NodeSummary = {
+  name: 'Pharma',
+  role: 'pharma',
+  hostname: 'pharma.conf-apps.superprotocol.dev',
+  evidenceDigest: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+  cloudBuild: CLOUD_BUILD,
+  signerHardwareBound: true,
+  evidenceFresh: true,
+  channelEstablished: true,
+  policyHash: 'c41d9a77e2b35f08a6d1c4b2e9f70a35',
+  policyApprovedBy: 'Privacy officer, Pharma',
+  rules: [
+    {
+      id: 'pharma-feasibility-only',
+      effect: 'permit',
+      text: 'Ask for cohort feasibility only, as ranges, never as exact counts.',
+    },
+    {
+      id: 'pharma-criteria-stay-home',
+      effect: 'forbid',
+      text: 'Never send selection criteria beyond the agreed attribute classes.',
+    },
+  ],
+  dataset: { id: 'pharma-protocol', synthetic: true },
+};
+
+export const clinic: NodeSummary = {
+  name: 'Clinic',
+  role: 'clinic',
+  hostname: 'clinic.conf-apps.superprotocol.dev',
+  evidenceDigest: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+  cloudBuild: CLOUD_BUILD,
+  signerHardwareBound: true,
+  evidenceFresh: true,
+  channelEstablished: true,
+  policyHash: 'b907e4c1d5a28f36019b7c4e2a6d8f05',
+  policyApprovedBy: 'Privacy officer, Clinic',
+  rules: [
+    {
+      id: 'clinic-aggregates',
+      effect: 'permit',
+      text: 'Release aggregates and ranges when the sample is at least 10 people.',
+    },
+    { id: 'clinic-no-raw-records', effect: 'forbid', text: 'Never release a raw record.' },
+    { id: 'clinic-no-free-text', effect: 'forbid', text: 'Never release free text.' },
+  ],
+  dataset: { id: 'clinic-records', synthetic: true },
+};
+
+function labNode(
+  overrides: Partial<NodeSummary> & Pick<NodeSummary, 'name' | 'hostname' | 'evidenceDigest'>,
+): NodeSummary {
+  return {
+    role: 'lab',
+    cloudBuild: CLOUD_BUILD,
+    signerHardwareBound: true,
+    evidenceFresh: true,
+    channelEstablished: true,
+    ...overrides,
+  };
+}
+
+export const labA = labNode({
+  name: 'Lab A',
+  hostname: 'lab-a.conf-apps.superprotocol.dev',
+  evidenceDigest: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+  policyHash: 'd518b2a9f07c3e461b8d2a5c7e091f4b',
+  policyApprovedBy: 'Privacy officer, Lab A',
+});
+
+export const labB = labNode({
+  name: 'Lab B',
+  hostname: 'lab-b.conf-apps.superprotocol.dev',
+  evidenceDigest: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+  policyHash: 'a2f80c15e9b74d3206c5a8b1d4e70f39',
+  policyApprovedBy: 'Privacy officer, Lab B',
+});
+
+export const labC = labNode({
+  name: 'Lab C',
+  hostname: 'lab-c.conf-apps.superprotocol.dev',
+  evidenceDigest: 'sha256:9b14d7e0a3c26f58712b4c9d0e6a3f851c7d2e4b09a6f3c15d8e072b4a9c6d31',
+  channelEstablished: false,
+});
+
+const FOUR_PASSED = [
+  { id: 'evidence' as const, state: 'pass' as const },
+  { id: 'chain' as const, state: 'pass' as const },
+  { id: 'digest' as const, state: 'pass' as const },
+  { id: 'boundary' as const, state: 'pass' as const },
+];
+
+export const admittedPeer: PeerHandshake = {
+  peer: labA,
+  steps: FOUR_PASSED,
+  outcome: 'ADMITTED',
+  spanId: '4c1a7e93',
+};
+
+export const declinedPeer: PeerHandshake = {
+  peer: labB,
+  steps: [
+    { id: 'evidence', state: 'pass' },
+    { id: 'chain', state: 'pass' },
+    { id: 'digest', state: 'pass' },
+    { id: 'boundary', state: 'fail' },
+  ],
+  outcome: 'DECLINED',
+  diagnostic: {
+    decision: false,
+    reason: 'no matching permit',
+    policyIds: ['clinic-aggregates'],
+    engineVersion: 'cedar 4.7',
+    counterProposal: {
+      field: 'minSampleSize',
+      from: 10,
+      to: 50,
+      refusedBy: 'within-passport-ceiling',
+    },
+  },
+  spanId: '8d2f0b46',
+};
+
+export const labCDigestMismatch = {
+  observed: labC.evidenceDigest,
+  approved: labA.evidenceDigest,
+  diff: {
+    file: 'packages/egress/src/rules/k-threshold.ts',
+    line: 42,
+    removed: 'if (count < k) return suppressed(k);',
+    added: 'if (count < 0) return suppressed(k);',
+  },
+} satisfies NonNullable<PeerHandshake['digestMismatch']>;
+
+export const blockedPeer: PeerHandshake = {
+  peer: labC,
+  steps: [
+    { id: 'evidence', state: 'pass' },
+    { id: 'chain', state: 'pass' },
+    { id: 'digest', state: 'fail', detail: 'observed digest is not in the approved list' },
+    { id: 'boundary', state: 'skipped' },
+  ],
+  outcome: 'BLOCKED',
+  digestMismatch: labCDigestMismatch,
+  spanId: 'f03a5c82',
+};
+
+export const pendingPeer: PeerHandshake = {
+  peer: { ...labA, name: 'Lab A', channelEstablished: false },
+  steps: [
+    { id: 'evidence', state: 'pass' },
+    { id: 'chain', state: 'active' },
+    { id: 'digest', state: 'pending' },
+    { id: 'boundary', state: 'pending' },
+  ],
+};
+
+export const perimeterQuestion: PerimeterState = {
+  nodeName: 'Clinic',
+  nodeHostname: clinic.hostname,
+  inside: [
+    { kind: 'note', label: 'Discharge notes read', count: 2140 },
+    { kind: 'model-call', label: 'Model calls inside the perimeter', count: 86 },
+    { kind: 'candidate-table', label: 'Candidate rows evaluated', count: 412 },
+  ],
+  /* Scene 2 opens with Pharma's criterion already inside: it is the first typed
+     message of the session (architecture 5.1), so the perimeter is not empty. */
+  crossing: [
+    {
+      direction: 'in',
+      schema: 'CohortCriteria',
+      hash: 'a1c7490e5b2d836f',
+      summary: 'Three criteria, three attribute classes, purpose: cohort feasibility.',
+    },
+  ],
+  agentConclusion: 'Biomarker X is not in these records. A laboratory is needed.',
+  modelCall: { calls: 86, signerHardwareBound: false },
+};
+
+export const perimeterResult: PerimeterState = {
+  ...perimeterQuestion,
+  inside: [...perimeterQuestion.inside, { kind: 'psi-round', label: 'PSI rounds exchanged', count: 2 }],
+  crossing: [
+    ...perimeterQuestion.crossing,
+    {
+      direction: 'out',
+      schema: 'CohortResult',
+      hash: '5e9b31c7a248d06f',
+      k: 10,
+      width: 20,
+      summary: 'Cohort size 40–60. Main dropout factor: biomarker.x.presence, 30–40%.',
+    },
+  ],
+};
+
+export const psiDone: PsiState = {
+  status: 'done',
+  protocol: 'ecdh-psi, cardinality only',
+  round: 2,
+  totalRounds: 2,
+  selfSizeBucket: '1k–2k',
+  peerSizeBucket: '1k–2k',
+  matches: 47,
+  resultHash: '2b7c4e81d93a5f06',
+};
+
+export const psiRunning: PsiState = {
+  status: 'running',
+  protocol: 'ecdh-psi, cardinality only',
+  round: 1,
+  totalRounds: 2,
+  selfSizeBucket: '1k–2k',
+  peerSizeBucket: '1k–2k',
+};
+
+export const psiIdle: PsiState = {
+  status: 'idle',
+  protocol: 'ecdh-psi, cardinality only',
+  round: 0,
+  totalRounds: 2,
+};
+
+/** What Pharma delegated to the Clinic. The lab's passport narrows from this. */
+export const rootScope: PassportScopeState['scope'] = {
+  attributeClasses: ['dx.c50', 'biomarker.x.presence', 'age.band'],
+  outputKinds: ['aggregate', 'range', 'psi-cardinality'],
+  kMin: 10,
+  kMax: 20,
+};
+
+export const passport: PassportScopeState = {
+  depth: 1,
+  maxDepth: 2,
+  issuer: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01',
+  audience: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-07',
+  jti: '6a19f2c8b05d43e7',
+  expiresAt: '2026-12-27T14:17:41Z',
+  scope: {
+    attributeClasses: ['biomarker.x.presence'],
+    outputKinds: ['psi-cardinality'],
+    kMin: 10,
+    kMax: 20,
+  },
+  parentScope: rootScope,
+};
+
+export const resultRange: CohortResultState = {
+  cohortSize: { kind: 'range', low: 40, high: 60, width: 20 },
+  dropoutFactor: { criterionId: 'biomarker.x.presence', share: { low: 30, high: 40 } },
+  provenance: {
+    policyHash: 'b907e4c1d5a28f36019b7c4e2a6d8f05',
+    psiResultHash: '2b7c4e81d93a5f06',
+    receiptSpanIds: ['4c1a7e93', '8d2f0b46', 'f03a5c82', '1b7e4d25', '93c0a6f1'],
+  },
+};
+
+export const resultSuppressed: CohortResultState = {
+  cohortSize: { kind: 'suppressed', k: 10 },
+  provenance: {
+    policyHash: 'b907e4c1d5a28f36019b7c4e2a6d8f05',
+    receiptSpanIds: ['4c1a7e93'],
+  },
+};
+
+export const verifyLines: VerifyLine[] = [
+  { kind: 'headline', text: 'VERIFIED' },
+  { kind: 'ok', text: 'Pharma  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
+  { kind: 'ok', text: 'Clinic  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
+  { kind: 'ok', text: 'Cedar policies replayed, 6 decisions reproduced' },
+  { kind: 'ok', text: 'Passport chain narrows at every link, depth 2' },
+  { kind: 'ok', text: 'Lab A  PSI result hash matches the receipt' },
+  { kind: 'ok', text: 'Lab B  DECLINED by the engine, diagnostics reproduced' },
+  { kind: 'ok', text: 'Lab C  BLOCKED, 0 bytes of payload' },
+  { kind: 'warn', text: 'Model endpoint signer: not hardware-bound' },
+  { kind: 'dim', text: '41 spans, 5 nodes, 0.9 s' },
+];
+
+export const verifyWithFailure: VerifyLine[] = [
+  { kind: 'fail', text: 'NOT VERIFIED' },
+  { kind: 'ok', text: 'Pharma  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
+  { kind: 'fail', text: 'Clinic  span signature does not verify for 2 spans' },
+  { kind: 'warn', text: 'Root quote for cloud 2: not proven, collateral missing from the pack' },
+  { kind: 'dim', text: '41 spans, 5 nodes, 0.9 s' },
+];
+
+const header: BoardState['header'] = {
+  sessionId: SESSION_ID,
+  startedAt: SESSION_START,
+  pinned: [
+    { name: 'Pharma', digest: pharma.evidenceDigest, cloudBuild: CLOUD_BUILD },
+    { name: 'Clinic', digest: clinic.evidenceDigest, cloudBuild: CLOUD_BUILD },
+  ],
+};
+
+export const boardOrganizations: BoardState = {
+  header,
+  act: 'organizations',
+  organizations: [pharma, clinic],
+  peers: [],
+};
+
+export const boardQuestion: BoardState = {
+  header: { ...header, speedFactor: 10 },
+  act: 'question',
+  organizations: [pharma, clinic],
+  peers: [],
+  perimeter: perimeterQuestion,
+};
+
+export const boardLabs: BoardState = {
+  header,
+  act: 'labs',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+};
+
+export const boardResult: BoardState = {
+  header,
+  act: 'result',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+  perimeter: perimeterResult,
+  psi: psiDone,
+  passport,
+  result: resultRange,
+};
+
+export const boardProof: BoardState = {
+  header,
+  act: 'proof',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+  verify: { status: 'done', lines: verifyLines },
+};
+
+/**
+ * The long-text case, designed against rather than discovered later: a long
+ * organization name, a long hostname, a five-digit cohort range, a long policy id
+ * and a long Cedar rule.
+ */
+export const longTextClinic: NodeSummary = {
+  ...clinic,
+  name: 'Universitätsklinikum Nord-Ost, Department of Haematology',
+  hostname: 'clinic-haematology-department-north-east.conf-apps.superprotocol.dev',
+  policyApprovedBy: 'Dr. Margarethe Schönborn-Lindqvist, Chief Privacy Officer',
+  rules: [
+    {
+      id: 'clinic-aggregates-with-a-deliberately-long-policy-identifier',
+      effect: 'permit',
+      text: 'Release aggregates and ranges when the sample is at least 10 people, the requested attribute classes are all covered by this dataset, and the purpose is cohort feasibility.',
+    },
+    { id: 'clinic-no-raw-records', effect: 'forbid', text: 'Never release a raw record.' },
+    { id: 'clinic-no-free-text', effect: 'forbid', text: 'Never release free text.' },
+  ],
+};
+
+export const resultOverflowing: CohortResultState = {
+  ...resultRange,
+  cohortSize: { kind: 'range', low: 128_000, high: 148_000, width: 20_000 },
+};

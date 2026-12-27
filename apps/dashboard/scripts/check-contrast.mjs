@@ -1,0 +1,116 @@
+/**
+ * Contrast gate for the token set.
+ *
+ * Reads src/app/globals.css, resolves the semantic layer for both themes and
+ * checks every text/background pair the dashboard actually renders against
+ * WCAG 2.1 AA. A token pair that fails here is a design bug, not a review note,
+ * so this runs in `pnpm design-check` before Storybook is ever opened.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const css = readFileSync(resolve(here, '../src/app/globals.css'), 'utf8');
+
+/** Collect `--name: value;` declarations from a selector block, last one wins. */
+function block(selector) {
+  const re = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
+  const out = {};
+  for (const m of css.matchAll(re)) {
+    for (const [, k, v] of m[1].matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[k] = v.trim();
+  }
+  return out;
+}
+
+const root = block(':root');
+const dark = { ...root, ...block('.dark') };
+
+function resolveVar(name, scope, seen = new Set()) {
+  if (seen.has(name)) throw new Error(`token cycle at --${name}`);
+  seen.add(name);
+  const raw = scope[name];
+  if (!raw) throw new Error(`unknown token --${name}`);
+  const ref = raw.match(/^var\(\s*--([\w-]+)\s*\)$/);
+  return ref ? resolveVar(ref[1], scope, seen) : raw;
+}
+
+function oklchToRgb(str) {
+  const m = str.match(/oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)/);
+  if (!m) throw new Error(`not an oklch() value: ${str}`);
+  const [L, C, hDeg] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const h = (hDeg * Math.PI) / 180;
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l_ = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m_ = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s_ = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [
+    4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+    -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+    -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
+  ];
+  return lin.map((c) => Math.min(1, Math.max(0, c)));
+}
+
+const luminance = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+
+function ratio(fgToken, bgToken, scope) {
+  const [a, b] = [fgToken, bgToken].map((t) => luminance(oklchToRgb(resolveVar(t, scope))));
+  const [hi, lo] = a > b ? [a, b] : [b, a];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** [foreground, background, minimum]. 4.5 = body text, 3 = large text and UI edges. */
+const PAIRS = [
+  ['foreground', 'background', 4.5],
+  ['foreground', 'surface-1', 4.5],
+  ['foreground', 'surface-2', 4.5],
+  ['foreground', 'surface-3', 4.5],
+  ['muted-foreground', 'background', 4.5],
+  ['muted-foreground', 'surface-1', 4.5],
+  ['muted-foreground', 'surface-2', 4.5],
+  ['faint-foreground', 'background', 4.5],
+  ['faint-foreground', 'surface-1', 4.5],
+  ['faint-foreground', 'surface-2', 4.5],
+  ['muted-foreground', 'surface-3', 4.5],
+  ['primary', 'surface-1', 4.5],
+  ['primary', 'primary-surface', 4.5],
+  ['primary-foreground', 'primary', 4.5],
+  ['admitted', 'surface-1', 4.5],
+  ['admitted', 'admitted-surface', 4.5],
+  ['declined', 'surface-1', 4.5],
+  ['declined', 'declined-surface', 4.5],
+  ['blocked', 'surface-1', 4.5],
+  ['blocked', 'blocked-surface', 4.5],
+  ['synthetic', 'surface-1', 4.5],
+  ['synthetic', 'synthetic-surface', 4.5],
+  ['foreground', 'perimeter-surface', 4.5],
+  ['muted-foreground', 'perimeter-surface', 4.5],
+  ['sealed', 'perimeter-surface', 3],
+  ['border-strong', 'background', 1.5],
+  ['perimeter', 'perimeter-surface', 1.4],
+  ['ring', 'background', 3],
+  ['terminal-foreground', 'terminal-background', 4.5],
+  ['terminal-dim', 'terminal-background', 4.5],
+  ['terminal-ok', 'terminal-background', 4.5],
+  ['terminal-warn', 'terminal-background', 4.5],
+  ['terminal-fail', 'terminal-background', 4.5],
+];
+
+let failed = 0;
+for (const [label, scope] of [
+  ['light', root],
+  ['dark', dark],
+]) {
+  for (const [fg, bg, min] of PAIRS) {
+    const r = ratio(fg, bg, scope);
+    const ok = r >= min;
+    if (!ok) failed += 1;
+    const line = `${ok ? 'ok  ' : 'FAIL'}  ${label.padEnd(5)} ${fg} on ${bg}: ${r.toFixed(2)}:1 (min ${min})`;
+    if (!ok || process.env.VERBOSE) console.log(line);
+  }
+}
+
+console.log(failed === 0 ? `contrast: ${PAIRS.length * 2} pairs pass` : `contrast: ${failed} pair(s) FAIL`);
+process.exit(failed === 0 ? 0 : 1);
