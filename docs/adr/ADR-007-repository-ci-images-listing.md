@@ -1,0 +1,96 @@
+# ADR-007: Repository layout, CI, image build, SBOM, listing, and the Lab C version
+
+Status: accepted after review (SUP-1238). Date: 2026-12-27.
+
+## Context
+
+The repository is public after the CEO's decision (SUP-1260), is the first example application
+in the marketplace catalog, and must let a sceptic check that the standards named in the video
+are the libraries in the image. The Lab C scene needs a second listing version whose only
+difference is one line. Facts from review: on the stand `currentVersionId` is overwritten by
+every publish (`app-publishing.service.ts:200`) and read on deployment creation
+(`deployments.service.ts:681`); the evidence digest depends on the collecting cloud's API build
+(SUP-711); GHCR packages pushed from a private repository are private.
+
+## Decision
+
+1. **Layout**: `apps/{node,gate,records-mcp,dashboard,verify}`,
+   `packages/{peer-attestation,boundary,egress,passport,receipts,psi,schemas,vendor/swarm-attestation}`,
+   `policies/{pharma,clinic,lab-a,lab-b}`, `data/synthetic/`, `listing/{app.yaml,chart,versions/labc}`,
+   `docs/{architecture.md,adr/}`, `.github/workflows/`. One Helm chart, `cohort-agent`, one
+   listing component.
+2. **Branches and PRs**: `main` is the trunk (no `develop`: a single-product repository), feature
+   branches `feature/SUP-<n>-<desc>`, squash merges, CTO merges, no tool attribution anywhere,
+   English only. Release tags `v<semver>`.
+3. **CI** (`ci.yml`): Biome lint, `tsc --noEmit`, vitest for every package, JSON Schema tests
+   against fixtures, Cedar policy tests (the storyboard decisions as golden tests), `verify` over
+   the committed fixture bundle. Required for merge. `vendor-check.yml` compares the vendored
+   verifier with upstream at the recorded commit and **skips with a visible notice** when no token
+   to read the INTERNAL upstream is present (fork PRs never get secrets).
+4. **Images** (`image.yml`): `docker buildx` per app, base images pinned by digest, `pnpm fetch`
+   from the lockfile in its own stage, the build stage with `--network=none` (the only network at
+   build time is the npm registry and the base-image registry). `linux/amd64` only, buildx
+   `provenance=false` and `sbom=false` set explicitly so the pushed object is a single image
+   manifest whose digest is what the listing declares and the cloud resolves. On `v*` tags push
+   `ghcr.io/super-protocol/cohort-agent/<app>:<tag>`; on `main` push `:main-<sha>` for the stand.
+   SBOM with `syft` in SPDX JSON, attached with `oras attach --artifact-type
+   application/spdx+json`, checked with `oras discover`, and uploaded as a release asset. The job
+   summary prints the digest table that the listing copies. Packages become public together with
+   the repository (SUP-1260); until then stand deployments use a temporary pull secret outside the
+   listing.
+5. **Listing** (`listing/app.yaml`, `swarm.cloud/v1alpha1 AppDefinition`): one component from the
+   chart with every image declared by digest; parameters `hostname` (widget `hostname`; chosen
+   explicitly at deploy time, never generated, frozen for the recording window because the packs
+   name peer hostnames and a park or rename changes the trust domain) and `organizationPack`
+   (sensitive; the signed pack JSON, which carries the Router key — there is no separate
+   `routerApiKey` parameter); `resources.min` sized for all four containers; `evidence.exclude`
+   for the Ingress host and the public ConfigMap `data`, mirrored by
+   `swarm.io/exclude-evidence-fields` in the chart; the chart serves `/.well-known/cohort-agent/`
+   and the Agent Card unauthenticated and excludes them from any auth proxy;
+   `evidence.expectedDigest` read from two real deployments. Mirrored to
+   `Super-Protocol/swarm-marketplace-catalog` by PR through its `apps/tests/run.sh` and
+   `charts/tests/run.sh`; the chart repository is append-only.
+6. **Everything organization-specific is in a Secret.** Role, policy set, officer key, pinned
+   roots with cached collateral (including Pharma's cloud root in every lab's pack), approved
+   digests, dataset pointer, Router endpoint and key. Rendered manifests are identical across
+   deployments except the excluded hostname fields, so one listing version has **one digest per
+   collecting-cloud API build**; both recording clouds run the same API build (SUP-1258), so in
+   practice it is one value.
+7. **Lab C version**: branch `demo/lab-c-patch` from the release tag; one line changed in
+   `packages/egress/src/rules/k-threshold.ts`; tag `v<semver>-labc.1` (valid prerelease semver;
+   adoption never offers it as an upgrade); the same `image.yml` builds images and SBOM;
+   `listing/versions/labc/app.yaml` names those digests with the title suffix "[demo: egress
+   threshold disabled]". Seeded to the recording stand's private marketplace as a one-app slice;
+   never merged to the public catalog; the public repository shows the diff. **Order**, because
+   seeding makes it the listing's current version: deploy Pharma, Clinic, Lab A and Lab B; seed
+   the Lab C version; deploy Lab C; check `current_version_id` before any later deployment;
+   re-creating an honest node afterwards requires republishing the honest version first.
+8. **Synthetic data**: every file under `data/synthetic/` starts with a `SYNTHETIC DATA` header;
+   datasets declare `synthetic: true` in Cedar entities; the dashboard shows the marker.
+
+## Alternatives considered
+
+- **Two listings** (`cohort-agent`, `cohort-agent-labc`) instead of two versions. Cleaner for the
+  catalog and immune to the `currentVersionId` trap, but the storyboard's point is "same
+  application, one line changed"; a version of the same listing says that, and the fixed order
+  handles the trap. Rejected.
+- **Publishing the Lab C version to the public catalog** as a labelled demo. A public listing that
+  disables a privacy control is a bad artefact even labelled. Stand only. Rejected.
+- **Per-role parameters rendered into manifests** (`role: clinic`). Every role would attest
+  differently and "approved digest" would mean "approved role deployment". Rejected; Secret.
+- **A separate `routerApiKey` parameter.** The key would exist in two Secrets. Rejected; pack only.
+- **Monolithic image.** One digest to talk about, but the gate's small surface and the MCP
+  server's isolation are easier to review as separate images. Rejected.
+- **Multi-arch images with default attestations.** The push becomes an index with attestation
+  manifests and the digest table would not print what the cloud resolves. Rejected; amd64 only,
+  attestations off, SBOM attached explicitly.
+- **cosign signatures on images.** Useful, not needed for the claims the video makes (the digest
+  is in Deployment Evidence). Optional in stage 4.
+
+## Consequences
+
+- `expectedDigest` can only be filled after two deployments on the stand (stage 4, SUP-1251).
+- The Lab C order is a runbook step in SUP-1251 and a line in the recording plan.
+- The catalog PR is the application's public debut in the marketplace and follows the catalog's
+  own CI; it waits for SUP-1260.
+- The diff between `v<semver>` and `v<semver>-labc.1` is one line and is what appears on screen.

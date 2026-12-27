@@ -1,0 +1,691 @@
+# Cohort Agent — architecture design
+
+Status: revised after Developer and DevOps review (SUP-1238, stage 1 of SUP-1237). Author: CTO.
+Date: 2026-12-27. Platform facts below were checked against `Super-Protocol/swarm-cloud` at
+`develop` commit `6a10571e` and against live clouds on 2026-12-27; each one names where it came from.
+Engine facts marked "measured" come from the Cedar spike (SUP-1240) on `@cedar-policy/cedar-wasm` 4.16.0.
+
+This document fixes the architecture of the Cohort Agent application: what it reuses from the
+platform, what it builds, and what the three outcomes of the storyboard actually prove. Each
+decision has an ADR in `docs/adr/` with the alternatives that were considered. Where a decision
+depends on a stage-1 spike that has not reported yet (SUP-1239 PSI), the document states the
+default and what would change it.
+
+Vocabulary used throughout:
+
+- **Platform** — Super Swarm: confidential clouds on TEEs, the PKI Authority, Deployment
+  Evidence at `/.well-known/swarm-evidence`, the marketplace and its gatekeeper. Not changed by
+  this work.
+- **Node** — one deployment of Cohort Agent in one organization's cloud. Five in the video:
+  Pharma, Clinic, Lab A, Lab B, Lab C.
+- **Peer** — another Cohort Agent node this node talks to. The Confidential Router is a **model
+  dependency**, not a peer (section 5.3).
+- **Perimeter** — the node's own cluster space. Data, raw notes, the MCP server and the model
+  calls live inside it. Only typed A2A messages leave it.
+- **Receipt** — a signed OpenTelemetry span. A session's receipts form a **bundle** that the
+  `verify` CLI checks.
+- **Organization pack** — the one Kubernetes Secret that differs between organizations
+  (section 1).
+
+## 1. System overview
+
+```mermaid
+flowchart LR
+  subgraph Pharma["Pharma node (cloud 1)"]
+    PG[gate] --> PN[node]
+    PN --> PR[(receipts)]
+  end
+  subgraph Clinic["Clinic node (cloud 2)"]
+    CG[gate] --> CN[node]
+    CN --> CM[records MCP]
+    CN --> CR[(receipts)]
+    CN -. OpenAI API over pinned channel .-> Router[Confidential Router]
+  end
+  subgraph Labs["Lab A / Lab B / Lab C (cloud 2)"]
+    LG[gate] --> LN[node]
+  end
+  PN -- "A2A over HTTPS, pinned" --> CG
+  CN -- "A2A over HTTPS, pinned" --> LG
+  CN <-- "PSI rounds (typed A2A)" --> LN
+```
+
+Every node runs the same images from the same listing version. The only thing that differs
+between organizations is the **organization pack**, a Kubernetes Secret holding:
+
+- the role and the dataset pointer;
+- the Cedar policy set with the privacy officer's signature (section 4.5) and the officer's public key;
+- the pinned cloud roots, each with its pin-time TEE quote verdict and the cached collateral
+  (section 2.6) — for every cloud that hosts a peer **and for Pharma's cloud in every lab's
+  pack**, because a lab verifies Pharma's root passport token by attesting Pharma (section 6);
+- the approved digests, as a list keyed by (collecting-cloud API build, listing version), with
+  the officer's signature over the list;
+- the Confidential Router endpoint, its pinned root and approved digest, and the Router API key.
+  The key lives here and nowhere else; there is no separate listing parameter for it.
+
+Secrets enter Deployment Evidence as metadata only, so deployments in one cloud attest to one
+digest per listing version, exactly as the marketplace gatekeeper expects
+(`apps/swarm-marketplace-api/src/app/gatekeeper/gate-reconciler.service.ts:279-286`). The digest
+also depends on the build of the cloud that collects the evidence (SUP-711, SUP-1241 item 4b),
+and Pharma and Clinic must sit in different clouds. So the rule is **one digest per
+(collecting-cloud API build, listing version)**, `approvedDigests` is a list keyed that way, and
+the stand requirement is that both recording clouds run the same API build (SUP-1258), so that
+in practice the header still shows one value. Lab C's patched build is another listing version
+and therefore another digest in every cloud.
+
+### 1.1 Containers in a node
+
+| Container | Image | Role |
+|---|---|---|
+| `gate` | `ghcr.io/super-protocol/cohort-agent/gate` | Inbound gate. Target of the Ingress. Admits a caller only after verifying the caller's evidence host, digest and key binding (ADR-001). Serves `/.well-known/cohort-agent/identity.json` and the A2A Agent Card, both unauthenticated. Forwards admitted requests to `node` on localhost. |
+| `node` | `ghcr.io/super-protocol/cohort-agent/node` | A2A server and client, handshake orchestration, Cedar boundary engine, egress gateway, passport issuer and verifier, PSI party, local agent, receipt signer. Listens on localhost only. |
+| `records-mcp` | `ghcr.io/super-protocol/cohort-agent/records-mcp` | MCP server over the organization's synthetic notes. Present in every deployment, inert where the pack has no dataset. Reachable from `node` only. |
+| `dashboard` | `ghcr.io/super-protocol/cohort-agent/dashboard` | Demo UI (stage 3). Read-only view of the node's session state and receipts. |
+
+`gate` and `node` are two containers of one Pod. The gate is deliberately a separate container
+with a small code surface: it is the application's counterpart of the marketplace gatekeeper,
+and its one job is to make sure nothing reaches `node` from a peer that has not been verified.
+
+### 1.2 Trust chain, end to end
+
+```mermaid
+graph LR
+  HW["TEE hardware"] -->|quote in root CA extension| Root["Cloud PKI root"]
+  Root -->|signs| Signer["Evidence signer"]
+  Signer -->|JWS| Bundle["/.well-known/swarm-evidence"]
+  Bundle -->|certFingerprint| TLS["Node hostname TLS leaf"]
+  TLS -->|served over this channel| Identity["identity.json: node keys"]
+  Identity -->|signs| Receipts["Receipts (OTel spans)"]
+  Identity -->|signs| Passport["Passports (task tokens)"]
+  Policy["Organization pack: pinned roots, approved digests, Cedar policy, officer signature"] -->|decides| Admit["ADMITTED / DECLINED / BLOCKED"]
+```
+
+Reading this chain from the bottom: a receipt is trusted because the receipt key is listed in
+an identity document; the identity document is trusted because it was served on a hostname whose
+TLS leaf is bound by JWS to Deployment Evidence; the evidence is trusted because its signer
+chains to a root the organization **pinned by signed policy**; the root is trusted because a
+human verified its embedded TEE quote before pinning it. No link is "the marketplace said so" and
+no link is trust-on-first-use.
+
+## 2. Decision 1 — Trust model and peer attestation, both directions (ADR-001)
+
+### 2.1 What the platform gives us
+
+- `verifyHostname` in `@swarm-cloud/swarm-attestation` (`libs/swarm-attestation/src/verify.ts:22-84`): fetches the bundle, validates the chain, requires the chain root to be in the caller's trusted list, verifies the JWS, checks freshness with `maxBundleAge`, binds `certFingerprint` to `observedTlsFingerprint`, and with `requireHardwareBoundSigner: true` refuses a signer whose certificate was not issued against a hardware quote (`types.ts:176-201`).
+- The verifier accepts a `fetcher?: typeof fetch` (`types.ts:180`, `verify.ts:99`). This is the hook that lets the application fetch the bundle over the very connection it will keep using.
+- The marketplace gatekeeper is the reference consumer: `apps/marketplace-gatekeeper/src/app/evidence.service.ts:66-120` runs the check against a declared digest; `captureTlsFingerprint` (`:143-160`) observes the live leaf; `listeners.service.ts:185-194` and `:236-279` admit a caller on mTLS identity and then on the evidence verdict.
+- Producers republish the bundle every 60 s (`apps/swarm-cloud-api/src/app/workers/ingress-sync/ingress-sync-worker.config.ts:6`).
+
+### 2.2 What is reused, what is new
+
+| Reused as-is | Reused as a pattern (re-implemented) | New |
+|---|---|---|
+| `verifyHostname`, `sha256Fingerprint`, `fingerprintsEqual`, `MemoryCache` | Verdict cache keyed by `host::expectedDigest` (`evidence.service.ts:44-59`) | Pinned channel: one undici `Agent` per peer whose `connect.checkServerIdentity` enforces the fingerprint captured on the first connection, passed as `dispatcher` to a `fetch` wrapper that is the verifier's `fetcher` **and** the A2A client's `fetchImpl` |
+| `hexDigest` normalisation (`evidence.service.ts:130-140`) | Admit-then-forward split between a gate and a service (`listeners.service.ts`) | Policy-sourced trust: roots and approved digests come from the organization's signed pack, never from the peer, never recorded on first sight |
+| Bundle types (`DeploymentEvidencePayload`, `VerifyOk`, `SignerBinding`) | | Identity document on the evidence host, and the key-binding check built on it |
+| | | Symmetric handshake with the three outcomes and receipts for every step |
+
+Explicitly **not** reused: the marketplace's root pinning in `gate-reconciler.service.ts:291-297`,
+which records "the first chain observed from a cloud the organization connected" as the anchor.
+That is trust-on-first-use. For peer clouds it is ruled out: a root enters a node's trust store
+only inside the organization pack, signed by the privacy officer, after `cohort-agent policy
+pin-root` has verified the root certificate's embedded TEE quote (section 2.6).
+
+### 2.3 Outbound: before this node sends anything
+
+```mermaid
+sequenceDiagram
+  participant N as node (caller)
+  participant P as peer gate
+  N->>P: TLS connect (public CA), capture leaf fingerprint F
+  Note over N: undici Agent pinned to F for the life of the session
+  N->>P: GET /.well-known/swarm-evidence (pinned fetch)
+  N->>N: verifyHostname(observedTlsFingerprint=F, trustedRoots=pack.roots[peerCloud], maxBundleAge=5m, requireHardwareBoundSigner=true)
+  N->>N: hexDigest(payload.evidenceDigest) ∈ pack.approvedDigests[peer][cloudBuild]
+  N->>P: GET /.well-known/cohort-agent/identity.json (pinned fetch)
+  N->>N: identity.signature verifies with identity.keys.receipt; identity.hostname == peer; identity.evidenceDigest == observed digest
+  Note over N: span handshake.peer.verified {F, digest, root, signerBinding, identityHash}
+```
+
+Every step is a receipt span (section 7). Failure at any step is **BLOCKED** and the session
+never sends an A2A message. Because the fetch and all later traffic share the pinned dispatcher,
+there is no window in which the server behind the hostname can change between check and use: a
+rotated certificate fails the pin, the dispatcher is discarded, and the handshake starts over
+from the TLS step. This closes the gap the marketplace gatekeeper has, where
+`captureTlsFingerprint` opens one socket and `verifyHostname` fetches on another.
+
+The pin is an undici `Agent` (a `Dispatcher`), not a `node:https` agent: Node's global `fetch`
+accepts `init.dispatcher` and nothing else. `@a2a-js/sdk` 1.3.0 takes `fetchImpl?: typeof fetch`
+on its client, so the same pinned fetch carries every A2A request. Agent Cards therefore
+advertise JSON-RPC over HTTPS only — a gRPC transport would bypass `fetchImpl` and the pin with it.
+
+Parameters, all from the organization pack with these defaults: `maxBundleAge` 5 minutes
+(producers republish every 60 s; the marketplace default is 15 minutes), verdict cache 30
+seconds, `requireHardwareBoundSigner: true` for every Cohort Agent peer, without a switch.
+
+### 2.4 Inbound: before this node serves anything
+
+The gate terminates nothing — TLS ends at the cloud gateway, and the gate sees plain HTTP from
+it. So inbound channel binding is not available from TLS, and the gate establishes the caller's
+identity differently: it runs the **same outbound check against the caller's own evidence host**
+and asks the caller to prove possession of a key listed in the caller's identity document.
+
+```mermaid
+sequenceDiagram
+  participant C as caller node
+  participant G as gate (callee)
+  participant N as node (callee)
+  C->>G: POST /a2a/handshake/hello {callerHost, callerKeyId, callerPolicyHash, callerPolicySigner, exchangeRequest}
+  G-->>C: {nonce, calleeHost}
+  par caller verification
+    G->>G: outbound check of callerHost (2.3): roots, hardware-bound signer, freshness, digest ∈ approved, identity.json lists callerKeyId
+  end
+  C->>G: POST /a2a/handshake/prove {nonce, jws over JCS({nonce, calleeHost, callerHost, exchangeRequestHash}) by callerKey}
+  G->>G: verify jws with the key from identity.json; nonce single-use, 60 s
+  alt attestation failed
+    G-->>C: BLOCKED {stage, reason}
+  else attested
+    G->>N: exchangeRequest (AuthZEN) + caller identity
+    N->>N: pre-checks (schema, entity presence) then Cedar evaluate against own policy set
+    N-->>G: decision + diagnostics (+ counter-proposal, once) | error
+    G-->>C: ADMITTED {passport} | DECLINED {cedar diagnostics} | ERROR {stage}
+  end
+```
+
+The caller's **client identity key** is generated inside the attested workload at start-up
+(WebCrypto ES256, non-extractable) and bound to the caller's evidence by publication: the
+caller's own gate serves `identity.json` on the hostname whose TLS leaf is in the caller's
+Deployment Evidence. The gate of the callee fetched that document over a channel pinned to that
+leaf. Whoever can serve on that hostname is, by the platform's own claim, the deployment the
+evidence describes. An application owns its `/.well-known/` space (only
+`/.well-known/swarm-evidence` is intercepted by the platform), and the chart must serve the
+identity path and the Agent Card **unauthenticated**: on `analyst-stand` that path currently
+answers with the oauth2 proxy's 302, which would fail a handshake in a way that looks like an
+attestation failure.
+
+Of the two binding options the issue names, this is the realisable one today. The alternative,
+`verifyWorkloadEvidence` request binding, would have the caller obtain a `NodeRequestEnvelope`
+over its key from the node-local attestation API (`libs/evidence-signing/src/local-api.ts:23`,
+documented in `apps/swarm-cloud-docs/docs/architecture/workload-attestation-local-api.md`). That
+API is a contract, not an implementation: nothing in `apps/swarm-node/src` serves
+`/v1/attestation/request` at `develop` today, and statements are produced only at lock time. It
+is recorded as the upgrade path (section 2.7), not as the design.
+
+Putting the fingerprint "in the evidence bundle" is not possible for an application: the bundle
+is produced by the platform from the Kubernetes snapshot taken at lock, and a key generated at
+runtime inside a published (frozen) space has no way into it.
+
+### 2.5 The outcomes
+
+| Outcome | Where it is decided | What reached the callee |
+|---|---|---|
+| **BLOCKED** | Attestation stage, on either side (2.3 or 2.4) | Handshake metadata only: hostnames, key id, policy hash, the exchange request *hash*. No A2A task message, no exchange request body is evaluated. "0 bytes" in the video means zero bytes of payload; the receipts say exactly what was exchanged. |
+| **DECLINED** | Boundary stage: both sides attested, Cedar on at least one side returns Deny for the proposal and for the one counter-proposal | The exchange request. No data. |
+| **ADMITTED** | Both sides attested, both engines permit | A passport scoped to the admitted request; the session proceeds over the pinned channel |
+| **ERROR** | A pre-check or the engine failed on either side: schema violation, principal or resource missing from the entity set, Cedar evaluation errors | Nothing further. An error is never rendered as a boundary decision; the storyboard never shows it, and if it happens during recording the take is stopped. |
+
+### 2.6 Root pinning is a signed policy decision
+
+`cohort-agent policy pin-root <cloud-hostname>` fetches `/.well-known/swarm-evidence` of the peer
+cloud's control plane, takes the chain root, and verifies the TEE quote embedded in the root
+certificate's `0.6.9.42.840.113741.1337.6` extension together with the `1.3.6.1.3.8888.4`
+network-type extension — the same checks the Chrome extension runs in
+`apps/swarm-chrome-extension/src/utils/root-tee-evidence.ts:354` with
+`@super-protocol/attestation-wasm` (both roots observed today carry both extensions, with
+network type `trusted`). The verified root PEM, its fingerprint, the quote verdict, the
+**collateral used** and the operator's identity go into the organization pack, which the privacy
+officer signs. `verify` re-checks the quote from the cached collateral, so it needs no network. A
+node refuses to start with an unsigned pack. There is no code path that adds a root at runtime.
+
+### 2.7 Known platform gaps and whether the video needs a follow-up
+
+| Gap | Fact | Needed for the video? | Follow-up |
+|---|---|---|---|
+| `swarm-attestation` does not verify `rootCaTeeQuote` client-side | README of the library; the bundle field carries the sentinel `{"status":"not-implemented"}` on every live host checked; the real quote is in the root certificate extension (`trust-and-attestation.md`, "The root of trust") | **Yes**, for the line "chain verified to the TEE root". Closed on the application side: `pin-root` verifies the root's embedded quote with `@super-protocol/attestation-wasm`, and `verify` re-runs that check from the collateral cached in the pack. | Platform: a `quoteVerifier` injection point in `verifyHostname` so every consumer gets it. Filed by the CTO as a swarm-cloud issue; not blocking. |
+| Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
+| Node-local attestation API not implemented | No handler for `/v1/attestation/request` in `apps/swarm-node/src` | No. Identity-by-publication (2.4) is sufficient for the storyboard's claims. | Platform roadmap (SUP-637). When it lands, `identity.json` gains a `NodeRequestEnvelope` over the client key and `verify` gains a quote-level binding. |
+| `@swarm-cloud/swarm-attestation` is `private: true`, not published; swarm-cloud is an INTERNAL repository with license "Other" | `libs/swarm-attestation/package.json`; repository metadata | Yes, to build at all; and the license decides whether the source may appear in a public repository at all. | SUP-1260 (CEO, stage 2): license decision covering the verifier library, the BSL-1.0 attestation packages and the application. SUP-1259 (DevOps, stage 2): publish as `@super-protocol/swarm-attestation` with OIDC trusted publishing, copied from `build-swarm-cli.yml`; gated by SUP-1260. Interim: vendored copy with recorded commit (ADR-002), acceptable while the repository is private. |
+| Confidential Router signer is not hardware-bound | `api.router.superprotocol.com` runs on `azure-prod`, frozen production on `build395` | Handled by design, not by a roll: the Router is a model dependency with the hardware-bound requirement waived (section 5.3). | None for the video. A production roll of azure-prod is not requested for a demo. |
+| Cluster-scoped RBAC is not attested | `deployment-evidence.md`, "It is not proof that nobody anywhere can enter the pods" | No; stated in the threat model (section 9). | None. |
+
+## 3. Decision 2 — Stack (ADR-002)
+
+TypeScript on Node 22 LTS, NestJS for `gate`, `node` and `records-mcp`, Next.js 15 for the
+dashboard, pnpm workspaces with Nx, Biome, vitest — the swarm-cloud conventions, so the
+Developer, the CI recipes and the review checklist carry over, and so `@swarm-cloud/swarm-attestation`
+is consumed in its native language.
+
+| Concern | Library | Version pinned at design time | Why |
+|---|---|---|---|
+| Evidence verification | `@swarm-cloud/swarm-attestation` (to be published as `@super-protocol/swarm-attestation`, SUP-1259) | swarm-cloud `develop` `6a10571e` (vendored until published) | The platform verifier; the only honest way to say "we verify Deployment Evidence" |
+| Root TEE quote | `@super-protocol/attestation-wasm` 0.1.1, `@super-protocol/attestation-common` 0.1.1 | npm, both BSL-1.0 | What the Chrome extension uses; license under SUP-1260 |
+| Boundaries | `@cedar-policy/cedar-wasm` 4.16.0 (Cedar language 4.7) | Apache-2.0 | Official Cedar engine compiled to WASM; SUP-1240 measured 189 ms cold start, 2.1 ms per decision, 0.73 ms with the set pre-parsed, deterministic across machines |
+| PSI | `@openmined/psi.js` 2.0.6 (default), APSI if SUP-1239 says so | Apache-2.0 | Decided by measured numbers in SUP-1239 |
+| Passport, JWS | `jose` 6.x, `@peculiar/x509` | MIT | Already peer dependencies of the verifier |
+| Receipts | `@opentelemetry/api` 1.10, `@opentelemetry/sdk-node` 0.303 | Apache-2.0 | Standard SDK; standard OTLP JSON on disk |
+| A2A | `@a2a-js/sdk` 1.3 | Apache-2.0 | The reference JS SDK of the A2A project; `fetchImpl` carries the pinned channel |
+| MCP | `@modelcontextprotocol/sdk` 1.32 | MIT | The reference SDK |
+| HTTP pinning | `undici` (Node's bundled fetch implementation) | MIT | `Agent` with `connect.checkServerIdentity`, passed as `dispatcher` |
+| Model | Confidential Router, OpenAI-compatible `/v1` | production: `qwen/qwen3-coder-next` | Already in production; checked as a model dependency (5.3) |
+
+Deviations from "NestJS everywhere": `verify` is a plain Node CLI (no DI container, so it stays
+auditable and starts fast); the PSI binding is a thin package around the chosen library with no
+framework dependency so it can be swapped after SUP-1239 without touching the node.
+
+## 4. Decision 3 — Boundary model (ADR-003)
+
+### 4.1 Cedar schema
+
+```cedarschema
+namespace Cohort {
+  entity Organization = { trustDomain: String };
+  entity Agent in [Organization] = { role: String, deploymentDigest: String };
+  entity AttributeClass = { sensitivity: String };
+  entity Dataset in [Organization] = { attributeClasses: Set<String>, synthetic: Bool };
+
+  type ExchangeContext = {
+    outputKind: String,          // "aggregate" | "range" | "psi-cardinality"
+    minSampleSize: Long,         // k the requester proposes to suppress below
+    roundingWidth: Long,         // bucket width for ranges
+    attributeClasses: Set<String>,
+    rawRecords: Bool,            // always false from the egress gateway; here so a forbid can name it
+    freeText: Bool,              // same
+    purpose: String,             // closed enum, e.g. "cohort-feasibility"
+    passportDepth: Long,         // 0 for Pharma -> Clinic, 1 for Clinic -> Lab
+    passportKMin: Long,          // floor delegated in the passport scope
+    passportKMax: Long           // utility ceiling delegated in the passport scope
+  };
+
+  action Exchange appliesTo { principal: [Agent], resource: [Dataset], context: ExchangeContext };
+  action RunPsi   appliesTo { principal: [Agent], resource: [Dataset], context: ExchangeContext };
+  action Delegate appliesTo { principal: [Agent], resource: [Agent],   context: ExchangeContext };
+}
+```
+
+This schema parses and validates on cedar-wasm 4.16.0 with zero errors and zero warnings,
+unconstrained `forbid` policies included (measured, SUP-1240).
+
+The exchange request is the **context** of a Cedar request, not an entity: it is per handshake,
+hashed, and never stored as an entity in either engine. The entities are slow-changing facts
+each organization holds about itself and about its approved peers (their trust domains and
+digests come from the pack). The `Agent` principal is the **stable** identity
+`spiffe://<trust-domain>/cohort-agent/<role>/<digest12>` — derivable from the pack's trust domain
+and approved digest, so it is always in the pack-sourced entity store. The per-process `instance`
+segment of a node's SPIFFE ID (section 6) is not part of the principal.
+
+### 4.2 Clinic's policy set, as the storyboard shows it
+
+```cedar
+@id("clinic-aggregates")
+permit (
+  principal,
+  action == Cohort::Action::"Exchange",
+  resource == Cohort::Dataset::"clinic-records"
+) when {
+  context.outputKind == "aggregate" || context.outputKind == "range"
+} when {
+  context.minSampleSize >= 10 &&
+  resource.attributeClasses.containsAll(context.attributeClasses)
+};
+
+@id("clinic-no-raw-records")
+forbid (principal, action, resource) when { context.rawRecords };
+
+@id("clinic-no-free-text")
+forbid (principal, action, resource) when { context.freeText };
+
+// Passport scope, as policy. Present in every organization's set.
+@id("within-passport-ceiling")
+forbid (principal, action, resource) when { context.minSampleSize > context.passportKMax };
+
+@id("within-passport-floor")
+forbid (principal, action, resource) when { context.minSampleSize < context.passportKMin };
+```
+
+Lab B's variant of `clinic-aggregates` has `context.minSampleSize >= 50`. The DECLINED scene has
+two legs, both decided by the engine:
+
+1. Clinic proposes `minSampleSize: 10`. Lab B's engine: no matching permit (`clinic-aggregates`
+   requires 50). This is the line on screen.
+2. Lab B counter-proposes `minSampleSize: 50`. Clinic's engine: `clinic-aggregates` would permit
+   (50 ≥ 10) but `within-passport-ceiling` forbids, because the passport Pharma issued carries
+   `kMax: 20` — a feasibility answer suppressed below 50 is useless to Pharma. Diagnostics name the
+   forbid.
+
+Without the two passport forbids, Clinic's set **permits** 50 (measured, SUP-1240), which is why
+they are part of the design and not prose.
+
+### 4.3 AuthZEN request shape at the handshake
+
+```json
+{
+  "subject":  { "type": "agent", "id": "spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e",
+                "properties": { "instance": "i-01" } },
+  "action":   { "name": "exchange" },
+  "resource": { "type": "dataset", "id": "clinic-records" },
+  "context":  {
+    "outputKind": "range", "minSampleSize": 10, "roundingWidth": 20,
+    "attributeClasses": ["dx.c50", "biomarker.x.presence", "age.band"],
+    "rawRecords": false, "freeText": false, "purpose": "cohort-feasibility",
+    "passportDepth": 1, "passportKMin": 10, "passportKMax": 20
+  }
+}
+```
+
+The response is AuthZEN's `{ "decision": boolean, "context": { "reason_admin": { "cedar": …diagnostics… } } }`.
+The mapping to Cedar is a **closed table**, not a transform: `{ "exchange": Cohort::Action::"Exchange",
+"run-psi": Cohort::Action::"RunPsi", "delegate": Cohort::Action::"Delegate" }` for `action.name`
+and `{ "agent": Cohort::Agent, "dataset": Cohort::Dataset }` for `subject.type` / `resource.type`;
+an unknown name is an error. The table is versioned with the schema, because `exchangeHash` is
+taken over the AuthZEN JSON and a change in the mapping would not move it. The request is
+canonicalised with JCS (RFC 8785) and its SHA-256 is the `exchangeHash` that appears in the
+handshake proof, the passport and the receipts.
+
+### 4.4 Both sides evaluate the same request, fail-closed in application code
+
+Each side evaluates the identical canonical request against **its own** policy set and entities.
+The requester evaluates before sending ("would I accept my own proposal under my policy?") and
+the responder evaluates on receipt. A responder may return at most one counter-proposal (only
+`minSampleSize` and `roundingWidth` may move, only upward); the requester evaluates it once.
+
+Cedar itself is not fail-closed in the way a reader might assume: a principal absent from the
+entity store evaluates as an entity with no attributes, and these policies never dereference
+`principal.*`, so the request is **allowed** (measured, SUP-1240). `packages/boundary` therefore
+runs explicit pre-checks before the engine — request schema validation, presence of the principal
+and the resource in the entity set, known action and types — and after evaluation refuses when
+`diagnostics.errors` is non-empty. Any of these failures is an **ERROR** outcome with a receipt,
+never DECLINED: a configuration bug must not appear on screen as a privacy decision. Only a
+genuine Deny from the engine is DECLINED. There is no default-allow anywhere.
+
+### 4.5 Policy versioning, human signature, hashing
+
+A policy set is a directory:
+
+```
+policies/<org>/
+  schema.cedarschema
+  *.cedar
+  entities.json           # organization, datasets, attribute classes, approved peer agents
+  policy-set.json         # version, author, approvedBy, approvedAt, cedarLangVersion, files with sha256, meaningHash
+  policy-set.sig          # JWS (ES256) by the privacy officer over JCS(policy-set.json)
+```
+
+Two hashes, with different jobs:
+
+- The **officer signs the file manifest** (`policy-set.json`), because a human should sign what
+  they read.
+- `policy.hash`, the value that travels in handshakes, passports and receipts, is the **meaning
+  hash**: SHA-256 over JCS of Cedar's own policy AST, the schema JSON and `cedarLangVersion`
+  (4.7 with cedar-wasm 4.16.0), as the spike computes it. Formatting, comments and line endings do
+  not move it; any change in meaning does. `policy-set.json` records it as `meaningHash`, so the
+  signature covers it too.
+
+The officer's public key is in the organization pack; the node refuses to start on a missing or
+invalid signature or on a `meaningHash` that does not match what it computes, and records
+`policy.loaded` as its first receipt. The policy set is **not** in Deployment Evidence (it lives
+in the Secret). The attested code states what it loaded, in a signed receipt. That is the right
+layering: the platform attests the code, the code attests its configuration.
+
+## 5. Decision 4 — A2A messages and the egress gateway (ADR-004)
+
+### 5.1 Messages that cross the boundary
+
+All cross-boundary traffic is A2A (`@a2a-js/sdk`) with **DataPart only**. The Agent Card is served
+by the gate at the SDK's well-known path, unauthenticated, advertising JSON-RPC over HTTPS only,
+and lists exactly these schemas (JSON Schema 2020-12, `additionalProperties: false`, in
+`packages/schemas/a2a/`):
+
+| Schema | Direction | Content |
+|---|---|---|
+| `HandshakeHello`, `HandshakeProve`, `HandshakeDecision` | both | Section 2.4. Handshake endpoints are part of the recorded traffic (section 7.1). |
+| `CohortCriteria` | Pharma → Clinic | `criteria: [{ id: enum, op: enum, value: enum|range }]`, `attributeClasses`, `purpose` |
+| `LabRequest` | Clinic → Lab | `attributeClass` (one), `cohortHandle` (opaque id), PSI parameters, passport chain |
+| `PsiRound` | Clinic ↔ Lab | Protocol name, round number, opaque protocol bytes (base64), sizes **not** included |
+| `CohortResult` | Lab → Clinic → Pharma | `cohortSize: { kind: "range", low, high, width } | { kind: "suppressed", k }`, `dropoutFactor: { criterionId: enum, share: range }`, `provenance: { psiResultHash?, policyHash, receiptSpanIds }` |
+
+### 5.2 Egress gateway rules
+
+The gateway is a deterministic function in `packages/egress`, no I/O, fully unit-tested, and it is
+the only path from `node` to the network. Rules, in order:
+
+1. The message validates against one of the schemas above; anything else is dropped.
+2. Every string field is either an enum member from the policy's vocabulary or matches
+   `^[a-z0-9][a-z0-9._:-]{0,63}$`. There is no free-text field in any schema, so the "no free
+   text" rule is structural, and the forbid policy in Cedar is defence in depth.
+3. No message carries a record: no patient identifier, no note, no row. The schemas have no place
+   for one.
+4. Counts are suppressed below `k` (the admitted `minSampleSize`) and otherwise rounded into a
+   bucket of the admitted `roundingWidth`: `n = 47, k = 10, width = 20` → `40–60`.
+5. Shares in `dropoutFactor` are ranges, never exact.
+6. Each message that leaves gets a receipt `egress.message {schema, hash, k, width}` and the
+   message itself is stored in the session bundle.
+
+A pure function bounds one answer, not a sequence of answers: repeated queries with shifted
+criteria can compose into more than any single range reveals. `apps/node` keeps a per-requester,
+per-dataset **session budget** (number of `CohortResult` messages per passport chain and per
+day), outside the egress function, and the threat model says so (section 9).
+
+The one-line Lab C patch lives here, in `packages/egress/src/rules/k-threshold.ts`, and that is
+what makes Lab C's digest differ.
+
+### 5.3 MCP stays inside; the Confidential Router is a model dependency
+
+`records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
+the Pod network only. Raw notes flow `records-mcp → node → Confidential Router` and back; nothing
+from that path is addressable by the egress gateway except through `CohortResult`.
+
+The Confidential Router (`https://api.router.superprotocol.com/v1`, model `qwen/qwen3-coder-next`)
+is checked before the first completion with the same pinned channel, pinned root, approved digest
+and freshness checks as a peer, but it is **not a peer**: `requireHardwareBoundSigner` is waived
+for the model endpoint only, because it runs on `azure-prod`, frozen production whose evidence
+signer is not hardware-bound today, and a production roll is not requested for a demo. The
+observed `signerBinding` goes into every `agent.model.call` span and `verify` prints
+`model endpoint signer: not hardware-bound` for it. The voice-over may say the model is reached
+over a verified confidential endpoint; it may not say the model endpoint is attested like the
+labs (section 9). Five Router API keys, one per deployment, are minted by a human under a normal
+Router account (SUP-1241) and travel only in the organization pack.
+
+## 6. Decision 5 — Agent passport (ADR-005)
+
+- **SPIFFE ID**: the stable identity `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>` is
+  the Cedar principal and the AuthZEN `subject.id`; the per-instance SVID and the passport `sub`
+  append `/<instance>`, random per process start, so the instance travels in `subject.properties`
+  and in tokens, never in the entity store. The trust domain is the node's public hostname;
+  `digest12` is the first 12 hex characters of the deployment's evidence digest. SVID formats
+  follow the SPIFFE X509-SVID and JWT-SVID specifications; the issuer is the node itself, with the
+  workload identity key published in `identity.json`. There is no SPIRE: a SPIRE agent cannot
+  attest a tenant Pod on this platform and a SPIRE server inside the Pod would be theatre.
+  Wording: "SPIFFE identity", never "SPIRE".
+- **Task-bound token** (JWT, ES256, holder-of-key): `iss`, `sub` (SPIFFE IDs with instance), `aud`
+  (peer SPIFFE ID), `exp` ≤ 15 min, `jti`, `cnf.jkt` (thumbprint of the holder's identity key),
+  `task { id, purpose, parentJti, depth }`, `scope { attributeClasses, outputKinds, kMin, kMax,
+  roundingWidthMin, notAfter }`, `policy { hash, signer }`, `exchange { hash }`. Delegation uses
+  the RFC 8693 shape (`act` claim names the delegating node). `scope.kMin` and `scope.kMax` are
+  what `passportKMin` / `passportKMax` carry into the Cedar context, so the floor and the ceiling
+  are enforced by policy on both sides and are replayable by `verify`.
+- **Scope narrowing** on delegation, checked by the issuer and re-checked by every receiver: sets
+  may only lose members, `kMin` may only rise, `kMax` may only fall, `roundingWidthMin` may only
+  rise, `exp` may only come earlier, `depth = parent.depth + 1 ≤ 2`. A violation is an issuer bug
+  and a receiver Deny.
+- **Verification on receipt**: the full chain travels with the message. Each link's signature is
+  checked with the issuer's identity key from that issuer's identity document. For an issuer the
+  receiver already attested in this session the document is in hand; for a root issuer the
+  receiver never talked to — Pharma, seen from a lab — the lab runs the same pinned-channel check
+  against Pharma's hostname at verification time. **This is why every lab's pack pins Pharma's
+  cloud root and approved digest** (section 1). The last link's `cnf.jkt` must be the key that
+  signed the handshake proof; adjacent links must narrow.
+- Wording in all material: **compatible with the IETF WIMSE draft**, never "implements WIMSE".
+
+## 7. Decision 6 — Receipts (ADR-006)
+
+Spans come from the standard `@opentelemetry/sdk-node` tracer with a custom `SpanProcessor`. On
+`onEnd` the processor enqueues the span; a signing worker serialises it, canonicalises the object
+`{ resource, scope, span }` — the span's OTLP JSON form **together with** its Resource and
+InstrumentationScope, because in OTLP JSON those live outside the span and the node-level
+attributes are Resource attributes — with JCS, and signs it ES256 with the **receipt key**
+generated inside the workload at start and listed in `identity.json`. `onEnd` is synchronous and
+WebCrypto signing is not, so `forceFlush()` and `shutdown()` drain the queue, and a session is
+not closed until the flush has completed; the last spans of a session, `handshake.outcome` among
+them, are never written unsigned. Exporter: OTLP JSON to a file spool in the session directory;
+an OTLP/HTTP exporter can be enabled in parallel so a customer's APM sees the same spans.
+
+Span names and the attributes `verify` relies on (all under `cohort.*`):
+
+| Span | Attributes |
+|---|---|
+| `policy.loaded` | `policy.hash` (meaning hash), `policy.version`, `policy.signer_kid`, `policy.cedar_lang_version` |
+| `handshake.peer.tls` | `peer.hostname`, `peer.tls_fingerprint` |
+| `handshake.peer.evidence` | `peer.evidence_digest`, `peer.root_fingerprint`, `peer.signer_binding`, `peer.bundle_issued_at`, `peer.evidence_bundle_hash` |
+| `handshake.peer.digest` | `peer.expected_digests`, `peer.observed_digest`, `peer.cloud_build`, `decision` |
+| `handshake.peer.identity` | `peer.identity_hash`, `peer.identity_key_kid`, `peer.receipt_key_kid` |
+| `handshake.policy.evaluate` | `exchange.hash`, `policy.hash`, `entities.hash`, `cedar.decision`, `cedar.diagnostics` (policy ids), `cedar.engine_version`, `side` (`requester`/`responder`), `round` |
+| `handshake.outcome` | `outcome` (ADMITTED/DECLINED/BLOCKED/ERROR), `stage`, `reason` |
+| `passport.issue` / `passport.verify` | `token.jti`, `token.parent_jti`, `token.scope_hash`, `token.depth`, `narrowing.ok` |
+| `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` |
+| `egress.message` | `message.schema`, `message.hash`, `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining` |
+| `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
+
+Resource attributes on every span: `cohort.session_id`, `cohort.node.spiffe_id` (with instance),
+`cohort.node.evidence_digest`, `cohort.node.cloud_build`.
+
+Binding each span to the issuing node's Deployment Evidence is the chain in 1.2: span → receipt
+key → `identity.json` → served on the evidence host → bound by the peer's observation span
+`handshake.peer.identity`, which that peer signed with its own receipt key. In a two-party
+session each party vouches for the other's key binding; `verify` makes the cycle explicit.
+
+### 7.1 Bundle layout
+
+```
+receipts/<session-id>/
+  manifest.json                     # session id, participants, started/ended, sha256 of every file below
+  spans/<node>.otlp.json            # standard OTLP ExportTraceServiceRequest JSON
+  signatures/<node>.jsonl           # {spanId, jws} per span; payload = JCS({resource, scope, span})
+  identity/<node>.json              # identity.json as fetched by the peer
+  evidence/<node>.bundle.json       # /.well-known/swarm-evidence as fetched at session time
+  evidence/<node>.tls-leaf.pem      # the TLS leaf observed on the pinned channel
+  trust/<cloud>.root.pem            # pinned roots
+  trust/<cloud>.root-quote.json     # pin-time quote verdict and the collateral used
+  trust/<org>.approved-digests.json # the approved-digest list from the pack, officer-signed
+  policies/<org>/…                  # policy set + policy-set.sig
+  requests/<exchangeHash>.json      # the canonical AuthZEN request, including pre-send and counter-proposal evaluations
+  entities/<org>/<exchangeHash>.json# the entity set that organization evaluated with
+  handshake/<peer>.prove.jws        # every HandshakeProve
+  messages/<hash>.json              # every A2A message that crossed a boundary
+  tokens/<jti>.jwt                  # every passport
+```
+
+Each node writes its own part; the recording host merges them by session id. `verify <dir>`
+(ADR-006 has the exact steps) re-checks every evidence bundle against the pinned roots offline,
+re-verifies the roots' embedded quotes from the cached collateral, re-verifies every span
+signature, replays Cedar for every `handshake.policy.evaluate` span from the stored request and
+entity set, walks the passport chain against the stored handshake proofs, re-hashes messages
+against `egress.message` spans and prints the storyboard's lines. It runs in about a second with
+collateral cached (Cedar replay is milliseconds; the root quote check is what needs collateral).
+Anything it cannot prove it prints as "not proven", never as silence.
+
+## 8. Decision 7 — Repository, CI, images, SBOM, listing (ADR-007)
+
+```
+apps/
+  node/            NestJS: handshake, boundary, egress, passport, receipts, local agent, PSI party, session budget
+  gate/            NestJS: inbound gate, identity.json, Agent Card, forwarder
+  records-mcp/     MCP server over synthetic notes
+  dashboard/       Next.js demo UI (stage 3)
+  verify/          plain Node CLI
+packages/
+  peer-attestation/  pinned channel (undici) + verifyHostname wrapper + pack-sourced trust + pin-root
+  boundary/          Cedar schema, AuthZEN mapping table, pre-checks, intersection, meaning hash
+  egress/            schemas enforcement, rounding, k-threshold
+  passport/          SPIFFE IDs, SVIDs, task tokens, narrowing
+  receipts/          span processor, signer, bundle writer/reader
+  psi/               binding to the chosen library
+  schemas/           JSON Schemas (A2A, identity.json, policy-set, approved-digests, bundle manifest)
+  vendor/swarm-attestation/   vendored copy until published; VENDOR_SOURCE.json records the commit
+policies/            pharma/, clinic/, lab-a/, lab-b/ example packs (unsigned templates + signed demo copies)
+data/synthetic/      notes and candidate tables, every file headed "SYNTHETIC DATA"
+listing/
+  app.yaml           the marketplace listing (mirrored to swarm-marketplace-catalog by PR)
+  chart/             Helm chart `cohort-agent`
+  versions/labc/     the Lab C listing version — stand only, never the public catalog
+docs/architecture.md, docs/adr/
+.github/workflows/
+  ci.yml             lint, typecheck, unit tests, schema tests, policy tests, verify over a fixture bundle
+  image.yml          buildx per app → ghcr.io/super-protocol/cohort-agent/<app>; SBOM (syft, SPDX) attached with oras; digests in the job summary
+  listing-check.yml  the catalog's apps/tests against listing/
+  vendor-check.yml   vendored verifier equals upstream at VENDOR_SOURCE commit; skips with a notice when no token is available
+```
+
+Images: one multi-stage Dockerfile per app, base images pinned by digest, `pnpm fetch` from the
+lockfile in its own stage, the build stage with `--network=none`, so the only network at build
+time is the npm registry and the base-image registry. `linux/amd64` only, with buildx
+`provenance` and `sbom` set explicitly so the pushed object is a single image manifest and the
+digest the job prints is the digest the listing declares and the cloud resolves. The SBOM is
+generated with `syft` (SPDX JSON) and attached with `oras attach --artifact-type
+application/spdx+json`; the job checks `oras discover` finds it, and uploads it as a release asset
+too. Tags `v<semver>` build and publish; `main` builds and publishes `:main-<sha>` for the stand.
+GHCR packages pushed from a private repository are private and the listing has no pull-secret
+parameter: the packages are made public together with the repository (SUP-1260), and until then
+stand deployments use a temporary pull secret outside the listing. The SBOM lists Cedar, the PSI
+library, the OTel SDK and `jose` with exact versions: that is the answer to "is this really Cedar?".
+
+Listing (`swarm.cloud/v1alpha1 AppDefinition`): one component `cohort-agent` from the chart,
+images declared by digest, parameters `hostname` (widget `hostname`; chosen explicitly at deploy
+time, never generated, and frozen for the recording window, because the packs name peer hostnames
+and a rename changes the trust domain) and `organizationPack` (sensitive, textarea: the signed
+pack JSON, which carries the Router key). The chart serves `/.well-known/cohort-agent/` and the
+Agent Card unauthenticated and excludes them from any auth proxy. The hostname-derived fields are
+excluded from evidence exactly as `apps/confidential-router/app.yaml` does (`/spec/rules/0/host`
+on the Ingress and the public ConfigMap `data`); nothing else varies between deployments outside
+Secrets. `evidence.expectedDigest` is read from two real deployments, never from the render
+(marketplace skill, trap 7); with two clouds on the same API build it is one value.
+
+The Lab C version: branch `demo/lab-c-patch` off the release tag with one line changed in
+`packages/egress/src/rules/k-threshold.ts`, tag `v0.1.0-labc.1`, images and SBOM built by the same
+workflow, `listing/versions/labc/app.yaml` naming those digests with the title suffix "[demo:
+egress threshold disabled]". It is seeded to the recording stand's private marketplace as a
+one-app slice and is **not** merged to the public catalog. Seeding makes it the listing's
+current version (`app-publishing.service.ts:200`; new deployments render it,
+`deployments.service.ts:681`), so the order is fixed: deploy Pharma, Clinic, Lab A and Lab B;
+seed the Lab C version; deploy Lab C; check `current_version_id` before any later deployment;
+re-creating an honest node afterwards requires republishing the honest version first.
+
+## 9. Decision 8 — Threat model of the storyboard (ADR-008)
+
+| Scene | Proves | Does not prove |
+|---|---|---|
+| Header digests | Both nodes attest to the approved listing version's digest for their cloud build, bound to their TLS leaves, chaining to roots pinned by signed policy | That the listing's images were built from this repository (reproducible builds are a goal, SBOM is evidence, not proof) |
+| **ADMITTED** (Lab A) | Lab A's hostname serves fresh evidence, hardware-bound signer, root pinned by Clinic's officer, digest approved, identity key bound by publication; Lab A proved possession of that key; Cedar on both sides permitted the canonical request; passport narrowed | That Lab A's dataset is real (it is synthetic and says so); that nobody with cluster-scoped RBAC in Lab A's cloud could enter the Pod (platform caveat); that the root's TEE quote is current (verified at pin time with the collateral cached then) |
+| **DECLINED** (Lab B) | Everything ADMITTED proves about attestation, plus: the real Cedar engine on Lab B's side returned no matching permit for the proposal, and Clinic's engine forbade the counter-proposal through the passport-ceiling policy; the policy ids in the diagnostics are from the signed sets | That Lab B's policy is "stricter" in general — only that it had no intersection with this request |
+| **BLOCKED** (Lab C) | Lab C's hostname serves valid, fresh, hardware-bound evidence whose digest is **not** an approved one; the exchange request body was never evaluated and no A2A task message was sent; the diff between listing versions is one line | That the patched code is malicious; that Lab C could not talk to anyone else (nothing here restricts Lab C's own egress); that "0 bytes" includes the handshake metadata, which did cross |
+| Model call | The Confidential Router endpoint served fresh evidence chaining to a pinned root with an approved digest over a pinned channel | That the Router's evidence signer is hardware-bound: it is not today, and `verify` says so |
+| Single result | One `CohortResult` reveals no more than a range above `k` | That a sequence of results across sessions reveals no more: composition is bounded by the session budget, not by the egress function |
+| **verify** | Offline: every bundle, span signature, Cedar decision, passport narrowing, message hash and PSI result hash re-checked against pinned roots and the roots' quotes from cached collateral | Collusion of all parties in a session (each party's key binding is attested by the other's observation); anything about data that never left a perimeter |
+
+Residual risks and their owners are in ADR-008.
+
+## 10. Stage plan hooks
+
+| Stage | This document's inputs |
+|---|---|
+| 2 — core | ADR-001, 002, 003, 004, 006; `packages/peer-attestation`, `boundary`, `egress`, `receipts`; `apps/gate`, `apps/node` with the handshake and the outcomes; SUP-1259 and SUP-1260 run in parallel; the hardware-bound signer requirement is a **stand** requirement (SUP-1258), not a code switch |
+| 3 — PSI, passport, local agent, dashboard | ADR-005, SUP-1239, `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
+| 4 — verify, listing, deployments, recording | ADR-007, SUP-1251, two deployments to read the digest, Lab C version on the stand in the fixed order |
+
+## 11. Open questions
+
+| # | Question | Owner | Needed by | State |
+|---|---|---|---|---|
+| Q1 | Recording clouds at the hardware-bound signer floor | DevOps (SUP-1258) | stage 4 start | Decided: leave azure-test, build two fresh clouds from `build-523-release` with the API ≥ `6d36444` on the same build; ~$80/day, $200–300 for the window; the spend is Denis's decision, posted on SUP-1258. Verify `hardwareBound: true` on the control plane and on one tenant hostname before deploying. `tdx-azure` has not been seen live yet. |
+| Q2 | Publish the verifier library | DevOps (SUP-1259) | end of stage 2 | Path known: `@super-protocol/swarm-attestation`, OIDC trusted publishing copied from `build-swarm-cli.yml`, build target plus `files`/`license`/`publishConfig`, 0.5–1 day. Gated by SUP-1260. |
+| Q3 | License: application, verifier library (swarm-cloud is INTERNAL, license "Other"), and the two BSL-1.0 attestation packages | CEO (SUP-1260) | before the repository goes public | Open. CTO recommendation: Apache-2.0 for the verifier library. Until decided the repository stays private and vendoring is acceptable. |
+| Q4 | Node port of the Chrome extension's `verifyRootCertificate` (its WASM loader uses `chrome.runtime.getURL`) | Developer, stage 2 | stage 2 | Open. |
+| Q5 | Lab C listing version on the stand | QA/Developer (SUP-1251) | stage 4 | Answered from code: one-app slice seeding works, prerelease semver accepted, adoption never offers it as an upgrade; the `currentVersionId` trap is handled by the deploy order in section 8. To be tried on the stand in SUP-1251. |
+| Q6 | Header digests: one value per (cloud build, listing version); with both clouds on the same build the two header values are equal by design | Design Engineer, Videographer (via CEO) | stage 3 | Open: the storyboard and visual language to reflect it. |
+| Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
+| Q8 | PSI library, measured | Developer (SUP-1239) | stage 3 | Open. |
+| Q9 | Cedar WASM expressiveness, determinism and policy-set hash stability | Developer (SUP-1240) | stage 2 | Answered yes on all three; the meaning hash in 4.5 is the spike's. |
+| Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). |
+| Q11 | Hostnames and trust domains | CTO, DevOps | stage 4 | Answered: marketplace-managed `conf-apps.superprotocol.dev`, no zone conflict; hostnames chosen explicitly and frozen for the recording window (SUP-1258 carries it). |
+| Q12 | Platform `quoteVerifier` injection in `verifyHostname`; node-local attestation API | CTO | — | Roadmap, not blocking. The `quoteVerifier` issue is filed in the swarm-cloud tracker by the CTO. |
+| Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Open; defaults proposed in ADR-004. |
+
+Nothing in this list is implicit: a question without an owner does not exist here.
