@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.19
+# syntax=docker/dockerfile:1.19@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
 #
 # Image for the `verify` container of a Cohort Agent node (ADR-007).
 #
@@ -10,7 +10,7 @@
 # registry and the base-image registry, both in the `fetch` stage.
 
 ARG NODE_IMAGE=node:22.23.2-bookworm-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9
-ARG PNPM_VERSION=11.24.0
+ARG PNPM_VERSION=11.24.0+sha512.bd27e345e976dcb0be0b7a1228217b049a817e21b1f355c90dbe7dc46671895a8bc1e6d06c24554505ea93ea0b45f489a27ec1bfbc8de6a9659fca0f16fa0000
 ARG APP=@cohort-agent/verify
 
 # ---------------------------------------------------------------- fetch stage

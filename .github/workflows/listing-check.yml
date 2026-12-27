@@ -2,10 +2,8 @@ name: Listing check
 
 on:
   pull_request:
-    paths: ['listing/**']
   push:
     branches: [main]
-    paths: ['listing/**']
 
 permissions:
   contents: read
@@ -16,12 +14,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # The marketplace catalog owns the tests; this job runs them against
       # listing/ so the mirror PR to Super-Protocol/swarm-marketplace-catalog
       # cannot be the first place a listing error shows up (ADR-007 item 5).
-      # Wired up with the listing itself in SUP-1251.
-      - name: Not yet wired
+      # They are wired up with the listing itself in SUP-1251.
+      #
+      # Until then this job refuses to pass vacuously: the moment anything but
+      # the README appears under listing/, the check fails and names the issue
+      # that has to wire the catalog tests in. A green check that checked
+      # nothing is the one thing CONTRIBUTING.md forbids.
+      - name: Fail if listing/ holds anything the catalog tests do not check
         run: |
-          echo "::notice title=Listing check::listing/ is authored in SUP-1251; nothing to check yet"
+          set -euo pipefail
+          unchecked=$(find listing -type f ! -name 'README.md' -print | sort)
+          if [[ -n "${unchecked}" ]]; then
+            echo '::group::unchecked listing files'
+            echo "${unchecked}"
+            echo '::endgroup::'
+            echo "::error title=Listing check::listing/ holds files no catalog test checks; wire apps/tests/run.sh and charts/tests/run.sh in SUP-1251 before adding them"
+            exit 1
+          fi
+          echo "::notice title=Listing check::listing/ holds only its README; the catalog tests are wired up in SUP-1251"
