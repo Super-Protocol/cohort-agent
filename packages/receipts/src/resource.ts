@@ -1,6 +1,6 @@
-import type { Resource } from '@opentelemetry/resources'
-import { resourceFromAttributes } from '@opentelemetry/resources'
-import { RESOURCE_ATTRIBUTES } from './attributes.js'
+import type { Resource } from '@opentelemetry/resources';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import { RESOURCE_ATTRIBUTES } from './attributes.js';
 
 /**
  * The node binding every receipt carries. These are Resource attributes, not span attributes,
@@ -8,15 +8,15 @@ import { RESOURCE_ATTRIBUTES } from './attributes.js'
  * decision 2): in OTLP JSON the resource lives outside the span.
  */
 export interface NodeIdentityFacts {
-  sessionId: string
+  sessionId: string;
   /** `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>/<instance>` (ADR-005). */
-  spiffeId: string
+  spiffeId: string;
   /** The deployment's evidence digest, as the marketplace gatekeeper reads it. */
-  evidenceDigest: string
+  evidenceDigest: string;
   /** The API build of the cloud that collected the evidence (SUP-711). */
-  cloudBuild: string
+  cloudBuild: string;
   /** The hostname whose TLS leaf is bound to that evidence. */
-  evidenceHost: string
+  evidenceHost: string;
 }
 
 export function createNodeResource(facts: NodeIdentityFacts): Resource {
@@ -26,5 +26,5 @@ export function createNodeResource(facts: NodeIdentityFacts): Resource {
     [RESOURCE_ATTRIBUTES.evidenceDigest]: facts.evidenceDigest,
     [RESOURCE_ATTRIBUTES.cloudBuild]: facts.cloudBuild,
     [RESOURCE_ATTRIBUTES.evidenceHost]: facts.evidenceHost,
-  })
+  });
 }

@@ -1,5 +1,5 @@
-import type { SchemaName } from '@cohort-agent/schemas'
-import type { VocabularySets } from '../vocabulary.js'
+import type { SchemaName } from '@cohort-agent/schemas';
+import type { VocabularySets } from '../vocabulary.js';
 
 /**
  * Per-schema facts the value rules need, keyed by normalised JSON pointer (`*` stands for any
@@ -12,13 +12,13 @@ import type { VocabularySets } from '../vocabulary.js'
  * human-written survives those three constraints.
  */
 export interface SchemaFieldPolicy {
-  opaque: readonly string[]
+  opaque: readonly string[];
   /**
    * Paths the schema fixes with a `const`. Their value is part of the message type rather than
    * application data, so the token shape does not apply to them; the schema is what closes them.
    */
-  fixed: readonly string[]
-  enumerated: Readonly<Record<string, keyof VocabularySets>>
+  fixed: readonly string[];
+  enumerated: Readonly<Record<string, keyof VocabularySets>>;
 }
 
 export const FIELD_POLICY: Readonly<Record<SchemaName, SchemaFieldPolicy>> = {
@@ -48,4 +48,4 @@ export const FIELD_POLICY: Readonly<Record<SchemaName, SchemaFieldPolicy>> = {
     opaque: [],
     enumerated: { '/dropoutFactor/*/criterionId': 'criterionIds' },
   },
-}
+};

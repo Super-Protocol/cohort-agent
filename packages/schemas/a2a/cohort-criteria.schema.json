@@ -5,7 +5,14 @@
   "description": "Pharma to Clinic. The cohort definition, as enum criteria over declared attribute classes.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["messageType", "exchangeHash", "purpose", "outputKind", "attributeClasses", "criteria"],
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "purpose",
+    "outputKind",
+    "attributeClasses",
+    "criteria"
+  ],
   "properties": {
     "messageType": { "const": "CohortCriteria" },
     "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },
@@ -28,7 +35,10 @@
         "required": ["id", "op", "value"],
         "properties": {
           "id": { "$ref": "common.schema.json#/$defs/token" },
-          "op": { "type": "string", "enum": ["eq", "in", "gte", "lte", "between"] },
+          "op": {
+            "type": "string",
+            "enum": ["eq", "in", "gte", "lte", "between"]
+          },
           "value": {
             "oneOf": [
               { "$ref": "common.schema.json#/$defs/token" },

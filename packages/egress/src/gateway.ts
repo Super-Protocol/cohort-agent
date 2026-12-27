@@ -1,19 +1,14 @@
-import {
-  type BoundaryMessage,
-  inspectEnvelope,
-  replaceSingleDataPart,
-  sharedValidator,
-} from '@cohort-agent/schemas'
-import { remainingBudget } from './budget.js'
-import { sharedDraftValidator } from './draft.js'
-import { jcs, sha256Hex } from './hash.js'
-import { normalise } from './normalise.js'
-import { checkCount } from './rules/counts.js'
-import { checkNoRecords } from './rules/no-records.js'
-import { checkRequestBasis } from './rules/request-basis.js'
-import { checkShare } from './rules/shares.js'
-import { checkStringDiscipline, fieldPolicyFor } from './rules/string-discipline.js'
-import { assertSealed, sealEnvelope } from './seal.js'
+import { type BoundaryMessage, inspectEnvelope, replaceSingleDataPart, sharedValidator } from '@cohort-agent/schemas';
+import { remainingBudget } from './budget.js';
+import { sharedDraftValidator } from './draft.js';
+import { jcs, sha256Hex } from './hash.js';
+import { normalise } from './normalise.js';
+import { checkCount } from './rules/counts.js';
+import { checkNoRecords } from './rules/no-records.js';
+import { checkRequestBasis } from './rules/request-basis.js';
+import { checkShare } from './rules/shares.js';
+import { checkStringDiscipline, fieldPolicyFor } from './rules/string-discipline.js';
+import { assertSealed, sealEnvelope } from './seal.js';
 import {
   DEFAULT_LIMITS,
   DEFAULT_SHARE_ROUNDING_WIDTH,
@@ -24,8 +19,8 @@ import {
   type EgressRequest,
   type EgressRuleId,
   type SealedEnvelope,
-} from './types.js'
-import { toSets } from './vocabulary.js'
+} from './types.js';
+import { toSets } from './vocabulary.js';
 
 /**
  * The egress gateway: a deterministic function with no I/O, and the only path from `node` to the
@@ -49,45 +44,40 @@ import { toSets } from './vocabulary.js'
  */
 export function evaluateEgress(request: EgressRequest, config: EgressConfig): EgressDecision {
   try {
-    return run(request, config)
+    return run(request, config);
   } catch (error) {
     // The error path must not throw in turn: a malformed session is exactly the case where a
     // caller most needs a decision back rather than an exception.
-    const scope = request.session?.scope
+    const scope = request.session?.scope;
     return reject(request, 'internal-error', describeError(error), {
       k: scope?.minSampleSize ?? -1,
       width: scope?.roundingWidth ?? -1,
       suppressed: false,
       remaining: request.budget ? remainingBudget(request.budget) : -1,
-    })
+    });
   }
 }
 
 interface ReceiptFacts {
-  k: number
-  width: number
-  suppressed: boolean
-  remaining: number
+  k: number;
+  width: number;
+  suppressed: boolean;
+  remaining: number;
 }
 
 function run(request: EgressRequest, config: EgressConfig): EgressDecision {
-  const { schema, session } = request
-  const limits: EgressLimits = { ...DEFAULT_LIMITS, ...config.limits }
-  const k = session.scope.minSampleSize
-  const width = session.scope.roundingWidth
-  const shareWidth = session.scope.shareRoundingWidth ?? DEFAULT_SHARE_ROUNDING_WIDTH
-  const remaining = request.budget ? remainingBudget(request.budget) : -1
-  const facts: ReceiptFacts = { k, width, suppressed: false, remaining }
+  const { schema, session } = request;
+  const limits: EgressLimits = { ...DEFAULT_LIMITS, ...config.limits };
+  const k = session.scope.minSampleSize;
+  const width = session.scope.roundingWidth;
+  const shareWidth = session.scope.shareRoundingWidth ?? DEFAULT_SHARE_ROUNDING_WIDTH;
+  const remaining = request.budget ? remainingBudget(request.budget) : -1;
+  const facts: ReceiptFacts = { k, width, suppressed: false, remaining };
 
   // Rule 1a: DataPart only.
-  const inspection = inspectEnvelope(request.envelope)
+  const inspection = inspectEnvelope(request.envelope);
   if (!inspection.ok) {
-    return reject(
-      request,
-      'envelope-data-parts-only',
-      inspection.reason ?? 'envelope rejected',
-      facts,
-    )
+    return reject(request, 'envelope-data-parts-only', inspection.reason ?? 'envelope rejected', facts);
   }
   if (inspection.dataParts.length !== 1) {
     return reject(
@@ -95,14 +85,14 @@ function run(request: EgressRequest, config: EgressConfig): EgressDecision {
       'envelope-data-parts-only',
       `envelope carries ${inspection.dataParts.length} data parts, one is expected`,
       facts,
-    )
+    );
   }
-  const draftPayload = inspection.dataParts[0]
+  const draftPayload = inspection.dataParts[0];
 
   // Rule 1b: the payload validates against the declared schema, in its draft form.
-  const draftCheck = sharedDraftValidator().validate(schema, draftPayload)
+  const draftCheck = sharedDraftValidator().validate(schema, draftPayload);
   if (!draftCheck.valid) {
-    return reject(request, 'schema-validation', draftCheck.errors.join('; '), facts)
+    return reject(request, 'schema-validation', draftCheck.errors.join('; '), facts);
   }
 
   // Rule 1c: the message references an admitted session.
@@ -112,52 +102,46 @@ function run(request: EgressRequest, config: EgressConfig): EgressDecision {
     session,
     budget: request.budget,
     now: (config.now ?? Date.now)(),
-  })
-  if (!basis.ok) return reject(request, 'request-basis', basis.reason, facts)
+  });
+  if (!basis.ok) return reject(request, 'request-basis', basis.reason, facts);
 
   // Rules 4 and 5: suppress, round, and turn shares into ranges.
-  const payload = normalise(schema, draftPayload, { k, width, shareWidth })
-  const canonical = jcs(payload)
-  const hash = sha256Hex(canonical)
+  const payload = normalise(schema, draftPayload, { k, width, shareWidth });
+  const canonical = jcs(payload);
+  const hash = sha256Hex(canonical);
   if (payload.messageType === 'CohortResult') {
-    facts.suppressed = payload.cohortSize.kind === 'suppressed'
+    facts.suppressed = payload.cohortSize.kind === 'suppressed';
   }
 
   // Rule 2: string discipline.
-  const fieldPolicy = fieldPolicyFor(schema)
-  const vocabulary = toSets(config.vocabulary)
-  const strings = checkStringDiscipline(payload, fieldPolicy, vocabulary)
-  if (!strings.ok) return reject(request, 'string-discipline', strings.reason, facts)
+  const fieldPolicy = fieldPolicyFor(schema);
+  const vocabulary = toSets(config.vocabulary);
+  const strings = checkStringDiscipline(payload, fieldPolicy, vocabulary);
+  if (!strings.ok) return reject(request, 'string-discipline', strings.reason, facts);
 
   // Rule 3: no records.
-  const records = checkNoRecords(
-    schema,
-    payload,
-    fieldPolicy,
-    limits,
-    Buffer.byteLength(canonical, 'utf8'),
-  )
-  if (!records.ok) return reject(request, 'no-records', records.reason, facts)
+  const records = checkNoRecords(schema, payload, fieldPolicy, limits, Buffer.byteLength(canonical, 'utf8'));
+  if (!records.ok) return reject(request, 'no-records', records.reason, facts);
 
   // Rules 4 and 5, enforced on the normalised value whatever produced it.
   if (payload.messageType === 'CohortResult') {
-    const count = checkCount(payload.cohortSize, { k, width })
-    if (!count.ok) return reject(request, count.rule, count.reason, facts)
+    const count = checkCount(payload.cohortSize, { k, width });
+    if (!count.ok) return reject(request, count.rule, count.reason, facts);
     for (const entry of payload.dropoutFactor) {
-      const share = checkShare(entry.share, shareWidth)
+      const share = checkShare(entry.share, shareWidth);
       if (!share.ok) {
-        return reject(request, 'share-ranges', `${entry.criterionId}: ${share.reason}`, facts)
+        return reject(request, 'share-ranges', `${entry.criterionId}: ${share.reason}`, facts);
       }
     }
   }
 
   // Last gate: the published schema, over the bytes that will cross.
-  const published = sharedValidator().validate(schema, payload)
+  const published = sharedValidator().validate(schema, payload);
   if (!published.valid) {
-    return reject(request, 'output-schema', published.errors.join('; '), facts)
+    return reject(request, 'output-schema', published.errors.join('; '), facts);
   }
 
-  const sealed = sealEnvelope(replaceSingleDataPart(request.envelope, payload), hash, schema)
+  const sealed = sealEnvelope(replaceSingleDataPart(request.envelope, payload), hash, schema);
   return {
     decision: 'allow',
     sealed,
@@ -172,15 +156,10 @@ function run(request: EgressRequest, config: EgressConfig): EgressDecision {
       'budget.remaining': remaining < 0 ? remaining : remaining - 1,
       'egress.decision': 'allow',
     },
-  }
+  };
 }
 
-function reject(
-  request: EgressRequest,
-  rule: EgressRuleId,
-  reason: string,
-  facts: ReceiptFacts,
-): EgressDecision {
+function reject(request: EgressRequest, rule: EgressRuleId, reason: string, facts: ReceiptFacts): EgressDecision {
   return {
     decision: 'reject',
     rule,
@@ -199,15 +178,15 @@ function reject(
       'egress.rule': rule,
       'egress.reason': reason,
     },
-  }
+  };
 }
 
 function describeError(error: unknown): string {
-  return error instanceof Error ? `${error.name}: ${error.message}` : 'non-error thrown'
+  return error instanceof Error ? `${error.name}: ${error.message}` : 'non-error thrown';
 }
 
 /** What the gateway hands the pinned channel. The envelope is the sealed one, never the draft. */
-export type PeerDispatch = (sealed: SealedEnvelope) => Promise<unknown>
+export type PeerDispatch = (sealed: SealedEnvelope) => Promise<unknown>;
 
 export interface EgressGateway {
   /**
@@ -215,60 +194,56 @@ export interface EgressGateway {
    * already-built envelope: a caller cannot reach the dispatch with anything the rules did not
    * produce, because the dispatch is not reachable from this object.
    */
-  send(request: EgressRequest): Promise<EgressSendResult>
+  send(request: EgressRequest): Promise<EgressSendResult>;
 }
 
 export type EgressSendResult =
   | {
-      decision: 'allow'
-      messageHash: string
-      payload: BoundaryMessage
-      receipt: EgressReceiptAttributes
-      response: unknown
+      decision: 'allow';
+      messageHash: string;
+      payload: BoundaryMessage;
+      receipt: EgressReceiptAttributes;
+      response: unknown;
     }
-  | { decision: 'reject'; rule: EgressRuleId; reason: string; receipt: EgressReceiptAttributes }
+  | { decision: 'reject'; rule: EgressRuleId; reason: string; receipt: EgressReceiptAttributes };
 
 export interface EgressGatewayOptions {
-  dispatch: PeerDispatch
-  config: EgressConfig
+  dispatch: PeerDispatch;
+  config: EgressConfig;
   /**
    * Called for every decision, allowed or rejected, before anything is dispatched. This is the
    * seam `apps/node` uses to open the `egress.message` span and to store the message that crossed;
    * the gateway stays free of OpenTelemetry and of the file system.
    */
-  onDecision?: (decision: EgressDecision) => void | Promise<void>
+  onDecision?: (decision: EgressDecision) => void | Promise<void>;
 }
 
 /**
  * Binds the rules to the one transport that may leave the perimeter. The dispatch is captured in
  * the closure and never handed back out, so this function is the chokepoint ADR-004 describes.
  */
-export function createEgressGateway({
-  dispatch,
-  config,
-  onDecision,
-}: EgressGatewayOptions): EgressGateway {
+export function createEgressGateway({ dispatch, config, onDecision }: EgressGatewayOptions): EgressGateway {
   return {
     async send(request: EgressRequest): Promise<EgressSendResult> {
-      const decision = evaluateEgress(request, config)
-      await onDecision?.(decision)
+      const decision = evaluateEgress(request, config);
+      await onDecision?.(decision);
       if (decision.decision === 'reject') {
         return {
           decision: 'reject',
           rule: decision.rule,
           reason: decision.reason,
           receipt: decision.receipt,
-        }
+        };
       }
-      assertSealed(decision.sealed)
-      const response = await dispatch(decision.sealed)
+      assertSealed(decision.sealed);
+      const response = await dispatch(decision.sealed);
       return {
         decision: 'allow',
         messageHash: decision.messageHash,
         payload: decision.payload,
         receipt: decision.receipt,
         response,
-      }
+      };
     },
-  }
+  };
 }

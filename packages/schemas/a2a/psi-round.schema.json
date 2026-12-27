@@ -5,7 +5,14 @@
   "description": "Clinic and Lab, both directions. Opaque protocol bytes. Set sizes are deliberately absent (architecture 5.4).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["messageType", "exchangeHash", "cohortHandle", "protocol", "round", "payload"],
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "cohortHandle",
+    "protocol",
+    "round",
+    "payload"
+  ],
   "properties": {
     "messageType": { "const": "PsiRound" },
     "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },

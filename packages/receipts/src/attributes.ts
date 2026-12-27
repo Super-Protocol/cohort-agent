@@ -15,9 +15,9 @@ export const SPAN = {
   psiRun: 'psi.run',
   egressMessage: 'egress.message',
   agentModelCall: 'agent.model.call',
-} as const
+} as const;
 
-export type SpanName = (typeof SPAN)[keyof typeof SPAN]
+export type SpanName = (typeof SPAN)[keyof typeof SPAN];
 
 export const RESOURCE_ATTRIBUTES = {
   sessionId: 'cohort.session_id',
@@ -26,7 +26,7 @@ export const RESOURCE_ATTRIBUTES = {
   cloudBuild: 'cohort.node.cloud_build',
   /** The host the node's Deployment Evidence and `identity.json` are served on. */
   evidenceHost: 'cohort.node.evidence_host',
-} as const
+} as const;
 
 /** The instrumentation scope every receipt is recorded under. */
-export const TRACER_NAME = 'cohort-agent'
+export const TRACER_NAME = 'cohort-agent';

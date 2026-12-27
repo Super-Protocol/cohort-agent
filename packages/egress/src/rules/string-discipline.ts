@@ -1,12 +1,12 @@
-import { TOKEN_PATTERN } from '@cohort-agent/schemas'
-import type { VocabularySets } from '../vocabulary.js'
-import type { SchemaFieldPolicy } from './field-policy.js'
-import { FIELD_POLICY } from './field-policy.js'
-import { walkPayload } from './walk.js'
+import { TOKEN_PATTERN } from '@cohort-agent/schemas';
+import type { VocabularySets } from '../vocabulary.js';
+import type { SchemaFieldPolicy } from './field-policy.js';
+import { FIELD_POLICY } from './field-policy.js';
+import { walkPayload } from './walk.js';
 
 export interface StringDisciplineFailure {
-  ok: false
-  reason: string
+  ok: false;
+  reason: string;
 }
 
 /**
@@ -20,25 +20,25 @@ export function checkStringDiscipline(
   vocabulary: VocabularySets,
 ): { ok: true } | StringDisciplineFailure {
   for (const { path, value } of walkPayload(payload)) {
-    if (typeof value !== 'string') continue
-    if (policy.fixed.includes(path) || policy.opaque.includes(path)) continue
+    if (typeof value !== 'string') continue;
+    if (policy.fixed.includes(path) || policy.opaque.includes(path)) continue;
 
     if (!TOKEN_PATTERN.test(value)) {
       return {
         ok: false,
         reason: `${path || '/'} is not a boundary token: ${describe(value)}`,
-      }
+      };
     }
 
-    const set = policy.enumerated[path]
+    const set = policy.enumerated[path];
     if (set && !vocabulary[set].has(value)) {
       return {
         ok: false,
         reason: `${path} carries ${describe(value)}, which is not in the policy's ${set}`,
-      }
+      };
     }
   }
-  return { ok: true }
+  return { ok: true };
 }
 
 /**
@@ -46,9 +46,9 @@ export function checkStringDiscipline(
  * crosses a boundary through the diagnostics. Only its shape travels.
  */
 function describe(value: string): string {
-  return `a ${value.length}-character string`
+  return `a ${value.length}-character string`;
 }
 
 export function fieldPolicyFor(schema: keyof typeof FIELD_POLICY): SchemaFieldPolicy {
-  return FIELD_POLICY[schema]
+  return FIELD_POLICY[schema];
 }

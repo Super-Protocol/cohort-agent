@@ -4,18 +4,18 @@
  * set"); `packages/boundary` loads it from the signed policy set and hands it to the gateway.
  */
 export interface PolicyVocabulary {
-  purposes: readonly string[]
-  attributeClasses: readonly string[]
-  criterionIds: readonly string[]
+  purposes: readonly string[];
+  attributeClasses: readonly string[];
+  criterionIds: readonly string[];
   /** Admissible enum values of a criterion, across all criteria. */
-  criterionValues: readonly string[]
+  criterionValues: readonly string[];
 }
 
 export interface VocabularySets {
-  purposes: ReadonlySet<string>
-  attributeClasses: ReadonlySet<string>
-  criterionIds: ReadonlySet<string>
-  criterionValues: ReadonlySet<string>
+  purposes: ReadonlySet<string>;
+  attributeClasses: ReadonlySet<string>;
+  criterionIds: ReadonlySet<string>;
+  criterionValues: ReadonlySet<string>;
 }
 
 export function toSets(vocabulary: PolicyVocabulary): VocabularySets {
@@ -24,5 +24,5 @@ export function toSets(vocabulary: PolicyVocabulary): VocabularySets {
     attributeClasses: new Set(vocabulary.attributeClasses),
     criterionIds: new Set(vocabulary.criterionIds),
     criterionValues: new Set(vocabulary.criterionValues),
-  }
+  };
 }

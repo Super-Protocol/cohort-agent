@@ -5,7 +5,14 @@
   "description": "Clinic to Lab. One attribute class, an opaque cohort handle, the PSI parameters and the passport chain.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["messageType", "exchangeHash", "cohortHandle", "attributeClass", "psi", "passportChain"],
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "cohortHandle",
+    "attributeClass",
+    "psi",
+    "passportChain"
+  ],
   "properties": {
     "messageType": { "const": "LabRequest" },
     "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },
@@ -14,7 +21,12 @@
     "psi": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["protocol", "dataStructure", "revealIntersection", "outputKind"],
+      "required": [
+        "protocol",
+        "dataStructure",
+        "revealIntersection",
+        "outputKind"
+      ],
       "properties": {
         "protocol": { "type": "string", "enum": ["ecdh-psi-p256"] },
         "dataStructure": { "type": "string", "enum": ["raw"] },

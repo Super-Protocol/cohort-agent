@@ -34,22 +34,13 @@
     },
     "outputKind": {
       "type": "string",
-      "enum": [
-        "aggregate",
-        "range",
-        "psi-cardinality"
-      ]
+      "enum": ["aggregate", "range", "psi-cardinality"]
     },
     "countRange": {
       "description": "A count as a bucket. width equals high - low and is the admitted rounding width.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "kind",
-        "low",
-        "high",
-        "width"
-      ],
+      "required": ["kind", "low", "high", "width"],
       "properties": {
         "kind": {
           "const": "range"
@@ -72,10 +63,7 @@
       "description": "The count was below the admitted k and is not reported.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "kind",
-        "k"
-      ],
+      "required": ["kind", "k"],
       "properties": {
         "kind": {
           "const": "suppressed"
@@ -90,12 +78,7 @@
       "description": "A share as a bucket of the admitted share width. Never an exact value.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "kind",
-        "low",
-        "high",
-        "width"
-      ],
+      "required": ["kind", "low", "high", "width"],
       "properties": {
         "kind": {
           "const": "range"

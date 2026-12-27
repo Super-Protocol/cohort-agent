@@ -47,7 +47,7 @@ different bytes at a path that exists is an `AppendOnlyViolation`. Nothing delet
 the journal is kept outside the bundle so the bundle directory is exactly what a verifier walks.
 
 `cohort-receipts export --session <dir>` writes the spans file, the signatures file and the
-manifest. The public `verify` CLI is stage 4 (SUP-1250); `test/helpers/verify-bundle.ts` is a
+manifest. The public `verify` CLI is stage 4 (SUP-1250); `src/__tests__/helpers/verify-bundle.ts` is a
 throwaway verifier that covers the steps a stage-2 bundle can prove — manifest, identity signature,
 every span signature, the evidence binding, and every `egress.message` hash against a stored
 message.

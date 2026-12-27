@@ -5,7 +5,14 @@
   "description": "Lab to Clinic to Pharma. Ranges and hashes only; a count is either a bucket or suppressed.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["messageType", "exchangeHash", "cohortHandle", "cohortSize", "dropoutFactor", "provenance"],
+  "required": [
+    "messageType",
+    "exchangeHash",
+    "cohortHandle",
+    "cohortSize",
+    "dropoutFactor",
+    "provenance"
+  ],
   "properties": {
     "messageType": { "const": "CohortResult" },
     "exchangeHash": { "$ref": "common.schema.json#/$defs/sha256" },

@@ -10,5 +10,5 @@
  * message being checked.
  */
 export function isSuppressed(count: number, k: number): boolean {
-  return count < k
+  return count < k;
 }

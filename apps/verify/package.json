@@ -1,0 +1,17 @@
+{
+  "name": "@cohort-agent/verify",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Offline verification CLI over a receipt bundle (SUP-1250).",
+  "scripts": {
+    "build": "tsc -b tsconfig.lib.json",
+    "typecheck": "tsc -b tsconfig.spec.json",
+    "test": "vitest run",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@cohort-agent/schemas": "workspace:*"
+  }
+}

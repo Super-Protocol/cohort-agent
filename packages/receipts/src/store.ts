@@ -1,20 +1,20 @@
-import { constants } from 'node:fs'
-import { appendFile, mkdir, open, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, normalize, sep } from 'node:path'
-import type { ReceiptPayload } from './otlp.js'
+import { constants } from 'node:fs';
+import { appendFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, normalize, sep } from 'node:path';
+import type { ReceiptPayload } from './otlp.js';
 
 export class AppendOnlyViolation extends Error {
   constructor(message: string) {
-    super(message)
-    this.name = 'AppendOnlyViolation'
+    super(message);
+    this.name = 'AppendOnlyViolation';
   }
 }
 
 export interface ReceiptEntry {
-  spanId: string
+  spanId: string;
   /** Detached compact JWS over JCS of {@link ReceiptEntry.payload}. */
-  jws: string
-  payload: ReceiptPayload
+  jws: string;
+  payload: ReceiptPayload;
 }
 
 /**
@@ -29,51 +29,51 @@ export interface ReceiptEntry {
  *   <root>/<session-id>/bundle/...               exactly the bundle layout `verify` expects
  */
 export class ReceiptStore {
-  readonly sessionId: string
-  readonly node: string
-  readonly sessionDir: string
-  readonly bundleDir: string
-  readonly journalPath: string
+  readonly sessionId: string;
+  readonly node: string;
+  readonly sessionDir: string;
+  readonly bundleDir: string;
+  readonly journalPath: string;
 
-  #closed = false
-  #writes: Promise<unknown> = Promise.resolve()
+  #closed = false;
+  #writes: Promise<unknown> = Promise.resolve();
 
   private constructor(sessionId: string, node: string, sessionDir: string) {
-    this.sessionId = sessionId
-    this.node = node
-    this.sessionDir = sessionDir
-    this.bundleDir = join(sessionDir, 'bundle')
-    this.journalPath = join(sessionDir, 'journal', 'receipts.jsonl')
+    this.sessionId = sessionId;
+    this.node = node;
+    this.sessionDir = sessionDir;
+    this.bundleDir = join(sessionDir, 'bundle');
+    this.journalPath = join(sessionDir, 'journal', 'receipts.jsonl');
   }
 
   static async open(root: string, sessionId: string, node: string): Promise<ReceiptStore> {
-    const store = new ReceiptStore(sessionId, node, join(root, sessionId))
-    await mkdir(dirname(store.journalPath), { recursive: true })
-    await mkdir(store.bundleDir, { recursive: true })
-    return store
+    const store = new ReceiptStore(sessionId, node, join(root, sessionId));
+    await mkdir(dirname(store.journalPath), { recursive: true });
+    await mkdir(store.bundleDir, { recursive: true });
+    return store;
   }
 
   /** Serialise writes so that concurrent `onEnd` signing cannot interleave journal lines. */
   #enqueue<T>(work: () => Promise<T>): Promise<T> {
-    this.#assertOpen()
-    const next = this.#writes.then(work, work)
-    this.#writes = next.catch(() => undefined)
-    return next
+    this.#assertOpen();
+    const next = this.#writes.then(work, work);
+    this.#writes = next.catch(() => undefined);
+    return next;
   }
 
   #assertOpen(): void {
-    if (this.#closed) throw new AppendOnlyViolation('the receipt store is closed')
+    if (this.#closed) throw new AppendOnlyViolation('the receipt store is closed');
   }
 
   appendReceipt(entry: ReceiptEntry): Promise<void> {
     return this.#enqueue(async () => {
-      await appendFile(this.journalPath, `${JSON.stringify(entry)}\n`, 'utf8')
-    })
+      await appendFile(this.journalPath, `${JSON.stringify(entry)}\n`, 'utf8');
+    });
   }
 
   /** A boundary message, keyed by the `message.hash` of its `egress.message` receipt. */
   putMessage(hash: string, payload: unknown): Promise<void> {
-    return this.putArtifact(join('messages', `${hash}.json`), `${JSON.stringify(payload)}\n`)
+    return this.putArtifact(join('messages', `${hash}.json`), `${JSON.stringify(payload)}\n`);
   }
 
   /**
@@ -81,26 +81,25 @@ export class ReceiptStore {
    * idempotent; re-putting different bytes is an append-only violation.
    */
   putArtifact(relativePath: string, contents: string | Uint8Array): Promise<void> {
-    const target = this.#resolve(relativePath)
+    const target = this.#resolve(relativePath);
     return this.#enqueue(async () => {
-      await mkdir(dirname(target), { recursive: true })
-      const bytes =
-        typeof contents === 'string' ? Buffer.from(contents, 'utf8') : Buffer.from(contents)
+      await mkdir(dirname(target), { recursive: true });
+      const bytes = typeof contents === 'string' ? Buffer.from(contents, 'utf8') : Buffer.from(contents);
       try {
-        const handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL)
+        const handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
         try {
-          await handle.writeFile(bytes)
+          await handle.writeFile(bytes);
         } finally {
-          await handle.close()
+          await handle.close();
         }
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        const existing = await readFile(target)
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const existing = await readFile(target);
         if (!existing.equals(bytes)) {
-          throw new AppendOnlyViolation(`${relativePath} is already in the bundle with other bytes`)
+          throw new AppendOnlyViolation(`${relativePath} is already in the bundle with other bytes`);
         }
       }
-    })
+    });
   }
 
   /**
@@ -110,48 +109,48 @@ export class ReceiptStore {
    * through {@link ReceiptStore.putArtifact}.
    */
   writeDerived(relativePath: string, contents: string): Promise<void> {
-    const target = this.#resolve(relativePath)
+    const target = this.#resolve(relativePath);
     return this.#enqueue(async () => {
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, contents, 'utf8')
-    })
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, contents, 'utf8');
+    });
   }
 
   async readReceipts(): Promise<ReceiptEntry[]> {
-    await this.#writes
-    let text: string
+    await this.#writes;
+    let text: string;
     try {
-      text = await readFile(this.journalPath, 'utf8')
+      text = await readFile(this.journalPath, 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
     }
     return text
       .split('\n')
       .filter((line) => line.length > 0)
-      .map((line) => JSON.parse(line) as ReceiptEntry)
+      .map((line) => JSON.parse(line) as ReceiptEntry);
   }
 
   /** Flush pending writes and refuse further ones. */
   async close(): Promise<void> {
-    await this.#writes
-    this.#closed = true
+    await this.#writes;
+    this.#closed = true;
   }
 
   get closed(): boolean {
-    return this.#closed
+    return this.#closed;
   }
 
   #resolve(relativePath: string): string {
-    const normalised = normalize(relativePath)
+    const normalised = normalize(relativePath);
     if (normalised.startsWith('..') || normalised.startsWith(sep)) {
-      throw new AppendOnlyViolation(`${relativePath} is outside the bundle`)
+      throw new AppendOnlyViolation(`${relativePath} is outside the bundle`);
     }
-    return join(this.bundleDir, normalised)
+    return join(this.bundleDir, normalised);
   }
 }
 
 export async function writeJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }

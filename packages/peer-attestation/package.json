@@ -1,0 +1,26 @@
+{
+  "name": "@cohort-agent/peer-attestation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Pinned channel, Deployment Evidence verification and pack-sourced trust (SUP-1242).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.lib.json",
+    "typecheck": "tsc -b tsconfig.spec.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "undici": "^7.0.0"
+  }
+}

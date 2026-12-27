@@ -33,7 +33,7 @@ message, so the gateway cannot be told a different threshold by the thing it is 
 
 ## No bypass
 
-Three properties make the chokepoint real, and `test/no-bypass.test.ts` checks each one:
+Three properties make the chokepoint real, and `src/__tests__/no-bypass.test.ts` checks each one:
 
 1. The package's public exports are an allowlist; nothing it exports can send.
 2. `src/` contains no network or process I/O at all — no `node:http`, no `undici`, no `fetch`.
@@ -45,7 +45,7 @@ Three properties make the chokepoint real, and `test/no-bypass.test.ts` checks e
 ## The Lab C line
 
 `src/rules/k-threshold.ts` holds one function and nothing else, because the Lab C demo version
-(ADR-007 decision 7) is exactly one changed line there. `test/k-threshold.test.ts` pins 9, 10 and 11
+(ADR-007 decision 7) is exactly one changed line there. `src/__tests__/k-threshold.test.ts` pins 9, 10 and 11
 at `k = 10`, which is what makes the demo branch fail CI — the documented expectation for that
 branch.
 

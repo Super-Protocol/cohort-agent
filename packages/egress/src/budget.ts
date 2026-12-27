@@ -1,4 +1,4 @@
-import type { BudgetState } from './types.js'
+import type { BudgetState } from './types.js';
 
 /**
  * Session budget defaults (ADR-004 decision 7, open question Q13). A pure egress function bounds
@@ -13,9 +13,9 @@ export const DEFAULT_SESSION_BUDGET = {
   resultsPerPassportChain: 3,
   /** `CohortResult` messages per requester and dataset per day. */
   resultsPerDay: 10,
-} as const
+} as const;
 
 /** What is left, which is whichever of the two counters binds first. */
 export function remainingBudget(state: BudgetState): number {
-  return Math.min(state.remainingForChain, state.remainingForDay)
+  return Math.min(state.remainingForChain, state.remainingForDay);
 }

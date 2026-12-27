@@ -1,5 +1,5 @@
-import type { BoundaryMessage, OutputKind, SchemaName } from '@cohort-agent/schemas'
-import type { PolicyVocabulary } from './vocabulary.js'
+import type { BoundaryMessage, OutputKind, SchemaName } from '@cohort-agent/schemas';
+import type { PolicyVocabulary } from './vocabulary.js';
 
 /** Rule identifiers, as they appear in the `egress.rule` receipt attribute. */
 export const EGRESS_RULES = [
@@ -13,55 +13,55 @@ export const EGRESS_RULES = [
   'share-ranges',
   'output-schema',
   'internal-error',
-] as const
-export type EgressRuleId = (typeof EGRESS_RULES)[number]
+] as const;
+export type EgressRuleId = (typeof EGRESS_RULES)[number];
 
 /**
  * What the handshake admitted. `k` and `width` come from here and never from the message, so the
  * gateway cannot be told a different threshold by the thing it is checking (ADR-004 decision 3).
  */
 export interface AdmittedSession {
-  sessionId: string
-  exchangeHash: string
+  sessionId: string;
+  exchangeHash: string;
   /** Opaque session-scoped handle shared with the peer; absent for the opening message. */
-  cohortHandle?: string
-  peerSpiffeId: string
+  cohortHandle?: string;
+  peerSpiffeId: string;
   scope: {
-    attributeClasses: readonly string[]
-    outputKinds: readonly OutputKind[]
+    attributeClasses: readonly string[];
+    outputKinds: readonly OutputKind[];
     /** The admitted minimum sample size; `k` in the rules. */
-    minSampleSize: number
+    minSampleSize: number;
     /** The admitted rounding width; a message may use a wider bucket, never a narrower one. */
-    roundingWidth: number
+    roundingWidth: number;
     /**
      * The admitted share bucket width. `ExchangeContext` (ADR-003) carries no share width today,
      * so this defaults to {@link DEFAULT_SHARE_ROUNDING_WIDTH}.
      */
-    shareRoundingWidth?: number
+    shareRoundingWidth?: number;
     /** ISO-8601; the session's passport expiry. */
-    notAfter: string
-  }
+    notAfter: string;
+  };
   /** The passport chain the handshake admitted, newest link last. */
-  passportChain: readonly string[]
-  policyHash: string
+  passportChain: readonly string[];
+  policyHash: string;
 }
 
 /** A pure egress function bounds one answer; the budget bounds a sequence (ADR-004 decision 7). */
 export interface BudgetState {
   /** `CohortResult` messages still allowed on this passport chain. */
-  remainingForChain: number
+  remainingForChain: number;
   /** `CohortResult` messages still allowed for this requester and dataset today. */
-  remainingForDay: number
+  remainingForDay: number;
 }
 
 export interface EgressRequest {
   /** The schema the caller declares. A payload that disagrees is dropped by rule 2. */
-  schema: SchemaName
+  schema: SchemaName;
   /** The A2A envelope as it would go on the wire. */
-  envelope: unknown
-  session: AdmittedSession
+  envelope: unknown;
+  session: AdmittedSession;
   /** Required for `CohortResult`; ignored for every other schema. */
-  budget?: BudgetState
+  budget?: BudgetState;
 }
 
 /**
@@ -72,67 +72,67 @@ export interface EgressRequest {
  * refused message is not stored.
  */
 export interface EgressReceiptAttributes {
-  'message.schema': string
-  'message.hash': string
-  'egress.k': number
-  'egress.width': number
-  'egress.suppressed': boolean
-  'budget.remaining': number
-  'egress.decision': 'allow' | 'reject'
-  'egress.rule'?: EgressRuleId
-  'egress.reason'?: string
+  'message.schema': string;
+  'message.hash': string;
+  'egress.k': number;
+  'egress.width': number;
+  'egress.suppressed': boolean;
+  'budget.remaining': number;
+  'egress.decision': 'allow' | 'reject';
+  'egress.rule'?: EgressRuleId;
+  'egress.reason'?: string;
 }
 
-declare const sealedBrand: unique symbol
+declare const sealedBrand: unique symbol;
 
 /**
  * An envelope the rules produced. The brand is not constructible outside `seal.ts`, and the
  * registry in that module is what the dispatch checks before a byte leaves (see `gateway.ts`).
  */
 export interface SealedEnvelope {
-  readonly [sealedBrand]: true
-  readonly envelope: unknown
-  readonly messageHash: string
-  readonly schema: SchemaName
+  readonly [sealedBrand]: true;
+  readonly envelope: unknown;
+  readonly messageHash: string;
+  readonly schema: SchemaName;
 }
 
 export type EgressDecision =
   | {
-      decision: 'allow'
+      decision: 'allow';
       /** The envelope after normalisation: suppressed or rounded, shares as ranges. */
-      sealed: SealedEnvelope
-      payload: BoundaryMessage
-      messageHash: string
-      receipt: EgressReceiptAttributes
+      sealed: SealedEnvelope;
+      payload: BoundaryMessage;
+      messageHash: string;
+      receipt: EgressReceiptAttributes;
     }
   | {
-      decision: 'reject'
-      rule: EgressRuleId
-      reason: string
-      receipt: EgressReceiptAttributes
-    }
+      decision: 'reject';
+      rule: EgressRuleId;
+      reason: string;
+      receipt: EgressReceiptAttributes;
+    };
 
 export interface EgressLimits {
   /** Bytes of canonical JSON, excluding declared opaque fields. An aggregate message is small. */
-  maxPayloadBytes: number
+  maxPayloadBytes: number;
   /** Decoded bytes of an opaque protocol field (`PsiRound.payload`). */
-  maxOpaqueBytes: number
+  maxOpaqueBytes: number;
   /** Nesting depth of the payload. */
-  maxDepth: number
+  maxDepth: number;
 }
 
 export const DEFAULT_LIMITS: EgressLimits = {
   maxPayloadBytes: 8 * 1024,
   maxOpaqueBytes: 32 * 1024 * 1024,
   maxDepth: 6,
-}
+};
 
 /** `ExchangeContext` has no share width; this is the gateway's own default. */
-export const DEFAULT_SHARE_ROUNDING_WIDTH = 0.05
+export const DEFAULT_SHARE_ROUNDING_WIDTH = 0.05;
 
 export interface EgressConfig {
-  vocabulary: PolicyVocabulary
-  limits?: Partial<EgressLimits>
+  vocabulary: PolicyVocabulary;
+  limits?: Partial<EgressLimits>;
   /** Injected for tests; defaults to `Date.now`. */
-  now?: () => number
+  now?: () => number;
 }
