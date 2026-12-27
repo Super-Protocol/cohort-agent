@@ -1,0 +1,9 @@
+{"server":100,"client":42000,"ds":"GCS","fpr":1e-9,"ok":true,"ms":94,"bytes":724}
+{"server":100,"client":43000,"ds":"GCS","fpr":1e-9,"ok":false,"ms":140,"error":"RuntimeError: memory access out of bounds"}
+{"server":100,"client":43000,"ds":"BloomFilter","fpr":1e-9,"ok":true,"ms":93,"bytes":351207}
+{"server":100,"client":43000,"ds":"Raw","fpr":1e-9,"ok":true,"ms":101,"bytes":3503}
+{"server":1000,"client":96038,"ds":"GCS","fpr":1e-9,"ok":true,"ms":804,"bytes":6841}
+{"server":1000,"client":96039,"ds":"GCS","fpr":1e-9,"ok":false,"ms":803,"error":"Error: Assertion failed"}
+{"server":1000,"client":96039,"ds":"Raw","fpr":1e-9,"ok":true,"ms":818,"bytes":35004}
+{"server":1000,"client":100000,"ds":"GCS","fpr":0.000001,"ok":true,"ms":800,"bytes":5606}
+{"server":1000,"client":1000000,"ds":"GCS","fpr":0.001,"ok":true,"ms":798,"bytes":5187}

@@ -1,0 +1,10 @@
+node_modules/
+__pycache__/
+certs/*.key
+certs/*.crt
+certs/*.srl
+# Build transcripts and generated input sets are large and reproducible; the
+# measurements themselves (results/*.jsonl) are committed.
+results/*.log
+results/data/
+results/pr-body.md
