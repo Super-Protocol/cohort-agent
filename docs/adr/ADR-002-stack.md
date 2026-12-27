@@ -20,7 +20,9 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   `@swarm-cloud/swarm-attestation` (vendored from swarm-cloud `6a10571e` until published as
   `@super-protocol/swarm-attestation`, SUP-1259 — the `@swarm-cloud` npm scope is not ours);
   `undici` `Agent` for the pinned channel;
-  `@super-protocol/attestation-wasm` 0.1.1 and `attestation-common` 0.1.1 for the root quote;
+  `@super-protocol/attestation-wasm` 0.3.0 and `attestation-common` 0.3.1 for the root quote
+  (corrected from 0.1.1 in SUP-1242: 0.1.1 predates the SEV-SNP glue and the Azure MAA options the
+  Chrome extension's checks pass, and 0.3.0/0.3.1 is what that extension depends on);
   `@cedar-policy/cedar-wasm` 4.16.0; `@openmined/psi.js` 2.0.6 with `DataStructure::Raw` in
   cardinality mode (measured in SUP-1239, architecture 5.4);
   `jose` 6.x and `@peculiar/x509` for JWS, JWT and certificates; `@opentelemetry/api` 1.10 and

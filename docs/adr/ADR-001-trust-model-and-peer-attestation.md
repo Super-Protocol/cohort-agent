@@ -59,7 +59,9 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
    attestation failure). The `HandshakeProve` JWS is stored in the session bundle.
 3. **Key binding** — the client identity key and the receipt key are generated inside the
    workload at start (WebCrypto, non-extractable) and published in `identity.json`, served by the
-   node's own gate on the hostname whose TLS leaf is in its Deployment Evidence. The binding is
+   node's own gate on the hostname whose TLS leaf is in its Deployment Evidence. They are
+   generated in the **`node`** container, which signs with them; the gate fetches the signed
+   document on localhost and publishes it unchanged, holding no key material (SUP-1242 review). The binding is
    "served by the attested deployment", observed by the peer over a pinned channel, and recorded
    in the peer's signed receipt. When the node-local attestation API ships, `identity.json` gains a
    `NodeRequestEnvelope` over the client key and the binding becomes quote-level; this is the
@@ -96,10 +98,16 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
 ## Consequences
 
 - Stage 2 needs a `fetch` wrapper over a pinned undici `Agent` (`connect.checkServerIdentity`),
-  tested against a rotating-cert fixture.
+  tested against a rotating-cert fixture. Implemented in SUP-1242 as
+  `packages/peer-attestation` and `apps/gate`, with `policy pin-root` in `apps/verify`; the
+  rotating-cert test runs a local HTTPS server that swaps its leaf for a sibling under the same
+  chain mid-session.
 - Stage 4 is blocked until both recording clouds report `hardwareBound: true` on the control
-  plane and on a tenant hostname (SUP-1258). No application deployment has been observed
-  hardware-bound yet; `qwen-92c2c889` and `release` serve `ControlPlaneEvidence`.
+  plane and on a tenant hostname (SUP-1258). First such observation: `cohort-dev`
+  (SUP-1262, sp-vm `build-523-release`) on 2026-12-27 — its control plane and two tenant
+  hostnames all pass `requireHardwareBoundSigner: true`, with `challengeType: tdx-azure` and
+  the root's Azure TDX quote verified through MAA (SUP-1242). The earlier note that no
+  application deployment had been observed hardware-bound no longer holds.
 - Every lab's pack pins Pharma's cloud root and approved digest, because a lab attests Pharma to
   verify the root passport token (ADR-005).
 - The `verify` CLI can re-verify evidence bundles offline because the pinned roots travel in the

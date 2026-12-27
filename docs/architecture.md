@@ -176,12 +176,12 @@ sequenceDiagram
   participant C as caller node
   participant G as gate (callee)
   participant N as node (callee)
-  C->>G: POST /a2a/handshake/hello {callerHost, callerKeyId, callerPolicyHash, callerPolicySigner, exchangeRequest}
+  C->>G: POST /a2a/handshake/hello {callerHost, callerKeyId, callerPolicyHash, callerPolicySigner, exchangeRequestHash}
   G-->>C: {nonce, calleeHost}
   par caller verification
     G->>G: outbound check of callerHost (2.3): roots, hardware-bound signer, freshness, digest ∈ approved, identity.json lists callerKeyId
   end
-  C->>G: POST /a2a/handshake/prove {nonce, jws over JCS({nonce, calleeHost, callerHost, exchangeRequestHash}) by callerKey}
+  C->>G: POST /a2a/handshake/prove {nonce, exchangeRequest, jws over JCS({nonce, calleeHost, callerHost, exchangeRequestHash}) by callerKey}
   G->>G: verify jws with the key from identity.json; nonce single-use, 60 s
   alt attestation failed
     G-->>C: BLOCKED {stage, reason}
@@ -193,16 +193,33 @@ sequenceDiagram
   end
 ```
 
+The hello carries the exchange request's **hash**, and the request itself travels with the
+proof (implemented in SUP-1242, a refinement of the shape first drawn here). The gate recomputes
+the hash from the body and refuses a body that is not the one the hello announced. Then "BLOCKED
+means no exchange request body was received" is true by construction rather than by convention,
+and the gate cannot hold a request body for a caller it has not verified. The gate also runs the
+caller verification before it mints the nonce: one round trip of latency buys a caller that
+failed attestation never holding a nonce at all.
+
 The caller's **client identity key** is generated inside the attested workload at start-up
 (WebCrypto ES256, non-extractable) and bound to the caller's evidence by publication: the
 caller's own gate serves `identity.json` on the hostname whose TLS leaf is in the caller's
-Deployment Evidence. The gate of the callee fetched that document over a channel pinned to that
+Deployment Evidence. Which container generates it is not a detail: **`node` does** (SUP-1242
+review). `node` is the A2A client, the handshake orchestrator and the receipt signer (1.1), and
+a non-extractable key cannot cross a container boundary — a key generated in the gate could
+not sign a single proof or receipt. `node` serves the signed document to the gate on localhost
+(`GET /internal/identity`) and the gate publishes it unchanged; the gate holds no key material
+at all, and it verifies the document on the way through so a node that signs with a key it does
+not publish is caught once rather than by every peer in turn. The gate of the callee fetched that document over a channel pinned to that
 leaf. Whoever can serve on that hostname is, by the platform's own claim, the deployment the
 evidence describes. An application owns its `/.well-known/` space (only
 `/.well-known/swarm-evidence` is intercepted by the platform), and the chart must serve the
 identity path and the Agent Card **unauthenticated**: on `analyst-stand` that path currently
 answers with the oauth2 proxy's 302, which would fail a handshake in a way that looks like an
-attestation failure.
+attestation failure. Measured again on `cohort-dev` (SUP-1242, 2026-12-27): of its two attested
+deployments, one answers `404` on `/.well-known/cohort-agent/identity.json` and the other `403` —
+neither is a Cohort Agent node, so both verdicts are correct, but the `403` is the hazard itself,
+and a handshake cannot tell a gateway's refusal from a node that publishes no keys.
 
 Of the two binding options the issue names, this is the realisable one today. The alternative,
 `verifyWorkloadEvidence` request binding, would have the caller obtain a `NodeRequestEnvelope`
@@ -242,8 +259,8 @@ node refuses to start with an unsigned pack. There is no code path that adds a r
 
 | Gap | Fact | Needed for the video? | Follow-up |
 |---|---|---|---|
-| `swarm-attestation` does not verify `rootCaTeeQuote` client-side | README of the library; the bundle field carries the sentinel `{"status":"not-implemented"}` on every live host checked; the real quote is in the root certificate extension (`trust-and-attestation.md`, "The root of trust") | **Yes**, for the line "chain verified to the TEE root". Closed on the application side: `pin-root` verifies the root's embedded quote with `@super-protocol/attestation-wasm`, and `verify` re-runs that check from the collateral cached in the pack. | Platform: a `quoteVerifier` injection point in `verifyHostname` so every consumer gets it. Filed by the CTO as a swarm-cloud issue; not blocking. |
-| Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
+| `swarm-attestation` does not verify `rootCaTeeQuote` client-side | README of the library; the bundle field carries the sentinel `{"status":"not-implemented"}` on every live host checked; the real quote is in the root certificate extension (`trust-and-attestation.md`, "The root of trust") | **Yes**, for the line "chain verified to the TEE root". Closed on the application side: `pin-root` verifies the root's embedded quote with `@super-protocol/attestation-wasm`, and `verify` re-runs that check from the collateral cached in the pack. **Measured 2026-12-27 (SUP-1242):** `cohort-dev`'s root is an **Azure** TDX quote (`TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE`), so the verdict depends on Microsoft Azure Attestation — nothing else proves the paravisor is Azure's, because Microsoft publishes no measurement for it. All nine policy clauses pass on it: quote integrity, cert-chain revocation, TDX and QE TCB severity, MAA compliance, paravisor not in debug, measurement signed in Super Protocol's registry (`70910a3a1fb665a2d8702e3ddfc11454904ca6d983ab50808c4be898e24eea3a`), report data bound to the root's public key, network type `trusted`. | Platform: a `quoteVerifier` injection point in `verifyHostname` so every consumer gets it. Filed by the CTO as a swarm-cloud issue; not blocking. |
+| Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). **Updated 2026-12-27 (SUP-1242 against SUP-1262's `cohort-dev`, sp-vm `build-523-release`):** two statements in this row are now out of date. `tdx-azure` **has** been seen live, and it has been seen on **tenant** hostnames: `cohort-dev-s3.conf-apps.superprotocol.dev` and `cohort-dev-s3-console.conf-apps.superprotocol.dev` both serve `DeploymentEvidence` whose signer reports `{challengeType: 'tdx-azure', kind: 'quote', hardwareBound: true, teeEvidenceEmbedded: true}` and pass `requireHardwareBoundSigner: true` with observed channel binding against `cohort-dev`'s root (`sha256/GFgwpLXZNCso9j7MnELufsraMtgbiJBWGFTjdoJA3Q8`). Both attest to the same digest `1eb69841c355d2e493c6a5f0b2a3bda010547f7bd76ec464a05e2e8775f5538e`, as one listing version in one cloud should. So an application deployment **has** now been observed hardware-bound. | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
 | Node-local attestation API not implemented | No handler for `/v1/attestation/request` in `apps/swarm-node/src` | No. Identity-by-publication (2.4) is sufficient for the storyboard's claims. | Platform roadmap (SUP-637). When it lands, `identity.json` gains a `NodeRequestEnvelope` over the client key and `verify` gains a quote-level binding. |
 | `@swarm-cloud/swarm-attestation` is `private: true`, not published; swarm-cloud is an INTERNAL repository with license "Other" | `libs/swarm-attestation/package.json`; repository metadata | Yes, to build at all. | Decided 2026-12-27 (SUP-1260): the verifier library is released under Apache-2.0 as `@super-protocol/swarm-attestation`. SUP-1259 (DevOps, stage 2, in progress): publish with OIDC trusted publishing, copied from `build-swarm-cli.yml`. Interim: vendored copy with recorded commit (ADR-002). |
 | Confidential Router signer is not hardware-bound | `api.router.superprotocol.com` runs on `azure-prod`, frozen production on `build395` | Handled by design, not by a roll: the Router is a model dependency with the hardware-bound requirement waived (section 5.3). | None for the video. A production roll of azure-prod is not requested for a demo. |
@@ -727,7 +744,7 @@ Residual risks and their owners are in ADR-008.
 | Q1 | Recording clouds at the hardware-bound signer floor | DevOps (SUP-1258) | stage 4 start | Decided: leave azure-test, build two fresh clouds from `build-523-release` with the API ≥ `6d36444` on the same build; ~$80/day, $200–300 for the window; the spend is Denis's decision, posted on SUP-1258. Verify `hardwareBound: true` on the control plane and on one tenant hostname before deploying. `tdx-azure` has not been seen live yet. |
 | Q2 | Publish the verifier library | DevOps (SUP-1259) | end of stage 2 | Path known: `@super-protocol/swarm-attestation`, OIDC trusted publishing copied from `build-swarm-cli.yml`, build target plus `files`/`license`/`publishConfig`, 0.5–1 day. Gated by SUP-1260. |
 | Q3 | License: application, verifier library, and the two attestation packages | Denis (SUP-1260) | before the repository goes public | Decided 2026-12-27: application Apache-2.0 (LICENSE added); verifier library Apache-2.0 as `@super-protocol/swarm-attestation`; the attestation packages are BUSL-1.1 (mislabelled `BSL-1.0`, SUP-1263) and stay confined to `pin-root` and `verify`. Repository name stays `cohort-agent`; GHCR packages go public with the repository at stage 4. |
-| Q4 | Node port of the Chrome extension's `verifyRootCertificate` (its WASM loader uses `chrome.runtime.getURL`) | Developer, stage 2 | stage 2 | Open. |
+| Q4 | Node port of the Chrome extension's `verifyRootCertificate` (its WASM loader uses `chrome.runtime.getURL`) | Developer, stage 2 | stage 2 | Answered 2026-12-27 (SUP-1242): there is nothing to port but the loader. `@super-protocol/attestation-wasm` ships a Node entry point (`/node`, also the `node` export condition) whose host reads `wasm_exec.js`, `tdx_verifier.wasm`, `sev_snp_verifier.js` and `sev_snp_verifier_bg.wasm` from the package directory with `node:fs` and `pathToFileURL`; the four `chrome.runtime.getURL(...)` options are simply dropped. Measured on Node 22.23.2: verifier ready in 209 ms; the real `CN=Super Swarm Root CA` of `release.swarm.superprotocol.dev` verifies `quoteIntegrity: true` with its report data bound to the root's public key in 53 ms **offline**, and `{quoteIntegrity, certChainRevocationStatusOk, tdxTcbStatus: UpToDate, qeTcbStatus: UpToDate}` in 1.8 s with collateral. Implemented as `cohort-agent policy pin-root` in `apps/verify`, tested against that root as a committed fixture. Two corrections below. |
 | Q5 | Lab C listing version on the stand | QA/Developer (SUP-1251) | stage 4 | Answered from code: one-app slice seeding works, prerelease semver accepted, adoption never offers it as an upgrade; the `currentVersionId` trap is handled by the deploy order in section 8. To be tried on the stand in SUP-1251. |
 | Q6 | Header digests: one value per (cloud build, listing version); with both clouds on the same build the two header values are equal by design | Design Engineer, Videographer (via CEO) | stage 3 | Open: the storyboard and visual language to reflect it. |
 | Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
@@ -739,3 +756,17 @@ Residual risks and their owners are in ADR-008.
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Open; defaults proposed in ADR-004. |
 
 Nothing in this list is implicit: a question without an owner does not exist here.
+
+Two facts this document stated and SUP-1242 corrected while answering Q4:
+
+- The attestation packages are pinned at **0.3.0** (`attestation-wasm`) and **0.3.1**
+  (`attestation-common`), which is what the Chrome extension depends on, not the 0.1.1 named in
+  ADR-002 at design time. 0.1.1 has no SEV-SNP glue files and no `sevGlueUrl` / `sevWasmUrl` /
+  Azure MAA options at all, so the extension's own checks cannot run against it.
+- `pin-root` cannot yet cache Intel's collateral into the pack. `verifyTeeEvidence` fetches it
+  inside the WASM module with `getCollateral: true` and does not hand the bytes back
+  (`attestation-wasm` 0.3.0), so the pack records the verdict and a hash of it, and `verify`
+  re-running the full TCB check still needs the network. The quote's integrity and its binding to
+  the root's key do re-verify offline, which is most of what the last scene claims. Closing the
+  gap needs an upstream change in `Super-Protocol/sp-nodejs-addons`; it is a follow-up for
+  ADR-006 decision 6 step 2, not a blocker for stage 2.

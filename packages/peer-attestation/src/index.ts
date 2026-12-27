@@ -1,9 +1,69 @@
-/**
- * Peer attestation in both directions (ADR-001): the pinned channel built on an
- * undici `Agent`, the `verifyHostname` wrapper, pack-sourced trust (pinned roots
- * and approved digests) and the `pin-root` tool.
- *
- * Owned by SUP-1242. The handshake consumes the verdict this package produces
- * and never performs an attestation check of its own.
- */
-export const PACKAGE_NAME = '@cohort-agent/peer-attestation';
+export {
+  type HandshakeBinding,
+  type ProofCheck,
+  signHandshakeProof,
+  type VerifyHandshakeProofParams,
+  verifyHandshakeProof,
+} from './handshake-proof.js';
+export { hexDigest, sha256Of, sha256OfJson, sha256OfText } from './hash.js';
+export {
+  type BuildIdentityDocumentParams,
+  buildIdentityDocument,
+  IDENTITY_PATH,
+  type IdentityCheckResult,
+  identityHashOf,
+  verifyIdentityDocument,
+} from './identity.js';
+export { CanonicalisationError, type JsonValue, jcs, jcsBytes } from './jcs.js';
+export { generateNodeKey, generateNodeKeys, importPublicKey, type NodeKey, type NodeKeys } from './keys.js';
+export { DEFAULT_NONCE_TTL_MS, type NonceClaim, type NonceRecord, NonceStore } from './nonce.js';
+export {
+  DEFAULT_MAX_BUNDLE_AGE_MS,
+  DEFAULT_VERDICT_CACHE_TTL_MS,
+  PeerVerifier,
+  type PeerVerifierOptions,
+} from './peer-verifier.js';
+export {
+  ChannelDiscardedError,
+  HostMismatchError,
+  PinnedChannel,
+  type PinnedChannelOptions,
+  type PinViolation,
+  PinViolationError,
+  pemFromDer,
+} from './pinned-channel.js';
+export {
+  encodeSignerBinding,
+  nullReceiptEmitter,
+  prefixedAttributes,
+  type ReceiptAttributeValue,
+  type ReceiptEmitter,
+  type ReceiptSpan,
+  type ReceiptSpanName,
+  RecordingReceiptEmitter,
+} from './receipts.js';
+export {
+  type ApprovedDigest,
+  type ModelEndpointTrust,
+  type OrganizationPackTrustSection,
+  type PackPeer,
+  type PackTrust,
+  type PinnedRoot,
+  TrustStore,
+  UnsignedPackError,
+} from './trust-pack.js';
+export {
+  type AttestationOutcome,
+  type AttestationReason,
+  type AttestationRefused,
+  type AttestationStage,
+  type AttestationVerdict,
+  type AttestationVerified,
+  blocked,
+  errored,
+  type IdentityDocument,
+  type IdentityDocumentBody,
+  type IdentityKeyEntry,
+  type VerifiedPeer,
+} from './types.js';
+export { VerdictCache } from './verdict-cache.js';

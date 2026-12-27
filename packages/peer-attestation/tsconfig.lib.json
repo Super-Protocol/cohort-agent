@@ -7,5 +7,9 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/__tests__/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "../vendor/swarm-attestation/tsconfig.lib.json"
+    }
+  ]
 }

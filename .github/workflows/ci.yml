@@ -39,6 +39,12 @@ jobs:
       - name: Lint and format
         run: pnpm exec biome ci .
 
+      # The two attestation packages are BUSL-1.1 and may only be used by apps/verify
+      # (ADR-002, SUP-1260). A transitive edge into a service image would ship them just as
+      # surely as a direct one, so the check looks at the whole production closure.
+      - name: BUSL packages stay out of the service images
+        run: ./.github/scripts/check-busl-closure.sh
+
       - name: Typecheck
         run: pnpm nx run-many -t typecheck --output-style=stream
 
