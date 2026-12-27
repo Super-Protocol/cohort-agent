@@ -12,6 +12,7 @@ export {
   IDENTITY_PATH,
   type IdentityCheckResult,
   identityHashOf,
+  svidOf,
   verifyIdentityDocument,
 } from './identity.js';
 export { CanonicalisationError, type JsonValue, jcs, jcsBytes } from './jcs.js';

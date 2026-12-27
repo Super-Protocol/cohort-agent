@@ -601,6 +601,30 @@ intersection. `packages/psi` implements `PsiParty` with exactly this configurati
   cloud root and approved digest** (section 1). The last link's `cnf.jkt` must be the key that
   signed the handshake proof; adjacent links must narrow.
 - Wording in all material: **compatible with the IETF WIMSE draft**, never "implements WIMSE".
+  The draft cited is `draft-ietf-wimse-workload-creds-02` (the Workload Identity Token), with
+  `draft-ietf-wimse-http-signature-08`; the two replace `draft-ietf-wimse-s2s-protocol-07`, which
+  ADR-005 was written against. Versions as the IETF datatracker listed them on 2026-12-27.
+
+Implemented in SUP-1247 (`packages/passport`, wired in `apps/node`). Six points the
+implementation settled, with the reasoning in ADR-005's implementation notes:
+
+- the **caller** presents the chain with its `HandshakeProve` and the responder verifies it, so
+  `cnf.jkt` is the presenter's identity key at every link and `child.iss === parent.aud` is what
+  makes a chain unforgeable in the middle. An ADMITTED decision carries the identifiers, hashes
+  and bounds of the passport it was *admitted under* — never a token;
+- the chain is verified **before** the engine: until it has been checked, `context.passportKMin`
+  and `context.passportKMax` are a claim the requester made about itself and
+  `within-passport-ceiling` would forbid nothing a caller did not want forbidden;
+- a root is depth 0, and `passportScope.depth` in a pack is the deepest chain that organization's
+  officer accepts from a caller (pharma 0, clinic 1, the labs 2);
+- a refused chain is **BLOCKED**, not DECLINED: no boundary declined anything and the engine was
+  never asked (ADR-001 item 5, ADR-003 item 4). The stages are `passport.*`;
+- `identity.json` publishes `instance` beside the stable `spiffeId`, so a receiver derives the
+  SVID a passport names from a document it fetched over a pinned channel;
+- **no SVID documents are issued.** Nothing here consumes an X509-SVID or a bare JWT-SVID — the
+  channel is the platform's pinned TLS and the identity document already publishes the SPIFFE ID
+  with the keys — so the ID scheme and the task-bound token are implemented and the document
+  formats are not. This is the one departure from ADR-005 as written.
 
 ## 7. Decision 6 — Receipts (ADR-006)
 
@@ -757,7 +781,7 @@ Residual risks and their owners are in ADR-008.
 | Stage | This document's inputs |
 |---|---|
 | 2 — core | ADR-001, 002, 003, 004, 006; `packages/peer-attestation`, `boundary`, `egress`, `receipts`; `apps/gate`, `apps/node` with the handshake and the outcomes; SUP-1259 and SUP-1260 run in parallel; the hardware-bound signer requirement is a **stand** requirement (SUP-1258), not a code switch |
-| 3 — PSI, passport, local agent, dashboard | ADR-005, section 5.4 (SUP-1239 result), `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
+| 3 — PSI, passport, local agent, dashboard | ADR-005 (`packages/passport`, done in SUP-1247), section 5.4 (SUP-1239 result), `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
 | 4 — verify, listing, deployments, recording | ADR-007, SUP-1251, two deployments to read the digest, Lab C version on the stand in the fixed order |
 
 ## 11. Open questions

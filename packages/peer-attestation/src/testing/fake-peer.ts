@@ -37,6 +37,7 @@ export interface FakePeerOptions {
   /** Replaces the identity document wholesale, for the binding checks. */
   identityOverride?: (document: IdentityDocument) => IdentityDocument | null;
   spiffeId?: string;
+  instance?: string;
 }
 
 /**
@@ -117,7 +118,10 @@ export class FakePeer {
     const built = await buildIdentityDocument({
       hostname,
       evidenceDigest: evidenceDigestHex,
-      spiffeId: options.spiffeId ?? `spiffe://${hostname}/cohort-agent/node/i-01`,
+      // The stable id of the deployment this fixture attests to, which is what a real node
+      // publishes: the trust domain plus the first 12 hex of its own evidence digest.
+      spiffeId: options.spiffeId ?? `spiffe://${hostname}/cohort-agent/node/${evidenceDigestHex.slice(0, 12)}`,
+      instance: options.instance ?? 'i-01',
       keys,
     });
 

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { exchangeHash } from '@cohort-agent/boundary';
 import {
   CHANNEL_OPTIONS as GATE_CHANNEL_OPTIONS,
   GATE_CONFIG,
@@ -21,7 +21,13 @@ import {
   TrustStore,
 } from '@cohort-agent/peer-attestation';
 import { buildPack, FakePeer } from '@cohort-agent/peer-attestation/testing';
-import { type ExchangeProposal, type OrganizationPack, organizationPackSchema } from '@cohort-agent/schemas';
+import {
+  type ExchangeProposal,
+  type ExchangeRequest,
+  type OrganizationPack,
+  organizationPackSchema,
+  type PassportChain,
+} from '@cohort-agent/schemas';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { CompactSign, importJWK } from 'jose';
@@ -29,6 +35,9 @@ import { CompactSign, importJWK } from 'jose';
 import { AppModule } from '../app.module.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { PassportService } from '../passport/passport.service.js';
+import { PassportStore } from '../passport/passport.store.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { RecordingReceipts } from './recording-receipts.js';
@@ -63,6 +72,10 @@ export interface Peer {
   readonly receipts: RecordingReceipts;
   readonly gateReceipts: RecordingReceiptEmitter;
   readonly sessions: SessionStore;
+  readonly passports: PassportService;
+  readonly passportStore: PassportStore;
+  /** This workload's SVID — what a passport addressed to it carries as `aud`. */
+  readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
   readonly nodeRequests: string[];
 }
@@ -137,6 +150,9 @@ export class Cohort {
         receipts: node.get<NodeReceipts>(RECEIPTS) as RecordingReceipts,
         gateReceipts: gate.get<RecordingReceiptEmitter>(GATE_RECEIPTS),
         sessions: gate.get(SessionStore),
+        passports: node.get(PassportService),
+        passportStore: node.get(PassportStore),
+        svid: node.get(NodeIdentityService).svid,
         nodeRequests,
       });
     }
@@ -157,6 +173,40 @@ export class Cohort {
       await peer.fake.close();
     }
   }
+}
+
+/**
+ * A real root passport from one node to another, for a request built by hand.
+ *
+ * The cases that drive a gate over HTTP need a chain a correct caller would have sent, and the
+ * issuer is the caller's own `PassportService` — the same code the outbound handshake uses — so
+ * nothing here is a second implementation of what a passport is.
+ */
+export async function rootPassportFor(args: {
+  from: Peer;
+  to: Peer;
+  request: ExchangeRequest;
+}): Promise<PassportChain> {
+  const { context } = args.request;
+  const plan = args.from.passports.plan({
+    proposal: {
+      outputKind: context.outputKind,
+      minSampleSize: context.minSampleSize,
+      roundingWidth: context.roundingWidth,
+      attributeClasses: [...context.attributeClasses],
+      rawRecords: context.rawRecords,
+      freeText: context.freeText,
+      purpose: context.purpose,
+    },
+  });
+  if ('error' in plan) throw new Error(plan.error);
+  const presented = await args.from.passports.present({
+    plan,
+    audience: args.to.svid,
+    exchangeHash: await exchangeHash(args.request),
+    purpose: context.purpose,
+  });
+  return presented.chain;
 }
 
 export function hostnameOf(organization: string): string {

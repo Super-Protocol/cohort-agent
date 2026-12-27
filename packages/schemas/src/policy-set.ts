@@ -58,9 +58,18 @@ export const packBoundarySchema = z
     /** The dataset this organization exchanges over, or null where it has none. */
     datasetId: tokenSchema.nullable(),
     /**
-     * The passport scope this node acts under. Stage 2 reads it from the pack;
-     * SUP-1247 replaces it with the scope of the passport the caller presents,
-     * without changing a policy (ADR-003, consequences).
+     * What the privacy officer signed about passports (SUP-1247, ADR-005).
+     *
+     * Two roles in one object, in the two directions this node acts:
+     *
+     * - `kMin` and `kMax` bound the **root** passport this node may issue for a request of its
+     *   own. A node cannot grant itself more than its officer approved, and once it is acting
+     *   under a passport somebody else issued, the pack has no say — the scope travelled with
+     *   the task and can only narrow from there.
+     * - `depth` is the deepest chain this organization **accepts from a caller**: 0 for a
+     *   sponsor that only ever originates, 1 for a clinic admitting a sponsor's request, 2 for a
+     *   laboratory the clinic delegates to. `MAX_PASSPORT_DEPTH` bounds it globally; a pack may
+     *   require less.
      */
     passportScope: z.object({ depth: z.int().min(0), kMin: z.int().min(0), kMax: z.int().min(0) }).strict(),
   })

@@ -14,16 +14,24 @@ export interface AdmittedCaller {
   evidenceDigest: string;
   identityHash: string;
   tlsFingerprint: string;
+  /** The stable SPIFFE id from the caller's identity document — the Cedar principal. */
   spiffeId: string;
+  /** The per-process instance the same document publishes (ADR-005 item 1). */
+  instance: string;
+  /** That document, exactly as it was fetched over the pinned channel. */
+  identity: unknown;
   policyHash: string;
   policySigner: string;
   exchangeHash: string;
   /** The `HandshakeProve` JWS, stored in the session bundle (ADR-001 item 2). */
   proofJws: string;
+  /** The agent passport chain the caller presented, root first (ADR-005). */
+  passportChain: string[];
 }
 
 export interface NodeExchangeResponse {
-  outcome: 'ADMITTED' | 'DECLINED' | 'ERROR';
+  /** `BLOCKED` is the node refusing the caller's passport chain (SUP-1247). */
+  outcome: 'ADMITTED' | 'DECLINED' | 'BLOCKED' | 'ERROR';
   [key: string]: unknown;
 }
 

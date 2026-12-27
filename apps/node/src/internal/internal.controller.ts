@@ -43,11 +43,12 @@ export class InternalController {
   /**
    * Start a handshake with a peer: the requester's half of architecture 2.3.
    *
-   * The requester's half has to be driven by something, and until the local
-   * agent drives it (SUP-1248) that something is an operator or the demo
-   * dashboard. Localhost-only, like everything else here, so it is reachable
-   * from inside this Pod and from nowhere on the network — which is why it needs
-   * no authentication of its own and must never be routed through the Ingress.
+   * The requester's half has to be driven by something, and that something is
+   * the local agent (SUP-1248). Localhost-only, like everything else here, so it
+   * is reachable from inside this Pod and from nowhere on the network — which is
+   * why it needs no authentication of its own and must never be routed through
+   * the Ingress. On a published cluster space nothing outside the Pod can reach
+   * it at all, measured rather than assumed (architecture 2.7).
    *
    * Nothing about the handshake is relaxed by being started this way: the peer
    * is still attested first, the node still evaluates its own proposal against
