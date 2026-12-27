@@ -15,6 +15,7 @@ import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
 import { EgressService } from '../egress/egress.service.js';
 import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
@@ -61,6 +62,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(OutboundHandshakeService) private readonly handshake: OutboundHandshakeService,
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(ClinicAgentService) private readonly clinic: ClinicAgentService,
+    @Inject(PsiSessionService) private readonly psi: PsiSessionService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
@@ -218,20 +220,177 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * answer a narrower question than the one that was asked.
    */
   async respondToCriteria(args: { criteria: CohortCriteria; session: AdmittedSession }): Promise<CohortAssessment> {
+    try {
+      return await this.#respond(args);
+    } finally {
+      // Whatever happened — answered, declined, no laboratory, a throw — the cohort's identifiers
+      // are derived from the Clinic's own record references and do not outlive the run that needed
+      // them. Only the PSI party ever saw them, and it is done.
+      this.clinic.forgetCohort(args.criteria.exchangeHash);
+    }
+  }
+
+  async #respond(args: { criteria: CohortCriteria; session: AdmittedSession }): Promise<CohortAssessment> {
     const assessment = await this.clinic.assess(args.criteria);
     this.sessions.recordAssessment(assessment);
     // How many notes stayed inside, for the perimeter frame of the node's own screen (SUP-1249).
     // No span counts them: `agent.tool.call` names a tool and two hashes, so the number is the
     // node's to state.
     this.projection.countInside('note', assessment.notesRead);
-    if (assessment.decision !== 'answerable') {
-      this.#logger.log(
-        `${args.criteria.exchangeHash}: ${assessment.decision}; the result waits on a laboratory (SUP-1246)`,
-      );
+    if (assessment.decision === 'needs-lab') {
+      await this.#withLaboratory(args.session, assessment);
       return assessment;
     }
-    await this.#reportCohortResult(args.session, assessment);
+    if (assessment.decision !== 'answerable') {
+      this.#logger.log(`${args.criteria.exchangeHash}: ${assessment.decision}; nothing is reported`);
+      return assessment;
+    }
+    await this.#reportCohortResult(args.session, assessment, {
+      count: assessment.matchingCount,
+      citing: [],
+    });
     return assessment;
+  }
+
+  /**
+   * The laboratory leg: intersect this node's cohort with a laboratory's assay set (SUP-1246).
+   *
+   * The Clinic's records answer every criterion but one — the attribute class no note reports —
+   * and a laboratory holds pseudonymous identifiers of the patients it has assayed for exactly
+   * that. The cohort size Pharma asked for is therefore the size of the intersection, and private
+   * set intersection is how it is computed without either side handing the other a list.
+   *
+   * The Clinic is the PSI client, so it is the side that learns the cardinality and the side that
+   * reports it onward. Each round crosses as a `PsiRound` through the egress gateway, and the
+   * result goes out as a `CohortResult` the gateway buckets or withholds — the intersection count
+   * never leaves this node unbounded.
+   *
+   * A laboratory that declines, blocks or cannot be reached is not a failure of the exchange: the
+   * Clinic tries the next one the pack names. What it does **not** do is answer Pharma from its own
+   * records instead — that would answer a narrower question than the one that was asked, which is
+   * the whole reason the decision was `needs-lab`.
+   */
+  async #withLaboratory(inbound: AdmittedSession, assessment: CohortAssessment): Promise<void> {
+    const identifiers = this.clinic.cohortIdentifiers(assessment.exchangeHash);
+    if (identifiers === undefined || identifiers.length === 0) {
+      this.#logger.warn(`${assessment.exchangeHash}: no cohort to intersect; nothing is reported`);
+      return;
+    }
+
+    const requester = trustDomainOf(inbound.peerSpiffeId);
+    for (const peer of this.config.peers) {
+      if (this.#stopped) break;
+      // The laboratories are the peers that are not the organization that asked. True of every
+      // pack in this demonstration; a deployment whose peers are of more than two kinds wants the
+      // role in the pack rather than this rule, and `PackPeer` has no role field today.
+      if (peer.hostname === requester || peer.hostname === this.config.hostname) continue;
+
+      const outcome = await this.#intersectWith(peer.organization, peer.hostname, assessment, identifiers, inbound);
+      if (outcome === null) continue;
+
+      this.#logger.log(`${assessment.exchangeHash}: ${peer.organization} answered the PSI run`);
+      await this.#reportCohortResult(inbound, assessment, {
+        count: outcome.cardinality,
+        psiResultHash: outcome.resultHash,
+        citing: [outcome.receiptSpanId],
+      });
+      return;
+    }
+    this.#logger.warn(`${assessment.exchangeHash}: no laboratory completed a PSI run; nothing is reported`);
+  }
+
+  /**
+   * One laboratory: handshake, put the `LabRequest` to it, run the protocol.
+   *
+   * `null` for every way this laboratory did not answer, because the caller's next move is the same
+   * for all of them — try the next one. Which way it was goes to the log.
+   */
+  async #intersectWith(
+    organization: string,
+    hostname: string,
+    assessment: CohortAssessment,
+    identifiers: readonly string[],
+    inbound: AdmittedSession,
+  ): Promise<PsiRun | null> {
+    const proposal: ExchangeProposal = {
+      // `range`, not `psi-cardinality`: the reference policies permit `aggregate` or `range` as an
+      // exchange's output kind, and Cedar's `RunPsi` action — the one that would admit a cardinality
+      // as a kind in its own right — is declared and permitted by no policy set yet (SUP-1274). So
+      // the exchange is the one the result is for, and `psi-cardinality` enters the *session* as
+      // `alsoAdmits` below, which is what the gateway reads before it passes a `PsiRound`.
+      outputKind: 'range',
+      // The bounds the Clinic was itself held to. A laboratory leg that proposed a looser `k` than
+      // the exchange it serves would be the Clinic asking for more room than it was given.
+      minSampleSize: inbound.scope.minSampleSize,
+      roundingWidth: inbound.scope.roundingWidth,
+      attributeClasses: [assessment.labRequest?.attributeClass ?? ''],
+      rawRecords: false,
+      freeText: false,
+      purpose: 'cohort-feasibility',
+    };
+
+    const decision = await this.handshake.initiate({
+      peerOrganization: organization,
+      datasetId: assessment.datasetId,
+      proposal,
+    });
+    if (decision.outcome !== 'ADMITTED') {
+      this.#logger.log(`${organization}: ${decision.outcome} at ${decision.stage} for the laboratory leg`);
+      return null;
+    }
+
+    const chain = this.handshake.presentedChain(decision.exchangeHash);
+    if (chain === undefined) {
+      // Unreachable for a handshake this node just completed; a `LabRequest` without the chain the
+      // responder admitted is refused by the gateway, so it is not sent at all.
+      this.#logger.warn(`${organization}: the chain presented for this exchange is no longer held`);
+      return null;
+    }
+
+    const session = admittedSessionOf({
+      decision,
+      proposal,
+      peerSpiffeId: await this.#spiffeIdOf(hostname),
+      cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
+      policyHash: decision.policyHash ?? '',
+      alsoAdmits: ['psi-cardinality'],
+      // The chain the laboratory admitted a moment ago, which is what its gateway compares the
+      // `LabRequest`'s against.
+      passportChain: chain,
+    });
+
+    const request = this.clinic.labRequestFor(assessment, {
+      exchangeHash: session.exchangeHash,
+      cohortHandle: session.cohortHandle ?? cohortHandleFor(session.exchangeHash),
+      passportChain: chain,
+    });
+    const sent = await this.egress.sendToPeer({
+      hostname,
+      request: {
+        schema: 'LabRequest',
+        envelope: dataEnvelope(`lab-${session.exchangeHash}`, request),
+        session,
+      },
+      vocabulary: { attributeClasses: [request.attributeClass] },
+    });
+    if (sent.decision === 'reject') {
+      this.#logger.warn(`${organization}: the gateway refused the lab request: ${sent.rule} — ${sent.reason}`);
+      return null;
+    }
+    if (!accepted(sent.response)) {
+      this.#logger.log(`${organization}: the lab request was not accepted; no responder stands up`);
+      return null;
+    }
+
+    try {
+      // No `peerSetSize`: a laboratory's set size is not something the Clinic is told, and passing
+      // its own in that slot would hide the larger side of the session from the SUP-1239 guard
+      // rather than inform it.
+      return await this.psi.run({ hostname, session, identifiers });
+    } catch (cause) {
+      this.#logger.warn(`${organization}: the PSI run did not complete: ${messageOf(cause)}`);
+      return null;
+    }
   }
 
   /**
@@ -244,7 +403,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * first, or a second place could get it wrong and the gateway's receipt would describe a number
    * it did not produce.
    */
-  async #reportCohortResult(inbound: AdmittedSession, assessment: CohortAssessment): Promise<void> {
+  async #reportCohortResult(
+    inbound: AdmittedSession,
+    assessment: CohortAssessment,
+    cohort: { count: number; psiResultHash?: string; citing: readonly string[] },
+  ): Promise<void> {
     const organization = this.config.peers.find(
       (peer) => peer.hostname === trustDomainOf(inbound.peerSpiffeId),
     )?.organization;
@@ -284,14 +447,19 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       messageType: 'CohortResult',
       exchangeHash: outbound.exchangeHash,
       cohortHandle: outbound.cohortHandle ?? cohortHandleFor(outbound.exchangeHash),
-      cohortSize: { kind: 'count', n: assessment.matchingCount },
+      cohortSize: { kind: 'count', n: cohort.count },
       dropoutFactor: assessment.dropout.map((entry) => ({
         criterionId: entry.criterionId,
         share: { kind: 'exact', value: entry.share },
       })),
-      // The step the number came out of: `agent.conclusion`, which is what a reader checking this
-      // result is pointed at (ADR-006 verify step 7).
-      provenance: { policyHash: outbound.policyHash, receiptSpanIds: [assessment.conclusionSpanId] },
+      // The steps the number came out of: `agent.conclusion` always, and `psi.run` as well when a
+      // laboratory supplied the attribute class the Clinic's own records did not — which is what a
+      // reader checking this result is pointed at (ADR-006 verify steps 7 and 8).
+      provenance: {
+        ...(cohort.psiResultHash === undefined ? {} : { psiResultHash: cohort.psiResultHash }),
+        policyHash: outbound.policyHash,
+        receiptSpanIds: [assessment.conclusionSpanId, ...cohort.citing],
+      },
     };
     const sent = await this.egress.sendToPeer({
       hostname,
@@ -470,4 +638,9 @@ function sleep(ms: number): Promise<void> {
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Whether a peer acknowledged a message rather than refusing it by role. */
+function accepted(response: unknown): boolean {
+  return response !== null && typeof response === 'object' && (response as { accepted?: unknown }).accepted === true;
 }

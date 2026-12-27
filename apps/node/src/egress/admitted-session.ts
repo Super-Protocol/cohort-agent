@@ -58,6 +58,16 @@ export interface AdmittedSessionInput {
    * statement rather than a policy decision; gating a run on `RunPsi` is ADR-003's follow-up.
    */
   readonly alsoAdmits?: readonly OutputKind[];
+  /**
+   * The passport chain this session rests on, newest link last.
+   *
+   * The gateway reads it for a `LabRequest` and for nothing else (`request-basis`), which is why
+   * it stayed empty while no message carried one. A requester passes the chain it presented at
+   * prove time (`OutboundHandshakeService.presentedChain`); a responder has the chain the caller
+   * presented on its `AdmittedCaller` envelope. Left empty, a `LabRequest` is refused — which is
+   * the fail-closed direction, since a chain nobody admitted is worse than none.
+   */
+  readonly passportChain?: readonly string[];
   readonly now?: number;
 }
 
@@ -101,13 +111,7 @@ export function admittedSessionOf(input: AdmittedSessionInput): AdmittedSession 
       roundingWidth: proposal.roundingWidth,
       notAfter: expiryOf(decision, input.now),
     },
-    // SUP-1247 issues the chain and the responder verifies it, but the chain itself is a local of
-    // the handshake and is not on the decision — the decision carries the passport's identifiers,
-    // hashes and bounds, not the tokens. The gateway reads this chain for `LabRequest` and for
-    // nothing else, so a PSI round and a result are bounded without it, and a `LabRequest` is
-    // refused until there is a chain to name. Surfacing it is SUP-1248's, with the message that
-    // needs it.
-    passportChain: [],
+    passportChain: [...(input.passportChain ?? [])],
     policyHash,
   };
 }

@@ -69,10 +69,17 @@ describe('the Clinic’s local agent over the committed corpus', () => {
 
   it('builds the typed LabRequest that decision implies', () => {
     const { agent } = agentOver(model, records);
-    const request = agent.labRequestFor(assessment, { cohortHandle: 'b'.repeat(32), passportChain: ['token'] });
+    const request = agent.labRequestFor(assessment, {
+      exchangeHash: 'c'.repeat(64),
+      cohortHandle: 'b'.repeat(32),
+      passportChain: ['token'],
+    });
     expect(request).toMatchObject({
       messageType: 'LabRequest',
       attributeClass: 'biomarker.x.presence',
+      // The exchange it crosses on, not the one the assessment came from: a laboratory has no
+      // business learning which exchange upstream made the Clinic ask (SUP-1246).
+      exchangeHash: 'c'.repeat(64),
       psi: {
         protocol: 'ecdh-psi-p256',
         dataStructure: 'raw',

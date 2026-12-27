@@ -119,6 +119,15 @@ out of scope).
 - "The model is attested like the labs" or "hardware-attested model endpoint".
 - "Implements WIMSE"; "SPIRE".
 - "The lists are never revealed, not even their sizes" (PSI leaks sizes; receipts bucket them).
+- "The laboratory cannot learn which patients the Clinic asked about" as a statement about the
+  **demonstration**. It is true of the protocol — a PSI run reveals a cardinality and nothing else —
+  and false of the corpus: one image carries every organization's dataset, so that one digest
+  serves every role (ADR-007 item 6), and `pseudonymOf` is a keyless hash of a guessable local
+  reference. Anyone holding the image can enumerate the Clinic's whole pseudonym space offline.
+  A production deployment separates the two — each organization's data is its own, and the
+  pseudonymisation scheme carries a key the organizations share and the image does not — and
+  nothing in the protocol changes when it does. What the storyboard may say is that the *exchange*
+  revealed nothing but a count (SUP-1246).
 - "Suppression and rounding make the answers safe" as a statement about a sequence of answers.
 - "Independently verified" about the root quote without "with the collateral cached at pin time".
 

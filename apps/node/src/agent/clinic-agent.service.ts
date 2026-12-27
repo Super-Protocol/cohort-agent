@@ -4,8 +4,9 @@ import type { CohortCriteria, LabRequest } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { identifiersForReferences } from '../psi/cohort-identifiers.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { assembleAssessment, countBand } from './cohort.js';
+import { assembleCohort, countBand } from './cohort.js';
 import {
   type CohortAssessment,
   type CohortPlan,
@@ -53,6 +54,8 @@ const TOOL_LIMIT = 500;
 @Injectable()
 export class ClinicAgentService {
   readonly #logger = new Logger(ClinicAgentService.name);
+  /** PSI inputs by exchange hash. Bounded by the sessions this node is running. */
+  readonly #cohorts = new Map<string, readonly string[]>();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -60,6 +63,22 @@ export class ClinicAgentService {
     @Inject(MODEL) private readonly model: ModelPort,
     @Inject(RECORDS) private readonly records: RecordsPort,
   ) {}
+
+  /**
+   * The PSI inputs for an exchange this agent assessed, or `undefined`.
+   *
+   * The cohort as the protocol takes it: one lower-case sha-256 digest per patient, in the
+   * identifier space a laboratory's set is written in. The local references they were derived from
+   * are not kept — hashing is one way and the driver has no use for them.
+   */
+  cohortIdentifiers(exchangeHash: string): readonly string[] | undefined {
+    return this.#cohorts.get(exchangeHash);
+  }
+
+  /** Forget a cohort once its run is over. */
+  forgetCohort(exchangeHash: string): void {
+    this.#cohorts.delete(exchangeHash);
+  }
 
   async assess(criteria: CohortCriteria): Promise<CohortAssessment> {
     const datasetId = this.config.boundary.datasetId;
@@ -121,7 +140,7 @@ export class ClinicAgentService {
       refused += extracted.refused;
     }
 
-    const assessment = assembleAssessment({
+    const { assessment, references } = assembleCohort({
       datasetId,
       exchangeHash: criteria.exchangeHash,
       criteria,
@@ -156,6 +175,11 @@ export class ClinicAgentService {
       },
     });
 
+    // The cohort itself, hashed into the shared identifier space, for the PSI party and nobody
+    // else. Kept beside the assessment rather than inside it: the assessment is rendered, and the
+    // references these came from are the one thing in this run that names patients (SUP-1246).
+    this.#cohorts.set(criteria.exchangeHash, identifiersForReferences(references));
+
     this.#logger.log(
       `assessment for ${criteria.exchangeHash}: ${assessment.decision}` +
         (assessment.labRequest === undefined ? '' : ` (${assessment.labRequest.attributeClass})`),
@@ -172,14 +196,18 @@ export class ClinicAgentService {
    */
   labRequestFor(
     assessment: CohortAssessment,
-    args: { cohortHandle: string; passportChain: readonly string[] },
+    args: { exchangeHash: string; cohortHandle: string; passportChain: readonly string[] },
   ): LabRequest {
     if (assessment.labRequest === undefined) {
       throw new Error(`the assessment for ${assessment.exchangeHash} does not ask for a laboratory`);
     }
     return {
       messageType: 'LabRequest',
-      exchangeHash: assessment.exchangeHash,
+      // The exchange this request *crosses on* — the Clinic's own with the laboratory — and not
+      // the one the assessment came from. The gateway holds a message to the session it travels on
+      // (`request-basis`), and a laboratory has no business learning which exchange upstream of it
+      // made the Clinic ask (SUP-1246).
+      exchangeHash: args.exchangeHash,
       cohortHandle: args.cohortHandle,
       attributeClass: assessment.labRequest.attributeClass,
       psi: {

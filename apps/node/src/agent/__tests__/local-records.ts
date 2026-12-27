@@ -14,6 +14,14 @@ export const CLINIC_DATASET = join(repoRoot, 'data', 'synthetic', 'clinic-record
 export const PHARMA_BRIEF = join(repoRoot, 'data', 'synthetic', 'pharma', 'study-brief.json');
 
 /**
+ * Laboratory A's dataset: 900 pseudonymous identifiers, 31 of them shared with the Clinic's
+ * matching cohort (`data/synthetic/generate.mjs`). The shared count is what a PSI run between the
+ * two is checked against — arithmetic the generator fixed, not a number a test asserts of itself.
+ */
+export const LAB_A_DATASET = join(repoRoot, 'data', 'synthetic', 'lab-a-assays');
+export const LAB_A_SHARED_WITH_CLINIC = 31;
+
+/**
  * The records server's own functions, called in process.
  *
  * For the unit tests: the three tools are the same code the MCP server registers,
