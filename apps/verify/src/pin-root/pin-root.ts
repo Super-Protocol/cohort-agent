@@ -93,14 +93,19 @@ export async function pinRoot(params: PinRootParams): Promise<PinRootResult> {
     if (!quote.ok) {
       return { ok: false, report, error: quote.error };
     }
-    report.push(`root TEE quote: ${quote.kind}, ${JSON.stringify(quote.result)}`);
-    report.push(`report data binds to the root's public key: ${quote.reportDataBinding.matches}`);
+    report.push(`root TEE quote: ${quote.kind}`);
+    report.push(
+      `policy: ${Object.entries(quote.checks)
+        .map(([clause, value]) => `${clause}=${value}`)
+        .join(', ')}`,
+    );
     report.push(`network type: ${quote.networkType.value ?? '<missing>'}`);
+    if (quote.mrEnclave) report.push(`measurement: ${quote.mrEnclave}`);
     if (!quote.certificateValid) {
       return {
         ok: false,
         report,
-        error: 'the root certificate did not pass every check; it must not be pinned',
+        error: `the root certificate did not pass every check and must not be pinned: ${quote.unmet.join(', ')}`,
       };
     }
 
@@ -115,6 +120,9 @@ export async function pinRoot(params: PinRootParams): Promise<PinRootResult> {
         kind: quote.kind,
         networkType: quote.networkType.value ?? '',
         ...(quote.mrEnclave ? { mrEnclave: quote.mrEnclave } : {}),
+        // Every clause the officer is signing off on, named. A reader of the pack can tell
+        // which checks were run without re-running them.
+        checks: quote.checks,
         collateralHash: await sha256OfText(JSON.stringify(quote.result)),
       },
       pinnedBy: params.operator,

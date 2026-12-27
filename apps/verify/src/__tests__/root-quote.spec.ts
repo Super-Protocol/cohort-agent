@@ -25,11 +25,38 @@ describe('verifyRootCertificate — the Node port of the extension’s check (Q4
 
     expect(verdict.ok).toBe(true);
     if (!verdict.ok) return;
-    expect(verdict.certificateValid).toBe(true);
     expect(verdict.result).toMatchObject({ quoteIntegrity: true });
     expect(verdict.networkType).toEqual({ value: 'trusted', trusted: true });
     expect(verdict.reportDataBinding.matches).toBe(true);
     expect(verdict.reportDataBinding.publicKeyDigest).toBe(verdict.reportDataBinding.reportData);
+    expect(verdict.checks).toMatchObject({
+      quoteIntegrity: true,
+      reportDataBinding: true,
+      networkTypeTrusted: true,
+    });
+  });
+
+  it('does not call a root valid on the strength of the clauses an offline run can check', async () => {
+    // The offline run cannot reach Intel's collateral, Super Protocol's measurement registry or
+    // MAA. Those clauses are reported as unevaluated and the certificate is not valid — saying
+    // otherwise would be claiming a check that did not happen.
+    const verdict = await verifyRootCertificate(swarmRootPem, { collateral: false });
+
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) return;
+    expect(verdict.certificateValid).toBe(false);
+    expect(verdict.checks).toMatchObject({
+      certChainRevocation: 'not-evaluated',
+      tdxTcbStatus: 'not-evaluated',
+      qeTcbStatus: 'not-evaluated',
+      mrEnclaveTrusted: 'not-evaluated',
+    });
+    expect(verdict.unmet).toEqual([
+      'certChainRevocation (not evaluated)',
+      'tdxTcbStatus (not evaluated)',
+      'qeTcbStatus (not evaluated)',
+      'mrEnclaveTrusted (not evaluated)',
+    ]);
     expect(verdict.collateral).toMatchObject({ requested: false });
   });
 

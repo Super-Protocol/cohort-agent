@@ -26,6 +26,8 @@ export interface PinnedRoot {
     kind: string;
     networkType: string;
     mrEnclave?: string;
+    /** Every policy clause `pin-root` evaluated, by name, as the officer signed it off. */
+    checks?: Record<string, boolean | 'not-evaluated'>;
     /** `sha256/<base64url>` over the canonical form of the collateral cached in the pack. */
     collateralHash?: string;
   };

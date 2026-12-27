@@ -101,8 +101,11 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
   rotating-cert test runs a local HTTPS server that swaps its leaf for a sibling under the same
   chain mid-session.
 - Stage 4 is blocked until both recording clouds report `hardwareBound: true` on the control
-  plane and on a tenant hostname (SUP-1258). No application deployment has been observed
-  hardware-bound yet; `qwen-92c2c889` and `release` serve `ControlPlaneEvidence`.
+  plane and on a tenant hostname (SUP-1258). First such observation: `cohort-dev`
+  (SUP-1262, sp-vm `build-523-release`) on 2026-12-27 — its control plane and two tenant
+  hostnames all pass `requireHardwareBoundSigner: true`, with `challengeType: tdx-azure` and
+  the root's Azure TDX quote verified through MAA (SUP-1242). The earlier note that no
+  application deployment had been observed hardware-bound no longer holds.
 - Every lab's pack pins Pharma's cloud root and approved digest, because a lab attests Pharma to
   verify the root passport token (ADR-005).
 - The `verify` CLI can re-verify evidence bundles offline because the pinned roots travel in the
