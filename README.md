@@ -2,9 +2,9 @@
 
 Reference application for cross-organization AI-agent collaboration on Super Swarm.
 
-*Cohort Agent* is a working name. The final name, license and repository location are
-pending a CEO decision (SUP-1237); until then this repository is private and carries no
-license file.
+Licensed under the Apache License 2.0 (see `LICENSE`). The repository is private until stage 4
+of SUP-1237 and goes public together with its container images (decision SUP-1260,
+2026-12-27).
 
 ## What it is
 

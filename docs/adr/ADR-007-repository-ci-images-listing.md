@@ -4,7 +4,7 @@ Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
 ## Context
 
-The repository is public after the CEO's decision (SUP-1260), is the first example application
+The repository is Apache-2.0 and goes public at stage 4 (SUP-1260), is the first example application
 in the marketplace catalog, and must let a sceptic check that the standards named in the video
 are the libraries in the image. The Lab C scene needs a second listing version whose only
 difference is one line. Facts from review: on the stand `currentVersionId` is overwritten by
@@ -92,5 +92,5 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
 - `expectedDigest` can only be filled after two deployments on the stand (stage 4, SUP-1251).
 - The Lab C order is a runbook step in SUP-1251 and a line in the recording plan.
 - The catalog PR is the application's public debut in the marketplace and follows the catalog's
-  own CI; it waits for SUP-1260.
+  own CI; it opens after the repository is public (stage 4).
 - The diff between `v<semver>` and `v<semver>-labc.1` is one line and is what appears on screen.
