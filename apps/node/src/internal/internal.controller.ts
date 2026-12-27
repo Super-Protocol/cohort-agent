@@ -1,8 +1,9 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import type { HandshakeDecision } from '@cohort-agent/schemas';
-import { Body, Controller, Get, HttpCode, Inject, Logger, Post } from '@nestjs/common';
+import { type HandshakeDecision, internalInitiateSchema } from '@cohort-agent/schemas';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Logger, Post } from '@nestjs/common';
 
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
+import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PsiSessionService } from '../psi/psi-session.service.js';
 
@@ -22,6 +23,7 @@ export class InternalController {
 
   constructor(
     @Inject(InboundHandshakeService) private readonly inbound: InboundHandshakeService,
+    @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PsiSessionService) private readonly psi: PsiSessionService,
   ) {}
@@ -40,6 +42,35 @@ export class InternalController {
   @HttpCode(200)
   async exchange(@Body() body: unknown): Promise<HandshakeDecision> {
     return await this.inbound.decide(body);
+  }
+
+  /**
+   * Start a handshake with a peer: the requester's half of architecture 2.3.
+   *
+   * The requester's half has to be driven by something, and that something is
+   * the local agent (SUP-1248). Localhost-only, like everything else here, so it
+   * is reachable from inside this Pod and from nowhere on the network — which is
+   * why it needs no authentication of its own and must never be routed through
+   * the Ingress. On a published cluster space nothing outside the Pod can reach
+   * it at all, measured rather than assumed (architecture 2.7).
+   *
+   * Nothing about the handshake is relaxed by being started this way: the peer
+   * is still attested first, the node still evaluates its own proposal against
+   * its own boundary before anything is sent, and the body here can name a peer
+   * organization and a proposal and nothing else. Where that organization is,
+   * what cloud it runs in and which digests are approved for it stay the signed
+   * pack's answer.
+   */
+  @Post('handshake/initiate')
+  @HttpCode(200)
+  async initiate(@Body() body: unknown): Promise<HandshakeDecision> {
+    const parsed = internalInitiateSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`),
+      );
+    }
+    return await this.outbound.initiate(parsed.data);
   }
 
   /**

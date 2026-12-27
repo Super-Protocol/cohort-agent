@@ -1,0 +1,14 @@
+apiVersion: v2
+name: cohort-agent
+description: >-
+  A Cohort Agent node: the inbound gate that attests a peer before anything
+  reaches it, the node that holds the keys, the boundary engine and the receipts,
+  and the MCP server over the organization's own records.
+type: application
+# Append-only in the catalog chart repository: a change is a new version here,
+# never an edit in place (ADR-007 item 5).
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Super-Protocol/cohort-agent
+sources:
+  - https://github.com/Super-Protocol/cohort-agent

@@ -134,6 +134,22 @@ pin-root` has verified the root certificate's embedded TEE quote (section 2.6).
 
 ### 2.3 Outbound: before this node sends anything
 
+The requester's half has to be started by something **inside the Pod**: `POST
+/internal/handshake/initiate` on the node's localhost surface (SUP-1269), the same surface as
+`/internal/identity`, with no route to it from the Ingress. It takes a peer *organization*, a
+dataset and a proposal, and nothing else — where that organization is, what cloud it runs in and
+which digests are approved for it stay the signed pack's answer — so starting a handshake this way
+relaxes nothing below. The local agent calls it (SUP-1248); the dashboard does not, because the
+dashboard is a read-only view of session state (1.1).
+
+**"Inside the Pod" is not a preference, it is the only option, and that is a constraint on the
+recording.** Measured on `cohort-dev` on 2026-12-27 (SUP-1269): a cluster space's tenant
+credential carries no `pods/exec` and no `pods/portforward` while the space is published, and an
+*unpublished* space's hostname is not routable from inside the cluster — so a peer cannot read its
+evidence. A handshake between two deployments therefore needs both of them published, and nothing
+outside either Pod can start one. Whatever begins the storyboard's first act has to be a decision
+the node makes itself.
+
 ```mermaid
 sequenceDiagram
   participant N as node (caller)
@@ -262,6 +278,8 @@ node refuses to start with an unsigned pack. There is no code path that adds a r
 | `swarm-attestation` does not verify `rootCaTeeQuote` client-side | README of the library; the bundle field carries the sentinel `{"status":"not-implemented"}` on every live host checked; the real quote is in the root certificate extension (`trust-and-attestation.md`, "The root of trust") | **Yes**, for the line "chain verified to the TEE root". Closed on the application side: `pin-root` verifies the root's embedded quote with `@super-protocol/attestation-wasm`, and `verify` re-runs that check from the collateral cached in the pack. **Measured 2026-12-27 (SUP-1242):** `cohort-dev`'s root is an **Azure** TDX quote (`TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE`), so the verdict depends on Microsoft Azure Attestation — nothing else proves the paravisor is Azure's, because Microsoft publishes no measurement for it. All nine policy clauses pass on it: quote integrity, cert-chain revocation, TDX and QE TCB severity, MAA compliance, paravisor not in debug, measurement signed in Super Protocol's registry (`70910a3a1fb665a2d8702e3ddfc11454904ca6d983ab50808c4be898e24eea3a`), report data bound to the root's public key, network type `trusted`. | Platform: a `quoteVerifier` injection point in `verifyHostname` so every consumer gets it. Filed by the CTO as a swarm-cloud issue; not blocking. |
 | Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). **Updated 2026-12-27 (SUP-1242 against SUP-1262's `cohort-dev`, sp-vm `build-523-release`):** two statements in this row are now out of date. `tdx-azure` **has** been seen live, and it has been seen on **tenant** hostnames: `cohort-dev-s3.conf-apps.superprotocol.dev` and `cohort-dev-s3-console.conf-apps.superprotocol.dev` both serve `DeploymentEvidence` whose signer reports `{challengeType: 'tdx-azure', kind: 'quote', hardwareBound: true, teeEvidenceEmbedded: true}` and pass `requireHardwareBoundSigner: true` with observed channel binding against `cohort-dev`'s root (`sha256/GFgwpLXZNCso9j7MnELufsraMtgbiJBWGFTjdoJA3Q8`). Both attest to the same digest `1eb69841c355d2e493c6a5f0b2a3bda010547f7bd76ec464a05e2e8775f5538e`, as one listing version in one cloud should. So an application deployment **has** now been observed hardware-bound. | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
 | Node-local attestation API not implemented | No handler for `/v1/attestation/request` in `apps/swarm-node/src` | No. Identity-by-publication (2.4) is sufficient for the storyboard's claims. | Platform roadmap (SUP-637). When it lands, `identity.json` gains a `NodeRequestEnvelope` over the client key and `verify` gains a quote-level binding. |
+| Nothing outside a Pod can start a handshake | Measured on `cohort-dev`, 2026-12-27 (SUP-1269). A cluster space's tenant credential carries `get list watch` and no `pods/exec` or `pods/portforward` while the space is published, and an unpublished space's hostname is not routable from inside the cluster, so a peer cannot read its evidence. The two states do not overlap: a handshake needs both deployments published, and then neither `/internal/handshake/initiate` nor any other in-Pod surface is reachable. Observed end to end — with the Clinic unpublished and Lab A published, the Clinic verified Lab A (strict, hardware-bound, digest approved, identity verified), evaluated its own boundary, sent the hello, and Lab A's gate refused it because the Clinic's own hostname was not routable. | **Yes.** Something has to begin the first act, and the recording cannot exec into a node. | SUP-1248's local agent is the answer by design: the node decides to act. Until it exists, a deployed node pair can be attested and cannot shake hands. Needs a CTO decision on which it is — the local agent, or a trigger the officer signs into the pack. |
+| A deployed node's receipt bundle cannot be read from outside its Pod | The receipt store is written under `COHORT_RECEIPTS_DIR`, an `emptyDir` in the chart (SUP-1269), and the tenant credential of a published space grants `pods/log` and nothing that can read a file. | **Yes**, for the line "re-check the receipts yourself": `verify` has no input on a real deployment today. | SUP-1250. A bundle has to leave the Pod by a path the node controls — served by the gate to an attested peer, or written to a storage the deployment declares — and that is a decision of the same kind as the trigger above. |
 | `@swarm-cloud/swarm-attestation` is `private: true`, not published; swarm-cloud is an INTERNAL repository with license "Other" | `libs/swarm-attestation/package.json`; repository metadata | Yes, to build at all. | Decided 2026-12-27 (SUP-1260): the verifier library is released under Apache-2.0 as `@super-protocol/swarm-attestation`. SUP-1259 (DevOps, stage 2, in progress): publish with OIDC trusted publishing, copied from `build-swarm-cli.yml`. Interim: vendored copy with recorded commit (ADR-002). |
 | Confidential Router signer is not hardware-bound | `api.router.superprotocol.com` runs on `azure-prod`, frozen production on `build395` | Handled by design, not by a roll: the Router is a model dependency with the hardware-bound requirement waived (section 5.3). | None for the video. A production roll of azure-prod is not requested for a demo. |
 | Cluster-scoped RBAC is not attested | `deployment-evidence.md`, "It is not proof that nobody anywhere can enter the pods" | No; stated in the threat model (section 9). | None. |
@@ -700,12 +718,13 @@ data/synthetic/      notes and candidate tables, every file headed "SYNTHETIC DA
 listing/
   app.yaml           the marketplace listing (mirrored to swarm-marketplace-catalog by PR)
   chart/             Helm chart `cohort-agent`
+  tests/             helm lint, golden renders and the one-digest-per-version invariants
   versions/labc/     the Lab C listing version — stand only, never the public catalog
 docs/architecture.md, docs/adr/
 .github/workflows/
   ci.yml             lint, typecheck, unit tests, schema tests, policy tests, verify over a fixture bundle
   image.yml          buildx per app → ghcr.io/super-protocol/cohort-agent/<app>; SBOM (syft, SPDX) attached with oras; digests in the job summary
-  listing-check.yml  the catalog's apps/tests against listing/
+  listing-check.yml  listing/tests/run.sh, plus the catalog's apps/tests against listing/app.yaml
   vendor-check.yml   vendored verifier equals upstream at VENDOR_SOURCE commit; skips with a notice when no token is available
 ```
 
