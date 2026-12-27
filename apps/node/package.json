@@ -13,7 +13,9 @@
   },
   "dependencies": {
     "@cohort-agent/boundary": "workspace:*",
+    "@cohort-agent/egress": "workspace:*",
     "@cohort-agent/peer-attestation": "workspace:*",
+    "@cohort-agent/psi": "workspace:*",
     "@cohort-agent/receipts": "workspace:*",
     "@cohort-agent/schemas": "workspace:*",
     "@nestjs/common": "^11.0.0",

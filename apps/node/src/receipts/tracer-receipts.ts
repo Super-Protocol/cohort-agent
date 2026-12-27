@@ -19,7 +19,7 @@ import type { NodeReceiptSpan, NodeReceipts } from './receipts.port.js';
 export class TracerReceipts implements NodeReceipts {
   constructor(private readonly recorder: ReceiptRecorder) {}
 
-  emit(span: NodeReceiptSpan): void {
+  emit(span: NodeReceiptSpan): string {
     const started = this.recorder.tracer.startSpan(span.name, {
       attributes: prefixedAttributes({
         // `prefixedAttributes` reads nothing but the attributes; the name is
@@ -30,6 +30,7 @@ export class TracerReceipts implements NodeReceipts {
     });
     if (span.status === 'error') started.setStatus({ code: SpanStatusCode.ERROR });
     started.end();
+    return started.spanContext().spanId;
   }
 
   async flush(): Promise<void> {

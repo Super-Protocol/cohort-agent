@@ -32,7 +32,12 @@ export interface NodeReceiptSpan {
 }
 
 export interface NodeReceipts {
-  emit(span: NodeReceiptSpan): void;
+  /**
+   * Record a step. Returns the span id the receipt was written under, because a message that
+   * cites its own evidence needs it: `CohortResult.provenance.receiptSpanIds` names the spans a
+   * reader is to check, and a caller that had to guess them would cite spans that do not exist.
+   */
+  emit(span: NodeReceiptSpan): string;
   flush(): Promise<void>;
 }
 

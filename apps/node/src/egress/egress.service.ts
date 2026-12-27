@@ -1,0 +1,128 @@
+import {
+  type AdmittedSession,
+  createEgressGateway,
+  type EgressDecision,
+  type EgressRequest,
+  type EgressSendResult,
+  type PolicyVocabulary,
+  type SealedEnvelope,
+} from '@cohort-agent/egress';
+import { PeerVerifier } from '@cohort-agent/peer-attestation';
+import { type ReceiptRecorder, SPAN } from '@cohort-agent/receipts';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+
+import { RECEIPT_RECORDER } from '../receipts/receipts.module.js';
+import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SESSION_HEADER } from './session-header.js';
+
+/**
+ * The node's one way out (architecture 5.2, ADR-004 decision 3).
+ *
+ * `packages/egress` is the rules; this is the two transports they may reach and the receipt every
+ * decision leaves. There is no third method and no way to obtain the dispatch: a caller hands over
+ * a request and gets a decision back, so a message that any rule refused cannot be sent by
+ * mistake.
+ *
+ * The two transports are the two directions a boundary message actually travels. `sendToPeer` is a
+ * request over the pinned channel the peer verifier opened — the connection that was attested is
+ * the connection that is used. `answerCaller` is the reply to a request an admitted session
+ * already made: the node is not the HTTP client there, and the sealed envelope goes back through
+ * its own gate. Both run the same rules over the same message.
+ */
+@Injectable()
+export class EgressService {
+  readonly #logger = new Logger(EgressService.name);
+
+  constructor(
+    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
+    @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
+  ) {}
+
+  /**
+   * Evaluate and, if every rule allowed it, send to a peer over the channel that peer was
+   * attested on.
+   */
+  async sendToPeer(args: {
+    request: EgressRequest;
+    hostname: string;
+    vocabulary?: Partial<PolicyVocabulary>;
+  }): Promise<EgressSendResult> {
+    const channel = this.verifier.channelFor(args.hostname);
+    if (channel === null) {
+      // Not an egress rejection: the rules never ran. A caller that treated this as a refusal
+      // would record a boundary decision that was never taken.
+      throw new Error(`there is no pinned channel to ${args.hostname}; the peer was not verified`);
+    }
+    const sessionId = args.request.session.sessionId;
+    return await this.#send(args.request, args.vocabulary, async (sealed: SealedEnvelope) => {
+      const response = await channel.fetch(new URL('/a2a', channel.origin), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          [SESSION_HEADER]: sessionId,
+        },
+        body: JSON.stringify(sealed.envelope),
+      });
+      if (!response.ok) {
+        throw new Error(`${args.hostname} answered ${response.status} for a ${sealed.schema}`);
+      }
+      return await response.json();
+    });
+  }
+
+  /**
+   * Evaluate and, if every rule allowed it, hand the sealed envelope back to the caller whose
+   * request this answers. The envelope travels in the HTTP response the gate is already holding.
+   */
+  async answerCaller(args: {
+    request: EgressRequest;
+    vocabulary?: Partial<PolicyVocabulary>;
+  }): Promise<EgressSendResult> {
+    return await this.#send(args.request, args.vocabulary, async (sealed: SealedEnvelope) => sealed.envelope);
+  }
+
+  /**
+   * The vocabulary a message is checked against: the one the handshake admitted.
+   *
+   * Narrower than a node-wide list on purpose — a message may only name an attribute class *this
+   * exchange* admitted. The criterion ids come from the `CohortCriteria` that opened the exchange
+   * and are the caller's to declare (SUP-1248); a result that names one nobody declared is refused
+   * by the string rule, which is the fail-closed direction.
+   */
+  static vocabularyOf(session: AdmittedSession, extra: Partial<PolicyVocabulary> = {}): PolicyVocabulary {
+    return {
+      purposes: extra.purposes ?? [],
+      attributeClasses: extra.attributeClasses ?? [...session.scope.attributeClasses],
+      criterionIds: extra.criterionIds ?? [],
+      criterionValues: extra.criterionValues ?? [],
+    };
+  }
+
+  async #send(
+    request: EgressRequest,
+    vocabulary: Partial<PolicyVocabulary> | undefined,
+    dispatch: (sealed: SealedEnvelope) => Promise<unknown>,
+  ): Promise<EgressSendResult> {
+    // Built per send: the vocabulary is the admitted scope of *this* session, and the gateway
+    // keeps no state between sends — the session and the budget travel in the request.
+    const gateway = createEgressGateway({
+      dispatch,
+      config: { vocabulary: EgressService.vocabularyOf(request.session, vocabulary ?? {}) },
+      onDecision: (decision) => this.#record(decision),
+    });
+    return await gateway.send(request);
+  }
+
+  async #record(decision: EgressDecision): Promise<void> {
+    this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+    if (decision.decision === 'reject') {
+      this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
+      // A refused message is not stored: it may hold exactly what was refused, and the bundle is
+      // publishable by construction (ADR-006).
+      return;
+    }
+    await this.recorder.store.putMessage(decision.messageHash, decision.payload);
+  }
+}

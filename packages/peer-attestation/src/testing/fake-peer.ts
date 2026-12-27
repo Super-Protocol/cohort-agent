@@ -246,7 +246,7 @@ export class FakePeer {
     try {
       const answer = await fetch(new URL(request.url ?? '/', upstream), {
         method: request.method,
-        headers: { 'content-type': request.headers['content-type'] ?? 'application/json' },
+        headers: forwardedHeaders(request.headers),
         ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
       });
       const text = await answer.text();
@@ -293,4 +293,34 @@ async function privateKeyPem(key: CryptoKey): Promise<string> {
   return createPrivateKey({ key: Buffer.from(pkcs8), format: 'der', type: 'pkcs8' })
     .export({ type: 'pkcs8', format: 'pem' })
     .toString();
+}
+
+/**
+ * Connection headers never cross a proxy; everything else does.
+ *
+ * A cloud gateway relays the caller's headers, and the gate recognises an admitted session by one
+ * of them (`x-cohort-session`, SUP-1242). Forwarding only `content-type` would make every request
+ * after the handshake arrive as an anonymous one, so a suite would see a 403 that no node refused.
+ */
+const HOP_BY_HOP = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function forwardedHeaders(incoming: IncomingMessage['headers']): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(incoming)) {
+    if (value === undefined || HOP_BY_HOP.has(name)) continue;
+    headers[name] = Array.isArray(value) ? value.join(', ') : value;
+  }
+  headers['content-type'] ??= 'application/json';
+  return headers;
 }

@@ -12,7 +12,13 @@
       "path": "../../packages/boundary/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/egress/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/peer-attestation/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/psi/tsconfig.lib.json"
     },
     {
       "path": "../../packages/receipts/tsconfig.lib.json"
