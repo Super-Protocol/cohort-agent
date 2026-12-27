@@ -324,6 +324,8 @@ describe('composing the board from node documents', () => {
       ]);
       expect(board.header.sessionId).toBe('s-demo');
       expect(board.header.startedAt).toBe('2026-12-27T14:02:41.000Z');
+      // The UTC clock is the node's own, not the browser's.
+      expect(board.header.observedAt).toBe('2026-12-27T14:04:11.000Z');
       // The indicator is on in exactly one scene of the storyboard, and nothing
       // on a live board is sped up.
       expect(board.header.speedFactor).toBeUndefined();

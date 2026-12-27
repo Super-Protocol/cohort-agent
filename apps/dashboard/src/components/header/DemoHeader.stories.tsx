@@ -35,6 +35,18 @@ export const WithPlaybackIndicator: Story = {
   args: { state: boardQuestion.header },
 };
 
+/**
+ * The clock a deployment shows: the node's own `observedAt`, read again on every
+ * poll. `now` is the story override and is not set here, so this is the path the
+ * recording takes.
+ */
+export const ClockFromTheNode: Story = {
+  args: {
+    state: { ...boardLabs.header, observedAt: '2026-12-27T14:04:11.000Z' },
+    now: undefined,
+  },
+};
+
 export const Narrow390: Story = {
   decorators: [narrowViewport],
   play: expectNoOverflow,

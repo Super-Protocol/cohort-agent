@@ -8,19 +8,62 @@ The design lives here as code: tokens in `src/app/globals.css`, components under
 of this screen anywhere; this is the artefact of record.
 
 - `docs/visual-language.md` — colour, typography, identifier shortening, motion, and the reasons.
-- `docs/handoff.md` — what SUP-1249 wires to live node state, and what not to change.
+- `docs/handoff.md` — the design hand-off, and what not to change.
+- `../../docs/adr/ADR-009-dashboard-on-live-node-state.md` — where the state comes from and what
+  the screen is allowed to claim.
 
 A workspace package of the repository root; install from there.
 
 ```bash
 pnpm install          # at the repository root
-pnpm dev              # the board on fixtures, http://localhost:3000
+pnpm dev              # against a running node, http://localhost:3000
 pnpm storybook        # every component and every state
+pnpm test             # the composer, then the design check
+pnpm test-unit        # the composer and the read, in Node, in under a second
+pnpm test-e2e         # five real nodes, this server, a browser, and a video
 pnpm design-check     # contrast gate + every story in Chromium + axe + 390px overflow
 pnpm typecheck
 pnpm build-storybook  # storybook-static/, the browsable component library
 pnpm build-review     # review-static/index.html, one self-contained file for review
 ```
+
+## Where the screen gets its state
+
+The board subscribes to `/api/board`, which is a stream of composed board states. The server
+behind it reads three things and nothing else:
+
+| Source | Why |
+|---|---|
+| `GET /internal/session` on this Pod's node | this organization's whole session, the inside of its perimeter included |
+| `GET /public/status` on this Pod's gate | the inbound half of its verdicts — a caller the gate blocked never reached the node |
+| `GET /public/status` on each other organization's gate | their identity, their boundary, and what they verified about others |
+
+`src/lib/board/compose.ts` turns those into the `BoardState` the components take. Two rules
+decide everything it does:
+
+- **Every attestation claim is somebody else's verification.** A node cannot check its own
+  evidence, so a card is built from the verdict another node reached about the organization it
+  describes; the identity and the boundary on it are that organization's own signed pack and
+  policy set. An organization nobody has verified yet has no card.
+- **Absence renders as absence.** No section is defaulted, nothing is remembered between reads,
+  and a stream that drops takes the board with it.
+
+```bash
+COHORT_NODE_URL=http://127.0.0.1:8081            # this Pod's node
+COHORT_GATE_URL=http://127.0.0.1:8080            # this Pod's gate
+COHORT_PEER_STATUS_URLS=https://pharma.example/public/status,…
+COHORT_BOARD_ORDER=pharma.example,clinic.example # left to right, for the two-card frame
+COHORT_BOARD_POLL_MS=1000                        # how live the board is
+COHORT_BOARD_TIMEOUT_MS=2000                     # when a node counts as unreachable
+```
+
+## The recording
+
+`pnpm test-e2e` stands up five real nodes in one process — real gates, real pinned channels, both
+Cedar engines, the committed officer-signed packs — serves this app against the Clinic, drives the
+storyboard's three outcomes and records the whole thing. It writes
+`test-results/video/three-outcomes.webm` and a screenshot per scene, and it is the template the
+stage-4 recording (SUP-1252) is built from.
 
 Two rules this app is built on, and they are not style preferences:
 
@@ -32,3 +75,6 @@ Two rules this app is built on, and they are not style preferences:
 
 Every file under `data/synthetic/` is marked synthetic (ADR-007 item 8) and the dashboard carries
 that marker in its persistent header.
+
+`src/fixtures/session.ts` is fixture data for the stories and the design check. Nothing in a
+deployment renders it, and a test fails if it reaches the board.

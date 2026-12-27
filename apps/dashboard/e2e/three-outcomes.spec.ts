@@ -111,6 +111,8 @@ describe('the three outcomes on a live board', () => {
     // answer for a card's "Deployment digest".
     await expect(page.getByText(copy.node.digestLabel, { exact: true }).count()).resolves.toBe(0);
     await expect(page.getByText(copy.header.syntheticBadge, { exact: true }).count()).resolves.toBeGreaterThan(0);
+    // Nor a channel between the cards that are not there.
+    await expect(page.getByText(copy.node.channelEstablished, { exact: true }).count()).resolves.toBe(0);
 
     await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'scene-0-waiting.png') });

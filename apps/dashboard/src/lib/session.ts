@@ -207,6 +207,15 @@ export interface SessionHeaderState {
   sessionId: string;
   /** Session start, from the bundle manifest. The clock counts from here. */
   startedAt: string;
+  /**
+   * The node's own clock when it answered (`observedAt` of its session document).
+   *
+   * The header's UTC time is the node's, not the browser's: everything else on
+   * this screen is a value a node produced, and a clock read from the machine the
+   * recording happens to be playing on would be the one exception. Absent in
+   * stories, where the clock is frozen instead.
+   */
+  observedAt?: string;
   /** Both pinned digests. Equal by design when both clouds run the same API build. */
   pinned: { name: string; digest: string; cloudBuild: string }[];
   /** Set only while a recording is deliberately sped up, and only then. */

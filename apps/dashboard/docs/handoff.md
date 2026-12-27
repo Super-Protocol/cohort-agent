@@ -4,6 +4,12 @@ Everything in `apps/dashboard` is finished design: tokens, components, stories, 
 it to the node. This file says what to wire, where the seams are, and what not to change without
 coming back to the design.
 
+> **SUP-1249 is done; this file is now the record of what was handed over and what was decided.**
+> The wiring itself is `src/server/`, `src/lib/board/compose.ts` and `src/components/board/LiveBoard.tsx`,
+> and the decisions behind it are ADR-009. What stage 3 answered is at the bottom, under
+> *Answered by SUP-1249*; everything above it is the design as it was handed over, unchanged
+> except where it said "SUP-1249 decides".
+
 ## What you inherit
 
 ```
@@ -146,3 +152,59 @@ scene. The data is labelled synthetic so it is allowed, and it would make "the a
 unstructured text" literal instead of implied; against it, moving text under a voice-over competes
 with the conclusion line, which is the hinge of the scene. The conclusion line is in either way.
 Not implemented pending his call.
+
+## Answered by SUP-1249
+
+**Where the state comes from.** Two documents per node, defined in
+`packages/schemas/src/session.ts` and described in ADR-009: `GET /public/status` on the gate,
+which an organization publishes, and `GET /internal/session` on the node, which carries the inside
+of the perimeter and reaches the dashboard container of the same Pod and nothing else. The
+dashboard also reads its own gate's public status, because the inbound half of a session's
+verdicts is the gate's: a caller it blocked never reached the node.
+
+**The transport is a stream.** `/api/board` is a server-sent event stream; the server reads the
+nodes on an interval (`COHORT_BOARD_POLL_MS`, 1s by default) and sends a board only when it
+changed. The node addresses stay on the server, the browser holds one connection for the session,
+and a stalled session produces a quiet stream.
+
+**`act` is derived**, as the design requires: `proof` > `result` > `labs` > `question` >
+`organizations`, each read from what the session has done. There is no control that advances it.
+
+**Absence is enforced, not remembered.** `DemoBoardUnavailable` is rendered whenever the node
+cannot be read, including after a stream drops with a board already on screen — there is a story
+for that case (`Board/LiveBoard`, `StreamDropped`) and it is in the design check.
+
+**A card is only drawn for an organization somebody has verified.** A node cannot check its own
+evidence, so the three claims on a card — fresh evidence, hardware-bound signer, a live channel —
+come from another node's verdict, and the digest on the card is the one a peer observed. This is
+the one place the design and the data had to meet in the middle, and ADR-009 item 2 is the
+result: scene 1 is true only after Pharma and the Clinic have verified each other, which is what
+the end-to-end test drives.
+
+**`CedarRule.text` is an officer-signed annotation.** Every Cedar policy now carries
+`@summary("…")`, the loader refuses a set without one, and the line on the card is the officer's
+own — part of the Cedar AST, under the same meaning hash as the rule it describes.
+
+**The test target.** The design check joined `test`: `pnpm test` runs the composer's unit tests
+and then every story in Chromium with axe, in both themes, and CI installs the browser for it. The
+end-to-end suite is a separate target (`test-e2e`) and a separate CI step, because it stands up
+five nodes and a server.
+
+**The image.** `apps/dashboard/Dockerfile` builds the Next.js standalone output; `dashboard` is in
+the `image` matrix of both workflows, and its smoke test starts the server and asks it for
+`/api/healthz` rather than importing a module.
+
+**One design file changed.** `normalizeDigest` in `src/lib/identifiers.ts` now strips the
+`sha256/` framing the application actually writes, and lower-cases only a hex digest: a live
+policy hash was reaching the screen as `sha256/8`, and lower-casing base64url would have printed a
+value nobody signed. Shortening lengths are untouched.
+
+**Still open for Denis**, unchanged: whether the raw synthetic notes scroll inside the perimeter
+frame during the question scene. The perimeter is wired for either answer — the conclusion line
+comes from node session state, and the notes would be a second element next to it.
+
+**What is wired but has nothing to show yet.** `PerimeterState.inside`, `agentConclusion`,
+`modelCall`, `PsiState` and `PassportScopeState` are read from the spans and the session the way
+ADR-006 section 7 names them, and the board renders their absence until SUP-1246, SUP-1247 and
+SUP-1248 produce them. `CohortResultState` and the `verify` terminal have no producer at all yet:
+the result is SUP-1248's and the CLI's `--json` line mode is SUP-1250's, as this file asked.

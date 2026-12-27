@@ -82,6 +82,8 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
     header: {
       sessionId: own.sessionId,
       startedAt: own.startedAt,
+      // The clock on screen is the node's, read again on every poll.
+      observedAt: own.observedAt,
       // One per organization on the board, each with the cloud build its digest
       // depends on: two identical digests are a fact about one API build, not a
       // mistake, and the label next to each is what says so (Q6).

@@ -41,7 +41,11 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
         <DemoHeader state={state.header} now={now} />
 
         <main className="@container flex min-w-0 flex-1 flex-col gap-6 px-8 py-6">
-          {act === 'organizations' ? (
+          {/* No card until a node has been verified, and therefore no channel
+              between the cards either: `every` on an empty list is true, and a
+              channel drawn as established before anything was checked would be
+              the one claim on this screen with nothing behind it (SUP-1249). */}
+          {act === 'organizations' && organizations.length > 0 ? (
             <div className="grid min-w-0 flex-1 content-center gap-4 @4xl:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)]">
               {organizations[0] ? <NodeCard node={organizations[0]} /> : null}
               <TrustedChannel active={organizations.every((o) => o.channelEstablished)} />
