@@ -190,6 +190,9 @@ describe('the inbound handshake protocol', () => {
       },
     } as ExchangeRequest;
 
+    const sessions = cohort.peer('lab-a').sessions;
+    const held = sessions.live();
+
     const challenged = await hello({}, forged);
     const challenge = challenged.body.challenge as { nonce: string; calleeHost: string };
     const answer = await post('/a2a/handshake/prove', {
@@ -203,7 +206,12 @@ describe('the inbound handshake protocol', () => {
     // with the node's own reason in `detail` (SUP-1242).
     expect(answer.body.reason).toBe('engine.failure');
     expect(String(answer.body.detail)).toContain(`spiffe://${hostnameOf('pharma')}`);
-    expect(cohort.peer('lab-a').sessions.find(String(answer.body.sessionId ?? ''))).toBeNull();
+    // And it admitted nothing: no id came back, and Lab A's store holds exactly
+    // the sessions it held before. Looking up the id the answer carries proves
+    // nothing — there is none, and the store answers `null` to an empty id
+    // whatever it holds.
+    expect(answer.body.sessionId).toBeUndefined();
+    expect(sessions.live()).toEqual(held);
   });
 
   async function proof(challenge: { nonce: string; calleeHost: string }, request: ExchangeRequest): Promise<string> {

@@ -6,7 +6,7 @@ import { BoundaryEngine, exchangeHash, loadEntityStore, loadPolicySet, verifyPol
 import { SPAN } from '@cohort-agent/receipts';
 import type { AdmittedCaller, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
 import { organizationPackSchema } from '@cohort-agent/schemas';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { RecordingReceipts } from '../__tests__/recording-receipts.js';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { NodeConfig } from '../config/node-config.js';
@@ -84,6 +84,8 @@ function requestFrom(organization: string, overrides: Record<string, unknown> = 
 describe('the responder-side handshake', () => {
   let service: InboundHandshakeService;
   let receipts: RecordingReceipts;
+  /** The engine port itself, so a case can say the engine never ran. */
+  let evaluate: MockInstance<BoundaryEngine['evaluate']>;
 
   beforeAll(async () => {
     const organization = 'lab-a';
@@ -91,6 +93,7 @@ describe('the responder-side handshake', () => {
     const pack = packOf(organization);
     const policySet = await verifyPolicySet(await loadPolicySet({ organization, directory }), pack.officer);
     const engine = new BoundaryEngine(policySet, await loadEntityStore(directory));
+    evaluate = vi.spyOn(engine, 'evaluate');
 
     receipts = new RecordingReceipts();
     const config = {
@@ -123,14 +126,17 @@ describe('the responder-side handshake', () => {
       subject: { ...request.subject, id: spiffeIdOf('pharma', packOf('pharma').trust.boundary.evidenceDigest) },
     } as ExchangeRequest;
 
+    const evaluations = receipts.named(SPAN.handshakePolicyEvaluate).length;
+    evaluate.mockClear();
+
     const decision = await decide('clinic', forged);
     expect(decision.outcome).toBe('ERROR');
     expect(decision.stage).toBe('error.pre-check');
     expect(decision.reason).toContain('names spiffe://pharma.conf-apps.superprotocol.dev');
-    // No evaluation happened at all.
-    expect(receipts.named(SPAN.handshakePolicyEvaluate).filter((span) => span.attributes.round === 0)).not.toContain(
-      decision.exchangeHash,
-    );
+    // No evaluation happened at all: the engine port was not called, and the
+    // receipt stream grew by no evaluation span.
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(receipts.named(SPAN.handshakePolicyEvaluate)).toHaveLength(evaluations);
   });
 
   it('refuses a request that does not hash to what the caller was attested for', async () => {
