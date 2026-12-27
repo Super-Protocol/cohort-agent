@@ -2,9 +2,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { hexDigest } from '@cohort-agent/peer-attestation';
+import { hexDigest, PinnedChannel } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { HandshakeDecision } from '@cohort-agent/schemas';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
 import { CLINIC_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
@@ -16,14 +17,15 @@ import type { RecordingReceipts } from '../testing/recording-receipts.js';
  *
  * The SUP-1269 decision, exercised: on `cohort-dev` nothing outside a Pod can reach
  * `/internal/*`, so the node that holds a study brief is the thing that begins the first act. It
- * waits until its own evidence and the peer's are readable — a cluster space that is not published
- * yet has no routable hostname, and that is a retry, not a failure — then attests the peer,
- * evaluates its own proposal against its own boundary, handshakes, and sends the criteria.
+ * waits until its own gate and the peer's gate serve an identity document — a deployment that is
+ * not serving yet is a retry, not a failure — then attests the peer, evaluates its own proposal
+ * against its own boundary, handshakes, and sends the criteria.
  */
 describe('the node starts its own session', () => {
   let cohort: Cohort | null = null;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await cohort?.stop();
     cohort = null;
   });
@@ -43,7 +45,7 @@ describe('the node starts its own session', () => {
       models: { clinic: new DeterministicModel() },
     });
 
-  it('waits for a peer’s evidence and gives up without sending anything', async () => {
+  it('waits for a peer and gives up without sending anything', async () => {
     cohort = await start(PHARMA_BRIEF);
     const pharma = cohort.peer('pharma');
     // The cloud gateway in front of the Clinic goes away: its hostname stops answering at all,
@@ -51,12 +53,137 @@ describe('the node starts its own session', () => {
     await cohort.peer('clinic').fake.close();
 
     const [outcome] = await pharma.driver.openingAct();
-    expect(outcome?.stage).toBe('evidence');
+    expect(outcome?.stage).toBe('readiness');
     // It retried rather than failing on the first unanswered request.
     expect(pharma.driver.readinessAttempts).toBeGreaterThan(2);
     // And nothing was sent: no handshake was started, so no message was evaluated at all.
     expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toEqual([]);
     expect(cohort.peer('clinic').nodeRequests).toEqual([]);
+  }, 60_000);
+
+  /**
+   * SUP-1279, the measured case: the Clinic's hostname answers evidence with 200 while its
+   * application is down.
+   *
+   * `/.well-known/swarm-evidence` is answered by the platform ingress in front of the application,
+   * so it keeps answering while the cluster space is unpublished and while nothing is serving
+   * behind it. A readiness probe on that path was true almost immediately and said nothing about
+   * whether a handshake could succeed — on `cohort-dev` a peer answered evidence 200 and
+   * `identity.json` 404 in the same second, and the opening act BLOCKED at `attestation.identity`.
+   * The probe is on this application's own document now, so the same host is simply not ready.
+   */
+  it('is not satisfied by a hostname that only answers the platform’s evidence', async () => {
+    cohort = await start(PHARMA_BRIEF);
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    // The gateway stays up and the fixture keeps serving the platform's evidence on it; everything
+    // the application would answer now goes to a port nothing listens on.
+    clinic.fake.forwardTo(INGRESS_ONLY);
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('readiness');
+    expect(pharma.driver.readinessAttempts).toBeGreaterThan(2);
+    // The handshake was never started, so nothing crossed and nothing was evaluated.
+    expect(pharma.driver.handshakeAttempts).toBe(0);
+    expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toEqual([]);
+    expect(clinic.nodeRequests).toEqual([]);
+
+    // And the thing the old probe read was answering the whole time, which is why it passed.
+    const channel = new PinnedChannel({
+      hostname: clinic.hostname,
+      port: clinic.fake.port,
+      tlsCa: [clinic.fake.tlsRootPem],
+      connectAddress: '127.0.0.1',
+    });
+    try {
+      const evidence = await channel.fetch(`${channel.origin}/.well-known/swarm-evidence`);
+      expect(evidence.status).toBe(200);
+    } finally {
+      await channel.close();
+    }
+  }, 60_000);
+
+  /**
+   * The same host, with its application arriving part-way through the readiness window.
+   *
+   * This is the sequence a real pair comes up in, and the one that cost SUP-1248 three runs: each
+   * node got exactly one attempt, at the moment its own Pod happened to boot, against a peer whose
+   * publication it could not observe. The wait is what makes the order of publication stop
+   * mattering.
+   */
+  it('opens the act once the peer’s application arrives', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    clinic.fake.forwardTo(INGRESS_ONLY);
+
+    const opening = pharma.driver.openingAct();
+    const arrival = setTimeout(() => clinic.fake.forwardTo(clinic.gateOrigin), 300);
+    try {
+      const [outcome] = await opening;
+      expect(outcome?.stage).toBe('criteria-sent');
+      expect(pharma.driver.readinessAttempts).toBeGreaterThan(2);
+      // The Clinic's agent reads off the request, so the run is let finish before the fixtures it
+      // reads through are torn down.
+      await clinic.sessionState.quiet();
+    } finally {
+      clearTimeout(arrival);
+    }
+  }, 120_000);
+
+  /**
+   * A refusal that is the environment's answer and not the peer's is asked again.
+   *
+   * A readiness probe can only be true of a moment, so the window has to cover the handshake too:
+   * all three runs SUP-1279 measured refused at `pin.transport` or `identity.fetch`, and each would
+   * have succeeded on its own a few seconds later. The refusal below is the first run's, verbatim.
+   * The handshake itself is stood in for because a transport failure between two live fixtures
+   * cannot be produced on cue; everything the retry then runs against is the real one.
+   */
+  it('asks again after a refusal the environment produced', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+
+    const real = pharma.handshake.initiate.bind(pharma.handshake);
+    let refusalsLeft = 2;
+    vi.spyOn(pharma.handshake, 'initiate').mockImplementation(async (args) => {
+      if (refusalsLeft > 0) {
+        refusalsLeft -= 1;
+        return transportRefusal(`https://${clinic.hostname}/.well-known/swarm-evidence`);
+      }
+      return await real(args);
+    });
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    expect(pharma.driver.handshakeAttempts).toBe(3);
+    await clinic.sessionState.quiet();
+  }, 120_000);
+
+  /**
+   * And a refusal that *is* the peer's answer stays final.
+   *
+   * The whole point of the handshake is to produce one: a DECLINED from either boundary engine, a
+   * digest the officer has not approved, an identity document that does not verify. Asking again
+   * would turn a boundary decision into a poll, so the window applies to transport refusals and to
+   * nothing else.
+   */
+  it('does not ask again after a refusal the peer produced', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+
+    vi.spyOn(pharma.handshake, 'initiate').mockResolvedValue({
+      outcome: 'DECLINED',
+      stage: 'boundary.responder',
+      reason: 'the purpose is not one this dataset is held for',
+      exchangeHash: `sha256/${'A'.repeat(43)}`,
+    } satisfies HandshakeDecision);
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome).toMatchObject({ stage: 'handshake', decision: { outcome: 'DECLINED' } });
+    expect(pharma.driver.handshakeAttempts).toBe(1);
+    expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toEqual([]);
   }, 60_000);
 
   /**
@@ -122,3 +249,16 @@ describe('the node starts its own session', () => {
     expect(outcome?.detail).toMatch(/not a peer/);
   }, 60_000);
 });
+
+/** A port nothing listens on: the application behind the cloud gateway, not serving. */
+const INGRESS_ONLY = 'http://127.0.0.1:1';
+
+/** The refusal of SUP-1279's first run, in the shape `OutboundHandshakeService` hands one back. */
+function transportRefusal(url: string): HandshakeDecision {
+  return {
+    outcome: 'BLOCKED',
+    stage: 'attestation.tls-pin',
+    reason: `pin.transport: ${url} could not be read: fetch failed`,
+    exchangeHash: `sha256/${'A'.repeat(43)}`,
+  };
+}

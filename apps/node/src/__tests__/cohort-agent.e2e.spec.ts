@@ -49,9 +49,9 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
     pharma = cohort.peer('pharma');
     clinic = cohort.peer('clinic');
 
-    // The opening act: wait for evidence, attest the peer, evaluate our own proposal, handshake,
-    // and send the criteria through the egress gateway. Nothing of the question crosses before
-    // ADMITTED — the hello carries the hash of the exchange request and not its body.
+    // The opening act: wait for the pair to serve, attest the peer, evaluate our own proposal,
+    // handshake, and send the criteria through the egress gateway. Nothing of the question crosses
+    // before ADMITTED — the hello carries the hash of the exchange request and not its body.
     const [outcome] = await pharma.driver.openingAct();
     expect(outcome?.stage).toBe('criteria-sent');
     acknowledgement = outcome?.response;

@@ -74,6 +74,8 @@ export {
   type IdentityDocument,
   type IdentityDocumentBody,
   type IdentityKeyEntry,
+  isTransportReason,
+  TRANSPORT_REASONS,
   type VerifiedEndpoint,
   type VerifiedPeer,
 } from './types.js';

@@ -15,10 +15,27 @@ message through the egress gateway.
 
 Nothing outside a Pod can reach `/internal/*` on a published cluster space (measured on
 `cohort-dev`, SUP-1269), so the node that holds a study brief is what begins the first act —
-`CohortDriverService`, on the mandate the pack already carries. It waits until its own evidence and
-the evidence of each organization the brief names are readable (a space that is not published yet
-is a retry, not a failure), attests the peer, evaluates its own proposal against its own boundary,
-handshakes, and on ADMITTED sends the criteria.
+`CohortDriverService`, on the mandate the pack already carries. It waits until its own gate and the
+gate of each organization the brief names serve `/.well-known/cohort-agent/identity.json` (a
+deployment that is not serving yet is a retry, not a failure), attests the peer, evaluates its own
+proposal against its own boundary, handshakes, and on ADMITTED sends the criteria.
+
+That path and not `/.well-known/swarm-evidence`, which is where the probe started and what SUP-1279
+was filed on: the evidence path is answered by the **platform ingress in front of the application**,
+so it keeps answering while the cluster space is unpublished and while nothing is serving behind it.
+On `cohort-dev` a peer answered evidence 200 and `identity.json` 404 in the same second and the act
+BLOCKED at `attestation.identity`. `identity.json` is this application's own document, served out of
+keys that never leave `node`, so the ingress cannot answer it — which makes it the fact "this host
+can be handshaked with".
+
+A probe can only be true of a moment, so the same window covers the handshake: a refusal whose
+reason is one of `TRANSPORT_REASONS` — a connection refused, a well-known path not being served —
+is asked again until the window runs out, with the channel discarded between attempts so each one
+re-pins. Everything else is the peer's own answer and stays final on the first one: a DECLINED from
+either boundary engine, a digest the officer has not approved, an identity document that does not
+verify, a rotated TLS leaf. Without this a node that lost the publication race was idle for the life
+of its Pod — `openingAct` walks the brief's peers once and nothing re-arms it — and the only way
+to restart that Pod was a marketplace round trip that re-rolled the same dice.
 
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
