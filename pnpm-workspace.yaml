@@ -11,3 +11,6 @@ packages:
 allowBuilds:
   esbuild: true
   nx: true
+  # Denied on purpose, not merely unlisted: protobufjs' postinstall only prints a warning
+  # about version schemes (scripts/postinstall.js), so nothing needs it to run.
+  protobufjs: false

@@ -176,12 +176,12 @@ sequenceDiagram
   participant C as caller node
   participant G as gate (callee)
   participant N as node (callee)
-  C->>G: POST /a2a/handshake/hello {callerHost, callerKeyId, callerPolicyHash, callerPolicySigner, exchangeRequest}
+  C->>G: POST /a2a/handshake/hello {callerHost, callerKeyId, callerPolicyHash, callerPolicySigner, exchangeRequestHash}
   G-->>C: {nonce, calleeHost}
   par caller verification
     G->>G: outbound check of callerHost (2.3): roots, hardware-bound signer, freshness, digest ∈ approved, identity.json lists callerKeyId
   end
-  C->>G: POST /a2a/handshake/prove {nonce, jws over JCS({nonce, calleeHost, callerHost, exchangeRequestHash}) by callerKey}
+  C->>G: POST /a2a/handshake/prove {nonce, exchangeRequest, jws over JCS({nonce, calleeHost, callerHost, exchangeRequestHash}) by callerKey}
   G->>G: verify jws with the key from identity.json; nonce single-use, 60 s
   alt attestation failed
     G-->>C: BLOCKED {stage, reason}
@@ -192,6 +192,14 @@ sequenceDiagram
     G-->>C: ADMITTED {passport} | DECLINED {cedar diagnostics} | ERROR {stage}
   end
 ```
+
+The hello carries the exchange request's **hash**, and the request itself travels with the
+proof (implemented in SUP-1242, a refinement of the shape first drawn here). The gate recomputes
+the hash from the body and refuses a body that is not the one the hello announced. Then "BLOCKED
+means no exchange request body was received" is true by construction rather than by convention,
+and the gate cannot hold a request body for a caller it has not verified. The gate also runs the
+caller verification before it mints the nonce: one round trip of latency buys a caller that
+failed attestation never holding a nonce at all.
 
 The caller's **client identity key** is generated inside the attested workload at start-up
 (WebCrypto ES256, non-extractable) and bound to the caller's evidence by publication: the
@@ -727,7 +735,7 @@ Residual risks and their owners are in ADR-008.
 | Q1 | Recording clouds at the hardware-bound signer floor | DevOps (SUP-1258) | stage 4 start | Decided: leave azure-test, build two fresh clouds from `build-523-release` with the API ≥ `6d36444` on the same build; ~$80/day, $200–300 for the window; the spend is Denis's decision, posted on SUP-1258. Verify `hardwareBound: true` on the control plane and on one tenant hostname before deploying. `tdx-azure` has not been seen live yet. |
 | Q2 | Publish the verifier library | DevOps (SUP-1259) | end of stage 2 | Path known: `@super-protocol/swarm-attestation`, OIDC trusted publishing copied from `build-swarm-cli.yml`, build target plus `files`/`license`/`publishConfig`, 0.5–1 day. Gated by SUP-1260. |
 | Q3 | License: application, verifier library, and the two attestation packages | Denis (SUP-1260) | before the repository goes public | Decided 2026-12-27: application Apache-2.0 (LICENSE added); verifier library Apache-2.0 as `@super-protocol/swarm-attestation`; the attestation packages are BUSL-1.1 (mislabelled `BSL-1.0`, SUP-1263) and stay confined to `pin-root` and `verify`. Repository name stays `cohort-agent`; GHCR packages go public with the repository at stage 4. |
-| Q4 | Node port of the Chrome extension's `verifyRootCertificate` (its WASM loader uses `chrome.runtime.getURL`) | Developer, stage 2 | stage 2 | Open. |
+| Q4 | Node port of the Chrome extension's `verifyRootCertificate` (its WASM loader uses `chrome.runtime.getURL`) | Developer, stage 2 | stage 2 | Answered 2026-12-27 (SUP-1242): there is nothing to port but the loader. `@super-protocol/attestation-wasm` ships a Node entry point (`/node`, also the `node` export condition) whose host reads `wasm_exec.js`, `tdx_verifier.wasm`, `sev_snp_verifier.js` and `sev_snp_verifier_bg.wasm` from the package directory with `node:fs` and `pathToFileURL`; the four `chrome.runtime.getURL(...)` options are simply dropped. Measured on Node 22.23.2: verifier ready in 209 ms; the real `CN=Super Swarm Root CA` of `release.swarm.superprotocol.dev` verifies `quoteIntegrity: true` with its report data bound to the root's public key in 53 ms **offline**, and `{quoteIntegrity, certChainRevocationStatusOk, tdxTcbStatus: UpToDate, qeTcbStatus: UpToDate}` in 1.8 s with collateral. Implemented as `cohort-agent policy pin-root` in `apps/verify`, tested against that root as a committed fixture. Two corrections below. |
 | Q5 | Lab C listing version on the stand | QA/Developer (SUP-1251) | stage 4 | Answered from code: one-app slice seeding works, prerelease semver accepted, adoption never offers it as an upgrade; the `currentVersionId` trap is handled by the deploy order in section 8. To be tried on the stand in SUP-1251. |
 | Q6 | Header digests: one value per (cloud build, listing version); with both clouds on the same build the two header values are equal by design | Design Engineer, Videographer (via CEO) | stage 3 | Open: the storyboard and visual language to reflect it. |
 | Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
@@ -739,3 +747,17 @@ Residual risks and their owners are in ADR-008.
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Open; defaults proposed in ADR-004. |
 
 Nothing in this list is implicit: a question without an owner does not exist here.
+
+Two facts this document stated and SUP-1242 corrected while answering Q4:
+
+- The attestation packages are pinned at **0.3.0** (`attestation-wasm`) and **0.3.1**
+  (`attestation-common`), which is what the Chrome extension depends on, not the 0.1.1 named in
+  ADR-002 at design time. 0.1.1 has no SEV-SNP glue files and no `sevGlueUrl` / `sevWasmUrl` /
+  Azure MAA options at all, so the extension's own checks cannot run against it.
+- `pin-root` cannot yet cache Intel's collateral into the pack. `verifyTeeEvidence` fetches it
+  inside the WASM module with `getCollateral: true` and does not hand the bytes back
+  (`attestation-wasm` 0.3.0), so the pack records the verdict and a hash of it, and `verify`
+  re-running the full TCB check still needs the network. The quote's integrity and its binding to
+  the root's key do re-verify offline, which is most of what the last scene claims. Closing the
+  gap needs an upstream change in `Super-Protocol/sp-nodejs-addons`; it is a follow-up for
+  ADR-006 decision 6 step 2, not a blocker for stage 2.

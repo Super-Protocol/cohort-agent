@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Offline verification CLI over a receipt bundle (SUP-1250).",
+  "description": "The cohort-agent CLI: policy pin-root (SUP-1242) and offline receipt verification (SUP-1250). The only place the BUSL-1.1 attestation packages are allowed.",
   "scripts": {
     "build": "tsc -b tsconfig.lib.json",
     "typecheck": "tsc -b tsconfig.spec.json",
@@ -12,6 +12,11 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
-    "@cohort-agent/schemas": "workspace:*"
+    "@cohort-agent/peer-attestation": "workspace:*",
+    "@cohort-agent/schemas": "workspace:*",
+    "@peculiar/x509": "1.14.3",
+    "@super-protocol/attestation-common": "0.3.1",
+    "@super-protocol/attestation-wasm": "0.3.0",
+    "@super-protocol/swarm-attestation": "workspace:*"
   }
 }

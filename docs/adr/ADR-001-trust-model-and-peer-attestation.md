@@ -96,7 +96,10 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
 ## Consequences
 
 - Stage 2 needs a `fetch` wrapper over a pinned undici `Agent` (`connect.checkServerIdentity`),
-  tested against a rotating-cert fixture.
+  tested against a rotating-cert fixture. Implemented in SUP-1242 as
+  `packages/peer-attestation` and `apps/gate`, with `policy pin-root` in `apps/verify`; the
+  rotating-cert test runs a local HTTPS server that swaps its leaf for a sibling under the same
+  chain mid-session.
 - Stage 4 is blocked until both recording clouds report `hardwareBound: true` on the control
   plane and on a tenant hostname (SUP-1258). No application deployment has been observed
   hardware-bound yet; `qwen-92c2c889` and `release` serve `ControlPlaneEvidence`.
