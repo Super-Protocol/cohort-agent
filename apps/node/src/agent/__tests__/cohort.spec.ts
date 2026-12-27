@@ -160,6 +160,70 @@ describe('assembleAssessment', () => {
     expect(assessment.decision).toBe('needs-lab');
   });
 
+  /**
+   * One note in a hundred is a reading error, not a column in the records (SUP-1278).
+   *
+   * Against the live Router a single note of 120 claiming `biomarker.x.presence` present was enough
+   * to turn `needs-lab` into `answerable`, and the decision flapped across identical runs. Coverage
+   * is a question about the dataset, so it takes a share of the notes read.
+   */
+  it('does not let one note in a large read decide that a class is recorded', () => {
+    const many = Array.from({ length: 120 }, (_unused, index) => {
+      const noteId = `CLN-${String(index + 1).padStart(4, '0')}`;
+      return finding(noteId, { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, [
+        'dx.c50',
+        'age.band',
+        // One note of the hundred and twenty claims it.
+        ...(index === 7 ? ['biomarker.x.presence'] : []),
+      ]);
+    });
+    const assessment = assembleAssessment({
+      datasetId: 'clinic-records',
+      exchangeHash: EXCHANGE_HASH,
+      criteria: criteria(),
+      notesConsidered: 120,
+      notesReadIds: many.map((entry) => entry.noteId),
+      notesRefused: 0,
+      truncated: false,
+      findings: many,
+      probeMatches: new Map(),
+    });
+
+    expect(assessment.coverage).toContainEqual({
+      attributeClass: 'biomarker.x.presence',
+      notesReporting: 1,
+      covered: false,
+    });
+    expect(assessment.decision).toBe('needs-lab');
+    // And the classes the notes really do record are unaffected.
+    expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
+  });
+
+  /** Six of 120 is five per cent, which is the dataset recording it. */
+  it('treats a class a twentieth of the notes report as recorded', () => {
+    const many = Array.from({ length: 120 }, (_unused, index) => {
+      const noteId = `CLN-${String(index + 1).padStart(4, '0')}`;
+      return finding(noteId, { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, [
+        'dx.c50',
+        'age.band',
+        ...(index < 6 ? ['biomarker.x.presence'] : []),
+      ]);
+    });
+    const assessment = assembleAssessment({
+      datasetId: 'clinic-records',
+      exchangeHash: EXCHANGE_HASH,
+      criteria: criteria(),
+      notesConsidered: 120,
+      notesReadIds: many.map((entry) => entry.noteId),
+      notesRefused: 0,
+      truncated: false,
+      findings: many,
+      probeMatches: new Map(),
+    });
+    expect(assessment.missingAttributeClasses).toEqual([]);
+    expect(assessment.decision).toBe('answerable');
+  });
+
   it('is not-answerable when nothing could be read', () => {
     const assessment = assembleAssessment({
       datasetId: 'clinic-records',

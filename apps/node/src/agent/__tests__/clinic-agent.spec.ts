@@ -162,8 +162,8 @@ describe('the agent against a model that does not answer with a plan', () => {
 
   it('falls back when the plan is about something nobody asked for', async () => {
     const plan = JSON.stringify({
-      probes: [{ attributeClass: 'smoking.status', terms: ['smoker'] }],
-      narrowing: [{ criterionId: 'dx.primary', terms: ['c50'] }],
+      probeTerms: { 'smoking.status': ['smoker'] },
+      narrowingTerms: { 'dx.primary': ['c50'] },
       batchSize: 10,
     });
     const { agent, receipts } = agentOver(new ScriptedModel([plan]), new EmptyRecords());
@@ -173,20 +173,25 @@ describe('the agent against a model that does not answer with a plan', () => {
 
   it('has a fallback plan that covers every requested class and criterion', () => {
     const plan = fallbackPlan(criteria);
-    expect(plan.probes.map((probe) => probe.attributeClass)).toEqual(criteria.attributeClasses);
-    expect(plan.narrowing.map((entry) => entry.criterionId)).toEqual(criteria.criteria.map((c) => c.id));
+    expect(Object.keys(plan.probeTerms)).toEqual([...criteria.attributeClasses]);
+    expect(Object.keys(plan.narrowingTerms)).toEqual(criteria.criteria.map((c) => c.id));
   });
 });
 
 describe('the agent against a model that answers badly', () => {
   const criteria = committedCriteria();
   const plan = JSON.stringify({
-    probes: criteria.attributeClasses.map((attributeClass) => ({ attributeClass, terms: ['carcinoma'] })),
-    narrowing: criteria.criteria.map((criterion) => ({ criterionId: criterion.id, terms: ['carcinoma'] })),
+    probeTerms: Object.fromEntries(criteria.attributeClasses.map((id) => [id, ['carcinoma']])),
+    narrowingTerms: Object.fromEntries(criteria.criteria.map((criterion) => [criterion.id, ['carcinoma']])),
     batchSize: 10,
   });
   const subset = subsetDataset(['CLN-0001', 'CLN-0002', 'CLN-0003']);
 
+  /**
+   * A value outside a criterion's own domain is *dropped*, not refused: the id is one that was
+   * asked for, so this is an answer to the right question with a wrong value in it, and the
+   * criterion simply does not match. An unknown **id** is the other case, refused above.
+   */
   it('drops a value that is not in the criterion’s vocabulary', async () => {
     const extraction = JSON.stringify({
       findings: [
@@ -206,6 +211,56 @@ describe('the agent against a model that answers badly', () => {
     // The note was read and reported, so it is not refused — it simply does not
     // satisfy a criterion whose answer this node does not accept.
     expect(assessment.notesRead).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
+  });
+
+  /**
+   * QA's finding on `cohort-dev`, as a test (SUP-1278).
+   *
+   * The live Router answered every `criterionId` with an id from the **attribute class** list.
+   * Before this check that answer was accepted: `domainOf('dx.c50')` is `undefined`, the value
+   * filter kept the entry on `?? true`, `satisfies` then found no `dx.primary` value, the first
+   * criterion dropped every note, and the run reported a cohort of zero with `notesRefused: 0` —
+   * a wrong answer that read as a healthy one. It is now a refused note, which makes the run
+   * `not-answerable` instead of quietly empty.
+   */
+  it('refuses a finding whose criterion ids come from the attribute-class list', async () => {
+    const extraction = JSON.stringify({
+      findings: ['CLN-0001', 'CLN-0002', 'CLN-0003'].map((noteId) => ({
+        noteId,
+        values: [
+          { criterionId: 'dx.c50', value: 'c50' },
+          { criterionId: 'age.band', value: '45-54' },
+          { criterionId: 'biomarker.x.presence', value: null },
+        ],
+        attributeClassesPresent: ['dx.c50', 'age.band'],
+      })),
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+
+    expect(assessment.notesRead).toBe(3);
+    expect(assessment.notesRefused).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
+    // The point of the fix: a count of zero now comes with a decision that says the run could not
+    // read the records, instead of looking like a cohort nobody qualified for.
+    expect(assessment.decision).toBe('not-answerable');
+    expect(assessment.labRequest).toBeUndefined();
+  });
+
+  it('refuses a finding naming an attribute class nobody asked for', async () => {
+    const extraction = JSON.stringify({
+      findings: [
+        {
+          noteId: 'CLN-0001',
+          values: [{ criterionId: 'dx.primary', value: 'c50' }],
+          attributeClassesPresent: ['smoking.status'],
+        },
+      ],
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    expect(assessment.notesRefused).toBe(3);
     expect(assessment.matchingCount).toBe(0);
   });
 
