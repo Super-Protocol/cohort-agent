@@ -37,6 +37,13 @@ verify, a rotated TLS leaf. Without this a node that lost the publication race w
 of its Pod — `openingAct` walks the brief's peers once and nothing re-arms it — and the only way
 to restart that Pod was a marketplace round trip that re-rolled the same dice.
 
+The window is still a window: past `COHORT_DRIVER_TIMEOUT_MS` the act reports `readiness` or the
+last refusal and nothing re-arms it, because a handshake that polled a peer forever would turn a
+boundary decision into a poll and would keep a misconfigured pair looking busy. What the detail
+carries is what the probe last saw on each host it is waiting for — a 403 or a redirect on the
+identity path is an auth proxy in front of a document the chart excludes from one, and it does not
+resolve itself.
+
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
 batch of notes, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
@@ -248,7 +255,7 @@ environment carries is where things are:
 | `RECORDS_MCP_HOST`, `RECORDS_MCP_PORT` | `records-mcp` | Where it listens. Defaults to `127.0.0.1:8082` — the Pod network, never the Ingress. |
 | `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it: `http://127.0.0.1:8082/mcp`, the same everywhere. |
 | `COHORT_STUDY_BRIEF` | `node` | A study brief from a file, overriding the pack's. Development and the suites. |
-| `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. |
+| `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. The timeout bounds the readiness probe **and** the handshake retries — one window per peer, half an hour by default — and nothing re-arms the act past it, so a recording that publishes its spaces over a longer stretch than that raises it. |
 
 The **study brief is in the signed pack** (`trust.study`), like the dataset pointer and everything
 else organization-specific: a chart value naming it would be rendered into the manifest and every

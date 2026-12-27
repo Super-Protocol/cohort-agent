@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { hexDigest, PinnedChannel } from '@cohort-agent/peer-attestation';
+import { hexDigest, isTransportReason, PinnedChannel } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type { HandshakeDecision } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -136,30 +136,55 @@ describe('the node starts its own session', () => {
    *
    * A readiness probe can only be true of a moment, so the window has to cover the handshake too:
    * all three runs SUP-1279 measured refused at `pin.transport` or `identity.fetch`, and each would
-   * have succeeded on its own a few seconds later. The refusal below is the first run's, verbatim.
-   * The handshake itself is stood in for because a transport failure between two live fixtures
-   * cannot be produced on cue; everything the retry then runs against is the real one.
+   * have succeeded on its own a few seconds later. Here the gateway answers for the platform and
+   * for a document the gate publishes while the handshake endpoints behind it 404 — the state the
+   * probe cannot exclude, because it can only be true of the moment it ran. Each refused attempt
+   * discards the channel, so the verdict the fixture's own document earned does not survive into
+   * the attempt that reaches the real gate.
    */
   it('asks again after a refusal the environment produced', async () => {
     cohort = await start(briefWith(['dx.c50', 'age.band']));
     const pharma = cohort.peer('pharma');
     const clinic = cohort.peer('clinic');
+    clinic.fake.forwardTo(null);
 
-    const real = pharma.handshake.initiate.bind(pharma.handshake);
-    let refusalsLeft = 2;
-    vi.spyOn(pharma.handshake, 'initiate').mockImplementation(async (args) => {
-      if (refusalsLeft > 0) {
-        refusalsLeft -= 1;
-        return transportRefusal(`https://${clinic.hostname}/.well-known/swarm-evidence`);
-      }
-      return await real(args);
-    });
-
-    const [outcome] = await pharma.driver.openingAct();
-    expect(outcome?.stage).toBe('criteria-sent');
-    expect(pharma.driver.handshakeAttempts).toBe(3);
-    await clinic.sessionState.quiet();
+    const opening = pharma.driver.openingAct();
+    const arrival = setTimeout(() => clinic.fake.forwardTo(clinic.gateOrigin), 300);
+    try {
+      const [outcome] = await opening;
+      expect(outcome?.stage).toBe('criteria-sent');
+      expect(pharma.driver.handshakeAttempts).toBeGreaterThan(1);
+      // One criteria message for the attempt that was ADMITTED, and none for the refused ones.
+      expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toHaveLength(1);
+      await clinic.sessionState.quiet();
+    } finally {
+      clearTimeout(arrival);
+    }
   }, 120_000);
+
+  /**
+   * The same condition, as the refusal `OutboundHandshakeService` hands back for it.
+   *
+   * The attestation pipeline codes a transport failure (`pin.transport`, `identity.fetch`) and the
+   * protocol steps after it did not, so a gate that is not serving the handshake yet came back as
+   * `error.protocol` with nothing but prose — the SUP-1279 failure moved one step later, and the
+   * node went idle on it just the same.
+   */
+  it('codes a gate that is not serving the handshake as a transport refusal', async () => {
+    cohort = await start(PHARMA_BRIEF);
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    clinic.fake.forwardTo(null);
+
+    const decision = await pharma.handshake.initiate({
+      peerOrganization: 'clinic',
+      datasetId: pharma.pharmaAgent.brief.datasetId,
+      proposal: pharma.pharmaAgent.proposal(),
+    });
+    expect(decision.outcome).toBe('ERROR');
+    expect(isTransportReason(decision.reason)).toBe(true);
+    expect(decision.reason).toContain('the hello to');
+  }, 60_000);
 
   /**
    * And a refusal that *is* the peer's answer stays final.
@@ -252,13 +277,3 @@ describe('the node starts its own session', () => {
 
 /** A port nothing listens on: the application behind the cloud gateway, not serving. */
 const INGRESS_ONLY = 'http://127.0.0.1:1';
-
-/** The refusal of SUP-1279's first run, in the shape `OutboundHandshakeService` hands one back. */
-function transportRefusal(url: string): HandshakeDecision {
-  return {
-    outcome: 'BLOCKED',
-    stage: 'attestation.tls-pin',
-    reason: `pin.transport: ${url} could not be read: fetch failed`,
-    exchangeHash: `sha256/${'A'.repeat(43)}`,
-  };
-}

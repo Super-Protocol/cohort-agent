@@ -153,12 +153,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // spent none of it (SUP-1279).
     const deadline = Date.now() + this.config.driver.readinessTimeoutMs;
 
-    const ready = await this.#waitForIdentity([this.config.hostname, hostname], deadline);
-    if (!ready) {
+    const waitingOn = await this.#waitForIdentity([this.config.hostname, hostname], deadline);
+    if (waitingOn !== null) {
       return {
         organization: peerOrganization,
         stage: 'readiness',
-        detail: 'no identity document became readable',
+        detail: `no identity document became readable: ${waitingOn}`,
       };
     }
 
@@ -332,22 +332,25 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * handshake. What this answers is "is the deployment serving yet", and a host that is not is a
    * retry rather than a refusal.
    */
-  async #waitForIdentity(hostnames: readonly string[], deadline: number): Promise<boolean> {
-    const pending = new Set(hostnames);
+  async #waitForIdentity(hostnames: readonly string[], deadline: number): Promise<string | null> {
+    const pending = new Map(hostnames.map((hostname) => [hostname, 'not asked yet']));
     while (pending.size > 0) {
-      if (this.#stopped) return false;
-      for (const hostname of [...pending]) {
-        if (await this.#identityReadable(hostname)) pending.delete(hostname);
+      if (this.#stopped) return 'the node is shutting down';
+      for (const hostname of [...pending.keys()]) {
+        const seen = await this.#identityReadable(hostname);
+        if (seen === null) pending.delete(hostname);
+        else pending.set(hostname, seen);
       }
       if (pending.size === 0) break;
+      const waitingOn = [...pending].map(([hostname, seen]) => `${hostname} (${seen})`).join(', ');
       if (Date.now() >= deadline) {
-        this.#logger.warn(`no identity document on ${[...pending].join(', ')} within the readiness window`);
-        return false;
+        this.#logger.warn(`no identity document within the readiness window: ${waitingOn}`);
+        return waitingOn;
       }
-      this.#logger.log(`waiting for an identity document on ${[...pending].join(', ')}`);
+      this.#logger.log(`waiting for an identity document on ${waitingOn}`);
       await sleep(this.config.driver.readinessIntervalMs);
     }
-    return true;
+    return null;
   }
 
   /**
@@ -402,16 +405,25 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     return `spiffe://${hostname}/cohort-agent/node/${'0'.repeat(12)}`;
   }
 
-  async #identityReadable(hostname: string): Promise<boolean> {
+  /**
+   * One probe: `null` when the document is being served, and what was seen instead when it is not.
+   *
+   * What was seen is carried rather than dropped because this probe now gates the whole opening
+   * act. A 403 or a redirect on this path is an auth proxy in front of a document that is meant to
+   * be unauthenticated — measured on `cohort-dev` and the reason the chart excludes it
+   * (`IdentityController`) — and it will not resolve itself, so an operator reading a node that is
+   * waiting has to be able to tell it from a peer that is simply not published yet.
+   */
+  async #identityReadable(hostname: string): Promise<string | null> {
     this.#readinessAttempts += 1;
     const channel = new PinnedChannel({ hostname, ...this.channelOptions(hostname) } as PinnedChannelOptions);
     try {
       const response = await channel.fetch(`${channel.origin}${IDENTITY_PATH}`, {
         headers: { accept: 'application/json' },
       });
-      return response.ok;
-    } catch {
-      return false;
+      return response.ok ? null : `answered ${response.status}`;
+    } catch (cause) {
+      return messageOf(cause);
     } finally {
       await channel.close();
     }
