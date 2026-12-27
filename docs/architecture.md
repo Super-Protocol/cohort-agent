@@ -4,12 +4,14 @@ Status: revised after Developer and DevOps review (SUP-1238, stage 1 of SUP-1237
 Date: 2026-12-27. Platform facts below were checked against `Super-Protocol/swarm-cloud` at
 `develop` commit `6a10571e` and against live clouds on 2026-12-27; each one names where it came from.
 Engine facts marked "measured" come from the Cedar spike (SUP-1240) on `@cedar-policy/cedar-wasm` 4.16.0.
+PSI facts marked "measured" come from the PSI spike (SUP-1239, `spikes/psi/FINDINGS.md`, merged as
+`f5ecdd5`) on `@openmined/psi.js` 2.0.6.
 
 This document fixes the architecture of the Cohort Agent application: what it reuses from the
 platform, what it builds, and what the three outcomes of the storyboard actually prove. Each
-decision has an ADR in `docs/adr/` with the alternatives that were considered. Where a decision
-depends on a stage-1 spike that has not reported yet (SUP-1239 PSI), the document states the
-default and what would change it.
+decision has an ADR in `docs/adr/` with the alternatives that were considered. Both stage-1 spikes
+(SUP-1239 PSI, SUP-1240 Cedar) have reported; where this document relied on a default before the
+spike, it now states the measured choice and the follow-up the spike left open.
 
 Vocabulary used throughout:
 
@@ -259,7 +261,7 @@ is consumed in its native language.
 | Evidence verification | `@swarm-cloud/swarm-attestation` (to be published as `@super-protocol/swarm-attestation`, SUP-1259) | swarm-cloud `develop` `6a10571e` (vendored until published) | The platform verifier; the only honest way to say "we verify Deployment Evidence" |
 | Root TEE quote | `@super-protocol/attestation-wasm` 0.1.1, `@super-protocol/attestation-common` 0.1.1 | npm, both Business Source License 1.1 (`package.json` mislabels it `BSL-1.0`, fix in SUP-1263) | What the Chrome extension uses; confined to `pin-root` and `verify`, never imported by the runtime images (SUP-1260) |
 | Boundaries | `@cedar-policy/cedar-wasm` 4.16.0 (Cedar language 4.7) | Apache-2.0 | Official Cedar engine compiled to WASM; SUP-1240 measured 189 ms cold start, 2.1 ms per decision, 0.73 ms with the set pre-parsed, deterministic across machines |
-| PSI | `@openmined/psi.js` 2.0.6 (default), APSI if SUP-1239 says so | Apache-2.0 | Decided by measured numbers in SUP-1239 |
+| PSI | `@openmined/psi.js` 2.0.6, `DataStructure::Raw`, cardinality mode (`revealIntersection = false`) | Apache-2.0 (npm, lockfile integrity `sha512-ZJVe0A…`) | Decided by measured numbers in SUP-1239 (5.4): the only candidate with a Node binding and a protocol-level cardinality-only mode; correct at 10k and 100k; `Raw` rather than the default GCS because of two measured GCS defects. APSI 2.0.0 is ~24× faster but its receiver always learns which of its items matched; private-join-and-compute cannot complete 10k × 10k as shipped |
 | Passport, JWS | `jose` 6.x, `@peculiar/x509` | MIT | Already peer dependencies of the verifier |
 | Receipts | `@opentelemetry/api` 1.10, `@opentelemetry/sdk-node` 0.303 | Apache-2.0 | Standard SDK; standard OTLP JSON on disk |
 | A2A | `@a2a-js/sdk` 1.3 | Apache-2.0 | The reference JS SDK of the A2A project; `fetchImpl` carries the pinned channel |
@@ -269,7 +271,8 @@ is consumed in its native language.
 
 Deviations from "NestJS everywhere": `verify` is a plain Node CLI (no DI container, so it stays
 auditable and starts fast); the PSI binding is a thin package around the chosen library with no
-framework dependency so it can be swapped after SUP-1239 without touching the node.
+framework dependency so the WebAssembly binding can be swapped for a native one later (the
+follow-up SUP-1239 left open, 5.4) without touching the node.
 
 ## 4. Decision 3 — Boundary model (ADR-003)
 
@@ -484,6 +487,53 @@ over a verified confidential endpoint; it may not say the model endpoint is atte
 labs (section 9). Five Router API keys, one per deployment, are minted by a human under a normal
 Router account (SUP-1241) and travel only in the organization pack.
 
+### 5.4 PSI party — the measured configuration (SUP-1239)
+
+Everything in this section is measured, not quoted: `spikes/psi/FINDINGS.md` (SUP-1239, PR #3,
+merged as `f5ecdd5`), on `sp-agent-house` (8 vCPU), two containers on a private bridge network,
+every protocol byte over mutually authenticated TLS 1.3, every run checked against a known
+intersection. `packages/psi` implements `PsiParty` with exactly this configuration.
+
+- **Library.** `@openmined/psi.js` 2.0.6 from npm (Apache-2.0, pinned by the lockfile integrity
+  hash): ECDH-PSI over NIST P-256, WebAssembly. It is the only candidate with a Node binding and
+  the only one with a protocol-level cardinality-only mode. Microsoft APSI 2.0.0 answers
+  10k × 10k in ~1.2 s against ~29 s here, but its receiver always learns *which* of its own items
+  matched, so `outputKind: "psi-cardinality"` would be the application discarding data it was
+  handed — a courtesy, not a protocol property — and it needs a C++ sidecar in the attested image.
+  Google private-join-and-compute cannot complete a 10k × 10k run as shipped (its reference CLIs
+  hit gRPC's 4 MiB default message limit) and its `master` has not compiled since 2026-12-17.
+- **Container: `DataStructure::Raw`, not the library's default GCS.** Two GCS defects were
+  measured: `GCS::Create` computes `hash_range = n² / fpr` as `int64_t` and overflows above
+  96,038 inputs at `fpr = 1e-9` (so 100k × 100k does not run with GCS at that rate), and with a
+  small server set against ≥ 43,000 client inputs the Golomb coder writes out of bounds — a trap
+  in WebAssembly, a heap overflow in a native build. `Raw` has no false positives and no `fpr`,
+  costs no time, and costs ~40% more bytes, all in the setup message.
+- **Mode: `revealIntersection = false` on both sides.** The server sorts its response
+  (`psi_server.cpp`, v2.0.6) so the client cannot map matches back to its own items, and rejects
+  a request whose flag disagrees. This is what `psi-cardinality` means in the boundary model.
+- **Keys: a fresh client key per session.** Upstream's SECURITY.md: a reused client key lets the
+  server see members join or leave the client's set across runs. The PSI key lives exactly as
+  long as the passport that authorised the run.
+- **Rounds: two `PsiRound` messages.** The client's blinded set; then the server's setup message
+  and response together.
+- **Set sizes are public** in every candidate (inferable from message lengths). `PsiRound` carries
+  no sizes, receipts bucket them (`psi.input_size_self_bucket`), and the storyboard must not claim
+  sizes are hidden (section 9). Padding to a declared bucket is possible and implemented by none
+  of the libraries.
+- **Guard.** The wrapper refuses `max(nClient, nServer) > sqrt(INT64_MAX × fpr)` before calling
+  the library, unit-tested at 96,038 / 96,039. With `Raw` this is defence in depth.
+- **Errors are opaque.** The WebAssembly binding surfaces every failure as `Error: Assertion
+  failed` or an embind `BindingError`; the node records its own context in the `psi.run` receipt
+  and never relies on the library's message.
+- **Performance, WebAssembly binding.** ~29 s at 10k × 10k, ~291 s at 100k × 100k, linear. The
+  storyboard's cohort sizes (hundreds to a few thousand identifiers) take seconds. The setup
+  message depends only on the server's set, key and declared client size and is precomputed at
+  session start (78 s of the 291 s at 100k; with `Raw` it is valid for any client size). A native
+  binding behind a sidecar was **not measured** and is a follow-up, not a blocker for stages 2–3:
+  `PsiParty` is the one seam, so swapping the binding touches one package. Until the
+  out-of-bounds write above is fixed or guarded upstream, a native build is more dangerous than
+  the slow one, not less.
+
 ## 6. Decision 5 — Agent passport (ADR-005)
 
 - **SPIFFE ID**: the stable identity `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>` is
@@ -667,7 +717,7 @@ Residual risks and their owners are in ADR-008.
 | Stage | This document's inputs |
 |---|---|
 | 2 — core | ADR-001, 002, 003, 004, 006; `packages/peer-attestation`, `boundary`, `egress`, `receipts`; `apps/gate`, `apps/node` with the handshake and the outcomes; SUP-1259 and SUP-1260 run in parallel; the hardware-bound signer requirement is a **stand** requirement (SUP-1258), not a code switch |
-| 3 — PSI, passport, local agent, dashboard | ADR-005, SUP-1239, `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
+| 3 — PSI, passport, local agent, dashboard | ADR-005, section 5.4 (SUP-1239 result), `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready |
 | 4 — verify, listing, deployments, recording | ADR-007, SUP-1251, two deployments to read the digest, Lab C version on the stand in the fixed order |
 
 ## 11. Open questions
@@ -681,7 +731,7 @@ Residual risks and their owners are in ADR-008.
 | Q5 | Lab C listing version on the stand | QA/Developer (SUP-1251) | stage 4 | Answered from code: one-app slice seeding works, prerelease semver accepted, adoption never offers it as an upgrade; the `currentVersionId` trap is handled by the deploy order in section 8. To be tried on the stand in SUP-1251. |
 | Q6 | Header digests: one value per (cloud build, listing version); with both clouds on the same build the two header values are equal by design | Design Engineer, Videographer (via CEO) | stage 3 | Open: the storyboard and visual language to reflect it. |
 | Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
-| Q8 | PSI library, measured | Developer (SUP-1239) | stage 3 | Open. |
+| Q8 | PSI library, measured | Developer (SUP-1239) | stage 3 | Answered 2026-12-27 (`spikes/psi/FINDINGS.md`, merged `f5ecdd5`): `@openmined/psi.js` 2.0.6, `DataStructure::Raw`, cardinality mode, fresh client key per session — section 5.4. Left open, not blocking: speed and build reproducibility of a native binding, needed only if a live 100k × 100k run is ever wanted. Two upstream defect reports are pending Denis's go-ahead (outbound action). |
 | Q9 | Cedar WASM expressiveness, determinism and policy-set hash stability | Developer (SUP-1240) | stage 2 | Answered yes on all three; the meaning hash in 4.5 is the spike's. |
 | Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). |
 | Q11 | Hostnames and trust domains | CTO, DevOps | stage 4 | Answered: marketplace-managed `conf-apps.superprotocol.dev`, no zone conflict; hostnames chosen explicitly and frozen for the recording window (SUP-1258 carries it). |
