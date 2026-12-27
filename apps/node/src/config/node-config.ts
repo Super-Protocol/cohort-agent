@@ -78,9 +78,16 @@ export interface NodeConfig {
 /**
  * How long the opening act waits for a deployment to appear, and how often it looks.
  *
- * A cluster space that is not published yet has no routable hostname, so a peer that is not there
- * is a retry; the deadline is what keeps the retry from being forever. `autostart: false` is for
- * the suites, which drive the act by hand so they can assert on its outcome.
+ * A deployment that is not serving yet is a retry; the deadline is what keeps the retry from being
+ * forever, and it bounds the handshake retries too — a refusal the environment produced is asked
+ * again inside the same window (`CohortDriverService`, SUP-1279). Nothing re-arms the act past it,
+ * so the window has to be long enough for a human to publish the cluster spaces of one recording:
+ * SUP-1252 stands up five deployments across two clouds, which is why the default is half an hour
+ * and not the ten minutes a two-node stand needed. The cost of the wait is one HTTPS GET per host
+ * per interval, and a Pod is ready on `/healthz` throughout.
+ *
+ * `autostart: false` is for the suites, which drive the act by hand so they can assert on its
+ * outcome.
  */
 export interface DriverConfig {
   readonly autostart: boolean;
@@ -135,7 +142,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     driver: {
       autostart: env.COHORT_DRIVER_AUTOSTART !== 'false',
       readinessIntervalMs: integer(env.COHORT_DRIVER_INTERVAL_MS, 5_000, 'COHORT_DRIVER_INTERVAL_MS'),
-      readinessTimeoutMs: integer(env.COHORT_DRIVER_TIMEOUT_MS, 10 * 60_000, 'COHORT_DRIVER_TIMEOUT_MS'),
+      readinessTimeoutMs: integer(env.COHORT_DRIVER_TIMEOUT_MS, 30 * 60_000, 'COHORT_DRIVER_TIMEOUT_MS'),
     },
     attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
     peers: pack.trust.peers,

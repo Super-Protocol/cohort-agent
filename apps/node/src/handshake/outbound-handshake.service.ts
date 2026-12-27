@@ -267,7 +267,7 @@ export class OutboundHandshakeService {
         exchangeHash: hash,
       });
     } catch (cause) {
-      return this.error('error.protocol', `the hello to ${hostname} failed: ${messageOf(cause)}`, hash, hostname);
+      return this.error('error.protocol', transportReason(`the hello to ${hostname} failed`, cause), hash, hostname);
     }
 
     const refusal = this.refusalOf(answer, hash, hostname);
@@ -298,7 +298,7 @@ export class OutboundHandshakeService {
         passportChain,
       });
     } catch (cause) {
-      return this.error('error.protocol', `the proof to ${hostname} failed: ${messageOf(cause)}`, hash, hostname);
+      return this.error('error.protocol', transportReason(`the proof to ${hostname} failed`, cause), hash, hostname);
     }
 
     // A node-side refusal — a passport this peer would not accept — comes back as
@@ -484,6 +484,21 @@ function challengeOf(answer: unknown): Challenge | undefined {
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * A request the pinned channel could not carry, under the reason code that says so.
+ *
+ * `post` throws for exactly three things — the fetch rejected, the gate answered a status that is
+ * neither a decision nor a refusal, the body was not JSON — and on a cloud all three are what a
+ * gate that is not serving yet looks like from outside. The code is the one the attestation
+ * pipeline uses for the same condition, so a caller that waits for a deployment to appear can tell
+ * this refusal from one the peer produced about itself without reading prose (`isTransportReason`,
+ * SUP-1279). The stage stays `error.protocol`: an ERROR is never rendered as a decision, and this
+ * one did not happen at a stage of the attestation pipeline.
+ */
+function transportReason(what: string, cause: unknown): string {
+  return `pin.transport: ${what}: ${messageOf(cause)}`;
 }
 
 const UNKNOWN_HASH = `sha256/${'A'.repeat(43)}`;
