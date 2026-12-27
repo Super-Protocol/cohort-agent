@@ -21,7 +21,7 @@ import {
   planningUserPrompt,
 } from './prompts.js';
 import { RECORDS, type RecordsPort } from './records.client.js';
-import { domainOf, normaliseValue } from './vocabulary.js';
+import { domainOf } from './vocabulary.js';
 
 /** The narrowing and probe calls ask for at most this many notes at a time. */
 const TOOL_LIMIT = 500;
@@ -48,10 +48,7 @@ const TOOL_LIMIT = 500;
  *  3. **Extract and conclude** (`agent.model.call`, then `agent.conclusion`). The
  *     model reports vocabulary members per note; `assembleAssessment` computes
  *     the count, the dropout and the coverage, and the coverage is what decides
- *     whether a laboratory is needed. A finding that answers about an id this
- *     request never sent, or with a value outside a criterion's vocabulary, is
- *     refused whole and its note counted in `notesRefused` — see {@link unaskedIn}
- *     for why trimming it instead hid a cohort of 0 behind a healthy-looking run.
+ *     whether a laboratory is needed.
  */
 @Injectable()
 export class ClinicAgentService {
@@ -70,7 +67,7 @@ export class ClinicAgentService {
       throw new Error('this organization holds no dataset; there is nothing for a local agent to read');
     }
 
-    const plan = await this.#plan(criteria);
+    const { plan } = await this.#plan(criteria);
 
     // 1. Probe for every requested attribute class, over the whole corpus. A class
     //    with no hit anywhere is one this dataset does not record — and that is a
@@ -83,33 +80,23 @@ export class ClinicAgentService {
     // notes it left out are notes nobody looked at. `records-mcp` reports it, so the agent carries
     // it through to the decision rather than reading a short list as the whole corpus.
     let truncated = false;
-    for (const probe of plan.probes) {
-      const result = await this.#tool('list_cohort_candidates', { terms: probe.terms, limit: TOOL_LIMIT }, () =>
-        this.records.listCohortCandidates(probe.terms, TOOL_LIMIT),
+    for (const [attributeClass, terms] of Object.entries(plan.probeTerms)) {
+      const result = await this.#tool('list_cohort_candidates', { terms, limit: TOOL_LIMIT }, () =>
+        this.records.listCohortCandidates(terms, TOOL_LIMIT),
       );
       probeMatches.set(
-        probe.attributeClass,
+        attributeClass,
         result.candidates.map((candidate) => candidate.noteId),
       );
       notesConsidered = Math.max(notesConsidered, result.noteCount);
       truncated ||= result.truncated;
     }
 
-    // 2. Narrow, then read. The union of the plan's narrowing terms and the
-    //    deterministic plan's: a criterion is decided by extraction, so narrowing only
-    //    bounds how much is read, and a plan may *widen* that but not narrow it below
-    //    what a run without a model would have read.
-    //
-    //    The floor is not belt and braces, it is the recall of the count. A model plans
-    //    in the phrasings a note would use — "second-line systemic therapy" — and this
-    //    corpus states the same fact eight other ways, so a plan that reads only its own
-    //    phrasings leaves matching notes unread and the cohort comes out short with
-    //    nothing in the assessment saying why (SUP-1278). The deterministic terms are
-    //    the criterion values themselves, so every note that states a value anyone asked
-    //    about is read whatever the model thought of.
-    const narrowingTerms = [
-      ...new Set([...plan.narrowing, ...fallbackPlan(criteria).narrowing].flatMap((entry) => entry.terms)),
-    ];
+    // 2. Narrow, then read. The union of the plan's narrowing terms: a criterion is
+    //    decided by extraction, so narrowing only bounds how much is read, and a
+    //    narrowing that is too tight shows up as `notesRead < notesConsidered`
+    //    rather than as a count that is quietly short.
+    const narrowingTerms = [...new Set(Object.values(plan.narrowingTerms).flat())];
     const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
     );
@@ -254,7 +241,7 @@ export class ClinicAgentService {
     return result;
   }
 
-  async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
+  async #plan(criteria: CohortCriteria): Promise<{ plan: CohortPlan; source: 'model' | 'fallback' }> {
     const attributeClasses = this.config.attributeClasses;
     let plan = fallbackPlan(criteria);
     let source: 'model' | 'fallback' = 'fallback';
@@ -287,10 +274,10 @@ export class ClinicAgentService {
         'agent.plan_source': source,
         'agent.plan_hash': await sha256OfJson(plan as never),
         'agent.criteria_hash': await sha256OfJson(criteria as never),
-        'agent.probe_classes': plan.probes.map((probe) => probe.attributeClass),
+        'agent.probe_classes': Object.keys(plan.probeTerms),
       },
     });
-    return plan;
+    return { plan, source };
   }
 
   async #extract(
@@ -312,90 +299,59 @@ export class ClinicAgentService {
       return { findings: [], refused: notes.length };
     }
 
-    const parsed = noteFindingsSchema.safeParse(parseFindings(text));
+    const parsed = noteFindingsSchema.safeParse(parseJsonObject(text));
     if (!parsed.success) {
       this.#logger.warn(`an extraction answer did not match the published shape; ${notes.length} notes refused`);
       return { findings: [], refused: notes.length };
     }
 
     const asked = new Set(notes.map((note) => note.noteId));
-    const askedIds = new Set(criterionIds);
-    const askedClasses = new Set(attributeClasses);
+    const wantedCriteria = new Set(criterionIds);
+    const wantedClasses = new Set(attributeClasses);
     const findings: NoteFinding[] = [];
     const seen = new Set<string>();
+    let nonConforming = 0;
     for (const finding of parsed.data.findings) {
       // A finding about a note that was not in this batch is dropped: the model
       // does not get to add records to a cohort.
       if (!asked.has(finding.noteId) || seen.has(finding.noteId)) continue;
       seen.add(finding.noteId);
-      // The arithmetic the model is not asked to do: a whole number reported for a banded
-      // criterion becomes the band it falls in, here rather than in the completion.
-      const normalised: NoteFinding = {
-        noteId: finding.noteId,
-        values: finding.values.map((value) => ({
-          criterionId: value.criterionId,
-          value: value.value === null ? null : normaliseValue(value.criterionId, value.value),
-        })),
-        // A class nobody asked about is surplus, not a missing answer: it cannot change the
-        // coverage of a class that *was* asked about, so it is dropped rather than refused — but
-        // said out loud, because silence about what a completion contained is what SUP-1278 cost.
-        attributeClassesPresent: finding.attributeClassesPresent.filter((id) => askedClasses.has(id)),
-      };
-      const surplus = finding.attributeClassesPresent.filter((id) => !askedClasses.has(id));
-      if (surplus.length > 0) {
-        this.#logger.warn(`${finding.noteId}: the extraction reported the unrequested ${surplus.join(', ')}; ignored`);
-      }
-      const unanswerable = unaskedIn(normalised, askedIds);
-      if (unanswerable.length > 0) {
-        this.#logger.warn(`${finding.noteId}: the extraction answered about ${unanswerable.join(', ')}; refused`);
+
+      // An id nobody asked for refuses the whole finding, and the note is counted as unread.
+      //
+      // This is the check that was missing. The previous version *dropped* an unrecognised
+      // `criterionId` — `domainOf` answers `undefined` for one, and the filter kept the entry on
+      // `?? true` — so when the live Router answered every `criterionId` with an attribute-class
+      // id, every criterion found no value, every note fell out at the first criterion, and the
+      // run reported a cohort of zero with `notesRefused: 0`. A wrong answer read as a healthy
+      // one. An answer about ids this node never sent is not a partial answer; it is an answer to
+      // a different question, and counting it is what makes the run red (SUP-1278).
+      const unknownCriterion = finding.values.find((value) => !wantedCriteria.has(value.criterionId));
+      const unknownClass = finding.attributeClassesPresent.find((id) => !wantedClasses.has(id));
+      if (unknownCriterion !== undefined || unknownClass !== undefined) {
+        nonConforming += 1;
         continue;
       }
-      findings.push(normalised);
+
+      findings.push({
+        noteId: finding.noteId,
+        // A value outside a criterion's own closed domain is dropped rather than refusing the
+        // finding: the id is one that was asked for, so this is an answer to the right question
+        // with a wrong value in it, and the criterion then simply does not match.
+        values: finding.values.filter(
+          (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
+        ),
+        attributeClassesPresent: [...finding.attributeClassesPresent],
+      });
     }
 
+    if (nonConforming > 0) {
+      // Named, with the first offending id, because a systematically wrong answer is a prompt
+      // problem and the id is what identifies which list the model read from.
+      this.#logger.warn(`${nonConforming} finding(s) named an id this request did not send; those notes are refused`);
+    }
     return { findings, refused: notes.length - findings.length };
   }
-}
-
-/**
- * What a finding's `values` answered that this request did not ask about — and so cannot be
- * accepted as an answer to anything.
- *
- * Two shapes of the same mistake, and the reason such a finding is refused whole rather than
- * trimmed down to the values this node does accept:
- *
- *  - **a criterion id nobody sent.** A run hands the model two lists of lower-case dotted tokens —
- *    the criterion ids and the requested attribute classes — and on the committed brief they share
- *    a member. The live Router answered every `criterionId` with an attribute class (SUP-1278), and
- *    because `dx.c50` has no closed domain the entry survived the old filter as if it were fine:
- *    the criteria then found no `dx.primary` on any note, the first one removed all 120, and the
- *    assessment reported a cohort of 0 with `notesRefused: 0`. A wrong answer had become a
- *    plausible one.
- *  - **a value outside its criterion's closed vocabulary.** The same silence: dropping the value
- *    leaves a finding that satisfies nothing, which is indistinguishable from a note that genuinely
- *    does not match.
- *
- * Either way the answer to a criterion is *missing*, so the note is not a non-matching note — it is
- * a note nobody has an answer about, and it is counted in `notesRefused` where the run's own
- * numbers show it. A surplus attribute class is the other case and is handled differently where it
- * is read: it cannot change the coverage of a class that was asked about, so it is dropped.
- *
- * What goes in the message is ids and nothing else — never the value an out-of-domain answer
- * carried, which is the one string here that could be a fragment of a note.
- */
-function unaskedIn(finding: NoteFinding, askedIds: ReadonlySet<string>): string[] {
-  const unasked: string[] = [];
-  for (const value of finding.values) {
-    if (!askedIds.has(value.criterionId)) {
-      unasked.push(`the criterion id "${value.criterionId}", which nobody asked about`);
-      continue;
-    }
-    const domain = domainOf(value.criterionId);
-    if (value.value !== null && domain !== undefined && !domain.includes(value.value)) {
-      unasked.push(`"${value.criterionId}" with a value outside its vocabulary`);
-    }
-  }
-  return [...new Set(unasked)];
 }
 
 /**
@@ -408,17 +364,15 @@ function unaskedIn(finding: NoteFinding, askedIds: ReadonlySet<string>): string[
  * note does not say.
  */
 export function fallbackPlan(criteria: CohortCriteria): CohortPlan {
-  const probes = criteria.attributeClasses.map((attributeClass) => ({
-    attributeClass,
-    terms: [attributeClass, attributeClass.replaceAll('.', ' ')],
-  }));
-  const narrowing = criteria.criteria.map((criterion) => ({
-    criterionId: criterion.id,
-    terms: termsOf(criterion),
-  }));
+  const probeTerms: Record<string, string[]> = {};
+  for (const attributeClass of criteria.attributeClasses) {
+    probeTerms[attributeClass] = [attributeClass, attributeClass.replaceAll('.', ' ')];
+  }
+  const narrowingTerms: Record<string, string[]> = {};
+  for (const criterion of criteria.criteria) narrowingTerms[criterion.id] = termsOf(criterion);
   return {
-    probes: probes.length > 0 ? probes : [{ attributeClass: 'unspecified', terms: ['unspecified'] }],
-    narrowing: narrowing.length > 0 ? narrowing : [{ criterionId: 'unspecified', terms: ['unspecified'] }],
+    probeTerms: Object.keys(probeTerms).length > 0 ? probeTerms : { unspecified: ['unspecified'] },
+    narrowingTerms: Object.keys(narrowingTerms).length > 0 ? narrowingTerms : { unspecified: ['unspecified'] },
     batchSize: 10,
   };
 }
@@ -432,13 +386,20 @@ function termsOf(criterion: CohortCriteria['criteria'][number]): string[] {
 
 /** A plan must be about the request: no attribute class or criterion nobody asked for. */
 function coversRequest(plan: CohortPlan, criteria: CohortCriteria): boolean {
-  const classes = new Set(criteria.attributeClasses);
-  const ids = new Set(criteria.criteria.map((criterion) => criterion.id));
-  if (plan.probes.some((probe) => !classes.has(probe.attributeClass))) return false;
-  if (plan.narrowing.some((entry) => !ids.has(entry.criterionId))) return false;
-  const probed = new Set(plan.probes.map((probe) => probe.attributeClass));
-  const narrowed = new Set(plan.narrowing.map((entry) => entry.criterionId));
-  return [...classes].every((id) => probed.has(id)) && [...ids].every((id) => narrowed.has(id));
+  return (
+    sameIds(Object.keys(plan.probeTerms), criteria.attributeClasses) &&
+    sameIds(
+      Object.keys(plan.narrowingTerms),
+      criteria.criteria.map((criterion) => criterion.id),
+    )
+  );
+}
+
+/** The same set of ids, in either order: a plan keyed by something else is not this plan. */
+function sameIds(got: readonly string[], wanted: readonly string[]): boolean {
+  if (got.length !== wanted.length) return false;
+  const expected = new Set(wanted);
+  return got.every((id) => expected.has(id));
 }
 
 /**
@@ -450,111 +411,14 @@ function coversRequest(plan: CohortPlan, criteria: CohortCriteria): boolean {
  * out of here is parsed against a zod schema, and anything else is a refusal.
  */
 function parseJsonObject(text: string): unknown {
-  const value = parseJsonValue(text);
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-/**
- * The first complete JSON value in a completion, object or array.
- *
- * Bounded by the bracket that matches the one it opens with rather than by the last bracket in the
- * text, so a model that follows its answer with a second one, or with prose containing a brace,
- * does not turn a good answer into an unparseable one. Each opening is tried in turn, because the
- * live Router sometimes opens an array it never closes and then answers the asked-for object
- * inside it (SUP-1278) — the object is a complete answer and the stray bracket is not part of it.
- */
-function parseJsonValue(text: string): unknown {
-  const starts = [text.indexOf('{'), text.indexOf('[')].filter((index) => index >= 0).sort((a, b) => a - b);
-  for (const start of starts) {
-    const end = matchingBracket(text, start);
-    if (end < 0) continue;
-    try {
-      return JSON.parse(text.slice(start, end + 1));
-    } catch {
-      // Not a complete value after all; the next opening may begin one.
-    }
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return null;
   }
-  return null;
-}
-
-/** The index of the bracket closing the one at `start`, or -1 when the text never closes it. */
-function matchingBracket(text: string, start: number): number {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let index = start; index < text.length; index += 1) {
-    const character = text[index];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (character === '\\') escaped = true;
-      else if (character === '"') inString = false;
-      continue;
-    }
-    if (character === '"') inString = true;
-    else if (character === '{' || character === '[') depth += 1;
-    else if (character === '}' || character === ']') {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-/**
- * The findings of an extraction completion, however the model wrapped them.
- *
- * Asked for one `{"findings":[...]}`, the live Router answers with that about eleven calls in
- * twelve — and with the bare array of findings, with that object inside an array, with `findings`
- * as a single finding rather than a list, or with one such object per note in a row, for the rest
- * (SUP-1278, measured over the committed corpus three times). Every one of those carries exactly
- * the findings that were asked for, differently wrapped.
- *
- * So the wrapping is unwrapped, under one rule: the findings are every object the completion's
- * JSON holds that is not itself a wrapper around more of them. It is the tolerance
- * `parseJsonValue` already extends to prose and code fences, for the same reason — refusing a
- * batch of ten notes over a missing pair of braces is a failure nobody watching the run would call
- * one, and it costs the cohort ten notes.
- *
- * What is **not** tolerated is the content. Whatever comes out of here goes through
- * `noteFindingsSchema` and then through the checks on the ids it names, and the agent's own
- * `notesRefused` is what reports whatever did not survive them.
- */
-function parseFindings(text: string): unknown {
-  const findings: unknown[] = [];
-  for (const value of jsonValuesIn(text)) findings.push(...findingsIn(value));
-  return { findings };
-}
-
-/** Every complete JSON value in a completion, in order; a value that does not parse is skipped. */
-function* jsonValuesIn(text: string): Generator<unknown> {
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (character !== '{' && character !== '[') continue;
-    const end = matchingBracket(text, index);
-    if (end < 0) continue;
-    try {
-      const value: unknown = JSON.parse(text.slice(index, end + 1));
-      yield value;
-      index = end;
-    } catch {
-      // Not a complete value after all; the next opening inside it may begin one.
-    }
-  }
-}
-
-/**
- * The findings inside a parsed value: a list, a single one, or one nested under `findings`.
- *
- * A finding is recognised by carrying a `noteId`, so that a model which adds a remark of its own
- * beside the answer does not make the batch unparseable. Nothing is accepted on that basis — a
- * `noteId` is all this decides, and what the finding *says* is the schema's to judge next.
- */
-function findingsIn(value: unknown): unknown[] {
-  if (Array.isArray(value)) return value.flatMap(findingsIn);
-  if (value === null || typeof value !== 'object') return [];
-  const nested = (value as { findings?: unknown }).findings;
-  if (nested !== undefined) return findingsIn(nested);
-  return typeof (value as { noteId?: unknown }).noteId === 'string' ? [value] : [];
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {

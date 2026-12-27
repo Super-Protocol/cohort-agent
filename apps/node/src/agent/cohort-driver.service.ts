@@ -1,5 +1,12 @@
 import type { AdmittedSession, DraftCohortResult } from '@cohort-agent/egress';
-import { hexDigest, PeerVerifier, PinnedChannel, type PinnedChannelOptions } from '@cohort-agent/peer-attestation';
+import {
+  hexDigest,
+  IDENTITY_PATH,
+  isTransportReason,
+  PeerVerifier,
+  PinnedChannel,
+  type PinnedChannelOptions,
+} from '@cohort-agent/peer-attestation';
 import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
@@ -7,15 +14,13 @@ import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
 import { EgressService } from '../egress/egress.service.js';
-import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
 import type { CohortAssessment } from './contracts.js';
 import { PharmaAgentService } from './pharma-agent.service.js';
 import { SessionStateService } from './session-state.service.js';
-
-const EVIDENCE_PATH = '/.well-known/swarm-evidence';
 
 /**
  * What drives a session on a real deployment (SUP-1269 decision, 2026-12-27).
@@ -28,11 +33,12 @@ const EVIDENCE_PATH = '/.well-known/swarm-evidence';
  *
  * The mandate is the one the pack already carries, with no new parameter: a node that holds a
  * study brief is the requester, the peers it may talk to are the pack's peers, and where they are
- * and which digests are approved for them stay the pack's answer. On start the node waits until
- * its own evidence and the peer's evidence are readable — a cluster space that is not published
- * yet is a retry, not a failure — then initiates. Nothing about the handshake is relaxed by being
- * started here: the peer is attested first and the node evaluates its own proposal against its own
- * boundary before anything is sent.
+ * and which digests are approved for them stay the pack's answer. On start the node waits until its
+ * own gate and the peer's gate serve `/.well-known/cohort-agent/identity.json` — a deployment that
+ * is not serving yet is a retry, not a failure — then initiates, and asks again for as long as the
+ * window lasts while the refusal is the environment's rather than the peer's. Nothing about the
+ * handshake is relaxed by being started here: the peer is attested first and the node evaluates its
+ * own proposal against its own boundary before anything is sent.
  *
  * It is also where a cohort answer is carried back. The Clinic acknowledges a `CohortCriteria` at
  * once and reads its notes off the request (`InternalController`), so by the time there is
@@ -46,6 +52,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   #opening: Promise<void> | null = null;
   #stopped = false;
   #readinessAttempts = 0;
+  #handshakeAttempts = 0;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -88,13 +95,23 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * How many times an evidence endpoint has been asked.
+   * How many times a readiness probe has asked an identity endpoint.
    *
-   * A peer that is not published yet is a retry rather than a failure, and "it retried" is not
+   * A peer that is not serving yet is a retry rather than a failure, and "it retried" is not
    * something a log assertion should have to stand in for.
    */
   get readinessAttempts(): number {
     return this.#readinessAttempts;
+  }
+
+  /**
+   * How many handshakes the opening act has started, retries included.
+   *
+   * The same reason as above, for the other half of the wait: a refusal the environment produced is
+   * asked again, and a suite has to be able to say so without reading logs (SUP-1279).
+   */
+  get handshakeAttempts(): number {
+    return this.#handshakeAttempts;
   }
 
   /**
@@ -123,24 +140,34 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     return outcomes;
   }
 
-  /** Wait for evidence, handshake, and on ADMITTED send the criteria. */
+  /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
   async open(peerOrganization: string): Promise<OpeningOutcome> {
     const hostname = this.config.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
     if (hostname === undefined) {
       return { organization: peerOrganization, stage: 'error', detail: 'not a peer in this organization’s pack' };
     }
 
-    const ready = await this.#waitForEvidence([this.config.hostname, hostname]);
-    if (!ready) {
-      return { organization: peerOrganization, stage: 'evidence', detail: 'evidence did not become readable' };
+    // One window for the whole opening act against this peer. Waiting for a deployment to appear
+    // and asking again after a refusal that says it is not there yet are the same wait, measured
+    // from the same moment: a probe that passed on a host whose application was still booting has
+    // spent none of it (SUP-1279).
+    const deadline = Date.now() + this.config.driver.readinessTimeoutMs;
+
+    const waitingOn = await this.#waitForIdentity([this.config.hostname, hostname], deadline);
+    if (waitingOn !== null) {
+      return {
+        organization: peerOrganization,
+        stage: 'readiness',
+        detail: `no identity document became readable: ${waitingOn}`,
+      };
     }
 
     const proposal = this.pharma.proposal();
-    const decision = await this.handshake.initiate({
-      peerOrganization,
-      datasetId: this.pharma.brief.datasetId,
-      proposal,
-    });
+    const decision = await this.#handshakeWithin(
+      { peerOrganization, datasetId: this.pharma.brief.datasetId, proposal },
+      hostname,
+      deadline,
+    );
     if (decision.outcome !== 'ADMITTED') {
       this.#logger.log(`${peerOrganization}: ${decision.outcome} at ${decision.stage}`);
       return { organization: peerOrganization, stage: 'handshake', decision };
@@ -286,30 +313,82 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * Wait until every host's Deployment Evidence is readable.
+   * Wait until every host serves its identity document.
    *
-   * Only readability, not verification: `PeerVerifier` is what checks a bundle, and it runs inside
-   * the handshake a moment later. What this answers is "is there a deployment there yet", because
-   * a cluster space that has not been published has no routable hostname at all, and that is a
+   * **Not** `/.well-known/swarm-evidence`, which is where this probe started and what SUP-1279 was
+   * filed on: that path is answered by the platform ingress in front of the application, so it
+   * keeps answering while the cluster space is unpublished and while the application behind it is
+   * not serving at all. It was therefore true almost immediately and said nothing about whether a
+   * handshake could succeed — measured on `cohort-dev`, where a peer answered evidence with 200 and
+   * `identity.json` with 404 in the same second.
+   *
+   * `/.well-known/cohort-agent/identity.json` is this application's own document, served by the
+   * node's own gate out of keys that never leave `node`, so it cannot be answered by anything in
+   * front of it: the gate 503s until `node` has published one and the ingress 404s until the gate
+   * is there. That is the fact "this host can be handshaked with", and it is the one the verifier
+   * fetches a moment later anyway.
+   *
+   * Only readability, not verification: `PeerVerifier` is what checks a document, inside the
+   * handshake. What this answers is "is the deployment serving yet", and a host that is not is a
    * retry rather than a refusal.
    */
-  async #waitForEvidence(hostnames: readonly string[]): Promise<boolean> {
-    const deadline = Date.now() + this.config.driver.readinessTimeoutMs;
-    const pending = new Set(hostnames);
+  async #waitForIdentity(hostnames: readonly string[], deadline: number): Promise<string | null> {
+    const pending = new Map(hostnames.map((hostname) => [hostname, 'not asked yet']));
     while (pending.size > 0) {
-      if (this.#stopped) return false;
-      for (const hostname of [...pending]) {
-        if (await this.#evidenceReadable(hostname)) pending.delete(hostname);
+      if (this.#stopped) return 'the node is shutting down';
+      for (const hostname of [...pending.keys()]) {
+        const seen = await this.#identityReadable(hostname);
+        if (seen === null) pending.delete(hostname);
+        else pending.set(hostname, seen);
       }
       if (pending.size === 0) break;
+      const waitingOn = [...pending].map(([hostname, seen]) => `${hostname} (${seen})`).join(', ');
       if (Date.now() >= deadline) {
-        this.#logger.warn(`evidence is still unreadable for ${[...pending].join(', ')}`);
-        return false;
+        this.#logger.warn(`no identity document within the readiness window: ${waitingOn}`);
+        return waitingOn;
       }
-      this.#logger.log(`waiting for evidence on ${[...pending].join(', ')}`);
+      this.#logger.log(`waiting for an identity document on ${waitingOn}`);
       await sleep(this.config.driver.readinessIntervalMs);
     }
-    return true;
+    return null;
+  }
+
+  /**
+   * Initiate, and ask again while the refusal is the environment's answer rather than the peer's.
+   *
+   * A readiness probe can only be true of a moment, and a pair of deployments on a real cloud comes
+   * up in whatever order the platform publishes them. Without this, a node that lost that race was
+   * idle for the life of its Pod: `openingAct` walks the brief's peers once, `open` returns the
+   * BLOCKED decision, and nothing re-arms it — and on a published cluster space there is no way to
+   * restart that Pod short of a marketplace round trip that re-rolls the same dice (SUP-1279).
+   *
+   * What is asked again is exactly `TRANSPORT_REASONS`: a connection that was refused, or a
+   * well-known path that is not being served. None of those is a statement about the peer, and each
+   * of the three runs the issue measured was one of them. A DECLINED from either boundary engine, a
+   * digest the officer has not approved, an identity document that does not verify and a rotated
+   * TLS leaf are the opposite — they are the peer's own answer, they are what this handshake exists
+   * to produce, and they stay final however much window is left.
+   *
+   * The channel is discarded between attempts, so each one restarts from the TLS step. A peer whose
+   * Pod came up between two attempts terminates TLS on a leaf of its own, and a retry that kept the
+   * pin from before would read that as `pin.leaf-changed` — a refusal about the peer — rather than
+   * as the deployment it was waiting for.
+   */
+  async #handshakeWithin(args: InitiateArgs, hostname: string, deadline: number): Promise<HandshakeDecision> {
+    this.#handshakeAttempts += 1;
+    let decision = await this.handshake.initiate(args);
+    while (decision.outcome !== 'ADMITTED' && isTransportReason(decision.reason)) {
+      if (this.#stopped || Date.now() >= deadline) break;
+      this.#logger.log(
+        `${args.peerOrganization}: ${decision.outcome} at ${decision.stage} — ${decision.reason}; asking again`,
+      );
+      await sleep(this.config.driver.readinessIntervalMs);
+      if (this.#stopped) break;
+      await this.verifier.discard(hostname);
+      this.#handshakeAttempts += 1;
+      decision = await this.handshake.initiate(args);
+    }
+    return decision;
   }
 
   /**
@@ -326,16 +405,25 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     return `spiffe://${hostname}/cohort-agent/node/${'0'.repeat(12)}`;
   }
 
-  async #evidenceReadable(hostname: string): Promise<boolean> {
+  /**
+   * One probe: `null` when the document is being served, and what was seen instead when it is not.
+   *
+   * What was seen is carried rather than dropped because this probe now gates the whole opening
+   * act. A 403 or a redirect on this path is an auth proxy in front of a document that is meant to
+   * be unauthenticated — measured on `cohort-dev` and the reason the chart excludes it
+   * (`IdentityController`) — and it will not resolve itself, so an operator reading a node that is
+   * waiting has to be able to tell it from a peer that is simply not published yet.
+   */
+  async #identityReadable(hostname: string): Promise<string | null> {
     this.#readinessAttempts += 1;
     const channel = new PinnedChannel({ hostname, ...this.channelOptions(hostname) } as PinnedChannelOptions);
     try {
-      const response = await channel.fetch(`${channel.origin}${EVIDENCE_PATH}`, {
+      const response = await channel.fetch(`${channel.origin}${IDENTITY_PATH}`, {
         headers: { accept: 'application/json' },
       });
-      return response.ok;
-    } catch {
-      return false;
+      return response.ok ? null : `answered ${response.status}`;
+    } catch (cause) {
+      return messageOf(cause);
     } finally {
       await channel.close();
     }
@@ -345,7 +433,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 /** What one peer's opening act came to. */
 export interface OpeningOutcome {
   readonly organization: string;
-  readonly stage: 'evidence' | 'handshake' | 'egress' | 'criteria-sent' | 'error';
+  readonly stage: 'readiness' | 'handshake' | 'egress' | 'criteria-sent' | 'error';
   readonly decision?: HandshakeDecision;
   readonly session?: AdmittedSession;
   readonly response?: unknown;

@@ -1,6 +1,6 @@
 import type { CohortCriteria } from '@cohort-agent/schemas';
 
-import { bandsOf, domainOf } from './vocabulary.js';
+import { domainOf } from './vocabulary.js';
 
 /**
  * The prompts, committed.
@@ -16,20 +16,12 @@ import { bandsOf, domainOf } from './vocabulary.js';
  *  2. **Never restate a note.** The model is asked for values from a closed
  *     vocabulary, never for a summary, so there is no step in this loop whose
  *     natural output is text about a patient.
- *
- * A third rule was added in SUP-1278, after the live Router answered every
- * `criterionId` with an **attribute class** id and the cohort came out 0 with
- * nothing refused:
- *
- *  3. **Every id this application hands the model belongs to exactly one list,
- *     and the prompt says which list and quotes the id.** A run sends two lists
- *     of lower-case dotted tokens — the criterion ids and the requested attribute
- *     classes — and on the committed brief they even share a member (`age.band`),
- *     which is what made them look interchangeable. So each list now says where
- *     its ids may appear, each id is quoted so it cannot be read as part of the
- *     line it sits on, and `ClinicAgentService` refuses a finding that uses an id
- *     from the wrong list rather than dropping the value and counting the note as
- *     a non-match.
+ *  3. **An id is copied, never composed.** Every id a completion carries is either a key the
+ *     request listed or a value named in a list printed in the same message, and the prompt says
+ *     which field each list belongs to. This is not decoration: against the live Confidential
+ *     Router the earlier wording produced `criterionId` values taken from the *attribute class*
+ *     list on every call, which made every criterion drop every note and the cohort zero
+ *     (SUP-1278). The code refuses such an answer now; the prompt is what stops it arising.
  *
  * The prompts are also the determinism contract: with `temperature: 0`,
  * `top_p: 1` and a fixed seed, a fixed corpus and fixed criteria, the same
@@ -40,24 +32,21 @@ export const PLANNING_SYSTEM_PROMPT = [
   'You plan how to answer a cohort feasibility question from clinical discharge notes.',
   'You do not read notes yourself; you choose the search terms another tool will use.',
   '',
-  'Answer with a single JSON object and no other text.',
+  'Answer with a single JSON object and no other text, of exactly this shape:',
+  '{"probeTerms":{"<attribute class id>":["<phrase>", ...]},',
+  ' "narrowingTerms":{"<criterion id>":["<phrase>", ...]},',
+  ' "batchSize":<integer 1-20>}',
   '',
-  'The skeleton below carries every id this request is about, each one already in the place it',
-  'belongs: an attribute class under "attributeClass" in "probes", a criterion id under',
-  '"criterionId" in "narrowing". The two are separate lists of ids and are not interchangeable;',
-  'they may even share a member, which does not make them one list.',
+  'The ids are keys, and the request lists them. Use each list exactly once, copy each id exactly',
+  'as it is given, and add no key that is not in the list it belongs to.',
   '',
-  'So: copy the skeleton and change nothing in it but the empty "terms" arrays and "batchSize".',
-  'Do not add an entry, do not remove one, do not reorder them, and do not rewrite an id.',
-  '',
-  'Rules for what you do fill in:',
-  '- The terms of a "probes" entry are what a note would say if it reported that attribute class.',
-  '  If the notes never use any of them, that class is not recorded in this dataset, and finding',
-  '  that out is the point of the probe.',
-  '- The terms of a "narrowing" entry are what would appear in a note satisfying that criterion.',
-  '  Prefer several phrasings of the same fact over one exact phrase.',
-  '- Terms are case-insensitive substrings, 2 to 64 characters, at most 12 per entry.',
-  '- "batchSize" is how many notes to read per extraction call, an integer from 1 to 20.',
+  'Rules:',
+  '- "probeTerms" has one key per attribute class id, with terms a note would use if it reported',
+  '  that class. If the notes never use any of them, that class is not recorded here, and saying',
+  '  so is the point of the probe.',
+  '- "narrowingTerms" has one key per criterion id, with terms that would appear in a note',
+  '  satisfying it. Prefer several phrasings of the same fact over one exact phrase.',
+  '- Terms are case-insensitive substrings, 2 to 64 characters, at most 12 per key.',
 ].join('\n');
 
 export function planningUserPrompt(criteria: CohortCriteria, attributeClasses: readonly string[]): string {
@@ -65,42 +54,18 @@ export function planningUserPrompt(criteria: CohortCriteria, attributeClasses: r
     `Purpose: ${criteria.purpose}`,
     `Output kind: ${criteria.outputKind}`,
     '',
-    'What each criterion is satisfied by, so you can choose its terms. This is context, not part',
-    'of any id:',
-    ...criteria.criteria.map(
-      (criterion) => `- "${criterion.id}" is satisfied when it is ${criterion.op} ${describeValue(criterion.value)}`,
-    ),
+    'Attribute class ids — the keys of "probeTerms":',
+    ...criteria.attributeClasses.map((id) => `- ${id}`),
+    '',
+    'Criterion ids — the keys of "narrowingTerms", with what each asks for:',
+    ...criteria.criteria.map((criterion) => `- ${criterion.id} (${criterion.op} ${describeValue(criterion.value)})`),
     '',
     `Attribute classes this organization's policy set declares: ${attributeClasses.join(', ')}`,
     '',
     'Notes in this dataset are hospital discharge summaries written as prose. They state a',
     'diagnosis with an ICD-10 code, an age, a performance status and the line of systemic',
     'therapy, each phrased differently from note to note.',
-    '',
-    'The skeleton to fill in:',
-    planSkeleton(criteria),
   ].join('\n');
-}
-
-/**
- * The plan's shape with this request's ids already in place, for the model to fill in.
- *
- * A list of ids and a shape described separately is what SUP-1278 found the Router conflating: it
- * answered one list's ids in the other list's field, and a plan naming an id nobody asked for is
- * refused by `coversRequest`, so every live run fell back to the deterministic plan. An id the
- * model never has to place cannot be misplaced — what is left for it to decide is the terms, which
- * is the part of a plan a model is actually for.
- */
-function planSkeleton(criteria: CohortCriteria): string {
-  return JSON.stringify(
-    {
-      probes: criteria.attributeClasses.map((attributeClass) => ({ attributeClass, terms: [] as string[] })),
-      narrowing: criteria.criteria.map((criterion) => ({ criterionId: criterion.id, terms: [] as string[] })),
-      batchSize: 10,
-    },
-    null,
-    1,
-  );
 }
 
 export const EXTRACTION_SYSTEM_PROMPT = [
@@ -108,27 +73,24 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   '',
   'Answer with a single JSON object and no other text, of exactly this shape:',
   '{"findings":[{"noteId":"<as given>",',
-  '              "values":[{"criterionId":"<a criterion id>","value":"<vocabulary member>"|null}],',
-  '              "attributeClassesPresent":["<an attribute class>", ...]}]}',
+  '              "values":[{"criterionId":"<a criterion id>","value":"<a value of that criterion>"|null}],',
+  '              "attributeClassesPresent":["<an attribute class id>", ...]}]}',
   '',
-  'You are given two separate lists of ids, and they are not interchangeable:',
-  '- the CRITERION IDS, which are the only ids "criterionId" may take;',
-  '- the ATTRIBUTE CLASSES, which are the only ids "attributeClassesPresent" may contain.',
-  'Each id is quoted in the lists below. An id is that quoted token and nothing else — never the',
-  'whole line it sits on, never an id from the other list, and never one you invented. The two',
-  'lists may share a member; that does not make them one list.',
+  'The request gives you two different lists of ids, and they are not interchangeable:',
+  '- the **criterion ids** are the only ids "criterionId" may take;',
+  '- the **attribute class ids** are the only ids "attributeClassesPresent" may contain.',
+  'An id from one list is never valid in the other, even where the two lists share a name.',
+  'A finding that uses an id from the wrong list is discarded and the note is counted as unread.',
   '',
   'Rules:',
   '- One entry per note you were given, in the order you were given them.',
-  '- "values" must contain one entry for every criterion id and no other entry.',
-  '- "value" must be a member of that criterion\'s vocabulary, or null when the note does not',
+  '- "values" has one entry per criterion id, in the order the criteria are listed.',
+  '- "value" must be a member of that criterion\'s own value list, or null when the note does not',
   '  state it. Never a value you inferred from something other than the note.',
-  '- Where a criterion asks for the whole number the note states, report that number as a string',
-  '  and stop there. Which band it falls in is not yours to work out — the number is the whole',
-  '  answer, and this application puts it in its band itself.',
-  '- "attributeClassesPresent" lists an attribute class only when this note itself states a value',
-  '  for it. A class the note does not mention is absent from the list — do not copy the list of',
-  '  attribute classes back, and do not list a class because it was asked about.',
+  '- "attributeClassesPresent" lists only the attribute classes this note actually reports a value',
+  '  for. A class the note states no value for is absent from the list — including when the note',
+  '  says the measurement was not done, not requested, not reported or not available. A statement',
+  '  that something was not measured is not a value for it.',
   '- Never quote, summarise or paraphrase a note. Report values, nothing else.',
 ].join('\n');
 
@@ -138,44 +100,24 @@ export function extractionUserPrompt(args: {
   notes: readonly { noteId: string; text: string }[];
 }): string {
   return [
-    'CRITERION IDS — one "values" entry each, under "criterionId", exactly as quoted,',
-    'with what its "value" must be:',
-    ...args.criterionIds.map((id) => `- "${id}": ${answerFor(id)}`),
+    // The permitted ids per field, before anything else and in the field's own words. Without
+    // this the live Router answered `criterionId` with the attribute-class ids — the two lists sat
+    // next to each other with nothing saying which belonged to which field, and `age.band` is in
+    // both, which is very likely what made them look interchangeable (SUP-1278).
+    `criterionId must be exactly one of: ${args.criterionIds.join(', ')}`,
+    `attributeClassesPresent entries must be exactly one of: ${args.attributeClasses.join(', ')}`,
     '',
-    'ATTRIBUTE CLASSES — the only ids "attributeClassesPresent" may contain, exactly as quoted.',
-    'These are not criterion ids and never belong in "criterionId":',
-    ...args.attributeClasses.map((id) => `- "${id}"`),
+    'Criteria, with the only values each may take:',
+    ...args.criterionIds.map((id) => `- ${id}: ${(domainOf(id) ?? []).join(' | ') || '(no closed domain)'}`),
     '',
-    'How this dataset states these facts. Notes are hospital discharge summaries written as prose:',
-    'the age is a whole number, the diagnosis carries an ICD-10 code, and the line of systemic',
-    'therapy is the line the admission is about. A note describing the start of the line that',
-    'followed an earlier one reports that later line, not the earlier one, and a note reporting',
-    'that a number of earlier lines have failed reports the line after them — two earlier lines',
-    'and a regimen beginning now is a third line.',
+    'Attribute classes to report presence for:',
+    ...args.attributeClasses.map((id) => `- ${id}`),
+    '',
+    `Reminder: criterionId is one of ${args.criterionIds.join(', ')} and nothing else.`,
     '',
     'Notes:',
     ...args.notes.map((note) => ['', `=== ${note.noteId} ===`, note.text].join('\n')),
   ].join('\n');
-}
-
-/**
- * What a criterion's `value` must be: a member of its closed vocabulary, or — for a criterion
- * whose members are bands over a number — the number the note states.
- *
- * The second case is the one SUP-1278 added. Asking for `45-54` is asking the model to read 53 out
- * of a note *and* put it in a band, and the band is the part it got wrong; asking for the number
- * leaves it with only the reading, which is what it is for. `normaliseValue` does the rest, and a
- * model that names a band anyway is still answering a vocabulary member and is taken at its word.
- */
-function answerFor(criterionId: string): string {
-  const bands = bandsOf(criterionId);
-  if (bands !== undefined) {
-    return (
-      `the whole number the note states, as a string (this application puts it in one of ` +
-      `${bands.map((band) => band.member).join(' | ')} itself — do not do that yourself)`
-    );
-  }
-  return (domainOf(criterionId) ?? []).join(' | ') || '(no closed domain)';
 }
 
 function describeValue(value: CohortCriteria['criteria'][number]['value']): string {

@@ -15,10 +15,34 @@ message through the egress gateway.
 
 Nothing outside a Pod can reach `/internal/*` on a published cluster space (measured on
 `cohort-dev`, SUP-1269), so the node that holds a study brief is what begins the first act —
-`CohortDriverService`, on the mandate the pack already carries. It waits until its own evidence and
-the evidence of each organization the brief names are readable (a space that is not published yet
-is a retry, not a failure), attests the peer, evaluates its own proposal against its own boundary,
-handshakes, and on ADMITTED sends the criteria.
+`CohortDriverService`, on the mandate the pack already carries. It waits until its own gate and the
+gate of each organization the brief names serve `/.well-known/cohort-agent/identity.json` (a
+deployment that is not serving yet is a retry, not a failure), attests the peer, evaluates its own
+proposal against its own boundary, handshakes, and on ADMITTED sends the criteria.
+
+That path and not `/.well-known/swarm-evidence`, which is where the probe started and what SUP-1279
+was filed on: the evidence path is answered by the **platform ingress in front of the application**,
+so it keeps answering while the cluster space is unpublished and while nothing is serving behind it.
+On `cohort-dev` a peer answered evidence 200 and `identity.json` 404 in the same second and the act
+BLOCKED at `attestation.identity`. `identity.json` is this application's own document, served out of
+keys that never leave `node`, so the ingress cannot answer it — which makes it the fact "this host
+can be handshaked with".
+
+A probe can only be true of a moment, so the same window covers the handshake: a refusal whose
+reason is one of `TRANSPORT_REASONS` — a connection refused, a well-known path not being served —
+is asked again until the window runs out, with the channel discarded between attempts so each one
+re-pins. Everything else is the peer's own answer and stays final on the first one: a DECLINED from
+either boundary engine, a digest the officer has not approved, an identity document that does not
+verify, a rotated TLS leaf. Without this a node that lost the publication race was idle for the life
+of its Pod — `openingAct` walks the brief's peers once and nothing re-arms it — and the only way
+to restart that Pod was a marketplace round trip that re-rolled the same dice.
+
+The window is still a window: past `COHORT_DRIVER_TIMEOUT_MS` the act reports `readiness` or the
+last refusal and nothing re-arms it, because a handshake that polled a peer forever would turn a
+boundary decision into a poll and would keep a misconfigured pair looking busy. What the detail
+carries is what the probe last saw on each host it is waiting for — a 403 or a redirect on the
+identity path is an auth proxy in front of a document the chart excludes from one, and it does not
+resolve itself.
 
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
@@ -70,22 +94,15 @@ channel its evidence was verified on.
 | Part | Where | Decides |
 |---|---|---|
 | `records-mcp` | `apps/records-mcp` | Nothing. Three read-only tools over the organization's notes. |
-| The model | Confidential Router | What a note *says* — a member of a closed vocabulary, or the number the note states where the vocabulary's members are bands over one — and which terms would find a fact in prose. |
-| `ClinicAgentService` | `apps/node/src/agent` | Everything else: which band a stated number falls in, what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
+| The model | Confidential Router | What a note *says*, as members of a closed vocabulary, and which terms would find a fact in prose. |
+| `ClinicAgentService` | `apps/node/src/agent` | Everything else: what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
 
 That split is the answer to "can an agent be trusted at a privacy boundary". The
 model reads prose and reports vocabulary members; **the decision is computed**
 (`apps/node/src/agent/cohort.ts`), so a reviewer can check it and a test can pin
-it down.
-
-The line between the two is drawn at arithmetic, and SUP-1278 is why it is drawn
-there and not a step later. `age.band`'s members are bands over an age, and the
-note states the age as a number: asking the live Router for the band asked it to
-read 53 out of a note *and* put 53 in a band, and the band is the part it got
-wrong — 53 came back as `55-64`, 42 as `45-54`, consistently enough to move the
-cohort and never the same way twice. So the model is asked for the number and
-`normaliseValue` (`apps/node/src/agent/vocabulary.ts`) bands it. An answer this
-node will not take is handled in §5a.
+it down. A completion that does not parse, names a value outside a criterion's
+domain, or reports on a note that was not in the batch is dropped and counted —
+it never becomes a cohort member quietly.
 
 ## 3. The MCP server
 
@@ -173,68 +190,33 @@ Four things make that true, in descending order of how much work they do:
    | `seed` | `1248` | Fixed, so an endpoint that honours it answers the same way twice. |
    | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | A batch of ten notes' findings fits well inside it; a truncated completion does not parse and the batch is refused rather than half-counted. |
 
+5. **An id is copied, never composed.** Every id a completion carries is either a key the request
+   listed or a value named in a list printed in the same message, and the prompt says which field
+   each list belongs to. The first version of these prompts put the criteria and the attribute
+   classes next to each other with nothing saying which field each belonged to — and `age.band` is
+   in both — and the live Router answered `criterionId` from the wrong list on every call. The
+   plan's ids are now the **keys** of two objects rather than values the model restates, because a
+   model asked to restate an id in a value position restated the whole criterion line
+   (`"dx.primary eq c50"`). Both were measured, before and after (SUP-1278).
+
+What a live run does **not** reproduce is the cohort *count*: the model's plan picks the narrowing
+terms, so how many notes are read varies, and its reading of `age.band` matches an age to the
+nearest band label rather than to the band's range. Measured cohorts of 45, 45 and 46 against the
+corpus's own 47, with `dx.primary` and `therapy.line` exact over thirty readings. The exact 47 is
+the deterministic suite's assertion, where the reading is code; the live suite asserts the decision
+and the shapes of that defect — nothing systematically refused, a cohort that is not empty, and no
+criterion that removed every candidate.
+
    A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
    reorder floating-point reductions whatever the seed says. That is why point 1
    is first on this list and the verification of the claim is a test that runs the
    whole agent against the live Router twice
    (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
 
-## 5a. What the agent takes from a completion, and what it refuses
-
-SUP-1278 is the reason this section exists. The opt-in live suite caught the
-agent reporting a cohort of **0** with `notesRefused: 0`, `needs-lab`, and the
-right missing attribute class — a run whose every number looked healthy and whose
-cohort was nobody. The Router had answered every `criterionId` with an **attribute
-class** id, because a run hands the model two lists of lower-case dotted tokens
-and, on the committed brief, they even share a member (`age.band`). `dx.c50` has
-no closed domain, so the entry passed the vocabulary filter; `dx.primary` was then
-on no note; the first criterion removed all 120. A wrong answer had become a
-plausible one, and the thing that made it plausible was that the agent *dropped*
-what it would not accept instead of refusing it.
-
-So the rule is drawn at whether the answer to a criterion is missing or merely
-surplus:
-
-| What the completion did | What the agent does |
-|---|---|
-| Named a `criterionId` this request never sent | **Refuses the finding**; the note is counted in `notesRefused` |
-| Gave a value outside its criterion's closed vocabulary | **Refuses the finding**; same count |
-| Reported a note that was not in the batch, or reported one twice | Drops it — the model does not add records to a cohort |
-| Reported an attribute class nobody asked about (`dx.c34` beside the requested `dx.c50`) | Drops that class, keeps the note, logs it — surplus cannot change the coverage of a class that *was* asked about |
-| Stated the number for a banded criterion | Bands it (`normaliseValue`) |
-| Stated a number no band covers | `null` — a fact the request's vocabulary cannot express is a non-match, not a refusal |
-| Wrapped the findings differently than asked (bare array, an array around the object, `findings` as a single finding, one object per note, an array it never closes) | Unwraps and reads them |
-| Did not parse, or did not match the published shape | Refuses the whole batch |
-
-The last two are not the same leniency twice. Wrapping is not content: every one
-of those shapes carries exactly the findings that were asked for, they were all
-observed from the live Router over the committed corpus, and refusing ten notes
-over a missing pair of braces costs the cohort ten notes for a reason nobody
-watching the run would call a failure. What is never tolerated is what the
-findings *say* — that still goes through `noteFindingsSchema` and then through the
-checks on the ids it names.
-
-The planning call failed the same way and failed closed. Asked for `probes` keyed
-by attribute class and `narrowing` keyed by criterion id, the Router answered
-`{"criterionId": "dx.primary eq c50"}` — the whole line from the prompt, not the
-id on it — and `coversRequest` refused the plan, so **every live run silently used
-the deterministic fallback**. The prompt now carries the plan's shape with this
-request's ids already in their fields and asks the model to change nothing but the
-terms: an id the model never has to place cannot be misplaced, and what is left for
-it to decide is the terms, which is the part of a plan a model is actually for.
-
-One more thing the fallback had been hiding. A model plans in the phrasings a note
-would use — "second-line systemic therapy" — and this corpus states that same fact
-eight other ways, so a plan that reads only its own phrasings leaves matching notes
-unread and the cohort comes out short with nothing in the assessment saying why.
-The narrowing the agent sends is therefore the union of the plan's terms **and the
-deterministic plan's**: a plan may widen what is read and may not narrow it below
-what a run without a model would have read.
-
 ## 6. The prompts
 
 Committed in `apps/node/src/agent/prompts.ts`, so a reviewer reads the same words
-the model did and the deployment digest covers them. Three rules are in every
+the model did and the deployment digest covers them. Two rules are in every
 prompt:
 
 1. **Answer with JSON of this shape and nothing else.** Every completion is parsed
@@ -244,18 +226,25 @@ prompt:
 2. **Never restate a note.** The model is asked for values from a closed
    vocabulary, never for a summary, so no step of this loop has prose about a
    patient as its natural output.
-3. **Every id belongs to exactly one list, and the prompt says which list and
-   quotes the id.** Added in SUP-1278, for the reason §5a gives: a run sends two
-   lists of lower-case dotted tokens that share a member, and nothing in the old
-   prompts said which field each list's ids belonged in. Each list now names its
-   field, each id is quoted so it cannot be read as part of the line it sits on,
-   and the plan's ids are not the model's to place at all.
 
 ## 7. The guardrail
 
 The agent's free-text reasoning never reaches the egress gateway. That holds
 structurally, in three layers, and each is tested:
 
+- **An answer about ids nobody asked for is refused, not trimmed.** A finding whose `criterionId`
+  or `attributeClassesPresent` names something this request did not send is dropped *and the note
+  is counted as unread*. That is not fussiness: against the live Confidential Router the model
+  answered every `criterionId` with an id from the attribute-class list, the old code kept the
+  entry because an unknown id has no closed domain to check it against, every criterion then found
+  no value, every note fell out at the first criterion, and the run reported a cohort of **zero**
+  with nothing refused — a wrong answer that read as a healthy one (SUP-1278). A value outside a
+  *known* criterion's domain is still only dropped: the id was asked for, so that is the right
+  question answered with a wrong value, and the criterion simply does not match.
+- **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
+  when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
+  a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to
+  `answerable`, and the decision flapped across identical live runs.
 - **There is no field for it.** Every output of the agent (`CohortPlan`,
   `NoteFinding`, `CohortAssessment`) is typed, and every string in it is a
   boundary token. A test walks an assessment and asserts that of every string
@@ -296,7 +285,7 @@ environment carries is where things are:
 | `RECORDS_MCP_HOST`, `RECORDS_MCP_PORT` | `records-mcp` | Where it listens. Defaults to `127.0.0.1:8082` — the Pod network, never the Ingress. |
 | `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it: `http://127.0.0.1:8082/mcp`, the same everywhere. |
 | `COHORT_STUDY_BRIEF` | `node` | A study brief from a file, overriding the pack's. Development and the suites. |
-| `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. |
+| `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. The timeout bounds the readiness probe **and** the handshake retries — one window per peer, half an hour by default — and nothing re-arms the act past it, so a recording that publishes its spaces over a longer stretch than that raises it. |
 
 The **study brief is in the signed pack** (`trust.study`), like the dataset pointer and everything
 else organization-specific: a chart value naming it would be rendered into the manifest and every

@@ -517,12 +517,23 @@ the gate would reopen the surface the gate exists to close.
 
 The node that holds a **study brief** is therefore the requester (`CohortDriverService`,
 SUP-1248). It acts on the mandate the pack already carries and takes no new parameter: on start it
-waits until its own evidence and the evidence of each organization the brief is addressed to are
-readable — a space that is not published yet is a retry, not a failure — then attests the peer,
-evaluates its own proposal against its own boundary, handshakes, and on ADMITTED sends the
-`CohortCriteria` through the egress gateway. The brief names the organizations it is put to
-because a pack says where a peer is and which digests are approved for it, and nothing in it says
-which peer holds the dataset a brief names.
+waits until its own gate and the gate of each organization the brief is addressed to serve
+`/.well-known/cohort-agent/identity.json` — a deployment that is not serving yet is a retry, not a
+failure — then attests the peer, evaluates its own proposal against its own boundary, handshakes,
+and on ADMITTED sends the `CohortCriteria` through the egress gateway. The brief names the
+organizations it is put to because a pack says where a peer is and which digests are approved for
+it, and nothing in it says which peer holds the dataset a brief names.
+
+The probe is on that document and not on `/.well-known/swarm-evidence` because the evidence path is
+answered by the platform ingress in front of the application: it keeps answering while the cluster
+space is unpublished and while nothing is serving behind it, so it was true almost immediately and
+said nothing about whether a handshake could succeed (SUP-1279, measured on `cohort-dev`: evidence
+200 and `identity.json` 404 on the same host in the same second). And because a probe can only be
+true of a moment, the same readiness window covers the handshake: a refusal whose reason is one of
+`TRANSPORT_REASONS` is asked again until the window runs out, with the channel discarded between
+attempts so each one re-pins. A transport refusal is the environment's answer and not the peer's;
+everything the handshake exists to produce — a DECLINED from either engine, an unapproved digest, an
+identity document that does not verify, a rotated leaf — is final on the first one.
 
 Two things follow from the 15-second headers timeout of the pinned channel. A `CohortCriteria` is
 **acknowledged at once** and the Clinic's agent runs off the request: a run is one planning call

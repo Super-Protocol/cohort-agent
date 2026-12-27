@@ -37,6 +37,17 @@ export const criterionOpSchema = z.enum(['eq', 'in', 'gte', 'lte', 'between']);
  */
 const termsSchema = z.array(z.string().min(2).max(64)).min(1).max(12);
 
+/**
+ * Terms per id, keyed by the id.
+ *
+ * A record and not a list of `{ id, terms }`, because a model asked to restate an id in a *value*
+ * position restates it wrongly: the live Confidential Router answered `criterionId` with a whole
+ * criterion line (`"dx.primary eq c50"`) and `attributeClass` with ids from the other list
+ * (SUP-1278, measured). As keys the ids are copied from a list rather than composed, and an id
+ * that is still wrong is a key this request did not ask for, which `coversRequest` sees.
+ */
+const termsByIdSchema = z.record(tokenSchema, termsSchema);
+
 export const cohortPlanSchema = z
   .object({
     /**
@@ -44,19 +55,9 @@ export const cohortPlanSchema = z
      * would mean the Clinic does not record that class. This is how the agent
      * finds out, rather than being told, that biomarker X is not in the records.
      */
-    // The caps are the message schema's: `CohortCriteria` admits 16 attribute
-    // classes and 32 criteria, and `coversRequest` requires one entry per requested
-    // item, so a tighter cap here would make a larger brief impossible to plan for
-    // and force the deterministic fallback with nobody the wiser.
-    probes: z
-      .array(z.object({ attributeClass: tokenSchema, terms: termsSchema }).strict())
-      .min(1)
-      .max(16),
+    probeTerms: termsByIdSchema,
     /** For each criterion, the terms that narrow the corpus before anything is read. */
-    narrowing: z
-      .array(z.object({ criterionId: tokenSchema, terms: termsSchema }).strict())
-      .min(1)
-      .max(32),
+    narrowingTerms: termsByIdSchema,
     /** Notes per extraction call. Bounded: a plan may not ask for the whole corpus at once. */
     batchSize: z.int().min(1).max(20),
   })
@@ -68,16 +69,9 @@ export type CohortPlan = z.infer<typeof cohortPlanSchema>;
  * What the model read out of one note.
  *
  * `value: null` means "this note does not state it", which is a different answer
- * from "it states something that is not in the vocabulary" — the latter refuses
- * the whole finding in `ClinicAgentService`, and the note is counted in
- * `notesRefused`, because a value outside the closed vocabulary is exactly what
- * must not become a cohort member silently *or* pass for a note that does not
- * match (SUP-1278).
- *
- * `criterionId` and the members of `attributeClassesPresent` are both boundary
- * tokens, so the schema cannot tell one list's id from the other's; the agent
- * checks each against the ids this request actually sent, and an answer about
- * anything else refuses the finding too.
+ * from "it states something that is not in the vocabulary" — the latter is
+ * dropped by `parseFindings` and counted, because a value outside the closed
+ * vocabulary is exactly what must not become a cohort member silently.
  */
 export const noteFindingSchema = z
   .object({
