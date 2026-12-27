@@ -8,6 +8,8 @@ import { OutboundHandshakeService } from './handshake/outbound-handshake.service
 import { HealthController } from './health.controller.js';
 import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
+import { PassportService } from './passport/passport.service.js';
+import { PassportStore } from './passport/passport.store.js';
 import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { TrustModule } from './trust/trust.module.js';
@@ -28,11 +30,21 @@ import { TrustModule } from './trust/trust.module.js';
   providers: [
     BoundaryService,
     NodeIdentityService,
+    PassportStore,
+    PassportService,
     InboundHandshakeService,
     OutboundHandshakeService,
     EgressService,
     PsiSessionService,
   ],
-  exports: [BoundaryService, NodeIdentityService, OutboundHandshakeService, EgressService, PsiSessionService],
+  exports: [
+    BoundaryService,
+    NodeIdentityService,
+    PassportService,
+    PassportStore,
+    OutboundHandshakeService,
+    EgressService,
+    PsiSessionService,
+  ],
 })
 export class AppModule {}

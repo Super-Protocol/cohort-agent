@@ -15,6 +15,9 @@
       "path": "../../packages/egress/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/passport/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/peer-attestation/tsconfig.lib.json"
     },
     {

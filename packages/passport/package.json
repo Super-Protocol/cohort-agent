@@ -19,5 +19,10 @@
     "build": "tsc -b tsconfig.lib.json",
     "typecheck": "tsc -b tsconfig.spec.json",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@cohort-agent/peer-attestation": "workspace:*",
+    "@cohort-agent/schemas": "workspace:*",
+    "jose": "^6.1.3"
   }
 }

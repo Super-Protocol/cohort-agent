@@ -1,7 +1,15 @@
 import { z } from 'zod';
 
 import { exchangeRequestSchema, exchangeResponseSchema } from './authzen.js';
-import { evidenceDigestSchema, hostnameSchema, sha256Schema, tokenSchema } from './common.js';
+import {
+  agentSpiffeIdSchema,
+  evidenceDigestSchema,
+  hostnameSchema,
+  keyIdSchema,
+  sha256Schema,
+  tokenSchema,
+} from './common.js';
+import { admittedPassportSchema, passportChainSchema } from './passport.js';
 
 /**
  * The node's half of the handshake (architecture 2.4).
@@ -24,8 +32,10 @@ export const handshakeOutcomeSchema = z.enum(['ADMITTED', 'DECLINED', 'BLOCKED',
  *
  * `attestation.*` are the stages of the peer-attestation pipeline, named exactly
  * as `AttestationStage` names them (SUP-1242), so an outcome and the verdict
- * behind it cannot disagree about where it happened. `boundary.*` are the
- * engine's (ADR-003); `error.*` is never rendered as a decision.
+ * behind it cannot disagree about where it happened. `passport.*` are the steps
+ * of the chain check and are named exactly as `PassportStage` names them
+ * (SUP-1247). `boundary.*` are the engine's (ADR-003); `error.*` is never
+ * rendered as a decision.
  */
 export const handshakeStageSchema = z.enum([
   'attestation.pre-check',
@@ -35,6 +45,14 @@ export const handshakeStageSchema = z.enum([
   'attestation.identity',
   'attestation.key-binding',
   'attestation.proof',
+  'passport.pre-check',
+  'passport.decode',
+  'passport.issuer',
+  'passport.signature',
+  'passport.claims',
+  'passport.binding',
+  'passport.narrowing',
+  'passport.request',
   'boundary.requester',
   'boundary.responder',
   'boundary.counter-proposal',
@@ -52,16 +70,6 @@ export const counterProposalSchema = z
   .object({ minSampleSize: z.int().min(0), roundingWidth: z.int().min(0) })
   .strict();
 
-/** Present only on ADMITTED. SUP-1247 replaces it with a real passport. */
-export const passportStubSchema = z
-  .object({
-    jti: z.string(),
-    exchangeHash: sha256Schema,
-    issuedAt: z.iso.datetime(),
-    scope: z.object({ kMin: z.int().min(0), kMax: z.int().min(0) }).strict(),
-  })
-  .strict();
-
 export const handshakeDecisionSchema = z
   .object({
     outcome: handshakeOutcomeSchema,
@@ -73,9 +81,44 @@ export const handshakeDecisionSchema = z
     /** The engine's own answer, in AuthZEN shape, when the engine ran. */
     evaluation: exchangeResponseSchema.optional(),
     counterProposal: counterProposalSchema.optional(),
-    passport: passportStubSchema.optional(),
+    /**
+     * The passport the session was admitted under, as the responder verified it
+     * (ADR-005). Identifiers, hashes and bounds only: the caller issued the
+     * token and holds it, so echoing it back would add a copy and no fact.
+     */
+    passport: admittedPassportSchema.optional(),
     /** Present only on ADMITTED, set by the gate that admitted the session. */
     sessionId: z.string().optional(),
+  })
+  .strict();
+
+/**
+ * `/.well-known/cohort-agent/identity.json`, as the node builds it and the gate
+ * publishes it. The builder and the verifier are
+ * `@cohort-agent/peer-attestation` (SUP-1242); this schema is here so `verify`
+ * and the tests can check a recorded document without importing the verifier.
+ *
+ * `spiffeId` is the **stable** id, which is what the Cedar principal is, and
+ * `instance` is the segment the per-instance SVID and the passport `sub` append
+ * to it: the workload identity of ADR-005 item 1 is the pair, published by the
+ * deployment whose evidence binds the keys below.
+ */
+export const identityDocumentSchema = z
+  .object({
+    version: z.literal('1'),
+    hostname: hostnameSchema,
+    evidenceDigest: evidenceDigestSchema,
+    spiffeId: agentSpiffeIdSchema,
+    /** Random per process start; never part of the stable id. */
+    instance: tokenSchema,
+    issuedAt: z.iso.datetime(),
+    keys: z
+      .object({
+        identity: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
+        receipt: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
+      })
+      .strict(),
+    signature: z.string().min(1),
   })
   .strict();
 
@@ -94,12 +137,28 @@ export const admittedCallerSchema = z
     evidenceDigest: evidenceDigestSchema,
     identityHash: sha256Schema,
     tlsFingerprint: sha256Schema,
-    /** The SPIFFE id of the caller's identity document; carries the instance. */
+    /** The **stable** SPIFFE id from the caller's identity document, as the Cedar principal. */
     spiffeId: z.string().min(1),
+    /** The per-process instance the same document publishes (ADR-005 item 1). */
+    instance: tokenSchema,
+    /**
+     * The document itself, exactly as the gate fetched it over the pinned
+     * channel. The node re-derives `identityHash` from it and reads the identity
+     * key out of it to check the passport chain's last link, so the one fact the
+     * gate cannot summarise into a field travels whole (ADR-005 item 4).
+     */
+    identity: identityDocumentSchema,
     policyHash: z.string().min(1),
     policySigner: z.string().min(1),
     exchangeHash: sha256Schema,
     proofJws: z.string().min(1),
+    /**
+     * The passport chain the caller presented with its `HandshakeProve`, root
+     * first. The gate forwards it without reading it: what a scope permits is
+     * the node's question, and the node is where the `passport.*` receipts are
+     * written.
+     */
+    passportChain: passportChainSchema,
   })
   .strict();
 
@@ -108,29 +167,6 @@ export const internalExchangeSchema = z
   .object({
     caller: admittedCallerSchema,
     exchangeRequest: exchangeRequestSchema,
-  })
-  .strict();
-
-/**
- * `/.well-known/cohort-agent/identity.json`, as the node builds it and the gate
- * publishes it. The builder and the verifier are
- * `@cohort-agent/peer-attestation` (SUP-1242); this schema is here so `verify`
- * and the tests can check a recorded document without importing the verifier.
- */
-export const identityDocumentSchema = z
-  .object({
-    version: z.literal('1'),
-    hostname: hostnameSchema,
-    evidenceDigest: evidenceDigestSchema,
-    spiffeId: z.string().min(1),
-    issuedAt: z.iso.datetime(),
-    keys: z
-      .object({
-        identity: z.object({ kid: tokenSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
-        receipt: z.object({ kid: tokenSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
-      })
-      .strict(),
-    signature: z.string().min(1),
   })
   .strict();
 

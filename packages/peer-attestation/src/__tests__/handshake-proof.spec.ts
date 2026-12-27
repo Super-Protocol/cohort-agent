@@ -16,7 +16,8 @@ async function caller(): Promise<{ keys: NodeKeys; identity: IdentityDocument }>
   const identity = await buildIdentityDocument({
     hostname: binding.callerHost,
     evidenceDigest: 'a'.repeat(64),
-    spiffeId: `spiffe://${binding.callerHost}/cohort-agent/node/i-01`,
+    spiffeId: `spiffe://${binding.callerHost}/cohort-agent/node/45ef61b52212`,
+    instance: 'i-01',
     keys,
   });
   return { keys, identity };

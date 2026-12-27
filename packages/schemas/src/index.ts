@@ -20,6 +20,8 @@ export * from './common.js';
 export * from './envelope.js';
 export * from './handshake.js';
 export * from './json-schema.js';
+// SUP-1247 — the agent passport.
+export * from './passport.js';
 export * from './policy-set.js';
 export {
   allMessageSchemas,

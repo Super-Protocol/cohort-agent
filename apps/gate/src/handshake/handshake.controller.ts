@@ -57,6 +57,8 @@ function parseProve(body: unknown): HandshakeProve {
     nonce: text(value, 'nonce'),
     jws: text(value, 'jws'),
     exchangeRequest: value.exchangeRequest,
+    // Forwarded as it arrived. Its shape is checked where its meaning is (the node).
+    passportChain: value.passportChain,
   };
 }
 
