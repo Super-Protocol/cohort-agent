@@ -44,6 +44,8 @@ export interface PinnedRoot {
 export interface PackPeer {
   hostname: string;
   organization: string;
+  /** What to call this peer on screen; approved with the rest of the pack (SUP-1249). */
+  displayName: string;
   cloud: string;
   /** API build of the cloud that collects this peer's evidence; the digest depends on it. */
   cloudBuild: string;

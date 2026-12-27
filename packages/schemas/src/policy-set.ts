@@ -50,6 +50,16 @@ export const packBoundarySchema = z
   .object({
     /** The organization's role, as a Cedar `Agent` attribute. */
     role: tokenSchema,
+    /**
+     * The organization's name as a reader sees it — `Pharma`, `Clinic`, `Lab A`.
+     *
+     * In the signed pack because the dashboard puts it on screen next to the
+     * digest (SUP-1249): a display name derived from the organization id would be
+     * the one label on that card that nobody approved, and a node that titled its
+     * own card from an environment variable would be titling it from outside the
+     * evidence digest.
+     */
+    displayName: z.string().min(1).max(40),
     /** This node's own Deployment Evidence digest, lower-case hex. */
     evidenceDigest: evidenceDigestSchema,
     /** The cloud this node runs in and the API build that collects its evidence. */
@@ -94,6 +104,14 @@ export const organizationPackSchema = z
               .object({
                 hostname: hostnameSchema,
                 organization: tokenSchema,
+                /**
+                 * What to call this peer on screen. The officer approves who a
+                 * peer is and what it is named in one signature, so a card for a
+                 * peer whose own status page is unreachable — a blocked one, for
+                 * instance — is still named from something that was approved
+                 * rather than from the peer's own claim (SUP-1249).
+                 */
+                displayName: z.string().min(1).max(40),
                 cloud: tokenSchema,
                 cloudBuild: tokenSchema,
               })

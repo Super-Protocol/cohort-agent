@@ -99,7 +99,12 @@ export class PeerVerifier {
     if (!endpoint) {
       return errored('', 'pre-check', 'pack.peer-not-in-pack', 'the organization pack declares no model endpoint');
     }
-    return this.#run({ ...endpoint, organization: 'super-protocol' }, { requireHardwareBoundSigner: false });
+    // Not a peer organization and never rendered as a node card, so the display
+    // name is the one this package can state about it rather than a pack value.
+    return this.#run(
+      { ...endpoint, organization: 'super-protocol', displayName: 'Confidential Router' },
+      { requireHardwareBoundSigner: false },
+    );
   }
 
   /** The channel a verified peer is reachable on — the A2A client's transport for the session. */

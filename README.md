@@ -84,7 +84,12 @@ engines and the receipts are the real thing.
 
 Stage 2 of SUP-1237 is done: the workspace, peer attestation and the inbound gate (SUP-1242),
 the egress gateway and signed receipts (SUP-1244), and the Cedar boundary engine and the
-handshake (SUP-1243). Stage 3 has begun with the agent passport — SPIFFE workload identity and
-scope-narrowing delegation (SUP-1247, `packages/passport`). The dashboard, the MCP server over
-synthetic notes, PSI, the `verify` CLI over a receipt bundle and the marketplace listing are the
-rest of stages 3 and 4; each directory carries a README naming the issue that fills it.
+handshake (SUP-1243).
+
+Stage 3 is under way: the agent passport — SPIFFE workload identity and scope-narrowing
+delegation (SUP-1247, `packages/passport`) — and the demo dashboard on live node state
+(SUP-1249), where a node publishes a public status its gate serves and a session document its
+own screen reads, and `apps/dashboard/e2e` drives five real nodes through the storyboard's three
+outcomes and records it. The MCP server over synthetic notes, PSI, the `verify` CLI over a
+receipt bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries
+a README naming the issue that fills it.

@@ -695,6 +695,22 @@ against `egress.message` spans and prints the storyboard's lines. It runs in abo
 collateral cached (Cedar replay is milliseconds; the root quote check is what needs collateral).
 Anything it cannot prove it prints as "not proven", never as silence.
 
+### 7.2 What a node says about its own session
+
+The demo dashboard renders live node state, so a node publishes two documents (ADR-009, SUP-1249),
+both projected from the receipts above and from the signed pack:
+
+| Document | Served at | Carries |
+|---|---|---|
+| `PublicNodeStatus` | `GET /public/status` on the gate, unauthenticated | identity from the pack, the boundary from the signed policy set with each rule's `@summary` line, the verdicts this side reached about other nodes (the node's outbound half merged with the gate's inbound half), handshake outcomes, and the schema and hash of every typed message that crossed |
+| `NodeSessionState` | `GET /internal/session` on the node, localhost only | the public document plus the inside of the perimeter: counts, the model calls, and the agent's own conclusion |
+
+The split is the boundary applied to the screen: what an organization is willing to say about
+itself in public is enough to draw its card, and nothing derived from a record leaves the Pod. The
+dashboard container reads its own node and its own gate over localhost, the other organizations
+over their public status pages, and composes one board from them — every attestation claim on it
+is some *other* node's verification of the node it describes.
+
 ## 8. Decision 7 — Repository, CI, images, SBOM, listing (ADR-007)
 
 ```

@@ -27,7 +27,7 @@ import { canonicalSchemaText } from '../cedar-schema.js';
 import { loadEntityStore } from '../entities.js';
 import { BoundaryError } from '../errors.js';
 import { bytesDigest, type JsonValue, jcs } from '../hash.js';
-import { type LoadedPolicy, loadPolicySet, meaningHash, verifyPolicySet } from '../policy-set.js';
+import { loadPolicySet, meaningHash, readPolicies, verifyPolicySet } from '../policy-set.js';
 
 interface Options {
   readonly command: string;
@@ -95,7 +95,7 @@ async function sign(options: Options): Promise<number> {
   // Load with the engine before signing: a set that does not load is a set an
   // officer must not approve.
   const schemaText = canonicalSchemaText();
-  const policies = readPoliciesForSigning(directory);
+  const policies = readPolicies(directory);
   await loadEntityStore(directory);
 
   const manifest: PolicySetManifest = policySetManifestSchema.parse({
@@ -151,38 +151,6 @@ function readPack(path: string): OrganizationPack {
     );
   }
   return parsed.data;
-}
-
-function readPoliciesForSigning(directory: string): LoadedPolicy[] {
-  const policies: LoadedPolicy[] = [];
-  for (const file of readdirSync(directory)
-    .filter((name) => name.endsWith('.cedar'))
-    .sort()) {
-    const text = readFileSync(join(directory, file), 'utf8');
-    const parts = cedar.policySetTextToParts(text);
-    if (parts.type === 'failure') {
-      throw new BoundaryError(
-        'policy-set',
-        `${file} does not parse`,
-        parts.errors.map((error) => error.message),
-      );
-    }
-    for (const source of parts.policies) {
-      const id = /^\s*@id\("([^"]+)"\)\s*$/m.exec(source)?.[1];
-      if (id === undefined)
-        throw new BoundaryError('policy-set', `${file} holds a policy without an @id("…") annotation`);
-      const json = cedar.policyToJson(source);
-      if (json.type === 'failure') {
-        throw new BoundaryError(
-          'policy-set',
-          `${file}: ${id} does not convert to JSON`,
-          json.errors.map((e) => e.message),
-        );
-      }
-      policies.push({ id, source, file, ast: json.json });
-    }
-  }
-  return policies.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 function required(flags: Readonly<Record<string, string>>, name: string): string {

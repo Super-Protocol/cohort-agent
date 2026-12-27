@@ -5,6 +5,7 @@ import { admittedCallerSchema, handshakeDecisionSchema, identityDocumentSchema }
 import { allDocumentJsonSchemas, DOCUMENT_SCHEMA_NAMES, documentJsonSchema } from '../json-schema.js';
 import { MAX_PASSPORT_DEPTH, passportClaimsSchema } from '../passport.js';
 import { organizationPackSchema, policySetManifestSchema } from '../policy-set.js';
+import { nodeSessionSchema, publicNodeStatusSchema } from '../session.js';
 
 /**
  * The documents the handshake and the boundary are built from (SUP-1243). The
@@ -208,6 +209,7 @@ describe('the policy-set manifest and the organization pack', () => {
           peers: [],
           boundary: {
             role: 'clinic',
+            displayName: 'Clinic',
             evidenceDigest: 'not-a-digest',
             cloud: 'recording-cloud-2',
             cloudBuild: 'api-6d36444',
@@ -234,6 +236,7 @@ describe('the policy-set manifest and the organization pack', () => {
         peers: [],
         boundary: {
           role: 'clinic',
+          displayName: 'Clinic',
           evidenceDigest: 'a'.repeat(64),
           cloud: 'recording-cloud-2',
           cloudBuild: 'api-6d36444',
@@ -244,5 +247,66 @@ describe('the policy-set manifest and the organization pack', () => {
       trustSignature: 'aaa.bbb.ccc',
     };
     expect(organizationPackSchema.safeParse(pack).success).toBe(true);
+  });
+});
+
+describe('the session documents the dashboard reads', () => {
+  const identity = {
+    organization: 'clinic',
+    displayName: 'Clinic',
+    role: 'clinic',
+    hostname: 'clinic.conf-apps.superprotocol.dev',
+    evidenceDigest: 'a'.repeat(64),
+    cloudBuild: 'api-6d36444',
+    spiffeId: `spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/${'a'.repeat(12)}`,
+    dataset: null,
+  };
+
+  const base = {
+    version: '1' as const,
+    sessionId: 's-clinic',
+    startedAt: '2026-12-27T14:02:41.000Z',
+    observedAt: '2026-12-27T14:03:00.000Z',
+    identity,
+    approvedPeers: [],
+    peerVerdicts: [],
+    handshakes: [],
+    crossings: [],
+  };
+
+  const psi = {
+    status: 'done' as const,
+    protocol: 'ecdh-psi-p256',
+    rounds: { completed: 2, total: 2 },
+    selfSizeBucket: '100-1000',
+    resultHash: 'c'.repeat(64),
+  };
+
+  it('publishes the exchange', () => {
+    expect(publicNodeStatusSchema.safeParse({ ...base, psi }).success).toBe(true);
+  });
+
+  it('has nowhere to put the intersection size in the public document', () => {
+    // The number the egress gateway rounds and thresholds (architecture 5.4).
+    // `psi.run` carries its hash, so a status page carries neither.
+    expect(publicNodeStatusSchema.safeParse({ ...base, psi: { ...psi, matches: 42 } }).success).toBe(false);
+    expect(publicNodeStatusSchema.safeParse({ ...base, perimeter: { inside: [], psiMatches: 42 } }).success).toBe(
+      false,
+    );
+  });
+
+  it('keeps it inside the perimeter, where the node serves it to its own screen', () => {
+    const session = nodeSessionSchema.safeParse({
+      ...base,
+      psi,
+      perimeter: {
+        inside: [{ kind: 'note', label: 'Clinical notes read', count: 240 }],
+        agentConclusion: 'Biomarker X is not in these records; a laboratory is needed.',
+        psiMatches: 42,
+      },
+    });
+    expect(session.success).toBe(true);
+    // And the public half of that same session does not carry it.
+    expect(publicNodeStatusSchema.safeParse(session.success ? session.data : {}).success).toBe(false);
   });
 });

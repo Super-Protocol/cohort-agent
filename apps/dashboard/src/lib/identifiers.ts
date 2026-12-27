@@ -36,9 +36,18 @@ const GROUP_SIZE = 4;
 /** Hair space. Groups digits without implying a separator character. */
 const GROUP_SEPARATOR = ' ';
 
-/** Drops a `sha256:`-style algorithm prefix and lowercases; leaves other text alone. */
+/**
+ * Drops the algorithm framing and leaves the value itself alone.
+ *
+ * Both framings this repository writes are handled: `sha256:<hex>`, as a listing
+ * and an image digest are written, and `sha256/<base64url>`, which is how every
+ * hash in the application travels (`sha256Schema`). The case is normalised only
+ * for a hex digest — base64url is case-significant, and lower-casing a policy
+ * hash would put a value on screen that is not the value the officer signed.
+ */
 export function normalizeDigest(value: string): string {
-  return value.replace(/^[a-z0-9-]+:/i, '').toLowerCase();
+  const withoutFraming = value.replace(/^[a-z0-9-]+[:/]/i, '');
+  return /^[0-9a-f]+$/i.test(withoutFraming) ? withoutFraming.toLowerCase() : withoutFraming;
 }
 
 export function shorten(value: string, kind: IdentifierKind): string {

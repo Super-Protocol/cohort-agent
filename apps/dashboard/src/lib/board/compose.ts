@@ -1,0 +1,508 @@
+import type { HandshakeView, NodeSessionState, PeerVerdictView, PublicNodeStatus } from '@cohort-agent/schemas';
+
+import type {
+  BoardAct,
+  BoardState,
+  CedarDiagnostic,
+  CrossingMessage,
+  HandshakeStep,
+  HandshakeStepId,
+  NodeSummary,
+  PassportScopeState,
+  PeerHandshake,
+  PerimeterState,
+  PsiState,
+  StepState,
+} from '@/lib/session';
+
+/**
+ * What the board is composed from: this node's own session and the public status
+ * of the other organizations on screen.
+ *
+ * The asymmetry is the boundary. A node serves its own dashboard everything it
+ * knows, the inside of its perimeter included; of anybody else it reads only the
+ * reduced document that organization publishes. There is no path here that reads
+ * another organization's perimeter, because nothing publishes one.
+ */
+export interface BoardSources {
+  own: NodeSessionState;
+  peers: readonly PublicNodeStatus[];
+  /**
+   * Hostnames in the order the organizations should appear, for the one frame
+   * where two cards sit side by side. Hostnames not listed keep their source
+   * order, after the listed ones.
+   */
+  order?: readonly string[];
+}
+
+/**
+ * The approved design, rendered from live node state (SUP-1249).
+ *
+ * Two rules decide everything below, and both are the design's:
+ *
+ * **Every attestation claim on screen is somebody else's verification.** A node
+ * cannot check its own evidence — it cannot fetch its own bundle over a channel
+ * pinned to a leaf it also serves, and it has no second opinion about its own
+ * digest — so a card is built from the verdict *another* node reached about the
+ * organization it describes. The identity and the boundary on the card are the
+ * organization's own signed pack and policy set, which is what that part of the
+ * card claims; the three attestation badges are never self-reported. An
+ * organization nobody has verified yet therefore has no card, rather than a card
+ * with three unanswered claims on it.
+ *
+ * **Absence renders as absence.** Every optional section is present only when the
+ * node that owns it reported it. Nothing here substitutes a default, keeps a
+ * previous value, or derives a plausible one: a field with no live source is a
+ * field the dashboard would be inventing, and `composeBoard` has no way to write
+ * one.
+ *
+ * `act` is derived from the session and is not a slide index: if the session
+ * stalls, the board stalls with it.
+ */
+export function composeBoard({ own, peers, order }: BoardSources): BoardState {
+  const statuses = [own, ...peers];
+  const verdicts = verdictIndex(statuses);
+
+  const organizations = sortByOrder(
+    statuses
+      .map((status) =>
+        nodeSummary(status, verdicts.get(status.identity.hostname), own.identity.hostname, {
+          channelEstablished: isOnALiveChannel(status.identity.hostname, statuses, verdicts),
+        }),
+      )
+      .filter((summary): summary is NodeSummary => summary !== null),
+    order,
+  );
+
+  // The panel is "the laboratories this node asked". A peer that asked *this*
+  // node is on an organization card, with the channel between them drawn; putting
+  // it in the panel as well would read as a fourth laboratory.
+  const handshakes = latestPerPeer(own.handshakes.filter((handshake) => handshake.direction === 'outbound'));
+  const board: BoardState = {
+    header: {
+      sessionId: own.sessionId,
+      startedAt: own.startedAt,
+      // The clock on screen is the node's, read again on every poll.
+      observedAt: own.observedAt,
+      // One per organization on the board, each with the cloud build its digest
+      // depends on: two identical digests are a fact about one API build, not a
+      // mistake, and the label next to each is what says so (Q6).
+      pinned: organizations.map((node) => ({
+        name: node.name,
+        digest: node.evidenceDigest,
+        cloudBuild: node.cloudBuild,
+      })),
+    },
+    act: 'organizations',
+    organizations,
+    peers: handshakes.map((handshake) => peerHandshake(handshake, statuses, verdicts, own)),
+  };
+
+  const perimeter = perimeterState(own);
+  if (perimeter !== null) board.perimeter = perimeter;
+  const psi = psiState(own);
+  if (psi !== null) board.psi = psi;
+  const passport = passportState(own);
+  if (passport !== null) board.passport = passport;
+
+  board.act = actOf(board, own);
+  return board;
+}
+
+/**
+ * Which act the session is in.
+ *
+ * Read from what has happened, latest first: a laboratory has been contacted, so
+ * the question scene is over; a result has crossed, so the laboratories are. The
+ * board has no control that advances it and no timer — the only way to reach the
+ * next act is for the node to do the next thing.
+ */
+function actOf(board: BoardState, own: NodeSessionState): BoardAct {
+  if (board.verify !== undefined) return 'proof';
+  if (own.crossings.some((crossing) => crossing.direction === 'out' && crossing.schema === 'CohortResult')) {
+    return 'result';
+  }
+  if (board.peers.length > 0) return 'labs';
+  if (board.perimeter !== undefined) return 'question';
+  return 'organizations';
+}
+
+/** A verdict and the node that reached it, which is what makes it a verification. */
+interface AttributedVerdict {
+  by: string;
+  verdict: PeerVerdictView;
+}
+
+/** Every verdict anybody on the board published about a host. */
+function verdictIndex(statuses: readonly PublicNodeStatus[]): Map<string, AttributedVerdict[]> {
+  const index = new Map<string, AttributedVerdict[]>();
+  for (const status of statuses) {
+    for (const verdict of status.peerVerdicts) {
+      const about = index.get(verdict.hostname) ?? [];
+      about.push({ by: status.identity.hostname, verdict });
+      index.set(verdict.hostname, about);
+    }
+  }
+  return index;
+}
+
+/**
+ * The verdict a card's claims are read from.
+ *
+ * The viewing node's own observation is preferred when it has one — the screen
+ * belongs to that organization, and its own check is the one it can stand
+ * behind. Otherwise the most recent verdict anybody published about the host.
+ */
+function claimVerdict(about: readonly AttributedVerdict[] | undefined, viewer: string): PeerVerdictView | undefined {
+  if (about === undefined || about.length === 0) return undefined;
+  const ordered = [...about].sort((left, right) => right.verdict.at.localeCompare(left.verdict.at));
+  return (ordered.find((entry) => entry.by === viewer) ?? ordered[0])?.verdict;
+}
+
+/**
+ * One organization's card.
+ *
+ * `null` when nobody has verified this organization yet: the card's three
+ * attestation claims have no honest source until somebody has, and a card
+ * without them is not the card the design approved.
+ */
+function nodeSummary(
+  status: PublicNodeStatus,
+  about: readonly AttributedVerdict[] | undefined,
+  viewer: string,
+  claims?: { channelEstablished: boolean },
+): NodeSummary | null {
+  const verdict = claimVerdict(about, viewer);
+  if (verdict === undefined) return null;
+  // The attested digest, not the self-reported one: what the card states is what
+  // a peer observed this deployment attesting to.
+  const digest = verdict.observedDigest;
+  if (digest === undefined) return null;
+
+  const summary: NodeSummary = {
+    name: status.identity.displayName,
+    role: status.identity.role,
+    hostname: status.identity.hostname,
+    evidenceDigest: digest,
+    cloudBuild: verdict.cloudBuild ?? status.identity.cloudBuild,
+    signerHardwareBound: verdict.signerHardwareBound === true,
+    evidenceFresh: verdict.evidenceFresh === true,
+    channelEstablished: claims?.channelEstablished ?? verdict.channelEstablished,
+  };
+  if (status.policy !== undefined) {
+    summary.policyHash = status.policy.hash;
+    summary.policyApprovedBy = status.policy.approvedBy;
+    summary.rules = status.policy.rules.map((rule) => ({ id: rule.id, text: rule.text, effect: rule.effect }));
+  }
+  if (status.identity.dataset !== null) summary.dataset = status.identity.dataset;
+  return summary;
+}
+
+/**
+ * Whether this organization is party to a live pinned channel.
+ *
+ * Either side of a channel can say it has one, and only the side that opened it
+ * can: a gate verifies a caller over a channel it opens for that check and closes
+ * again, so a node that was called holds nothing afterwards. The card's claim is
+ * "there is a pinned channel between this organization and another", which is
+ * true if the organization reports one to a peer, or a peer reports one to it.
+ */
+function isOnALiveChannel(
+  hostname: string,
+  statuses: readonly PublicNodeStatus[],
+  verdicts: Map<string, AttributedVerdict[]>,
+): boolean {
+  const toward = (verdicts.get(hostname) ?? []).some((entry) => entry.verdict.channelEstablished);
+  const from = statuses
+    .find((status) => status.identity.hostname === hostname)
+    ?.peerVerdicts.some((verdict) => verdict.channelEstablished);
+  return toward || from === true;
+}
+
+/**
+ * A card for a peer the board does not subscribe to — a laboratory in the
+ * handshake panel.
+ *
+ * Its name comes from the viewing organization's own signed pack, where the
+ * officer approved both who the peer is and what it is called, rather than from
+ * the peer's own status page: a peer that was blocked is exactly the peer whose
+ * self-description should not be the label on the screen that blocked it.
+ */
+function peerCard(verdict: PeerVerdictView, own: NodeSessionState): NodeSummary {
+  const approved = own.approvedPeers.find((peer) => peer.hostname === verdict.hostname);
+  return {
+    name: approved?.displayName ?? verdict.hostname,
+    role: 'peer',
+    hostname: verdict.hostname,
+    evidenceDigest: verdict.observedDigest ?? '',
+    cloudBuild: verdict.cloudBuild ?? approved?.cloudBuild ?? '',
+    signerHardwareBound: verdict.signerHardwareBound === true,
+    evidenceFresh: verdict.evidenceFresh === true,
+    channelEstablished: verdict.channelEstablished,
+  };
+}
+
+/** One handshake, its four steps and the panel its outcome earns. */
+function peerHandshake(
+  handshake: HandshakeView,
+  statuses: readonly PublicNodeStatus[],
+  verdicts: Map<string, AttributedVerdict[]>,
+  own: NodeSessionState,
+): PeerHandshake {
+  const about = verdicts.get(handshake.peerHostname);
+  const verdict = claimVerdict(about, own.identity.hostname);
+  const published = statuses.find((status) => status.identity.hostname === handshake.peerHostname);
+  const peer =
+    (published === undefined ? null : nodeSummary(published, about, own.identity.hostname)) ??
+    (verdict === undefined ? peerCard(bareVerdict(handshake.peerHostname), own) : peerCard(verdict, own));
+
+  const result: PeerHandshake = {
+    peer,
+    steps: stepsOf(verdict, handshake),
+  };
+  // ERROR is never rendered as a decision (ADR-001 item 5): no badge, no colour,
+  // and the step that failed carries the reason instead.
+  if (handshake.outcome !== 'ERROR') result.outcome = handshake.outcome;
+  if (handshake.spanId !== undefined) result.spanId = handshake.spanId;
+
+  const diagnostic = cedarDiagnostic(handshake);
+  if (diagnostic !== null) result.diagnostic = diagnostic;
+
+  if (handshake.outcome === 'BLOCKED' && verdict?.observedDigest !== undefined) {
+    const approved = verdict.approvedDigests?.[0];
+    if (approved !== undefined) {
+      // `diff` is deliberately absent: the changed line is a build fact and a node
+      // cannot diff two images. The panel says so in one line, and a
+      // reconstructed diff is the one thing this screen must not show.
+      result.digestMismatch = { observed: verdict.observedDigest, approved };
+    }
+  }
+
+  return result;
+}
+
+/** A hostname with no verdict yet — the handshake failed before anything was observed. */
+function bareVerdict(hostname: string): PeerVerdictView {
+  return { hostname, direction: 'outbound', outcome: 'ERROR', channelEstablished: false, at: '' };
+}
+
+/**
+ * The four steps of the design, from the facts the receipts carry.
+ *
+ * A step is `pass` because the span that proves it exists, not because a later
+ * step succeeded: the evidence was fetched (a TLS fingerprint was recorded), the
+ * chain verified (the bundle's issue time was recorded), the digest matched one
+ * the officer approved. The step a refusal was reached at is `fail` with the
+ * verifier's own reason, and everything after it is `skipped`, which is the
+ * claim the design makes — not "it failed" but "it was never reached".
+ *
+ * The seven attestation stages map onto three of the four steps: the identity
+ * document, the key binding and the proof of possession continue the same chain
+ * from the TEE root to the peer's keys, so a refusal there is reported against
+ * the chain step. The storyboard's three outcomes stop at the digest step and the
+ * boundary step, and those are exact.
+ */
+function stepsOf(verdict: PeerVerdictView | undefined, handshake: HandshakeView | undefined): HandshakeStep[] {
+  const state: Record<HandshakeStepId, StepState> = {
+    evidence: 'pending',
+    chain: 'pending',
+    digest: 'pending',
+    boundary: 'pending',
+  };
+  const detail: Partial<Record<HandshakeStepId, string>> = {};
+
+  if (verdict !== undefined) {
+    if (verdict.tlsFingerprint !== undefined) state.evidence = 'pass';
+    if (verdict.bundleIssuedAt !== undefined || verdict.evidenceFresh === true) state.chain = 'pass';
+    if (verdict.observedDigest !== undefined && verdict.approvedDigests?.includes(verdict.observedDigest) === true) {
+      state.digest = 'pass';
+    }
+    // A verdict with no outcome is a verification still running; its steps are
+    // whatever has been observed, and nothing is marked failed.
+    if (verdict.outcome !== undefined && verdict.outcome !== 'VERIFIED' && verdict.stage !== undefined) {
+      const failed = stepOfStage(verdict.stage);
+      state[failed] = 'fail';
+      if (verdict.reason !== undefined) detail[failed] = verdict.reason;
+    }
+  }
+
+  if (handshake !== undefined) {
+    if (handshake.outcome === 'ADMITTED') {
+      state.evidence = 'pass';
+      state.chain = 'pass';
+      state.digest = 'pass';
+      state.boundary = 'pass';
+    } else if (handshake.outcome === 'DECLINED') {
+      // Cedar is only reached once attestation passed, so a DECLINED is also the
+      // record of the three steps before it.
+      state.evidence = 'pass';
+      state.chain = 'pass';
+      state.digest = 'pass';
+      state.boundary = 'fail';
+      detail.boundary = handshake.reason;
+    } else if (handshake.stage.startsWith('attestation.')) {
+      const failed = stepOfStage(handshake.stage);
+      state[failed] = 'fail';
+      detail[failed] = handshake.reason;
+    } else if (handshake.outcome === 'ERROR') {
+      state.boundary = 'fail';
+      detail.boundary = handshake.reason;
+    }
+  }
+
+  const order: HandshakeStepId[] = ['evidence', 'chain', 'digest', 'boundary'];
+  const failedAt = order.findIndex((id) => state[id] === 'fail');
+  if (failedAt >= 0) {
+    for (const id of order.slice(failedAt + 1)) {
+      if (state[id] !== 'pass') state[id] = 'skipped';
+    }
+  } else if (handshake?.outcome === undefined) {
+    // Nothing has failed and nothing has concluded: the next step is the one the
+    // node is working on.
+    const next = order.find((id) => state[id] === 'pending');
+    if (next !== undefined) state[next] = 'active';
+  }
+
+  return order.map((id) => {
+    const step: HandshakeStep = { id, state: state[id] };
+    const line = detail[id];
+    if (line !== undefined && state[id] === 'fail') step.detail = line;
+    return step;
+  });
+}
+
+/**
+ * The step a refusal is reported against.
+ *
+ * A stage arrives in either spelling: bare, as the verifier wrote it on its own
+ * span (`digest`), or prefixed, as the node's outcome carries it
+ * (`attestation.digest`). They are the same stage, and a screen that read one of
+ * them as "unrecognised" would attribute a digest refusal to the first step.
+ */
+function stepOfStage(stage: string): HandshakeStepId {
+  const bare = stage.startsWith('attestation.') ? stage.slice('attestation.'.length) : stage;
+  return STEP_OF_STAGE[bare] ?? 'evidence';
+}
+
+const STEP_OF_STAGE: Record<string, HandshakeStepId> = {
+  'pre-check': 'evidence',
+  'tls-pin': 'evidence',
+  evidence: 'chain',
+  digest: 'digest',
+  identity: 'chain',
+  'key-binding': 'chain',
+  proof: 'chain',
+};
+
+/** The Cedar diagnostics behind a DECLINED, as the engine returned them. */
+function cedarDiagnostic(handshake: HandshakeView): CedarDiagnostic | null {
+  if (handshake.outcome !== 'DECLINED' || handshake.cedar === undefined) return null;
+  const diagnostic: CedarDiagnostic = {
+    decision: false,
+    // The engine's own line, carried as the reason of the outcome it decided.
+    reason: handshake.reason,
+    policyIds: handshake.cedar.policyIds,
+    engineVersion: handshake.cedar.engineVersion,
+  };
+  if (handshake.counterProposal !== undefined) diagnostic.counterProposal = handshake.counterProposal;
+  return diagnostic;
+}
+
+/** The perimeter of the viewing node. Nobody else publishes one. */
+function perimeterState(own: NodeSessionState): PerimeterState | null {
+  const crossing: CrossingMessage[] = own.crossings.map((message) => {
+    const mapped: CrossingMessage = {
+      direction: message.direction,
+      schema: message.schema,
+      hash: message.hash,
+      summary: message.summary,
+    };
+    if (message.k !== undefined) mapped.k = message.k;
+    if (message.width !== undefined) mapped.width = message.width;
+    return mapped;
+  });
+
+  if (own.perimeter === undefined) {
+    // A boundary that has been crossed is a perimeter worth drawing even before
+    // the agent has read anything; an empty one is not.
+    if (crossing.length === 0) return null;
+    return {
+      nodeName: own.identity.displayName,
+      nodeHostname: own.identity.hostname,
+      inside: [],
+      crossing,
+    };
+  }
+
+  const state: PerimeterState = {
+    nodeName: own.identity.displayName,
+    nodeHostname: own.identity.hostname,
+    inside: own.perimeter.inside.map((item) => ({ kind: item.kind, label: item.label, count: item.count })),
+    crossing,
+  };
+  if (own.perimeter.agentConclusion !== undefined) state.agentConclusion = own.perimeter.agentConclusion;
+  if (own.perimeter.modelCall !== undefined) state.modelCall = own.perimeter.modelCall;
+  return state;
+}
+
+/**
+ * The PSI panel.
+ *
+ * The exchange is public — protocol, rounds, this side's bucket, the result's
+ * hash — and the **cardinality is not**: it comes from the viewing node's own
+ * perimeter, because `psi.run` records the result's hash and not the number
+ * (architecture 5.4). A peer's status page therefore cannot put a count on this
+ * screen, and the panel shows the exchange without one.
+ *
+ * `peerSizeBucket` stays unset: a peer's input size is on that peer's own
+ * `psi.run` receipt, which this board does not read. The panel renders the
+ * absence, and the note under it already says sizes are inferable from message
+ * lengths rather than hidden.
+ */
+function psiState(own: NodeSessionState): PsiState | null {
+  if (own.psi === undefined) return null;
+  const state: PsiState = {
+    status: own.psi.status,
+    protocol: own.psi.protocol,
+    round: own.psi.rounds.completed,
+    totalRounds: own.psi.rounds.total,
+  };
+  if (own.psi.selfSizeBucket !== undefined) state.selfSizeBucket = own.psi.selfSizeBucket;
+  if (own.perimeter?.psiMatches !== undefined) state.matches = own.perimeter.psiMatches;
+  if (own.psi.resultHash !== undefined) state.resultHash = own.psi.resultHash;
+  return state;
+}
+
+function passportState(own: NodeSessionState): PassportScopeState | null {
+  if (own.passport === undefined) return null;
+  const state: PassportScopeState = {
+    depth: own.passport.depth,
+    maxDepth: own.passport.maxDepth,
+    issuer: own.passport.issuer,
+    audience: own.passport.audience,
+    jti: own.passport.jti,
+    expiresAt: own.passport.expiresAt,
+    scope: own.passport.scope,
+  };
+  if (own.passport.parentScope !== undefined) state.parentScope = own.passport.parentScope;
+  return state;
+}
+
+/** One card per peer: the latest handshake, because a card states where things stand. */
+function latestPerPeer(handshakes: readonly HandshakeView[]): HandshakeView[] {
+  const byPeer = new Map<string, HandshakeView>();
+  for (const handshake of [...handshakes].sort((left, right) => left.at.localeCompare(right.at))) {
+    byPeer.set(handshake.peerHostname, handshake);
+  }
+  return [...byPeer.values()];
+}
+
+function sortByOrder(nodes: readonly NodeSummary[], order: readonly string[] | undefined): NodeSummary[] {
+  if (order === undefined || order.length === 0) return [...nodes];
+  const rank = new Map(order.map((hostname, index) => [hostname, index]));
+  return [...nodes].sort(
+    (left, right) =>
+      (rank.get(left.hostname) ?? order.length) - (rank.get(right.hostname) ?? order.length) ||
+      nodes.indexOf(left) - nodes.indexOf(right),
+  );
+}

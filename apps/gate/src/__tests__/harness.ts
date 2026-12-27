@@ -62,6 +62,8 @@ export interface HarnessOptions {
   /** What the pack approves for the caller. Defaults to what it attests to. */
   approvedDigest?: string;
   nodeAnswer?: (path: string, body: unknown) => unknown;
+  /** A status code the stub node answers a path with, e.g. 503 for "no session yet". */
+  nodeStatusFor?: (path: string) => number | undefined;
   /** Start with a node that has published nothing, as it is before its keys exist. */
   withoutNodeIdentity?: boolean;
   nonceTtlMs?: number;
@@ -78,12 +80,24 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     instance: 'i-01',
     keys: nodeKeys,
   });
-  const node = await StubNode.create(options.nodeAnswer, options.withoutNodeIdentity ? null : nodeIdentity);
+  const node = await StubNode.create(
+    options.nodeAnswer,
+    options.withoutNodeIdentity ? null : nodeIdentity,
+    options.nodeStatusFor,
+  );
 
   const { pack } = await buildPack({
     organization: 'pharma',
     roots: [{ cloud: CLOUD, pem: caller.rootPem }],
-    peers: [{ hostname: caller.hostname, organization: 'clinic', cloud: CLOUD, cloudBuild: CLOUD_BUILD }],
+    peers: [
+      {
+        hostname: caller.hostname,
+        organization: 'clinic',
+        displayName: 'Clinic',
+        cloud: CLOUD,
+        cloudBuild: CLOUD_BUILD,
+      },
+    ],
     approvedDigests: [
       {
         hostname: caller.hostname,
