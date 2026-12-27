@@ -4,6 +4,7 @@ import {
   type HandshakeBinding,
   type IdentityDocument,
   type NodeKeys,
+  NonceStore,
   sha256OfJson,
   signHandshakeProof,
   TrustStore,
@@ -19,6 +20,7 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from '../app.module.js';
 import type { GateConfig } from '../config/gate-config.js';
 import { GATE_CONFIG } from '../config/gate-config.token.js';
+import type { VerifiedCaller } from '../handshake/handshake.service.js';
 import { CHANNEL_OPTIONS } from '../trust/channel-options.token.js';
 import { StubNode } from './stub-node.js';
 
@@ -34,10 +36,21 @@ export const EXCHANGE_REQUEST = {
   context: { outputKind: 'range', minSampleSize: 10, roundingWidth: 20, purpose: 'cohort-feasibility' },
 };
 
+/**
+ * The clock the gate's nonce store reads.
+ *
+ * A test that needs a nonce to expire moves this rather than waiting: a short TTL and two calls
+ * that both land in the same millisecond is a coin flip, and CI lost it.
+ */
+export interface TestClock {
+  now: number;
+}
+
 export interface Harness {
   app: INestApplication;
   caller: FakePeer;
   node: StubNode;
+  clock: TestClock;
   /** The document the stub `node` publishes — the gate must serve exactly this. */
   nodeIdentity: IdentityDocument;
   exchangeHash: string;
@@ -90,9 +103,13 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     sessionTtlMs: 900_000,
   };
 
+  const clock: TestClock = { now: Date.now() };
+
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(GATE_CONFIG)
     .useValue(config)
+    .overrideProvider(NonceStore)
+    .useValue(new NonceStore<VerifiedCaller>({ ttlMs: config.nonceTtlMs, now: () => clock.now }))
     .overrideProvider(TrustStore)
     .useValue(trust)
     .overrideProvider(CHANNEL_OPTIONS)
@@ -106,6 +123,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     app,
     caller,
     node,
+    clock,
     nodeIdentity,
     exchangeHash: await sha256OfJson(EXCHANGE_REQUEST),
     async close(): Promise<void> {

@@ -349,14 +349,17 @@ describe('a malformed request is rejected before any check runs', () => {
 
 describe('the gate does not accumulate state for callers that never prove', () => {
   it('prunes a verified caller whose proof never arrives', async () => {
-    // A short window so the pruning that happens on every issue is observable without a clock
-    // seam: the entry from the first hello is already past its expiry when the second arrives.
-    const harnessed = await given({ nonceTtlMs: 1 });
-    const { app, caller, exchangeHash } = harnessed;
+    const harnessed = await given({ nonceTtlMs: 60_000 });
+    const { app, caller, clock, exchangeHash } = harnessed;
     const nonces = app.get<NonceStore<unknown>>(NonceStore);
 
     await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash)).expect(200);
     expect(nonces.size).toBe(1);
+
+    // Past the window. The second hello answers from the verdict cache with no network at all,
+    // so without moving the clock both issues can land in the same millisecond — which is how
+    // this test passed locally and failed on CI.
+    clock.now += 60_001;
 
     await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash)).expect(200);
     expect(nonces.size).toBe(1);
