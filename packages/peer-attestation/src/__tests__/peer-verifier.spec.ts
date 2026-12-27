@@ -138,6 +138,26 @@ describe('PeerVerifier — a peer that fails a stage is BLOCKED', () => {
     });
   });
 
+  /**
+   * The other half of the freshness check, under a code of its own.
+   *
+   * Both arrive from the platform verifier at the `jws` stage and one regex over the two used to
+   * collapse them into `evidence.stale`. They are opposite answers: a bundle the platform has not
+   * re-signed yet is cured by asking again a few seconds later, and a bundle dated ahead of this
+   * verifier's clock is a producer that is wrong and only gets further ahead (SUP-1281).
+   */
+  it('refuses evidence dated in the future under a code of its own', async () => {
+    const { peer, verifier } = await harness({
+      // The platform verifier tolerates 60 s of benign clock skew, so this is well past it.
+      peerOptions: { issuedAt: new Date(Date.now() + 15 * 60_000) },
+    });
+    expect(await verifier.verifyPeer(peer.hostname)).toMatchObject({
+      outcome: 'BLOCKED',
+      stage: 'evidence',
+      reason: 'evidence.issued-in-future',
+    });
+  });
+
   it('refuses a digest the privacy officer has not approved', async () => {
     const { peer, verifier, receipts } = await harness({ approvedDigest: 'b'.repeat(64) });
     expect(await verifier.verifyPeer(peer.hostname)).toMatchObject({

@@ -36,7 +36,13 @@ export type AttestationReason =
   | 'evidence.cert-chain'
   | 'evidence.untrusted-root'
   | 'evidence.jws'
+  // The two halves of a freshness failure. A bundle that is *older* than the window is the
+  // platform not having re-signed yet — it says nothing about the deployment, and it is what a
+  // cluster space serves for a few seconds after it is published again (SUP-1281). A bundle dated
+  // in the *future* is a producer whose clock or payload is wrong, which no amount of waiting
+  // mends. They are one stage upstream and read very differently here, so they are two codes.
   | 'evidence.stale'
+  | 'evidence.issued-in-future'
   | 'evidence.tls-fingerprint'
   | 'evidence.signer-not-hardware-bound'
   | 'evidence.wrong-kind'
@@ -61,24 +67,40 @@ export type AttestationReason =
   | 'proof.binding-mismatch';
 
 /**
- * The reasons that say nothing at all about the peer.
+ * The reasons that say nothing at all about the peer — the environment's answer, not its.
  *
- * Each of these means the check never got an answer: the connection was refused, or the path it
- * asked for is not being served. On a confidential cloud that is what an unpublished cluster space
- * and a Pod that has not finished booting both look like from outside, so a caller that is waiting
- * for a deployment to appear may ask again. Everything else — a digest that is not approved, a
- * document that does not verify, a rotated leaf — *is* an answer about the peer, and asking again
- * cannot change it (SUP-1279).
+ * Each of these is a refusal a confidential cloud produces around a deployment that is coming up,
+ * and that the same question asked a few seconds later does not produce. A caller waiting for a
+ * pair of deployments to appear may therefore ask again. Everything else — a digest that is not
+ * approved, a document that does not verify, a rotated leaf, a DECLINED from either boundary
+ * engine — *is* an answer about the peer, and asking again cannot change it (SUP-1279).
  *
- * `identity.fetch` belongs here even on a 404: `identity.json` is served by the node's own gate and
- * 404s or 503s until the application behind the ingress is serving, which is precisely the
- * condition that resolves itself.
+ * The first four never got an answer at all: the connection was refused, or the path asked for is
+ * not being served, which is what an unpublished cluster space and a Pod that has not finished
+ * booting both look like from outside. `identity.fetch` belongs there even on a 404:
+ * `identity.json` is served by the node's own gate and 404s or 503s until the application behind
+ * the ingress is serving, which is precisely the condition that resolves itself.
+ *
+ * `evidence.stale` got an answer, and the answer is still the environment's. The platform re-signs
+ * a cluster space's evidence continuously but pauses while the space is unpublished, so a peer
+ * that has just been published serves, for a few seconds, a bundle whose age is the time it spent
+ * dark — measured on `cohort-dev` as 380 159 ms against a 300 000 ms window, to the second the
+ * length of the unpublish. The refresh resumes within ~30 s and one retry cures it, while a node
+ * that took it as final was idle for the life of its Pod, which is the condition SUP-1279 set out
+ * to remove (SUP-1281). The same code arrives from the other direction too — the callee's gate
+ * refusing *us* for a bundle *we* served while still waking up — and one retry is the cure there
+ * as well.
+ *
+ * `evidence.issued-in-future` is deliberately absent: a bundle dated ahead of the verifier's clock
+ * beyond the allowed skew is a producer that is wrong rather than late, and waiting only makes it
+ * older. That is why the two are separate codes.
  */
-export const TRANSPORT_REASONS: readonly AttestationReason[] = [
+export const ENVIRONMENT_REASONS: readonly AttestationReason[] = [
   'pin.transport',
   'pin.not-established',
   'evidence.fetch',
   'identity.fetch',
+  'evidence.stale',
 ];
 
 /**
@@ -88,9 +110,9 @@ export const TRANSPORT_REASONS: readonly AttestationReason[] = [
  * a handshake decision carries a refusal in (`HandshakeDecision.reason`), the detail being prose
  * for a human and the code the part that is stable.
  */
-export function isTransportReason(reason: string): boolean {
+export function isEnvironmentReason(reason: string): boolean {
   const code = (reason.split(':', 1)[0] ?? '').trim();
-  return (TRANSPORT_REASONS as readonly string[]).includes(code);
+  return (ENVIRONMENT_REASONS as readonly string[]).includes(code);
 }
 
 export interface IdentityKeyEntry {

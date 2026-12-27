@@ -488,7 +488,16 @@ function replayFetcher(expectedUrl: string, body: string): typeof fetch {
   };
 }
 
-const STALE_BUNDLE = /exceeds maxBundleAge|in the future/;
+/**
+ * The two freshness failures `runFreshnessStage` reports, which both arrive under the `jws` stage.
+ *
+ * Kept apart on purpose. A bundle older than `maxBundleAge` is the platform not having re-signed
+ * yet, which is an answer about the environment and is asked again; a bundle dated in the future
+ * beyond the allowed skew is a producer that is wrong, which is an answer about the peer and is
+ * final (`ENVIRONMENT_REASONS`, SUP-1281). One regex over both read them as the same refusal.
+ */
+const BUNDLE_TOO_OLD = /exceeds maxBundleAge/;
+const BUNDLE_IN_FUTURE = /in the future/;
 
 function reasonForVerifyError(result: VerifyErr): AttestationReason {
   switch (result.stage) {
@@ -499,9 +508,11 @@ function reasonForVerifyError(result: VerifyErr): AttestationReason {
     case 'untrusted-root':
       return 'evidence.untrusted-root';
     case 'jws':
-      // Freshness failures share the `jws` stage with signature failures upstream; the two
+      // Freshness failures share the `jws` stage with signature failures upstream; the three
       // read very differently on screen, so they are separated here.
-      return STALE_BUNDLE.test(result.reason) ? 'evidence.stale' : 'evidence.jws';
+      if (BUNDLE_TOO_OLD.test(result.reason)) return 'evidence.stale';
+      if (BUNDLE_IN_FUTURE.test(result.reason)) return 'evidence.issued-in-future';
+      return 'evidence.jws';
     case 'tls-fingerprint':
       return 'evidence.tls-fingerprint';
     case 'signer-binding':

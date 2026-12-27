@@ -530,10 +530,20 @@ space is unpublished and while nothing is serving behind it, so it was true almo
 said nothing about whether a handshake could succeed (SUP-1279, measured on `cohort-dev`: evidence
 200 and `identity.json` 404 on the same host in the same second). And because a probe can only be
 true of a moment, the same readiness window covers the handshake: a refusal whose reason is one of
-`TRANSPORT_REASONS` is asked again until the window runs out, with the channel discarded between
-attempts so each one re-pins. A transport refusal is the environment's answer and not the peer's;
+`ENVIRONMENT_REASONS` is asked again until the window runs out, with the channel discarded between
+attempts so each one re-pins. Those refusals are the environment's answer and not the peer's;
 everything the handshake exists to produce — a DECLINED from either engine, an unapproved digest, an
 identity document that does not verify, a rotated leaf — is final on the first one.
+
+The set is not only the refusals that got no answer. `evidence.stale` is in it because the platform
+pauses re-signing a cluster space's evidence while the space is unpublished and resumes a few
+seconds after it is published again, so a space that has just been published serves for that moment
+the bundle it last issued before going dark — measured on `cohort-dev` as an age equal, to the
+second, to the length of the unpublish, with the bundle fresh again ~30 s later (SUP-1281). Its
+opposite number is `evidence.issued-in-future`: the platform verifier reports both freshness
+failures at the same `jws` stage, and they are separate `AttestationReason` codes here precisely so
+that a bundle the producer has not re-signed yet can be retried while a bundle whose timestamp runs
+ahead of the verifier's clock stays final.
 
 Two things follow from the 15-second headers timeout of the pinned channel. A `CohortCriteria` is
 **acknowledged at once** and the Clinic's agent runs off the request: a run is one planning call

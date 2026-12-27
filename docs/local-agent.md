@@ -29,13 +29,22 @@ keys that never leave `node`, so the ingress cannot answer it — which makes it
 can be handshaked with".
 
 A probe can only be true of a moment, so the same window covers the handshake: a refusal whose
-reason is one of `TRANSPORT_REASONS` — a connection refused, a well-known path not being served —
-is asked again until the window runs out, with the channel discarded between attempts so each one
-re-pins. Everything else is the peer's own answer and stays final on the first one: a DECLINED from
-either boundary engine, a digest the officer has not approved, an identity document that does not
-verify, a rotated TLS leaf. Without this a node that lost the publication race was idle for the life
-of its Pod — `openingAct` walks the brief's peers once and nothing re-arms it — and the only way
-to restart that Pod was a marketplace round trip that re-rolled the same dice.
+reason is one of `ENVIRONMENT_REASONS` — a connection refused, a well-known path not being served,
+evidence the platform has not re-signed since the space was published again — is asked again until
+the window runs out, with the channel discarded between attempts so each one re-pins. Everything
+else is the peer's own answer and stays final on the first one: a DECLINED from either boundary
+engine, a digest the officer has not approved, an identity document that does not verify, a rotated
+TLS leaf, evidence dated in the future. Without this a node that lost the publication race was idle
+for the life of its Pod — `openingAct` walks the brief's peers once and nothing re-arms it — and the
+only way to restart that Pod was a marketplace round trip that re-rolled the same dice.
+
+`evidence.stale` is in that set because the platform's re-signing loop pauses while a cluster space
+is unpublished and resumes a few seconds after it is published again, so a space that has just been
+published serves, for that moment, the bundle it last issued before going dark. On `cohort-dev` that
+was `bundle age 380159ms exceeds maxBundleAge=300000ms` — to the second the length of the unpublish
+— and the bundle was fresh again within ~30 s (SUP-1281). The same code arrives from the other
+direction when the callee's gate refuses *us* for a bundle we served while still waking up, and one
+retry cures that too.
 
 The window is still a window: past `COHORT_DRIVER_TIMEOUT_MS` the act reports `readiness` or the
 last refusal and nothing re-arms it, because a handshake that polled a peer forever would turn a

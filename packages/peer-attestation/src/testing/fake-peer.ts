@@ -190,13 +190,20 @@ export class FakePeer {
   /**
    * Publishes a bundle for the TLS leaf currently served, as the platform's producer does
    * within 60 seconds of a certificate renewal.
+   *
+   * `issuedAt` backdates the new bundle, which is how a cluster space that has just been published
+   * is reproduced: the platform pauses the re-signing loop while a space is unpublished and resumes
+   * a few seconds after it is published again, so for that moment the space serves a bundle whose
+   * age is the time it spent dark (SUP-1281). Calling it again with no argument is the refresh
+   * landing.
    */
-  async republishForCurrentLeaf(): Promise<void> {
+  async republishForCurrentLeaf(issuedAt?: Date): Promise<void> {
     this.#bundle = await buildEvidence({
       hostname: this.hostname,
       evidencePki: this.#evidencePki,
       tlsLeaf: this.#tlsPki.leaf,
       evidenceDigest: servedPayload(this.#bundle).evidenceDigest,
+      ...(issuedAt ? { issuedAt } : {}),
     });
   }
 

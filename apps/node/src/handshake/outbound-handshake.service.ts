@@ -493,7 +493,7 @@ function messageOf(cause: unknown): string {
  * neither a decision nor a refusal, the body was not JSON — and on a cloud all three are what a
  * gate that is not serving yet looks like from outside. The code is the one the attestation
  * pipeline uses for the same condition, so a caller that waits for a deployment to appear can tell
- * this refusal from one the peer produced about itself without reading prose (`isTransportReason`,
+ * this refusal from one the peer produced about itself without reading prose (`isEnvironmentReason`,
  * SUP-1279). The stage stays `error.protocol`: an ERROR is never rendered as a decision, and this
  * one did not happen at a stage of the attestation pipeline.
  */
