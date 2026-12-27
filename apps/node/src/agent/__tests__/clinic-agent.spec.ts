@@ -250,20 +250,37 @@ describe('the agent against a model that answers badly', () => {
     expect(assessment.labRequest).toBeUndefined();
   });
 
-  it('refuses a finding naming an attribute class nobody asked for', async () => {
+  /**
+   * The other half of the rule, and the reason it is not symmetric. An unasked **criterion id**
+   * means a criterion's answer is missing, which is the defect above; an unasked **attribute
+   * class** is surplus and cannot change the coverage of a class that *was* asked about, so the
+   * entry is dropped and the note stands. Asked for `dx.c50`, the live Router reports `dx.c34` on
+   * a note coded C34 about once per run: refusing those made the cohort depend on their happening
+   * not to match (SUP-1278 review).
+   */
+  it('drops an attribute class nobody asked about and keeps the note', async () => {
     const extraction = JSON.stringify({
       findings: [
         {
           noteId: 'CLN-0001',
-          values: [{ criterionId: 'dx.primary', value: 'c50' }],
-          attributeClassesPresent: ['smoking.status'],
+          values: [
+            { criterionId: 'dx.primary', value: 'c50' },
+            { criterionId: 'age.band', value: '49' },
+            { criterionId: 'therapy.line', value: 'second' },
+          ],
+          attributeClassesPresent: ['dx.c50', 'smoking.status'],
         },
       ],
     });
     const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
     const assessment = await agent.assess(criteria);
-    expect(assessment.notesRefused).toBe(3);
-    expect(assessment.matchingCount).toBe(0);
+
+    // The note was read, reported and counted; only the surplus id was dropped. The other two
+    // notes of the batch the model said nothing about are the refusals.
+    expect(assessment.notesRefused).toBe(2);
+    expect(assessment.matchingCount).toBe(1);
+    expect(assessment.coverage).toContainEqual({ attributeClass: 'dx.c50', notesReporting: 1, covered: true });
+    expect(JSON.stringify(assessment)).not.toContain('smoking.status');
   });
 
   it('drops a finding about a note that was not in the batch', async () => {
@@ -317,7 +334,7 @@ describe('the agent against a model that answers badly', () => {
    * the way out costs a batch every note in it — ten notes out of the cohort, reading as a wrong
    * count rather than as the outage it was (SUP-1278, seen live twice).
    */
-  it('asks a second time when the endpoint could not be reached, and counts both calls', async () => {
+  it('asks a second time when the endpoint could not be reached', async () => {
     const extraction = JSON.stringify({
       findings: [
         {
@@ -342,8 +359,12 @@ describe('the agent against a model that answers badly', () => {
       }),
       complete: async (request) => {
         asked += 1;
-        // The extraction call fails once on the way out, then answers.
-        if (asked === 2) throw new ModelUnavailableError('fetch failed');
+        // The extraction call fails on the way out, then answers. `RouterModelClient` is what
+        // turns a connection that never completed into this error — unwrapped, undici's own
+        // `TypeError` reached here and the retry could not fire (SUP-1278 review,
+        // `router-model.spec.ts` covers the wrapping).
+        if (asked === 2)
+          throw new ModelUnavailableError('api.router.test could not be reached for /v1/chat/completions');
         const text = answers.shift() ?? '{}';
         return { text, promptHash: await sha256OfText(request.user), completionHash: await sha256OfText(text) };
       },
@@ -353,10 +374,12 @@ describe('the agent against a model that answers badly', () => {
 
     expect(assessment.notesRefused).toBe(2);
     expect(assessment.matchingCount).toBe(1);
-    // Three calls reached the endpoint: the plan, the batch that failed, and the batch again. The
-    // bundle shows the endpoint was asked twice rather than hiding the retry.
-    expect(receipts.named(SPAN.agentModelCall)).toHaveLength(2);
+    // Three attempts left the agent — the plan, the batch that failed, the batch again — and two
+    // receipts, because `agent.model.call` is written after a completion comes back: what a bundle
+    // records is the call that produced the answer the run used, and the attempt that never
+    // arrived is in the log instead.
     expect(asked).toBe(3);
+    expect(receipts.named(SPAN.agentModelCall)).toHaveLength(2);
   });
 
   it('refuses a batch whose every attempt the model could not be asked about', async () => {

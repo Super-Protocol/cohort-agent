@@ -68,7 +68,7 @@ export class ClinicAgentService {
       throw new Error('this organization holds no dataset; there is nothing for a local agent to read');
     }
 
-    const { plan } = await this.#plan(criteria);
+    const plan = await this.#plan(criteria);
 
     // 1. Probe for every requested attribute class, over the whole corpus. A class
     //    with no hit anywhere is one this dataset does not record — and that is a
@@ -275,7 +275,7 @@ export class ClinicAgentService {
     return result;
   }
 
-  async #plan(criteria: CohortCriteria): Promise<{ plan: CohortPlan; source: 'model' | 'fallback' }> {
+  async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
     const attributeClasses = this.config.attributeClasses;
     let plan = fallbackPlan(criteria);
     let source: 'model' | 'fallback' = 'fallback';
@@ -311,7 +311,7 @@ export class ClinicAgentService {
         'agent.probe_classes': Object.keys(plan.probeTerms),
       },
     });
-    return { plan, source };
+    return plan;
   }
 
   async #extract(
@@ -345,24 +345,25 @@ export class ClinicAgentService {
     const findings: NoteFinding[] = [];
     const seen = new Set<string>();
     let nonConforming = 0;
+    let surplusClasses = 0;
     for (const finding of parsed.data.findings) {
       // A finding about a note that was not in this batch is dropped: the model
       // does not get to add records to a cohort.
       if (!asked.has(finding.noteId) || seen.has(finding.noteId)) continue;
       seen.add(finding.noteId);
 
-      // An id nobody asked for refuses the whole finding, and the note is counted as unread.
+      // A `criterionId` nobody asked for refuses the whole finding, and the note is counted as
+      // unread.
       //
       // This is the check that was missing. The previous version *dropped* an unrecognised
       // `criterionId` — `domainOf` answers `undefined` for one, and the filter kept the entry on
       // `?? true` — so when the live Router answered every `criterionId` with an attribute-class
       // id, every criterion found no value, every note fell out at the first criterion, and the
       // run reported a cohort of zero with `notesRefused: 0`. A wrong answer read as a healthy
-      // one. An answer about ids this node never sent is not a partial answer; it is an answer to
-      // a different question, and counting it is what makes the run red (SUP-1278).
+      // one. An answer about a criterion this node never sent is not a partial answer; it is an
+      // answer to a different question, and counting it is what makes the run red (SUP-1278).
       const unknownCriterion = finding.values.find((value) => !wantedCriteria.has(value.criterionId));
-      const unknownClass = finding.attributeClassesPresent.find((id) => !wantedClasses.has(id));
-      if (unknownCriterion !== undefined || unknownClass !== undefined) {
+      if (unknownCriterion !== undefined) {
         nonConforming += 1;
         continue;
       }
@@ -381,14 +382,27 @@ export class ClinicAgentService {
         values: values.filter(
           (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
-        attributeClassesPresent: [...finding.attributeClassesPresent],
+        // An attribute class nobody asked about is the other case, and it is *dropped* rather than
+        // refusing the note. It cannot change the coverage of a class that was asked about, so
+        // refusing it throws away a note that was read correctly — asked for `dx.c50`, the live
+        // Router reports `dx.c34` on a note coded C34, about one note per run, and refusing those
+        // made the cohort depend on their happening not to match (SUP-1278 review).
+        attributeClassesPresent: finding.attributeClassesPresent.filter((id) => wantedClasses.has(id)),
       });
+      surplusClasses += finding.attributeClassesPresent.filter((id) => !wantedClasses.has(id)).length;
     }
 
     if (nonConforming > 0) {
-      // Named, with the first offending id, because a systematically wrong answer is a prompt
-      // problem and the id is what identifies which list the model read from.
-      this.#logger.warn(`${nonConforming} finding(s) named an id this request did not send; those notes are refused`);
+      // Named, with the count, because a systematically wrong answer is a prompt problem: one
+      // finding is the model slipping, every finding is the two id lists having looked like one.
+      this.#logger.warn(
+        `${nonConforming} finding(s) named a criterion this request did not send; those notes are refused`,
+      );
+    }
+    if (surplusClasses > 0) {
+      // Said out loud rather than silently filtered: silence about what a completion contained is
+      // what let SUP-1278 read as a healthy run for as long as it did.
+      this.#logger.warn(`${surplusClasses} reported attribute class(es) nobody asked about; those entries are ignored`);
     }
     return { findings, refused: notes.length - findings.length };
   }

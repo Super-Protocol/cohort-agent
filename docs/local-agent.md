@@ -200,6 +200,12 @@ Six things make that true, in descending order of how much work they do:
    | `seed` | `1248` | Fixed, so an endpoint that honours it answers the same way twice. |
    | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | A batch of ten notes' findings fits well inside it; a truncated completion does not parse and the batch is refused rather than half-counted. |
 
+   A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
+   reorder floating-point reductions whatever the seed says. That is why point 1
+   is first on this list and the verification of the claim is a test that runs the
+   whole agent against the live Router twice
+   (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
+
 5. **An id is copied, never composed.** Every id a completion carries is either a key the request
    listed or a value named in a list printed in the same message, and the prompt says which field
    each list belongs to. The first version of these prompts put the criteria and the attribute
@@ -220,16 +226,11 @@ Six things make that true, in descending order of how much work they do:
    left matching notes unread and the cohort came out short; `notesRead < notesConsidered` said a
    short read had happened but not that the count was wrong because of it.
 
-   Four consecutive live runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83
-   read, 47 matching, plan source `model`, identical dropout shares. **The live suite asserts the
-   count again** (`matchingCount === 47`), and `notesRead` is not asserted absolutely — a plan may
-   still widen the read, and the count no longer moves with it.
-
-   A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
-   reorder floating-point reductions whatever the seed says. That is why point 1
-   is first on this list and the verification of the claim is a test that runs the
-   whole agent against the live Router twice
-   (`apps/node/src/agent/__tests__/live-router.spec.ts`, opt-in).
+   Consecutive live runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83
+   read, 47 matching, nothing refused, plan source `model`, identical dropout shares. **The live
+   suite asserts the count again** (`matchingCount === 47`) and asserts `notesRefused === 0`;
+   `notesRead` is not asserted absolutely — a plan may still widen the read, and the count no
+   longer moves with it.
 
 ## 6. The prompts
 
@@ -254,15 +255,22 @@ prompt:
 The agent's free-text reasoning never reaches the egress gateway. That holds
 structurally, in three layers, and each is tested:
 
-- **An answer about ids nobody asked for is refused, not trimmed.** A finding whose `criterionId`
-  or `attributeClassesPresent` names something this request did not send is dropped *and the note
-  is counted as unread*. That is not fussiness: against the live Confidential Router the model
-  answered every `criterionId` with an id from the attribute-class list, the old code kept the
-  entry because an unknown id has no closed domain to check it against, every criterion then found
-  no value, every note fell out at the first criterion, and the run reported a cohort of **zero**
-  with nothing refused — a wrong answer that read as a healthy one (SUP-1278). A value outside a
-  *known* criterion's domain is still only dropped: the id was asked for, so that is the right
-  question answered with a wrong value, and the criterion simply does not match.
+- **An answer about a criterion nobody asked about is refused, not trimmed.** A finding naming a
+  `criterionId` this request did not send is dropped *and the note is counted as unread*. That is
+  not fussiness: against the live Confidential Router the model answered every `criterionId` with
+  an id from the attribute-class list, the old code kept the entry because an unknown id has no
+  closed domain to check it against, every criterion then found no value, every note fell out at
+  the first criterion, and the run reported a cohort of **zero** with nothing refused — a wrong
+  answer that read as a healthy one (SUP-1278). A value outside a *known* criterion's domain is
+  still only dropped: the id was asked for, so that is the right question answered with a wrong
+  value, and the criterion simply does not match.
+- **A surplus attribute class is dropped, and the note stands.** The rule above is deliberately not
+  symmetric. An unasked criterion id means a criterion's answer is *missing*; an unasked attribute
+  class is surplus and cannot change the coverage of a class that was asked about. Asked for
+  `dx.c50`, the live Router reports `dx.c34` on a note coded C34, about one note per run — refusing
+  those threw away notes that had been read correctly and made the cohort depend on their happening
+  not to match. The entry is filtered out, the count of them is logged, and `notesRefused` is left
+  meaning what it says, which is why the live suite can assert it is zero.
 - **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
   when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
   a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to

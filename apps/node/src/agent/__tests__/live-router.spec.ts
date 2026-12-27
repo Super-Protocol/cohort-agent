@@ -99,10 +99,10 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
  *    thought of — and a note the cohort depends on cannot go unread because the model chose a
  *    phrasing this corpus does not use.
  *
- * Four consecutive runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83 read,
- * 47 matching, plan source `model`, and identical dropout shares
- * (`dx.primary` 0.0482, `age.band` 0.2025, `therapy.line` 0.2540). `notesRead` is not asserted
- * absolutely — the plan may still widen the read — but the count no longer moves with it.
+ * Consecutive runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83 read, 47
+ * matching, nothing refused, plan source `model`, and identical dropout shares (`dx.primary`
+ * 0.0482, `age.band` 0.2025, `therapy.line` 0.2540). `notesRead` is not asserted absolutely — the
+ * plan may still widen the read — but the count no longer moves with it.
  */
 
 describe.skipIf(!live)('the local agent against the live Confidential Router', () => {
@@ -111,10 +111,13 @@ describe.skipIf(!live)('the local agent against the live Confidential Router', (
     expect(assessment.notesConsidered).toBe(120);
     expect(assessment.notesRead).toBeGreaterThan(0);
 
-    // A model answering from the wrong list refuses *every* note — 120 of 120 is what this looked
-    // like before SUP-1278. A handful is the model occasionally naming an id it was not sent, and
-    // those notes are excluded from the cohort rather than counted wrongly.
-    expect(assessment.notesRefused).toBeLessThanOrEqual(Math.floor(assessment.notesRead / 10));
+    // Nothing refused, and that is assertable now rather than bounded. A handful used to be the
+    // model naming an attribute class nobody asked about — `dx.c34` beside the requested `dx.c50`,
+    // about one note per run — and that entry is dropped now instead of costing the note. What is
+    // left that can still refuse one is a criterion id from the wrong list, a batch that did not
+    // parse, or an endpoint that could not be reached twice running: each is something a reader
+    // should look at, and each should be legible as a refusal rather than as a short count.
+    expect(assessment.notesRefused).toBe(0);
 
     // The corpus's own funnel (data/synthetic/README.md: 120 → 79 → 63 → 47), reached with a
     // language model doing the reading. A count of 0 reached while refusing nothing is what the
