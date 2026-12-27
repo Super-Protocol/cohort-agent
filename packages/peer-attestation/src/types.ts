@@ -96,7 +96,16 @@ export interface IdentityDocument extends IdentityDocumentBody {
 }
 
 /** Everything the handshake, the receipts and the session need about a verified peer. */
-export interface VerifiedPeer {
+/**
+ * A host whose Deployment Evidence verified on the channel it was pinned to.
+ *
+ * This is everything the *platform* vouches for: the TLS leaf, the evidence
+ * bundle, the root it chains to, the signer binding and the approved digest. It
+ * stops short of the identity document, because that document is this
+ * application's and not the platform's — the Confidential Router verifies to
+ * exactly this much and serves no `identity.json` (architecture 5.3, SUP-1248).
+ */
+export interface VerifiedEndpoint {
   hostname: string;
   /** `sha256/<base64url>` of the TLS leaf this channel is pinned to. */
   tlsFingerprint: string;
@@ -112,16 +121,27 @@ export interface VerifiedPeer {
   /** `sha256/<base64url>` over the exact bytes served at `/.well-known/swarm-evidence`. */
   evidenceBundleHash: string;
   evidenceBundleJson: string;
+  verifiedAt: string;
+}
+
+/**
+ * A Cohort Agent peer: a verified endpoint that also served an identity document
+ * naming the same hostname and digest, signed by the receipt key it lists. Only
+ * this is a peer; the waived endpoint above is not, and the type says so.
+ */
+export interface VerifiedPeer extends VerifiedEndpoint {
   identity: IdentityDocument;
   /** `sha256/<base64url>` over the canonical form of the identity document body. */
   identityHash: string;
-  verifiedAt: string;
 }
 
 export interface AttestationVerified {
   outcome: 'VERIFIED';
   peer: VerifiedPeer;
 }
+
+/** The verdict on a model endpoint. `endpoint`, not `peer`: it is not one. */
+export type EndpointVerdict = { outcome: 'VERIFIED'; endpoint: VerifiedEndpoint } | AttestationRefused;
 
 export interface AttestationRefused {
   outcome: 'BLOCKED' | 'ERROR';

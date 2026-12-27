@@ -34,7 +34,13 @@ over the span object alone would not cover Resource attributes; and
    names it can be checked against `identity.json` without deriving the host from the trust domain
    (SUP-1244).
 4. **Attributes** per step are fixed in `docs/architecture.md` section 7; they are under `cohort.*`
-   and contain hashes, ids, decisions and ranges — never text, never records.
+   and contain hashes, ids, decisions and ranges — never text, never records. The local agent's
+   four spans (`agent.plan`, `agent.tool.call`, `agent.model.call`, `agent.conclusion`, SUP-1248)
+   follow the same rule and are written by the agent rather than by the client that reached a tool
+   or an endpoint: reading a note is a step of a run, so the run accounts for it whatever
+   transport served it. `agent.conclusion` records the **bucket** of the cohort count and not the
+   count, as `psi.run` does for a set size — the bundle is publishable by construction, and an
+   exact cohort count is the one number in a Clinic session that must not be in it.
 5. **Bundle layout** (`receipts/<session-id>/`): `manifest.json`; `spans/<node>.otlp.json`;
    `signatures/<node>.jsonl`; `identity/<node>.json`; `evidence/<node>.bundle.json` and
    `evidence/<node>.tls-leaf.pem` as fetched at session time; `trust/<cloud>.root.pem` and

@@ -316,7 +316,7 @@ describe('PeerVerifier — the Confidential Router is not a peer', () => {
     const verdict = await verifier.verifyModelEndpoint();
     expect(verdict.outcome).toBe('VERIFIED');
     if (verdict.outcome !== 'VERIFIED') return;
-    expect(verdict.peer.signerBinding.hardwareBound).toBe(false);
+    expect(verdict.endpoint.signerBinding.hardwareBound).toBe(false);
     expect(receipts.named('handshake.peer.evidence')[0]?.attributes['peer.signer_binding']).toBe(
       'secret/token/not-hardware-bound',
     );
@@ -325,6 +325,31 @@ describe('PeerVerifier — the Confidential Router is not a peer', () => {
     expect(await verifier.verifyPeer(peer.hostname)).toMatchObject({
       outcome: 'BLOCKED',
       reason: 'evidence.signer-not-hardware-bound',
+    });
+  });
+
+  /**
+   * `identity.json` is this application's document, not the platform's, and the
+   * Router does not run this application. A model endpoint therefore verifies to
+   * a `VerifiedEndpoint` — the platform's evidence and nothing more — and the
+   * absence of that document is not a refusal (architecture 5.3, SUP-1248).
+   */
+  it('verifies an endpoint that serves no identity document', async () => {
+    const { verifier } = await harness({
+      peerOptions: { signerChallenge: TOKEN_SIGNER, identityOverride: () => null },
+      asModelEndpoint: true,
+    });
+
+    const verdict = await verifier.verifyModelEndpoint();
+    expect(verdict.outcome).toBe('VERIFIED');
+  });
+
+  /** A Cohort Agent peer that serves no identity document is still refused. */
+  it('still refuses a peer that serves no identity document', async () => {
+    const { peer, verifier } = await harness({ peerOptions: { identityOverride: () => null } });
+    expect(await verifier.verifyPeer(peer.hostname)).toMatchObject({
+      outcome: 'BLOCKED',
+      stage: 'identity',
     });
   });
 

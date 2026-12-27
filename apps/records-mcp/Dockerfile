@@ -28,14 +28,30 @@ RUN pnpm fetch
 FROM fetch AS build
 ARG APP
 COPY . .
-RUN --network=none pnpm install --offline --frozen-lockfile
+# `--trust-lockfile` on the two offline steps: pnpm's supply-chain verification
+# re-applies `minimumReleaseAge` and the trust policy to every lockfile entry by
+# reading the registry metadata mirror, which a `--network=none` stage cannot
+# reach for an entry the fetch stage did not need metadata for. The lockfile is
+# the trusted base here — it was verified with the registry by the `pnpm fetch`
+# above and by CI's own `pnpm install` — so the check is skipped, not weakened.
+RUN --network=none pnpm install --offline --frozen-lockfile --trust-lockfile
 RUN --network=none pnpm nx run ${APP}:build
-RUN --network=none pnpm --filter ${APP} --prod --offline --config.inject-workspace-packages=true deploy /out
+RUN --network=none pnpm --filter ${APP} --prod --offline --trust-lockfile --config.inject-workspace-packages=true deploy /out
 
 # -------------------------------------------------------------- runtime stage
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out ./
+# The synthetic corpus travels in the image, not in a volume (SUP-1248).
+#
+# It is synthetic by construction and every file in it carries a `SYNTHETIC DATA`
+# header (ADR-007 item 8), so there is nothing here a deployment should be able to
+# change — and putting it in the image means the deployment digest covers the
+# notes as well as the code, which is what lets the recording say the data on
+# screen is the data in the attested workload. Which directory under it is served
+# is the `datasetId` pointer in the organization pack, through
+# `COHORT_DATASET_DIR`; a deployment with no pointer serves nothing.
+COPY data/synthetic ./data/synthetic
 USER node
 CMD ["node", "dist/main.js"]

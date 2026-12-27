@@ -1,4 +1,4 @@
-import type { VerifiedPeer } from './types.js';
+import type { VerifiedEndpoint, VerifiedPeer } from './types.js';
 
 /**
  * Successful verdicts, reused for a few seconds.
@@ -9,8 +9,8 @@ import type { VerifiedPeer } from './types.js';
  * reached over one channel says nothing about a peer reached over another, and reusing it
  * there would reintroduce exactly the time-of-check/time-of-use gap the pinned channel closes.
  */
-export class VerdictCache {
-  readonly #entries = new Map<string, { at: number; peer: VerifiedPeer }>();
+export class VerdictCache<T extends VerifiedEndpoint = VerifiedPeer> {
+  readonly #entries = new Map<string, { at: number; peer: T }>();
   readonly #ttlMs: number;
 
   constructor(ttlMs = 30_000) {
@@ -18,7 +18,7 @@ export class VerdictCache {
   }
 
   /** The live verdict for this host reached on this very channel, if there is one. */
-  find(hostname: string, tlsFingerprint: string, now: number): VerifiedPeer | null {
+  find(hostname: string, tlsFingerprint: string, now: number): T | null {
     const prefix = `${hostname}::`;
     for (const [entryKey, entry] of this.#entries) {
       if (!entryKey.startsWith(prefix)) continue;
@@ -31,7 +31,7 @@ export class VerdictCache {
     return null;
   }
 
-  set(peer: VerifiedPeer, now: number): void {
+  set(peer: T, now: number): void {
     this.#entries.set(`${peer.hostname}::${peer.evidenceDigest}`, { at: now, peer });
   }
 

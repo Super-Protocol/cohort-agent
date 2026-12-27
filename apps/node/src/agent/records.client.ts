@@ -1,0 +1,137 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { z } from 'zod';
+
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+
+/**
+ * The node's MCP client for `records-mcp` (architecture 5.3).
+ *
+ * `records-mcp` is in the same Pod and listens on localhost; this is the only
+ * component that talks to it, and the raw notes it answers with go no further
+ * than the model prompt. Nothing from this path is addressable by the egress
+ * gateway: the gateway takes a typed message, and a note is not one.
+ *
+ * It is a transport and nothing else: the `agent.tool.call` receipt is written by
+ * `ClinicAgentService`, because reading a note is a step of the agent's run and
+ * not a property of how it reached the server — a node wired to a different
+ * records implementation must still account for every note it read.
+ */
+
+export const searchResultSchema = z
+  .object({
+    datasetId: z.string(),
+    noteCount: z.int(),
+    matches: z.array(z.object({ noteId: z.string(), term: z.string(), excerpt: z.string(), line: z.int() }).strict()),
+    truncated: z.boolean(),
+  })
+  .strict();
+
+export const candidateResultSchema = z
+  .object({
+    datasetId: z.string(),
+    noteCount: z.int(),
+    candidates: z.array(z.object({ noteId: z.string(), matchedTerms: z.array(z.string()) }).strict()),
+    truncated: z.boolean(),
+  })
+  .strict();
+
+export const noteResultSchema = z
+  .object({ noteId: z.string(), found: z.boolean(), text: z.string().optional() })
+  .strict();
+
+export type SearchResult = z.infer<typeof searchResultSchema>;
+export type CandidateResult = z.infer<typeof candidateResultSchema>;
+export type NoteResult = z.infer<typeof noteResultSchema>;
+
+export class RecordsUnavailableError extends Error {
+  constructor(message: string) {
+    super(`the records server is not usable: ${message}`);
+    this.name = 'RecordsUnavailableError';
+  }
+}
+
+export interface RecordsPort {
+  listCohortCandidates(terms: readonly string[], limit: number): Promise<CandidateResult>;
+  searchNotes(terms: readonly string[], limit: number): Promise<SearchResult>;
+  readNote(noteId: string): Promise<NoteResult>;
+}
+
+export const RECORDS = Symbol('RECORDS');
+
+@Injectable()
+export class McpRecordsClient implements RecordsPort, OnModuleDestroy {
+  readonly #logger = new Logger(McpRecordsClient.name);
+  #client: Client | null = null;
+  #connecting: Promise<Client> | null = null;
+
+  constructor(@Inject(NODE_CONFIG) private readonly config: NodeConfig) {}
+
+  async onModuleDestroy(): Promise<void> {
+    const client = this.#client;
+    this.#client = null;
+    this.#connecting = null;
+    await client?.close();
+  }
+
+  async listCohortCandidates(terms: readonly string[], limit: number): Promise<CandidateResult> {
+    return await this.#call('list_cohort_candidates', { terms: [...terms], limit }, candidateResultSchema);
+  }
+
+  async searchNotes(terms: readonly string[], limit: number): Promise<SearchResult> {
+    return await this.#call('search_notes', { terms: [...terms], limit }, searchResultSchema);
+  }
+
+  async readNote(noteId: string): Promise<NoteResult> {
+    return await this.#call('read_note', { noteId }, noteResultSchema);
+  }
+
+  async #call<T>(tool: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
+    const client = await this.#connect();
+    const answer = (await client.callTool({ name: tool, arguments: args })) as {
+      isError?: boolean;
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    const text = answer.content?.[0]?.text ?? '';
+    if (answer.isError === true) {
+      throw new RecordsUnavailableError(`${tool} refused: ${text}`);
+    }
+
+    try {
+      return schema.parse(JSON.parse(text));
+    } catch (cause) {
+      throw new RecordsUnavailableError(`${tool} answered something this node does not accept: ${messageOf(cause)}`);
+    }
+  }
+
+  async #connect(): Promise<Client> {
+    if (this.#client !== null) return this.#client;
+    this.#connecting ??= this.#open();
+    try {
+      this.#client = await this.#connecting;
+      return this.#client;
+    } finally {
+      this.#connecting = null;
+    }
+  }
+
+  async #open(): Promise<Client> {
+    const url = this.config.recordsMcpUrl;
+    if (url === null) {
+      throw new RecordsUnavailableError('this deployment has no records server configured');
+    }
+    const client = new Client({ name: `cohort-agent-node/${this.config.organization}`, version: '0.0.0' });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+    } catch (cause) {
+      throw new RecordsUnavailableError(`${url} could not be reached: ${messageOf(cause)}`);
+    }
+    this.#logger.log(`records server at ${url} is connected`);
+    return client;
+  }
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

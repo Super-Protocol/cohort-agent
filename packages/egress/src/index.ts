@@ -18,6 +18,7 @@ export {
 } from './gateway.js';
 export { messageHash } from './hash.js';
 export type { ExactCount } from './rules/counts.js';
+export { type Bucket, roundCount } from './rules/rounding.js';
 export type { ExactShare } from './rules/shares.js';
 export {
   type AdmittedSession,

@@ -1,0 +1,28 @@
+SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.
+
+DISCHARGE SUMMARY
+Record          CLN-0051
+Admitted        08 Sep 2026
+Discharged      13 Sep 2026
+Age / sex       58 / F
+
+DIAGNOSIS
+  Histology confirms non-small-cell lung carcinoma, upper lobe. Coded C34.1 at this
+  admission; the coding was reviewed with the clinical coder on discharge.
+
+HISTORY
+  58-year-old patient with a background of no significant comorbidity.
+  She was admitted for review of her systemic treatment and for
+  management of treatment-related symptoms.
+
+TREATMENT DURING THIS ADMISSION
+  Two earlier lines of systemic treatment have failed; a further regimen begins now.
+  Performance status ECOG 1 on the day of discharge.
+
+INVESTIGATIONS
+  Full blood count, renal and liver profiles within the expected range for
+  treatment. Imaging reviewed at the multidisciplinary meeting. No specialist
+  receptor assays were requested or reported during this admission.
+
+DISPOSITION
+  Discharged home; district nurse to review the wound site.

@@ -56,12 +56,16 @@ describe('three peers, three outcomes', () => {
         body: JSON.stringify({ messageType: 'CohortCriteria' }),
       });
       // What this pins is that the gate let an admitted session through to the
-      // node. The typed messages are SUP-1244's and the computation is
-      // SUP-1248's, so the node says so rather than acknowledging a request it
-      // did nothing with. The gate relays the node's body under its own status
-      // code, which is the gate's concern (SUP-1242).
+      // node, and that what arrived there went through the inbound discipline:
+      // a bare object is not an A2A envelope, so the node refuses it by naming
+      // the rule rather than acknowledging a request it did nothing with
+      // (SUP-1248). The gate relays the node's body under its own status code,
+      // which is the gate's concern (SUP-1242).
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({ status: 'not-implemented' });
+      await expect(response.json()).resolves.toMatchObject({
+        accepted: false,
+        reason: 'envelope-data-parts-only',
+      });
       expect(labA.nodeRequests).toContain('/internal/a2a');
     });
 

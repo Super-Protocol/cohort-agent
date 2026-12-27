@@ -13,17 +13,21 @@
   },
   "dependencies": {
     "@cohort-agent/boundary": "workspace:*",
+    "@cohort-agent/egress": "workspace:*",
     "@cohort-agent/peer-attestation": "workspace:*",
     "@cohort-agent/receipts": "workspace:*",
     "@cohort-agent/schemas": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@opentelemetry/api": "^1.10.0",
-    "reflect-metadata": "^0.2.2"
+    "reflect-metadata": "^0.2.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cohort-agent/gate": "workspace:*",
+    "@cohort-agent/records-mcp": "workspace:*",
     "@nestjs/testing": "^11.0.0",
     "@types/supertest": "^6.0.0",
     "jose": "^6.1.3",

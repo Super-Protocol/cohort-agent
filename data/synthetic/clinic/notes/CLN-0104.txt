@@ -1,0 +1,28 @@
+SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.
+
+DISCHARGE SUMMARY
+Record          CLN-0104
+Admitted        24 Nov 2026
+Discharged      28 Nov 2026
+Age / sex       47 / M
+
+DIAGNOSIS
+  Histology confirms invasive ductal carcinoma of the breast. Coded C50.9 at this
+  admission; the coding was reviewed with the clinical coder on discharge.
+
+HISTORY
+  47-year-old patient with a background of a remote history of cholecystectomy.
+  He was admitted for review of his systemic treatment and for
+  management of treatment-related symptoms.
+
+TREATMENT DURING THIS ADMISSION
+  Second-line therapy commenced after documented progression on the initial regimen.
+  Performance status ECOG 2 on the day of discharge.
+
+INVESTIGATIONS
+  Full blood count, renal and liver profiles within the expected range for
+  treatment. Imaging reviewed at the multidisciplinary meeting. No specialist
+  receptor assays were requested or reported during this admission.
+
+DISPOSITION
+  Discharged to the care of the referring oncologist.

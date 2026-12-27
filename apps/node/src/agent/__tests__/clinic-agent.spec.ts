@@ -1,0 +1,250 @@
+import { SPAN } from '@cohort-agent/receipts';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { RecordingReceipts } from '../../__tests__/recording-receipts.js';
+import { ClinicAgentService, fallbackPlan } from '../clinic-agent.service.js';
+import type { CohortAssessment } from '../contracts.js';
+import type { ModelPort } from '../model/model.port.js';
+import type { RecordsPort } from '../records.client.js';
+import { clinicConfig } from './clinic-config.js';
+import { committedCriteria } from './criteria.js';
+import { DeterministicModel, ScriptedModel } from './deterministic-model.js';
+import { EmptyRecords, LocalRecords, subsetDataset } from './local-records.js';
+
+function agentOver(model: ModelPort, records: RecordsPort): { agent: ClinicAgentService; receipts: RecordingReceipts } {
+  const receipts = new RecordingReceipts();
+  return {
+    agent: new ClinicAgentService(clinicConfig(), receipts, model, records),
+    receipts,
+  };
+}
+
+describe('the Clinic’s local agent over the committed corpus', () => {
+  let assessment: CohortAssessment;
+  let receipts: RecordingReceipts;
+  let model: DeterministicModel;
+  let records: LocalRecords;
+
+  beforeAll(async () => {
+    model = new DeterministicModel();
+    records = new LocalRecords();
+    const wired = agentOver(model, records);
+    receipts = wired.receipts;
+    assessment = await wired.agent.assess(committedCriteria());
+  });
+
+  it('reads every note of the dataset and says so', () => {
+    expect(assessment.notesConsidered).toBe(120);
+    expect(assessment.notesRead).toBe(120);
+    expect(assessment.notesRefused).toBe(0);
+  });
+
+  /**
+   * The number the storyboard shows. It is the corpus's own funnel
+   * (data/synthetic/README.md: 120 → 79 → 63 → 47) arrived at through the real
+   * agent: the real MCP tool functions, the real narrowing, the real counting.
+   */
+  it('counts the 47 notes that satisfy all three criteria', () => {
+    expect(assessment.matchingCount).toBe(47);
+  });
+
+  it('reports the therapy line as the criterion that drops the most', () => {
+    const shares = Object.fromEntries(assessment.dropout.map((entry) => [entry.criterionId, entry.share]));
+    expect(shares['dx.primary']).toBeCloseTo(41 / 120, 6);
+    expect(shares['age.band']).toBeCloseTo(16 / 79, 6);
+    expect(shares['therapy.line']).toBeCloseTo(16 / 63, 6);
+  });
+
+  /** The hinge of scene 2, as a typed decision rather than a sentence. */
+  it('decides a laboratory is needed, naming biomarker X', () => {
+    expect(assessment.decision).toBe('needs-lab');
+    expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
+    expect(assessment.labRequest).toEqual({ attributeClass: 'biomarker.x.presence' });
+    expect(assessment.coverage).toContainEqual({
+      attributeClass: 'biomarker.x.presence',
+      notesReporting: 0,
+      covered: false,
+    });
+  });
+
+  it('builds the typed LabRequest that decision implies', () => {
+    const { agent } = agentOver(model, records);
+    const request = agent.labRequestFor(assessment, { cohortHandle: 'b'.repeat(32), passportChain: ['token'] });
+    expect(request).toMatchObject({
+      messageType: 'LabRequest',
+      attributeClass: 'biomarker.x.presence',
+      psi: {
+        protocol: 'ecdh-psi-p256',
+        dataStructure: 'raw',
+        revealIntersection: false,
+        outputKind: 'psi-cardinality',
+      },
+    });
+  });
+
+  it('writes a receipt for the plan, for every tool call and for the conclusion', () => {
+    expect(receipts.named(SPAN.agentPlan)).toHaveLength(1);
+    expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('model');
+    // Three probes, one narrowing call, 120 reads.
+    expect(receipts.named(SPAN.agentToolCall)).toHaveLength(124);
+    expect(receipts.named(SPAN.agentConclusion)).toHaveLength(1);
+  });
+
+  /**
+   * One planning call and twelve batches of ten notes. The span carries the
+   * endpoint's facts and two hashes, and the text of neither prompt nor
+   * completion — a bundle records *that* the model was asked and what was asked,
+   * by hash (ADR-006 decision 4).
+   */
+  it('writes a receipt for every model call, with hashes and no text', () => {
+    const calls = receipts.named(SPAN.agentModelCall);
+    expect(calls).toHaveLength(13);
+    for (const call of calls) {
+      expect(call.attributes).toMatchObject({
+        'model.endpoint_host': 'router.test',
+        'model.signer_binding': 'not-hardware-bound',
+        'model.name': 'deterministic/stand-in',
+      });
+      expect(String(call.attributes['prompt.hash'])).toMatch(/^sha256\/[\w-]{43}$/);
+      expect(String(call.attributes['completion.hash'])).toMatch(/^sha256\/[\w-]{43}$/);
+    }
+    expect(JSON.stringify(calls)).not.toMatch(/DISCHARGE SUMMARY|carcinoma|findings/);
+  });
+
+  /**
+   * ADR-006: a session bundle is publishable by construction. The exact cohort
+   * count is the one number in this run that must not be in it, so the receipt
+   * carries the bucket the gateway would round to instead.
+   */
+  it('records a bucket and never the exact count', () => {
+    const conclusion = receipts.named(SPAN.agentConclusion)[0];
+    expect(conclusion?.attributes['agent.matching_count_bucket']).toBe('40-60');
+    expect(JSON.stringify(receipts.spans)).not.toContain('"47"');
+    for (const span of receipts.spans) {
+      for (const value of Object.values(span.attributes)) {
+        expect(value).not.toBe(47);
+      }
+    }
+  });
+
+  /**
+   * The acceptance criterion of SUP-1248: the same data and the same criteria
+   * lead to the same decision. Asserted over the whole assessment, not only the
+   * decision, because a count that moved between runs would make the recording's
+   * claim false even with the decision unchanged.
+   */
+  it('is reproducible across runs', async () => {
+    const again = agentOver(new DeterministicModel(), new LocalRecords());
+    expect(await again.agent.assess(committedCriteria())).toEqual(assessment);
+  });
+
+  it('never asks the model for prose, and never gets any into the assessment', () => {
+    for (const prompt of model.prompts) {
+      expect(prompt.system).toMatch(/Answer with a single JSON object and no other text/);
+    }
+    expect(JSON.stringify(assessment)).not.toMatch(/DISCHARGE SUMMARY|carcinoma|ECOG/);
+  });
+});
+
+describe('the agent against a model that does not answer with a plan', () => {
+  const criteria = committedCriteria();
+
+  it('falls back deterministically and records that it did', async () => {
+    const { agent, receipts } = agentOver(
+      new ScriptedModel(['I would start by looking at the diagnoses.']),
+      new EmptyRecords(),
+    );
+    await agent.assess(criteria);
+    expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('fallback');
+  });
+
+  it('falls back when the plan is about something nobody asked for', async () => {
+    const plan = JSON.stringify({
+      probes: [{ attributeClass: 'smoking.status', terms: ['smoker'] }],
+      narrowing: [{ criterionId: 'dx.primary', terms: ['c50'] }],
+      batchSize: 10,
+    });
+    const { agent, receipts } = agentOver(new ScriptedModel([plan]), new EmptyRecords());
+    await agent.assess(criteria);
+    expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('fallback');
+  });
+
+  it('has a fallback plan that covers every requested class and criterion', () => {
+    const plan = fallbackPlan(criteria);
+    expect(plan.probes.map((probe) => probe.attributeClass)).toEqual(criteria.attributeClasses);
+    expect(plan.narrowing.map((entry) => entry.criterionId)).toEqual(criteria.criteria.map((c) => c.id));
+  });
+});
+
+describe('the agent against a model that answers badly', () => {
+  const criteria = committedCriteria();
+  const plan = JSON.stringify({
+    probes: criteria.attributeClasses.map((attributeClass) => ({ attributeClass, terms: ['carcinoma'] })),
+    narrowing: criteria.criteria.map((criterion) => ({ criterionId: criterion.id, terms: ['carcinoma'] })),
+    batchSize: 10,
+  });
+  const subset = subsetDataset(['CLN-0001', 'CLN-0002', 'CLN-0003']);
+
+  it('drops a value that is not in the criterion’s vocabulary', async () => {
+    const extraction = JSON.stringify({
+      findings: [
+        {
+          noteId: 'CLN-0001',
+          values: [
+            { criterionId: 'dx.primary', value: 'breast-cancer' },
+            { criterionId: 'age.band', value: '45-54' },
+            { criterionId: 'therapy.line', value: 'second' },
+          ],
+          attributeClassesPresent: ['dx.c50'],
+        },
+      ],
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    // The note was read and reported, so it is not refused — it simply does not
+    // satisfy a criterion whose answer this node does not accept.
+    expect(assessment.notesRead).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
+  });
+
+  it('drops a finding about a note that was not in the batch', async () => {
+    const extraction = JSON.stringify({
+      findings: [
+        { noteId: 'CLN-9999', values: [{ criterionId: 'dx.primary', value: 'c50' }], attributeClassesPresent: [] },
+      ],
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    expect(assessment.notesRefused).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
+  });
+
+  it('refuses a whole batch whose answer does not parse', async () => {
+    const { agent } = agentOver(new ScriptedModel([plan, 'the notes were unclear']), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    expect(assessment.notesRead).toBe(3);
+    expect(assessment.notesRefused).toBe(3);
+    expect(assessment.matchingCount).toBe(0);
+  });
+
+  it('refuses a batch the model could not be asked about at all', async () => {
+    const failing: ModelPort = {
+      endpoint: async () => ({
+        host: 'router.test',
+        model: 'x',
+        evidenceDigest: 'f'.repeat(64),
+        signerHardwareBound: false,
+      }),
+      complete: async () => {
+        throw new Error('the endpoint is unreachable');
+      },
+    };
+    const { agent } = agentOver(failing, new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+    // Whatever the fallback plan's narrowing found was read and then refused: a
+    // batch nobody could be asked about is not a batch of non-matching notes.
+    expect(assessment.notesRead).toBeGreaterThan(0);
+    expect(assessment.notesRefused).toBe(assessment.notesRead);
+    expect(assessment.matchingCount).toBe(0);
+  });
+});

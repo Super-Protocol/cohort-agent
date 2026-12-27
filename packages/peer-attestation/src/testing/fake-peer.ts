@@ -246,7 +246,7 @@ export class FakePeer {
     try {
       const answer = await fetch(new URL(request.url ?? '/', upstream), {
         method: request.method,
-        headers: { 'content-type': request.headers['content-type'] ?? 'application/json' },
+        headers: forwardedHeaders(request.headers),
         ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
       });
       const text = await answer.text();
@@ -278,6 +278,38 @@ async function buildEvidence(args: {
     }),
   });
   return bundle;
+}
+
+/**
+ * Headers a cloud gateway passes to the workload behind it.
+ *
+ * Everything but the hop-by-hop ones and `host`, which belong to this connection
+ * and not to the forwarded one. A fixture that forwarded only `content-type`
+ * would silently drop the session header the gate requires on every A2A request
+ * and the bearer token the model endpoint authenticates on, and the tests for
+ * both would be testing the fixture (SUP-1248).
+ */
+const HOP_BY_HOP = new Set([
+  'host',
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'content-length',
+]);
+
+function forwardedHeaders(headers: IncomingMessage['headers']): Record<string, string> {
+  const forwarded: Record<string, string> = { 'content-type': 'application/json' };
+  for (const [name, value] of Object.entries(headers)) {
+    if (HOP_BY_HOP.has(name)) continue;
+    if (typeof value === 'string') forwarded[name] = value;
+    else if (Array.isArray(value)) forwarded[name] = value.join(', ');
+  }
+  return forwarded;
 }
 
 function servedPayload(bundle: AttestationBundle): DeploymentEvidencePayload {

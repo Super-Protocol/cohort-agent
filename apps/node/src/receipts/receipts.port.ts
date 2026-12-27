@@ -34,6 +34,17 @@ export interface NodeReceiptSpan {
 export interface NodeReceipts {
   emit(span: NodeReceiptSpan): void;
   flush(): Promise<void>;
+  /**
+   * Store a boundary message that crossed, keyed by the `message.hash` of its
+   * `egress.message` receipt.
+   *
+   * It is on this port and not only on the store because step 7 of `verify`
+   * re-hashes a stored message against that span (ADR-006 decision 6): the span
+   * and the file are one statement, so whatever writes the one writes the other.
+   * Only an **allowed** message is stored — a refused one may hold exactly the
+   * content that was refused, and the bundle is publishable by construction.
+   */
+  storeMessage(hash: string, payload: unknown): Promise<void>;
 }
 
 export const RECEIPTS = Symbol('RECEIPTS');

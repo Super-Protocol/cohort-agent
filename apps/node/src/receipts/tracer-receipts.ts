@@ -32,6 +32,10 @@ export class TracerReceipts implements NodeReceipts {
     started.end();
   }
 
+  async storeMessage(hash: string, payload: unknown): Promise<void> {
+    await this.recorder.store.putMessage(hash, payload);
+  }
+
   async flush(): Promise<void> {
     await this.recorder.flush();
   }

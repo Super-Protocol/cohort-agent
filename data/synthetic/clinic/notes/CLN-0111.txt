@@ -1,0 +1,28 @@
+SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.
+
+DISCHARGE SUMMARY
+Record          CLN-0111
+Admitted        18 Jun 2026
+Discharged      21 Jun 2026
+Age / sex       64 / M
+
+DIAGNOSIS
+  Histology confirms acinar adenocarcinoma of the prostate. Coded C61 at this
+  admission; the coding was reviewed with the clinical coder on discharge.
+
+HISTORY
+  64-year-old patient with a background of osteoarthritis of both knees.
+  He was admitted for review of his systemic treatment and for
+  management of treatment-related symptoms.
+
+TREATMENT DURING THIS ADMISSION
+  Two earlier lines of systemic treatment have failed; a further regimen begins now.
+  Performance status ECOG 1 on the day of discharge.
+
+INVESTIGATIONS
+  Full blood count, renal and liver profiles within the expected range for
+  treatment. Imaging reviewed at the multidisciplinary meeting. No specialist
+  receptor assays were requested or reported during this admission.
+
+DISPOSITION
+  Discharged with an outpatient appointment in four weeks.

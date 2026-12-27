@@ -1,0 +1,13 @@
+{
+  "SYNTHETIC DATA": "SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.",
+  "datasetId": "clinic-records",
+  "synthetic": true,
+  "organization": "clinic",
+  "corpusVersion": 1,
+  "generator": {
+    "script": "data/synthetic/generate.mjs",
+    "seed": 1248
+  },
+  "noteCount": 120,
+  "notesDirectory": "notes"
+}

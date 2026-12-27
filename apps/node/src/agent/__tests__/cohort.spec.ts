@@ -1,0 +1,202 @@
+import type { CohortCriteria } from '@cohort-agent/schemas';
+import { describe, expect, it } from 'vitest';
+
+import { assembleAssessment, countBucket, satisfies } from '../cohort.js';
+import type { NoteFinding } from '../contracts.js';
+
+const EXCHANGE_HASH = `sha256/${'A'.repeat(43)}`;
+
+/** Architecture 5.2 rule 2, the one shape a string may have on the boundary. */
+const TOKEN = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
+
+/** Every string *value* in a document, with the path it sits at. Keys are not values. */
+function walkStrings(value: unknown, visit: (path: string, value: string) => void, path = ''): void {
+  if (typeof value === 'string') {
+    visit(path, value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) walkStrings(item, visit, `${path}[${index}]`);
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) walkStrings(item, visit, `${path}.${key}`);
+  }
+}
+
+const criteria = (overrides: Partial<CohortCriteria> = {}): CohortCriteria => ({
+  messageType: 'CohortCriteria',
+  exchangeHash: EXCHANGE_HASH,
+  purpose: 'cohort-feasibility',
+  outputKind: 'range',
+  attributeClasses: ['dx.c50', 'age.band', 'biomarker.x.presence'],
+  criteria: [
+    { id: 'dx.primary', op: 'eq', value: 'c50' },
+    { id: 'age.band', op: 'in', value: ['45-54', '55-64'] },
+    { id: 'therapy.line', op: 'eq', value: 'second' },
+  ],
+  ...overrides,
+});
+
+const finding = (noteId: string, values: Record<string, string | null>, present: string[] = []): NoteFinding => ({
+  noteId,
+  values: Object.entries(values).map(([criterionId, value]) => ({ criterionId, value })),
+  attributeClassesPresent: present,
+});
+
+describe('satisfies', () => {
+  const eq = { id: 'dx.primary', op: 'eq' as const, value: 'c50' };
+
+  it('accepts a vocabulary member that equals the criterion', () => {
+    expect(satisfies(eq, finding('CLN-0001', { 'dx.primary': 'c50' }))).toBe(true);
+    expect(satisfies(eq, finding('CLN-0001', { 'dx.primary': 'c34' }))).toBe(false);
+  });
+
+  /**
+   * "The note does not state it" is not "the note states something else": a null
+   * never satisfies a criterion, so a note the model could not read is never
+   * counted into a cohort.
+   */
+  it('never lets an unstated value satisfy anything', () => {
+    expect(satisfies(eq, finding('CLN-0001', { 'dx.primary': null }))).toBe(false);
+    expect(satisfies(eq, finding('CLN-0001', {}))).toBe(false);
+  });
+
+  it('refuses a value outside the criterion’s closed domain', () => {
+    expect(satisfies(eq, finding('CLN-0001', { 'dx.primary': 'c99' }))).toBe(false);
+  });
+
+  it('reads `in` against the list that was asked for', () => {
+    const op = { id: 'age.band', op: 'in' as const, value: ['45-54', '55-64'] };
+    expect(satisfies(op, finding('CLN-0001', { 'age.band': '55-64' }))).toBe(true);
+    expect(satisfies(op, finding('CLN-0001', { 'age.band': '65-74' }))).toBe(false);
+  });
+
+  it('compares numerically only where the extracted value is a number', () => {
+    const between = { id: 'ecog', op: 'between' as const, value: { low: 0, high: 1 } };
+    expect(satisfies(between, finding('CLN-0001', { ecog: '1' }))).toBe(true);
+    expect(satisfies(between, finding('CLN-0001', { ecog: '2' }))).toBe(false);
+    expect(satisfies(between, finding('CLN-0001', { ecog: 'moderate' }))).toBe(false);
+  });
+});
+
+describe('assembleAssessment', () => {
+  /**
+   * The storyboard's funnel, with the shape the committed corpus has: three
+   * notes in, one of them matching everything, and the criterion that removes
+   * the most is the therapy line.
+   */
+  const findings: NoteFinding[] = [
+    finding('CLN-0001', { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, ['dx.c50', 'age.band']),
+    finding('CLN-0002', { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'first' }, ['dx.c50', 'age.band']),
+    finding('CLN-0003', { 'dx.primary': 'c34', 'age.band': '45-54', 'therapy.line': 'second' }, ['age.band']),
+  ];
+
+  const assess = (probeMatches: Record<string, string[]> = {}) =>
+    assembleAssessment({
+      datasetId: 'clinic-records',
+      exchangeHash: EXCHANGE_HASH,
+      criteria: criteria(),
+      notesConsidered: 3,
+      notesReadIds: ['CLN-0001', 'CLN-0002', 'CLN-0003'],
+      notesRefused: 0,
+      findings,
+      probeMatches,
+    });
+
+  it('counts the notes that satisfy every criterion', () => {
+    expect(assess().matchingCount).toBe(1);
+  });
+
+  it('reports what each criterion removed, of those still standing', () => {
+    expect(assess().dropout).toEqual([
+      { criterionId: 'dx.primary', share: 1 / 3 },
+      { criterionId: 'age.band', share: 0 },
+      { criterionId: 'therapy.line', share: 1 / 2 },
+    ]);
+  });
+
+  /**
+   * The hinge of the scene: nothing reported `biomarker.x.presence` and the
+   * corpus-wide probe found it nowhere either, so the decision is that a
+   * laboratory is needed — and the class it names is the one that is missing.
+   */
+  it('decides a laboratory is needed for a class nothing reports', () => {
+    const assessment = assess({
+      'dx.c50': ['CLN-0001', 'CLN-0002'],
+      'age.band': ['CLN-0001', 'CLN-0002', 'CLN-0003'],
+      'biomarker.x.presence': [],
+    });
+    expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
+    expect(assessment.decision).toBe('needs-lab');
+    expect(assessment.labRequest).toEqual({ attributeClass: 'biomarker.x.presence' });
+  });
+
+  /**
+   * A probe hit on a note the reading never looked at does settle the class: the
+   * narrowing skipped that note, so nobody has an opinion about its content and
+   * "this dataset does not record it" would be a claim about notes that were not
+   * read.
+   */
+  it('treats a probe hit on an unread note as coverage', () => {
+    const assessment = assess({ 'biomarker.x.presence': ['CLN-0400'] });
+    expect(assessment.missingAttributeClasses).toEqual([]);
+    expect(assessment.decision).toBe('answerable');
+    expect(assessment.labRequest).toBeUndefined();
+  });
+
+  /**
+   * A probe hit on a note that *was* read does not. A probe is a substring search
+   * and cannot tell a report from its negation — a discharge summary saying "no
+   * specialist receptor assays were requested" matches a probe for one — so where
+   * the reading has an answer, the reading decides.
+   */
+  it('does not let a probe overrule the reading of a note that was read', () => {
+    const assessment = assess({ 'biomarker.x.presence': ['CLN-0001', 'CLN-0002', 'CLN-0003'] });
+    expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
+    expect(assessment.decision).toBe('needs-lab');
+  });
+
+  it('is not-answerable when nothing could be read', () => {
+    const assessment = assembleAssessment({
+      datasetId: 'clinic-records',
+      exchangeHash: EXCHANGE_HASH,
+      criteria: criteria(),
+      notesConsidered: 120,
+      notesReadIds: [],
+      notesRefused: 120,
+      findings: [],
+      probeMatches: {},
+    });
+    expect(assessment.decision).toBe('not-answerable');
+    expect(assessment.matchingCount).toBe(0);
+  });
+
+  /**
+   * The structural half of "the agent's reasoning never reaches the gateway": an
+   * assessment has no field prose could sit in, so there is nothing in it for a
+   * later step to put on the boundary by mistake. Asserted over the values rather
+   * than claimed in a comment — a field added later with a `summary: string` in it
+   * breaks this.
+   */
+  it('carries no string that is not a boundary token', () => {
+    const assessment = assess({ 'biomarker.x.presence': [] });
+    const offending: string[] = [];
+    walkStrings(assessment, (path, value) => {
+      if (value === assessment.exchangeHash) return;
+      if (!TOKEN.test(value)) offending.push(`${path}: ${value}`);
+    });
+    expect(offending).toEqual([]);
+  });
+});
+
+describe('countBucket', () => {
+  it('is the bucket the egress gateway would round to', () => {
+    expect(countBucket(47, 10, 20)).toBe('40-60');
+    expect(countBucket(60, 10, 20)).toBe('60-80');
+  });
+
+  it('says suppressed rather than naming a bucket below k', () => {
+    expect(countBucket(9, 10, 20)).toBe('suppressed:<10');
+  });
+});

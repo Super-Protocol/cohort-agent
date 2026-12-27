@@ -53,6 +53,37 @@ export const hostnameSchema = z
 /** A bare hex digest, as a listing and an organization pack declare one. */
 export const evidenceDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'must be 64 lower-case hex digits');
 
+/**
+ * The two spellings of one digest, and how to get from either to the other.
+ *
+ * The handshake documents write a digest as `sha256/<base64url>` (ADR-001, the
+ * framing the platform's evidence bundle uses) and the A2A messages write it as
+ * 64 lower-case hex (`$defs/sha256` in `a2a/common.schema.json`). Both are the
+ * same 32 bytes, and a node that carries an exchange hash from a handshake into a
+ * `CohortCriteria` has to cross between them — so the crossing is one function
+ * here rather than an inline `Buffer.from` wherever it comes up.
+ *
+ * Unifying the two spellings is a change to published schemas and to the
+ * handshake proof those schemas are compared inside, so it is a follow-up rather
+ * than something SUP-1248 does on the way past; until then this is the seam, and
+ * it is lossless in both directions.
+ */
+export function boundaryHash(documentHashValue: string): string {
+  const match = /^sha256\/([A-Za-z0-9_-]{43})$/.exec(documentHashValue);
+  if (match?.[1] === undefined) {
+    throw new TypeError(`${documentHashValue} is not a sha256/<base64url> digest`);
+  }
+  return Buffer.from(match[1], 'base64url').toString('hex');
+}
+
+/** The inverse of {@link boundaryHash}: 64 hex to `sha256/<base64url>`. */
+export function documentHash(boundaryHashValue: string): string {
+  if (!/^[a-f0-9]{64}$/.test(boundaryHashValue)) {
+    throw new TypeError(`${boundaryHashValue} is not 64 lower-case hex digits`);
+  }
+  return `sha256/${Buffer.from(boundaryHashValue, 'hex').toString('base64url')}`;
+}
+
 export type Sha256 = z.infer<typeof sha256Schema>;
 export type AgentSpiffeId = z.infer<typeof agentSpiffeIdSchema>;
 export type Hostname = z.infer<typeof hostnameSchema>;

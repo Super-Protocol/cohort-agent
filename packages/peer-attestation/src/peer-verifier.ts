@@ -15,7 +15,9 @@ import {
   type AttestationStage,
   type AttestationVerdict,
   blocked,
+  type EndpointVerdict,
   errored,
+  type VerifiedEndpoint,
   type VerifiedPeer,
 } from './types.js';
 import { VerdictCache } from './verdict-cache.js';
@@ -53,6 +55,12 @@ export interface PeerVerifierOptions {
  * signer that is not bound to measured hardware means "a holder of this cloud's PKI token",
  * which is not what the claim says. The Confidential Router is the single waived endpoint and
  * has its own entry point (`verifyModelEndpoint`), so no peer path can reach the waiver.
+ *
+ * The identity step is the other difference, and it is a difference in kind rather than a second
+ * waiver: `identity.json` is **this application's** document, and the Router is a model endpoint
+ * that does not run this application and serves no such path. So `verifyModelEndpoint` stops at
+ * the platform's own evidence and answers with a `VerifiedEndpoint`, which carries no identity and
+ * therefore cannot be mistaken for a peer anywhere the type is read (SUP-1248).
  */
 export class PeerVerifier {
   readonly #trust: TrustStore;
@@ -60,6 +68,8 @@ export class PeerVerifier {
   readonly #maxBundleAgeMs: number;
   readonly #now: () => number;
   readonly #cache: VerdictCache;
+  /** Model endpoints, which verify to a `VerifiedEndpoint` and have no identity document. */
+  readonly #endpoints: VerdictCache<VerifiedEndpoint>;
   readonly #channelOptions: (hostname: string) => Partial<PinnedChannelOptions>;
   readonly #channels = new Map<string, PinnedChannel>();
 
@@ -69,10 +79,11 @@ export class PeerVerifier {
     this.#maxBundleAgeMs = options.maxBundleAgeMs ?? DEFAULT_MAX_BUNDLE_AGE_MS;
     this.#now = options.now ?? (() => Date.now());
     this.#cache = new VerdictCache(options.verdictCacheTtlMs ?? DEFAULT_VERDICT_CACHE_TTL_MS);
+    this.#endpoints = new VerdictCache<VerifiedEndpoint>(options.verdictCacheTtlMs ?? DEFAULT_VERDICT_CACHE_TTL_MS);
     this.#channelOptions = options.channelOptions ?? (() => ({}));
   }
 
-  /** Verifies a Cohort Agent peer. */
+  /** Verifies a Cohort Agent peer: the platform's evidence, then this application's identity. */
   async verifyPeer(hostname: string): Promise<AttestationVerdict> {
     const peer = this.#trust.peer(hostname);
     if (!peer) {
@@ -83,23 +94,45 @@ export class PeerVerifier {
         `${hostname} is not a peer in this organization's pack, so there is nothing to verify it against`,
       );
     }
-    return this.#run(peer, { requireHardwareBoundSigner: true });
+
+    const cached = this.#cachedPeer(hostname, true);
+    if (cached !== null) return { outcome: 'VERIFIED', peer: cached };
+
+    const verdict = await this.#run(peer, { requireHardwareBoundSigner: true });
+    if (verdict.outcome !== 'VERIFIED') return verdict;
+
+    const identified = await this.#identify(verdict.endpoint);
+    if (identified.outcome !== 'VERIFIED') return this.#refuse(identified);
+    this.#cache.set(identified.peer, this.#now());
+    return identified;
   }
 
   /**
    * Verifies the Confidential Router's endpoint (architecture section 5.3).
    *
-   * Same pinned channel, pinned root, approved digest and freshness checks as a peer. The
-   * hardware-bound signer requirement is waived for this endpoint only — it runs on frozen
-   * production whose evidence signer is not hardware-bound today — and the observed binding is
-   * recorded so `verify` prints what it actually was.
+   * Same pinned channel, pinned root, approved digest and freshness checks as a peer, and two
+   * differences. The hardware-bound signer requirement is waived for this endpoint only — it runs
+   * on frozen production whose evidence signer is not hardware-bound today — and the observed
+   * binding is recorded so `verify` prints what it actually was. And no identity document is
+   * asked for: `identity.json` is this application's document and the endpoint does not run this
+   * application, so the answer is a `VerifiedEndpoint`, which is not a peer and cannot be read as
+   * one.
    */
-  async verifyModelEndpoint(): Promise<AttestationVerdict> {
+  async verifyModelEndpoint(): Promise<EndpointVerdict> {
     const endpoint: ModelEndpointTrust | null = this.#trust.modelEndpoint;
     if (!endpoint) {
       return errored('', 'pre-check', 'pack.peer-not-in-pack', 'the organization pack declares no model endpoint');
     }
-    return this.#run({ ...endpoint, organization: 'super-protocol' }, { requireHardwareBoundSigner: false });
+
+    const cached = this.#cachedEndpoint(endpoint);
+    if (cached !== null) return { outcome: 'VERIFIED', endpoint: cached };
+
+    const verdict = await this.#run(
+      { ...endpoint, organization: 'super-protocol' },
+      { requireHardwareBoundSigner: false },
+    );
+    if (verdict.outcome === 'VERIFIED') this.#endpoints.set(verdict.endpoint, this.#now());
+    return verdict;
   }
 
   /** The channel a verified peer is reachable on — the A2A client's transport for the session. */
@@ -111,6 +144,7 @@ export class PeerVerifier {
   /** Drops the channel and every verdict for a peer; the handshake starts over from TLS. */
   async discard(hostname: string): Promise<void> {
     this.#cache.forget(hostname);
+    this.#endpoints.forget(hostname);
     const channel = this.#channels.get(hostname);
     this.#channels.delete(hostname);
     await channel?.close();
@@ -120,10 +154,16 @@ export class PeerVerifier {
     const channels = [...this.#channels.values()];
     this.#channels.clear();
     this.#cache.clear();
+    this.#endpoints.clear();
     await Promise.all(channels.map((channel) => channel.close()));
   }
 
-  async #run(peer: PackPeer, options: { requireHardwareBoundSigner: boolean }): Promise<AttestationVerdict> {
+  /**
+   * The platform's half: pin the leaf, verify the evidence served on that very channel, check the
+   * digest is approved. Everything a model endpoint and a peer have in common, and all a model
+   * endpoint has at all.
+   */
+  async #run(peer: PackPeer, options: { requireHardwareBoundSigner: boolean }): Promise<EndpointVerdict> {
     const { hostname } = peer;
 
     const roots = this.#trust.rootsFor(peer.cloud);
@@ -150,19 +190,6 @@ export class PeerVerifier {
     }
 
     const channel = this.#channel(hostname);
-
-    // A live channel already carries the leaf it was pinned to, so a repeat check inside the
-    // cache window needs no network at all.
-    const pinnedBefore = channel.fingerprint;
-    if (pinnedBefore) {
-      const cached = this.#cache.find(hostname, pinnedBefore, this.#now());
-      // A verdict reached under the model endpoint's waiver must not satisfy a peer check, so
-      // the cache is only consulted when what was observed still meets what is being asked for.
-      const strongEnough = !options.requireHardwareBoundSigner || cached?.signerBinding.hardwareBound === true;
-      if (cached && strongEnough && approvedDigests.includes(cached.evidenceDigest)) {
-        return { outcome: 'VERIFIED', peer: cached };
-      }
-    }
 
     // 1. The evidence bundle, fetched over the channel whose leaf is pinned by this request.
     const fetched = await this.#fetchJson(channel, `${channel.origin}${EVIDENCE_PATH}`, 'tls-pin');
@@ -263,53 +290,76 @@ export class PeerVerifier {
       );
     }
 
-    // 4. The identity document, over the same channel: who the keys of this deployment are.
+    return {
+      outcome: 'VERIFIED',
+      endpoint: {
+        hostname,
+        tlsFingerprint,
+        tlsLeafPem,
+        evidenceDigest: observedDigest,
+        cloud: peer.cloud,
+        cloudBuild: peer.cloudBuild,
+        rootFingerprint: result.matchedRoot.fingerprint,
+        rootName: result.matchedRoot.name,
+        signerBinding: result.signerBinding,
+        bundleIssuedAt: payload.issuedAt,
+        evidenceBundleHash,
+        evidenceBundleJson: fetched.body,
+        verifiedAt: new Date(this.#now()).toISOString(),
+      },
+    };
+  }
+
+  /**
+   * The application's half, for a peer only: the identity document served on the same channel,
+   * signed by the receipt key it lists, naming the same hostname and the same digest.
+   *
+   * It is the step that turns a verified endpoint into a peer, and it is deliberately not part of
+   * `#run`: a model endpoint has no such document, and a function that skipped the step on a flag
+   * would be one flag away from admitting a peer without one.
+   */
+  async #identify(endpoint: VerifiedEndpoint): Promise<AttestationVerdict> {
+    const { hostname } = endpoint;
+    const channel = this.#channel(hostname);
+
     const identityFetch = await this.#fetchJson(channel, `${channel.origin}${IDENTITY_PATH}`, 'identity');
-    if ('refusal' in identityFetch) return this.#refuse(identityFetch.refusal);
+    if ('refusal' in identityFetch) return identityFetch.refusal;
 
     let parsedIdentity: unknown;
     try {
       parsedIdentity = JSON.parse(identityFetch.body);
     } catch (error) {
-      return this.#refuse(
-        blocked(
-          hostname,
-          'identity',
-          'identity.malformed',
-          `identity document is not JSON: ${(error as Error).message}`,
-        ),
+      return blocked(
+        hostname,
+        'identity',
+        'identity.malformed',
+        `identity document is not JSON: ${(error as Error).message}`,
       );
     }
 
     const identity = await verifyIdentityDocument({ raw: parsedIdentity });
     if (!identity.ok) {
-      return this.#refuse(
-        blocked(
-          hostname,
-          'identity',
-          identity.reason === 'malformed' ? 'identity.malformed' : 'identity.signature',
-          identity.detail,
-        ),
+      return blocked(
+        hostname,
+        'identity',
+        identity.reason === 'malformed' ? 'identity.malformed' : 'identity.signature',
+        identity.detail,
       );
     }
     if (identity.document.hostname !== hostname) {
-      return this.#refuse(
-        blocked(
-          hostname,
-          'identity',
-          'identity.hostname-mismatch',
-          `identity document served on ${hostname} names ${identity.document.hostname}`,
-        ),
+      return blocked(
+        hostname,
+        'identity',
+        'identity.hostname-mismatch',
+        `identity document served on ${hostname} names ${identity.document.hostname}`,
       );
     }
-    if (hexDigest(identity.document.evidenceDigest) !== observedDigest) {
-      return this.#refuse(
-        blocked(
-          hostname,
-          'identity',
-          'identity.digest-mismatch',
-          `identity document names digest ${identity.document.evidenceDigest} where the evidence attests to ${observedDigest}`,
-        ),
+    if (hexDigest(identity.document.evidenceDigest) !== endpoint.evidenceDigest) {
+      return blocked(
+        hostname,
+        'identity',
+        'identity.digest-mismatch',
+        `identity document names digest ${identity.document.evidenceDigest} where the evidence attests to ${endpoint.evidenceDigest}`,
       );
     }
 
@@ -323,25 +373,37 @@ export class PeerVerifier {
       },
     });
 
-    const verified: VerifiedPeer = {
-      hostname,
-      tlsFingerprint,
-      tlsLeafPem,
-      evidenceDigest: observedDigest,
-      cloud: peer.cloud,
-      cloudBuild: peer.cloudBuild,
-      rootFingerprint: result.matchedRoot.fingerprint,
-      rootName: result.matchedRoot.name,
-      signerBinding: result.signerBinding,
-      bundleIssuedAt: payload.issuedAt,
-      evidenceBundleHash,
-      evidenceBundleJson: fetched.body,
-      identity: identity.document,
-      identityHash: identity.identityHash,
-      verifiedAt: new Date(this.#now()).toISOString(),
+    return {
+      outcome: 'VERIFIED',
+      peer: { ...endpoint, identity: identity.document, identityHash: identity.identityHash },
     };
-    this.#cache.set(verified, this.#now());
-    return { outcome: 'VERIFIED', peer: verified };
+  }
+
+  /**
+   * A live channel already carries the leaf it was pinned to, so a repeat check inside the cache
+   * window needs no network at all. A verdict reached under the model endpoint's waiver must not
+   * satisfy a peer check, so what was observed is compared with what is being asked for.
+   */
+  #cachedPeer(hostname: string, requireHardwareBoundSigner: boolean): VerifiedPeer | null {
+    const fingerprint = this.#channel(hostname).fingerprint;
+    if (fingerprint === null) return null;
+    const cached = this.#cache.find(hostname, fingerprint, this.#now());
+    if (cached === null) return null;
+    if (requireHardwareBoundSigner && cached.signerBinding.hardwareBound !== true) return null;
+    const peer = this.#trust.peer(hostname);
+    if (peer === null) return null;
+    return this.#trust.approvedDigests(hostname, peer.cloudBuild).includes(cached.evidenceDigest) ? cached : null;
+  }
+
+  /** The same, for the model endpoint, which has its own cache because it has no identity. */
+  #cachedEndpoint(endpoint: ModelEndpointTrust): VerifiedEndpoint | null {
+    const fingerprint = this.#channel(endpoint.hostname).fingerprint;
+    if (fingerprint === null) return null;
+    const cached = this.#endpoints.find(endpoint.hostname, fingerprint, this.#now());
+    if (cached === null) return null;
+    return this.#trust.approvedDigests(endpoint.hostname, endpoint.cloudBuild).includes(cached.evidenceDigest)
+      ? cached
+      : null;
   }
 
   #channel(hostname: string): PinnedChannel {

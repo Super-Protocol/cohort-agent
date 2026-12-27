@@ -11,10 +11,16 @@ import type { NodeReceiptSpan, NodeReceipts } from '../receipts/receipts.port.js
  */
 export class RecordingReceipts implements NodeReceipts {
   readonly spans: NodeReceiptSpan[] = [];
+  /** Messages the egress gateway allowed, by `message.hash`, as a bundle would hold them. */
+  readonly messages = new Map<string, unknown>();
   #flushes = 0;
 
   emit(span: NodeReceiptSpan): void {
     this.spans.push(span);
+  }
+
+  async storeMessage(hash: string, payload: unknown): Promise<void> {
+    this.messages.set(hash, payload);
   }
 
   async flush(): Promise<void> {

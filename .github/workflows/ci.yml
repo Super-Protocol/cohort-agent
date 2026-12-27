@@ -56,6 +56,12 @@ jobs:
       - name: Test
         run: pnpm nx run-many -t test --output-style=stream
 
+      # The synthetic corpus is a pure function of its generator's seed, and the
+      # recording's claim — same data, same criteria, same decision — rests on
+      # that. A corpus edited by hand fails here (ADR-007 item 8, SUP-1248).
+      - name: The committed synthetic corpus is what its generator produces
+        run: node data/synthetic/generate.mjs --check
+
   images:
     name: image build (${{ matrix.app }})
     runs-on: ubuntu-24.04
@@ -71,8 +77,11 @@ jobs:
             smoke: node --input-type=module -e "await import('/app/dist/app.module.js')"
           - app: node
             smoke: node --input-type=module -e "await import('/app/dist/app.module.js')"
+          # `records-mcp` listens forever too since SUP-1248, so its smoke is the
+          # same module import as the other services': it resolves the whole DI
+          # graph, which is what a pruned dependency tree can break.
           - app: records-mcp
-            smoke: node /app/dist/main.js
+            smoke: node --input-type=module -e "await import('/app/dist/app.module.js')"
           - app: verify
             smoke: node /app/dist/cli.js --help
     steps:

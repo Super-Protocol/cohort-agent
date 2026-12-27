@@ -1,0 +1,28 @@
+SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.
+
+DISCHARGE SUMMARY
+Record          CLN-0034
+Admitted        22 Jun 2026
+Discharged      26 Jun 2026
+Age / sex       61 / F
+
+DIAGNOSIS
+  Histology confirms invasive ductal carcinoma of the breast. Coded C50.9 at this
+  admission; the coding was reviewed with the clinical coder on discharge.
+
+HISTORY
+  61-year-old patient with a background of type 2 diabetes on metformin.
+  She was admitted for review of her systemic treatment and for
+  management of treatment-related symptoms.
+
+TREATMENT DURING THIS ADMISSION
+  Switched to the next regimen following failure of the first course.
+  Performance status ECOG 2 on the day of discharge.
+
+INVESTIGATIONS
+  Full blood count, renal and liver profiles within the expected range for
+  treatment. Imaging reviewed at the multidisciplinary meeting. No specialist
+  receptor assays were requested or reported during this admission.
+
+DISPOSITION
+  Discharged with an outpatient appointment in four weeks.
