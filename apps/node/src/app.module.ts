@@ -7,6 +7,8 @@ import { OutboundHandshakeService } from './handshake/outbound-handshake.service
 import { HealthController } from './health.controller.js';
 import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
+import { PassportService } from './passport/passport.service.js';
+import { PassportStore } from './passport/passport.store.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { TrustModule } from './trust/trust.module.js';
 
@@ -23,7 +25,14 @@ import { TrustModule } from './trust/trust.module.js';
 @Module({
   imports: [ConfigModule, ReceiptsModule, TrustModule],
   controllers: [HealthController, InternalController],
-  providers: [BoundaryService, NodeIdentityService, InboundHandshakeService, OutboundHandshakeService],
-  exports: [BoundaryService, NodeIdentityService, OutboundHandshakeService],
+  providers: [
+    BoundaryService,
+    NodeIdentityService,
+    PassportStore,
+    PassportService,
+    InboundHandshakeService,
+    OutboundHandshakeService,
+  ],
+  exports: [BoundaryService, NodeIdentityService, PassportService, PassportStore, OutboundHandshakeService],
 })
 export class AppModule {}

@@ -87,6 +87,89 @@ describe('a caller whose evidence verifies and who proves possession is admitted
     });
   });
 
+  it("forwards the caller's passport chain and identity document without reading either", async () => {
+    // The gate attests; what a passport scope permits is the node's question and the
+    // `passport.*` receipts belong where that check happens (ADR-005, SUP-1247). So the gate
+    // carries the chain verbatim and adds the document it fetched over the pinned channel,
+    // which is where the node gets the key to verify the chain's last link against.
+    const { app, caller, node, exchangeHash } = await given();
+    const chain = ['a.root.token', 'a.child.token'];
+
+    const hello = await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash));
+    await request(app.getHttpServer())
+      .post('/a2a/handshake/prove')
+      .send({
+        ...(await proveBody(caller.keys, {
+          nonce: hello.body.challenge.nonce,
+          calleeHost: CALLEE_HOST,
+          callerHost: caller.hostname,
+          exchangeHash,
+        })),
+        passportChain: chain,
+      })
+      .expect(200);
+
+    const forwarded = node.requests.find((entry) => entry.path === '/internal/exchange')?.body as {
+      caller: { passportChain: string[]; identity: { spiffeId: string }; instance: string };
+    };
+    expect(forwarded.caller.passportChain).toEqual(chain);
+    expect(forwarded.caller.identity.spiffeId).toBe(
+      `spiffe://${caller.hostname}/cohort-agent/node/${caller.evidenceDigestHex.slice(0, 12)}`,
+    );
+    expect(forwarded.caller.instance).toBe('i-01');
+  });
+
+  it('forwards no chain at all when the caller presented none, rather than inventing one', async () => {
+    // An absent passport is a refusal the node writes a receipt for; a gate that filled in a
+    // plausible chain would make that refusal impossible to reach.
+    const { app, caller, node, exchangeHash } = await given();
+    const hello = await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash));
+    await request(app.getHttpServer())
+      .post('/a2a/handshake/prove')
+      .send(
+        await proveBody(caller.keys, {
+          nonce: hello.body.challenge.nonce,
+          calleeHost: CALLEE_HOST,
+          callerHost: caller.hostname,
+          exchangeHash,
+        }),
+      )
+      .expect(200);
+
+    const forwarded = node.requests.find((entry) => entry.path === '/internal/exchange')?.body as {
+      caller: { passportChain: string[] };
+    };
+    expect(forwarded.caller.passportChain).toEqual([]);
+  });
+
+  it('relays a node that refused the caller as BLOCKED, and admits no session', async () => {
+    // A passport chain the node would not accept. The gate has no `AttestationReason` for a
+    // check it did not run, so it relays the node's own decision under its own BLOCKED.
+    const { app, caller, exchangeHash } = await given({
+      nodeAnswer: () => ({
+        outcome: 'BLOCKED',
+        stage: 'passport.narrowing',
+        reason: 'passport.scope-widened: k-ceiling-falls',
+      }),
+    });
+    const hello = await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash));
+    const prove = await request(app.getHttpServer())
+      .post('/a2a/handshake/prove')
+      .send(
+        await proveBody(caller.keys, {
+          nonce: hello.body.challenge.nonce,
+          calleeHost: CALLEE_HOST,
+          callerHost: caller.hostname,
+          exchangeHash,
+        }),
+      )
+      .expect(403);
+
+    expect(prove.body.outcome).toBe('BLOCKED');
+    expect(prove.body.decision).toMatchObject({ stage: 'passport.narrowing' });
+    expect(prove.body.sessionId).toBeUndefined();
+  });
+
   it('carries the session on later A2A requests, and refuses one without it', async () => {
     const { app, caller, node, exchangeHash } = await given();
     const hello = await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash));

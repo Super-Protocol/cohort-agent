@@ -4,7 +4,7 @@ import type { ExchangeRequest } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { CLINIC_PROPOSAL, Cohort, hostnameOf, readCommittedPack } from './harness.js';
+import { CLINIC_PROPOSAL, Cohort, hostnameOf, readCommittedPack, rootPassportFor } from './harness.js';
 
 /**
  * The inbound handshake as a protocol: what a caller cannot do to a gate.
@@ -40,7 +40,9 @@ describe('the inbound handshake protocol', () => {
       resource: { type: 'dataset', id: 'clinic-records' },
       context: {
         ...CLINIC_PROPOSAL,
-        passportDepth: clinic.trust.boundary.passportScope.depth,
+        // What the Clinic's own root passport carries: depth 0, under the bounds its officer
+        // signed. The responder checks these three against the chain presented with them.
+        passportDepth: 0,
         passportKMin: clinic.trust.boundary.passportScope.kMin,
         passportKMax: clinic.trust.boundary.passportScope.kMax,
         ...overrides,
@@ -58,6 +60,10 @@ describe('the inbound handshake protocol', () => {
   };
 
   const clinicIdentity = () => cohort.peer('clinic').node.get(NodeIdentityService);
+
+  /** The chain a correct Clinic would present with this request. */
+  const passportFor = async (request: ExchangeRequest) =>
+    await rootPassportFor({ from: cohort.peer('clinic'), to: cohort.peer('lab-a'), request });
 
   const hello = async (overrides: Record<string, unknown> = {}, request = clinicRequest()) =>
     await post('/a2a/handshake/hello', {
@@ -100,16 +106,59 @@ describe('the inbound handshake protocol', () => {
       nonce: challenge.nonce,
       jws: await proof(challenge, request),
       exchangeRequest: request,
+      passportChain: await passportFor(request),
     });
     expect(answer.body.outcome).toBe('ADMITTED');
     expect(answer.body.sessionId).toBeTypeOf('string');
+  });
+
+  it('blocks a caller that presents no passport at all', async () => {
+    // Without a chain the three passport fields of the context are a claim the caller made
+    // about itself, and `within-passport-ceiling` would forbid nothing (ADR-005 item 4).
+    const request = clinicRequest();
+    const challenged = await hello({}, request);
+    const challenge = challenged.body.challenge as { nonce: string; calleeHost: string };
+
+    const answer = await post('/a2a/handshake/prove', {
+      nonce: challenge.nonce,
+      jws: await proof(challenge, request),
+      exchangeRequest: request,
+    });
+    expect(answer.status).toBe(403);
+    expect(answer.body.outcome).toBe('BLOCKED');
+    const decision = answer.body.decision as Record<string, unknown>;
+    expect(decision.stage).toBe('passport.pre-check');
+    expect(String(decision.reason)).toContain('passport.missing');
+  });
+
+  it('blocks a passport that is bound to another request', async () => {
+    // The hello, the proof and the passport all name one exchange hash. A chain minted for a
+    // different request is not this session's, whatever else about it is in order.
+    const request = clinicRequest();
+    const elsewhere = await passportFor(clinicRequest({ minSampleSize: 11 }));
+    const challenged = await hello({}, request);
+    const challenge = challenged.body.challenge as { nonce: string; calleeHost: string };
+
+    const answer = await post('/a2a/handshake/prove', {
+      nonce: challenge.nonce,
+      jws: await proof(challenge, request),
+      exchangeRequest: request,
+      passportChain: elsewhere,
+    });
+    expect(answer.body.outcome).toBe('BLOCKED');
+    expect(String((answer.body.decision as Record<string, unknown>).reason)).toContain('passport.exchange-mismatch');
   });
 
   it('blocks a replayed proof, because a nonce is spent when it is claimed', async () => {
     const request = clinicRequest();
     const challenged = await hello({}, request);
     const challenge = challenged.body.challenge as { nonce: string; calleeHost: string };
-    const body = { nonce: challenge.nonce, jws: await proof(challenge, request), exchangeRequest: request };
+    const body = {
+      nonce: challenge.nonce,
+      jws: await proof(challenge, request),
+      exchangeRequest: request,
+      passportChain: await passportFor(request),
+    };
 
     expect((await post('/a2a/handshake/prove', body)).body.outcome).toBe('ADMITTED');
     const replay = await post('/a2a/handshake/prove', body);
@@ -199,6 +248,7 @@ describe('the inbound handshake protocol', () => {
       nonce: challenge.nonce,
       jws: await proof(challenge, forged),
       exchangeRequest: forged,
+      passportChain: await passportFor(forged),
     });
 
     expect(answer.body.outcome).toBe('ERROR');

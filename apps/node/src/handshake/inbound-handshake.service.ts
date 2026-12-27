@@ -1,12 +1,18 @@
-import { randomUUID } from 'node:crypto';
 import { BoundaryError, exchangeHash, proposeCounter } from '@cohort-agent/boundary';
+import { type IdentityDocument, identityHashOf, svidOf } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import type { AdmittedCaller, ExchangeRequest, HandshakeDecision, HandshakeStage } from '@cohort-agent/schemas';
+import type {
+  AdmittedCaller,
+  AdmittedPassport,
+  ExchangeRequest,
+  HandshakeDecision,
+  HandshakeStage,
+} from '@cohort-agent/schemas';
 import { internalExchangeSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
-import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 
 /**
@@ -16,15 +22,21 @@ import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
  * a pinned channel and checked that the caller holds the key its identity
  * document lists. What arrives here is therefore a set of facts the gate
  * established itself, and the only thing this service adds is the boundary
- * decision — plus, on a first refusal, at most one counter-proposal derived from
- * its own policies.
+ * decision — plus the passport check and, on a first refusal, at most one
+ * counter-proposal derived from its own policies.
+ *
+ * The order matters: the passport chain is checked **before** the engine. The
+ * two `within-passport-*` policies decide on `context.passportKMin` and
+ * `context.passportKMax`, so until the chain has been verified against those
+ * numbers they are a claim the caller made about itself and the ceiling forbids
+ * nothing a caller did not want forbidden (ADR-005 item 4, architecture 4.2).
  */
 @Injectable()
 export class InboundHandshakeService {
   constructor(
-    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
+    @Inject(PassportService) private readonly passports: PassportService,
   ) {}
 
   async decide(body: unknown): Promise<HandshakeDecision> {
@@ -60,13 +72,31 @@ export class InboundHandshakeService {
       });
     }
 
-    const mismatch = this.principalMismatch(caller, exchangeRequest);
+    const mismatch = this.principalMismatch(caller, exchangeRequest) ?? (await this.envelopeMismatch(caller));
     if (mismatch !== undefined) {
       // Not a boundary decision: the request is malformed *for this caller*. The
       // policies do not read `principal.*` today, so the decision would not move
       // — but the receipt and the replay would name somebody else's principal,
       // and a session that cannot be attributed is worse than no session.
       return this.finish({ outcome: 'ERROR', stage: 'error.pre-check', reason: mismatch, exchangeHash: hash });
+    }
+
+    // The scope the request claims, checked against the chain that grants it,
+    // before any policy reads a number out of that context.
+    let passport: AdmittedPassport;
+    try {
+      const checked = await this.passports.verify({ caller, request: exchangeRequest, exchangeHash: hash });
+      if (!checked.ok) {
+        return this.finish({
+          outcome: 'BLOCKED',
+          stage: `passport.${checked.stage}` as HandshakeStage,
+          reason: `${checked.reason}: ${checked.detail}`,
+          exchangeHash: hash,
+        });
+      }
+      passport = checked.admitted;
+    } catch (cause) {
+      return this.errorFrom(cause, hash);
     }
 
     try {
@@ -85,15 +115,7 @@ export class InboundHandshakeService {
           exchangeHash: hash,
           policyHash: evaluation.policyHash,
           evaluation: evaluation.authzen,
-          passport: {
-            jti: randomUUID(),
-            exchangeHash: hash,
-            issuedAt: new Date().toISOString(),
-            // Stage 2 reads the ceiling from this node's own pack. SUP-1247
-            // replaces it with the scope of the passport the caller presents,
-            // without changing a policy (ADR-003, consequences).
-            scope: { kMin: exchangeRequest.context.minSampleSize, kMax: this.config.boundary.passportScope.kMax },
-          },
+          passport,
         });
       }
 
@@ -130,6 +152,39 @@ export class InboundHandshakeService {
     const expected = `spiffe://${caller.hostname}/cohort-agent/node/${caller.evidenceDigest.slice(0, 12)}`;
     if (request.subject.id === expected) return undefined;
     return `the attested caller is ${expected}, and the request names ${request.subject.id} as its principal`;
+  }
+
+  /**
+   * The envelope must be internally consistent before anything is read out of it.
+   *
+   * The gate established every fact here itself, and the node still checks that
+   * the document it forwarded is the document those facts summarise: the identity
+   * key the passport chain is verified against comes out of that document, so a
+   * node that took the summary on trust would be trusting a field where it could
+   * be trusting a signature. A mismatch is a bug in this Pod, not a message from
+   * a peer, which is why it is an ERROR and not a refusal.
+   */
+  private async envelopeMismatch(caller: AdmittedCaller): Promise<string | undefined> {
+    const identity = caller.identity;
+    if (identity.hostname !== caller.hostname) {
+      return `the forwarded identity document names ${identity.hostname} and the attested caller is ${caller.hostname}`;
+    }
+    if (identity.evidenceDigest !== caller.evidenceDigest) {
+      return `the forwarded identity document names digest ${identity.evidenceDigest} and the caller was attested for ${caller.evidenceDigest}`;
+    }
+    if (identity.keys.identity.kid !== caller.keyId) {
+      return `the forwarded identity document lists identity key ${identity.keys.identity.kid} and the caller proved ${caller.keyId}`;
+    }
+    if (svidOf(identity) !== svidOf({ spiffeId: caller.spiffeId, instance: caller.instance })) {
+      return `the forwarded identity document publishes ${svidOf(identity)} and the envelope names ${svidOf({ spiffeId: caller.spiffeId, instance: caller.instance })}`;
+    }
+    // The published schema and the verifier's own type describe the same document; the two
+    // declarations differ only in how strictly they type a JWK.
+    const hash = await identityHashOf(identity as unknown as IdentityDocument);
+    if (hash !== caller.identityHash) {
+      return `the forwarded identity document hashes to ${hash} and the envelope names ${caller.identityHash}`;
+    }
+    return undefined;
   }
 
   private errorFrom(cause: unknown, hash: string): HandshakeDecision {

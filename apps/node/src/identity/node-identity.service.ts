@@ -5,6 +5,7 @@ import {
   type IdentityDocument,
   type NodeKey,
   signHandshakeProof,
+  svidOf,
 } from '@cohort-agent/peer-attestation';
 import type { ReceiptRecorder } from '@cohort-agent/receipts';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
@@ -29,7 +30,9 @@ import { RECEIPT_RECORDER } from '../receipts/receipts.module.js';
  * The published SPIFFE id is the **stable** one: trust domain plus the first 12
  * hex of the evidence digest, with no instance segment (architecture 4.1). That
  * is what the Cedar principal is, so a callee can compare the subject of an
- * exchange request against the caller it attested without deriving anything.
+ * exchange request against the caller it attested without deriving anything. The
+ * per-process instance is published beside it, and the pair is the workload SVID
+ * an agent passport is issued by, for and to (ADR-005 item 1).
  */
 @Injectable()
 export class NodeIdentityService implements OnModuleInit {
@@ -47,6 +50,7 @@ export class NodeIdentityService implements OnModuleInit {
       hostname: this.config.hostname,
       evidenceDigest: this.config.boundary.evidenceDigest,
       spiffeId: this.spiffeId,
+      instance: this.config.instance,
       keys: {
         identity: this.#identityKey,
         // The receipt key the signing processor already holds, so the key this
@@ -59,6 +63,31 @@ export class NodeIdentityService implements OnModuleInit {
   /** The stable SPIFFE id — the Cedar principal of this node (architecture 4.1). */
   get spiffeId(): string {
     return `spiffe://${this.config.hostname}/cohort-agent/node/${this.config.boundary.evidenceDigest.slice(0, 12)}`;
+  }
+
+  /**
+   * This workload's SVID: the stable id with this process's instance appended.
+   *
+   * `iss`, `sub` and `aud` of every passport this node signs or accepts are this
+   * form, and a receiver derives the same string from the identity document it
+   * attested, so "the peer I verified" and "the party this token names" are one
+   * comparison rather than two conventions.
+   */
+  get svid(): string {
+    return svidOf({ spiffeId: this.spiffeId, instance: this.config.instance });
+  }
+
+  /**
+   * The identity key, for the one other thing that signs with it: the agent
+   * passport (ADR-005 item 2).
+   *
+   * Still the non-extractable key generated in this process — it cannot be
+   * exported, logged or sent, and handing the handle to a service in the same
+   * container gives away nothing that `signProof` does not already do.
+   */
+  get identityKey(): NodeKey {
+    if (this.#identityKey === null) throw new Error('the identity key is not generated yet');
+    return this.#identityKey;
   }
 
   /** Served at `/.well-known/cohort-agent/identity.json` by the gate, unauthenticated. */

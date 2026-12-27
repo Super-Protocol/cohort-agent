@@ -26,9 +26,9 @@ three outcomes, each of them explainable from the receipts alone:
 
 | Outcome | Decided by | What the peer got |
 |---|---|---|
-| `ADMITTED` | Evidence valid, digest approved, both Cedar engines permit the same canonical request | A passport scoped to the admitted request |
+| `ADMITTED` | Evidence valid, digest approved, the presented passport chain verifies, both Cedar engines permit the same canonical request | A session scoped to the passport it presented |
 | `DECLINED` | Both sides attested, Cedar on at least one side yields no permit for the proposal and for the one counter-proposal | The exchange request, no data |
-| `BLOCKED` | Evidence invalid or digest not approved | Handshake metadata only — no application bytes after the verdict |
+| `BLOCKED` | Evidence invalid, digest not approved, or a passport chain this node will not accept — forged, widened, expired or unbound | Handshake metadata only — no application bytes after the verdict |
 
 A fourth result, `ERROR`, exists for a failed pre-check or a failed engine. It is never
 rendered as a boundary decision: a configuration bug must not look like a privacy decision
@@ -82,8 +82,9 @@ engines and the receipts are the real thing.
 
 ## Status
 
-Stage 2 of SUP-1237: the workspace, peer attestation and the inbound gate (SUP-1242), the
-egress gateway and signed receipts (SUP-1244), and the Cedar boundary engine and the handshake
-(SUP-1243). The dashboard, the MCP server over synthetic notes, PSI, the passport, the
-`verify` CLI over a receipt bundle and the marketplace listing are stages 3 and 4; each
-directory carries a README naming the issue that fills it.
+Stage 2 of SUP-1237 is done: the workspace, peer attestation and the inbound gate (SUP-1242),
+the egress gateway and signed receipts (SUP-1244), and the Cedar boundary engine and the
+handshake (SUP-1243). Stage 3 has begun with the agent passport — SPIFFE workload identity and
+scope-narrowing delegation (SUP-1247, `packages/passport`). The dashboard, the MCP server over
+synthetic notes, PSI, the `verify` CLI over a receipt bundle and the marketplace listing are the
+rest of stages 3 and 4; each directory carries a README naming the issue that fills it.

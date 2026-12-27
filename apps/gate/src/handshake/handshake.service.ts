@@ -11,7 +11,7 @@ import {
 } from '@cohort-agent/peer-attestation';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { GATE_CONFIG, type GateConfig } from '../config/gate-config.token.js';
-import { NodeClient } from '../node/node-client.service.js';
+import { NodeClient, type NodeExchangeResponse } from '../node/node-client.service.js';
 import { RECEIPTS } from '../receipts/receipts.token.js';
 import { SessionStore } from '../session/session.store.js';
 import type {
@@ -21,6 +21,26 @@ import type {
   HelloResult,
   ProveResult,
 } from './handshake.contract.js';
+
+/**
+ * The passport chain as it arrived: an array of compact tokens, or nothing.
+ *
+ * Shape only. A chain of the wrong shape is a chain the node refuses with a `passport.*`
+ * receipt, so the gate normalises rather than judges — and an absent one stays absent, which
+ * is a refusal the node writes a receipt for too.
+ */
+function chainOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((link): link is string => typeof link === 'string' && link.length > 0);
+}
+
+/** The `jti` of the passport the node admitted, for the session it hands back. */
+function passportJtiOf(decision: NodeExchangeResponse): string | undefined {
+  const passport = decision.passport;
+  if (passport === null || typeof passport !== 'object') return undefined;
+  const jti = (passport as Record<string, unknown>).jti;
+  return typeof jti === 'string' ? jti : undefined;
+}
 
 /** What the gate learned while verifying a caller, carried under the nonce's own expiry. */
 export interface VerifiedCaller {
@@ -155,10 +175,16 @@ export class HandshakeService {
         identityHash: peer.identityHash,
         tlsFingerprint: peer.tlsFingerprint,
         spiffeId: peer.identity.spiffeId,
+        instance: peer.identity.instance,
+        // The document itself, as fetched over the pinned channel: the node checks the
+        // passport chain against the identity key it lists, so that key travels signed rather
+        // than as a field this envelope asserts (ADR-005 item 4).
+        identity: peer.identity,
         policyHash: hello.callerPolicyHash,
         policySigner: hello.callerPolicySigner,
         exchangeHash: hello.exchangeHash,
         proofJws: prove.jws,
+        passportChain: chainOf(prove.passportChain),
       },
       exchangeRequest: prove.exchangeRequest,
     });
@@ -168,6 +194,7 @@ export class HandshakeService {
         callerHost: hello.callerHost,
         callerKeyId: hello.callerKeyId,
         exchangeHash: hello.exchangeHash,
+        passportJti: passportJtiOf(decision),
       });
       this.#outcome('ADMITTED', hello.callerHost);
       return { outcome: 'ADMITTED', sessionId: session.id, decision };
@@ -176,6 +203,19 @@ export class HandshakeService {
     if (decision.outcome === 'DECLINED') {
       this.#outcome('DECLINED', hello.callerHost);
       return { outcome: 'DECLINED', decision };
+    }
+
+    // The node refused the caller rather than failing to decide: a passport chain it would not
+    // accept (SUP-1247). The gate relays it as BLOCKED with the node's own reason, and admits
+    // no session — inventing an `AttestationReason` for a check the gate never ran would put a
+    // stage on screen that nothing happened at.
+    if (decision.outcome === 'BLOCKED') {
+      this.#logger.warn(`BLOCKED ${hello.callerHost}: the node refused the caller's passport`);
+      this.receipts.emit({
+        name: 'handshake.outcome',
+        attributes: { outcome: 'BLOCKED', 'peer.hostname': hello.callerHost },
+      });
+      return { outcome: 'BLOCKED', decision };
     }
 
     // An engine or transport failure inside the node is an ERROR, never a decision.

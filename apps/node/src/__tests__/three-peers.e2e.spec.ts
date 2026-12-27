@@ -19,6 +19,9 @@ import { CLINIC_PROPOSAL, Cohort } from './harness.js';
  * of the committed, officer-signed policy sets and packs, the real Cedar engine,
  * a real pinned TLS channel and a real ES256 handshake proof.
  */
+/** Three base64url segments: what a token looks like, and what a receipt must never carry. */
+const COMPACT_JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
 describe('three peers, three outcomes', () => {
   let cohort: Cohort;
 
@@ -38,13 +41,43 @@ describe('three peers, three outcomes', () => {
     });
 
   describe('ADMITTED — Lab A', () => {
-    it('admits the proposal and issues a session and a passport', async () => {
+    it('admits the proposal, opens a session and names the passport it was admitted under', async () => {
       const decision = await propose('lab-a');
       expect(decision.outcome).toBe('ADMITTED');
       expect(decision.stage).toBe('boundary.admitted');
       expect(decision.sessionId).toMatch(/^[\w-]{20,}$/);
-      expect(decision.passport?.scope).toEqual({ kMin: 10, kMax: 20 });
       expect(decision.passport?.exchangeHash).toBe(decision.exchangeHash);
+      // The Clinic originates this exchange, so it is the root of its own chain, under the
+      // bounds its officer signed into its pack (SUP-1247).
+      expect(decision.passport?.depth).toBe(0);
+      expect(decision.passport?.chainId).toBe(decision.passport?.jti);
+      expect(decision.passport?.scope).toMatchObject({ kMin: 10, kMax: 20, roundingWidthMin: 20 });
+      expect(decision.passport?.issuer).toBe(
+        `spiffe://${cohort.peer('clinic').hostname}/cohort-agent/node/${cohort.peer('clinic').fake.evidenceDigestHex.slice(0, 12)}/i-01`,
+      );
+      expect(decision.passport?.audience).toBe(
+        `spiffe://${cohort.peer('lab-a').hostname}/cohort-agent/node/${cohort.peer('lab-a').fake.evidenceDigestHex.slice(0, 12)}/i-01`,
+      );
+    });
+
+    it('writes the passport receipts on both sides, with the chain as identifiers', async () => {
+      const clinic = cohort.peer('clinic');
+      const labA = cohort.peer('lab-a');
+      await propose('lab-a');
+
+      const issued = clinic.receipts.named(SPAN.passportIssue).at(-1);
+      const verified = labA.receipts.named(SPAN.passportVerify).at(-1);
+      expect(issued?.attributes['narrowing.ok']).toBe(true);
+      expect(verified?.attributes['narrowing.ok']).toBe(true);
+      // The chain, in the only form a receipt may carry it: identifiers and hashes, never a
+      // token a reader of the bundle could present (ADR-006).
+      expect(verified?.attributes['token.jti']).toBe(issued?.attributes['token.jti']);
+      expect(verified?.attributes['token.chain_jti']).toEqual([issued?.attributes['token.jti']]);
+      expect(verified?.attributes['token.scope_hash']).toBe(issued?.attributes['token.scope_hash']);
+      const values = Object.values(verified?.attributes ?? {}).flatMap((value) =>
+        Array.isArray(value) ? value : [value],
+      );
+      expect(values.filter((value) => typeof value === 'string' && COMPACT_JWS.test(value))).toEqual([]);
     });
 
     it('lets an admitted session reach the application endpoint', async () => {

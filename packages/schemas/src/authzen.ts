@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { agentSpiffeIdSchema, outputKindSchema, sha256Schema, tokenSchema } from './common.js';
+import { agentSpiffeIdSchema, outputKindSchema, purposeSchema, sha256Schema, tokenSchema } from './common.js';
 
 /**
  * The exchange request that travels at handshake time, in the shape of an
@@ -22,7 +22,7 @@ export const exchangeContextSchema = z
     attributeClasses: z.array(tokenSchema).min(1),
     rawRecords: z.boolean(),
     freeText: z.boolean(),
-    purpose: z.enum(['cohort-feasibility', 'cohort-refinement']),
+    purpose: purposeSchema,
     passportDepth: z.int().min(0).max(8),
     passportKMin: z.int().min(0),
     passportKMax: z.int().min(0),
