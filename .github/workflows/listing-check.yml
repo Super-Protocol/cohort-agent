@@ -1,0 +1,27 @@
+name: Listing check
+
+on:
+  pull_request:
+    paths: ['listing/**']
+  push:
+    branches: [main]
+    paths: ['listing/**']
+
+permissions:
+  contents: read
+
+jobs:
+  listing:
+    name: catalog tests over listing/
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      # The marketplace catalog owns the tests; this job runs them against
+      # listing/ so the mirror PR to Super-Protocol/swarm-marketplace-catalog
+      # cannot be the first place a listing error shows up (ADR-007 item 5).
+      # Wired up with the listing itself in SUP-1251.
+      - name: Not yet wired
+        run: |
+          echo "::notice title=Listing check::listing/ is authored in SUP-1251; nothing to check yet"

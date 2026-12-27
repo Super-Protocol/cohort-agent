@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/out-tsc
+**/coverage
+.nx
+.git
+spikes
+docs
+listing
+*.log

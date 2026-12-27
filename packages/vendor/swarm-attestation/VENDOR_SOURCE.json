@@ -1,0 +1,8 @@
+{
+  "repo": "Super-Protocol/swarm-cloud",
+  "commit": "6a10571e",
+  "path": "libs/swarm-attestation",
+  "license": "Apache-2.0",
+  "replacedBy": "@super-protocol/swarm-attestation",
+  "reason": "The platform verifier is private: true in an INTERNAL monorepo. Publishing is SUP-1259; until it lands the copy is vendored with the commit recorded here and checked by .github/workflows/vendor-check.yml."
+}

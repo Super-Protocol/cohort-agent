@@ -1,0 +1,103 @@
+name: Images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [gate, node, records-mcp, verify]
+    outputs:
+      gate: ${{ steps.collect.outputs.gate }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags
+        id: tags
+        run: |
+          image="ghcr.io/${{ github.repository }}/${{ matrix.app }}"
+          image="${image,,}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tags=${image}:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=${image}:main-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+
+      # provenance and sbom are off on purpose: with them the push becomes an
+      # index with attestation manifests, and the digest printed below would not
+      # be the digest the listing declares and the cloud resolves (ADR-007).
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: true
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+      - name: Install syft and oras
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.2.3/oras_1.2.3_linux_amd64.tar.gz
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP/bin" oras
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: SBOM
+        run: |
+          ref="${{ steps.tags.outputs.image }}@${{ steps.build.outputs.digest }}"
+          syft "registry:${ref}" -o spdx-json > "sbom-${{ matrix.app }}.spdx.json"
+          oras attach --artifact-type application/spdx+json \
+            "${ref}" "sbom-${{ matrix.app }}.spdx.json:application/spdx+json"
+          oras discover "${ref}" --format tree | tee discover.txt
+          grep -q 'application/spdx+json' discover.txt
+
+      - name: Digest table
+        id: collect
+        run: |
+          {
+            echo "| app | image | digest |"
+            echo "|---|---|---|"
+            echo "| ${{ matrix.app }} | ${{ steps.tags.outputs.image }} | ${{ steps.build.outputs.digest }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.app }}
+          path: sbom-${{ matrix.app }}.spdx.json
+
+      - name: Attach SBOM to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF_NAME}" "sbom-${{ matrix.app }}.spdx.json" --clobber

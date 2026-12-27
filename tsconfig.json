@@ -1,0 +1,17 @@
+{
+  "files": [],
+  "include": [],
+  "references": [
+    { "path": "./packages/schemas" },
+    { "path": "./packages/receipts" },
+    { "path": "./packages/peer-attestation" },
+    { "path": "./packages/boundary" },
+    { "path": "./packages/egress" },
+    { "path": "./packages/passport" },
+    { "path": "./packages/psi" },
+    { "path": "./apps/node" },
+    { "path": "./apps/gate" },
+    { "path": "./apps/records-mcp" },
+    { "path": "./apps/verify" }
+  ]
+}
