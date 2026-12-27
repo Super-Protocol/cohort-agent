@@ -27,7 +27,7 @@ total_ms = round((time.monotonic() - t0) * 1000, 1)
 out = "\n".join(lines)
 
 def num(pat, cast=int):
-    m = re.search(pat, out)
+    m = re.search(pat, out, re.I)
     return cast(m.group(1).replace(",", "")) if m else None
 
 tunnel = os.environ.get("STUNNEL_LOG", "")
@@ -45,8 +45,9 @@ print(json.dumps({
     "expected_intersection": expected,
     "paillier_modulus_bits": int(modulus),
     "exit_code": rc,
-    "intersection_size": num(r"Intersection Size[^0-9]*(\d[\d,]*)"),
-    "intersection_sum": num(r"Intersection Sum[^0-9]*(\d[\d,]*)"),
+    # "Client: The intersection size is N and the intersection-sum is M"
+    "intersection_size": num(r"intersection size is\s+(\d[\d,]*)"),
+    "intersection_sum": num(r"intersection-sum is\s+(\d[\d,]*)"),
     "keygen_ms": None if "keygen_start" not in marks or "protocol_start" not in marks
                  else round(marks["protocol_start"] - marks["keygen_start"], 1),
     "server_round_one_ms": None if "protocol_start" not in marks or "got_server_set" not in marks

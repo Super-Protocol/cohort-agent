@@ -17,7 +17,8 @@ an intersection over SHA-256-hashed identifiers:
 ./certs/gen.sh
 docker compose build
 SERVER_SET_SIZE=10000 CLIENT_SET_SIZE=10000 CLIENT_SET_OFFSET=9000 \
-  EXPECTED_INTERSECTION=1000 docker compose run --rm psi-client
+  EXPECTED_INTERSECTION=1000 PSI_DATA_STRUCTURE=Raw \
+  docker compose run --rm psi-client
 ```
 
 It prints one JSON line:
@@ -41,7 +42,7 @@ Cohort Agent egress gateway actually needs: a count to threshold, not a list.
 | `openmined/` | The recommended implementation: a Node service around `@openmined/psi.js`, plus its Dockerfile. |
 | `apsi/` | Dockerfile that builds Microsoft APSI v2.0.0 from source via vcpkg. |
 | `pjc/` | Dockerfile that builds Google private-join-and-compute via Bazel. |
-| `bench/` | The measurement harnesses, one per candidate, plus the shared data generator. |
+| `bench/` | The measurement harnesses, one per candidate, the shared data generator, the defect probe, and `assemble-findings.sh`, which rebuilds `FINDINGS.md` so no number in it is typed by hand. |
 | `certs/` | Throwaway CA and leaf certs for the TLS channel. Spike material only. |
 | `results/` | Raw JSONL output and build logs from the measured runs. |
 | `FINDINGS.md` | The comparison, the numbers and the recommendation. |
@@ -54,13 +55,25 @@ docker build -f apsi/Dockerfile -t psi-spike/apsi:2.0.0 apsi/
 docker build -f pjc/Dockerfile  -t psi-spike/pjc:1727ca6 pjc/
 docker compose build
 
-REPS=5 ./bench/run-openmined.sh
-REPS=3 ./bench/run-apsi.sh
-REPS=3 ./bench/run-pjc.sh
-node bench/summarize.mjs
+./bench/run-all.sh      # all three candidates at 10k and 100k
+./bench/run-round2.sh   # 100k at fpr=1e-6, and PJC below its 4 MiB wall
+./bench/run-round3.sh   # the recommended Raw configuration
+./bench/assemble-findings.sh
 ```
 
-Run them one at a time on an otherwise idle host; all three saturate every core.
+Run them one at a time on an otherwise idle host; all three saturate every core,
+and a contended host moves the numbers. Every result row carries the host's
+1-minute load average, so a reader can see the conditions it was taken under.
+
+`bench/probe-openmined-limit.mjs` reproduces the two `@openmined/psi.js`
+defects, one case per process:
+
+```bash
+docker run --rm \
+  -e PROBE_CASES='[{"server":1000,"client":96039,"ds":"GCS"}]' \
+  -v "$PWD/bench/probe-openmined-limit.mjs:/app/probe.mjs:ro" \
+  psi-spike/openmined:2.0.6 node /app/probe.mjs
+```
 
 ## Identifiers
 

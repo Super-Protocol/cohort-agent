@@ -16,12 +16,18 @@ const CERT_DIR = process.env.CERT_DIR ?? '/certs';
 const SET_SIZE = Number(process.env.SERVER_SET_SIZE ?? 10_000);
 const SET_OFFSET = Number(process.env.SERVER_SET_OFFSET ?? 0);
 const FPR = Number(process.env.PSI_FPR ?? 1e-9);
-const DS = (process.env.PSI_DATA_STRUCTURE ?? 'GCS').toUpperCase();
+const DS = process.env.PSI_DATA_STRUCTURE ?? 'GCS';
 const REVEAL = (process.env.PSI_REVEAL ?? 'true') === 'true';
 
 const psi = await PSI();
-const dataStructure = psi.dataStructure[DS];
-if (dataStructure === undefined) throw new Error(`unknown data structure ${DS}`);
+// The enum keys are exactly Raw / GCS / BloomFilter. Handing the library an
+// unknown key gives embind `undefined` and the module traps with an
+// out-of-bounds access instead of raising a type error, so resolve it here.
+const dsKey = Object.keys(psi.dataStructure).find((k) => k.toLowerCase() === DS.toLowerCase());
+if (dsKey === undefined) {
+  throw new Error(`unknown data structure "${DS}"; expected one of ${Object.keys(psi.dataStructure).join(', ')}`);
+}
+const dataStructure = psi.dataStructure[dsKey];
 
 const serverInputs = makeSet(SET_SIZE, SET_OFFSET);
 const server = psi.server.createWithNewKey(REVEAL);

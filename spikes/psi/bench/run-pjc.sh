@@ -63,6 +63,5 @@ d['rep']=$i; print(json.dumps(d))" | tee -a "$OUT"
   done
 }
 
-run_case 10000
-run_case 100000
+for n in ${PJC_SIZES:-10000 100000}; do run_case "$n"; done
 echo "wrote $OUT"

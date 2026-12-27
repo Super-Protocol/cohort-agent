@@ -20,19 +20,24 @@ const median = (xs) => {
 const groupBy = (rows, key) =>
   rows.reduce((acc, r) => ((acc[key(r)] ??= []).push(r), acc), {});
 
-const kb = (b) => (b == null ? '—' : `${(b / 1024).toFixed(1)} KB`);
-const mb = (b) => (b == null ? '—' : `${(b / 1048576).toFixed(2)} MB`);
-const ms = (v) => (v == null ? '—' : `${v.toFixed(0)} ms`);
+/** Bytes as KB under a megabyte, MB above it. */
+const size = (b) =>
+  b == null ? '—' : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+const kb = (v) => size(v == null ? null : v * 1024);
+const mb = size;
+/** Milliseconds under a second, seconds above it. */
+const ms = (v) => (v == null ? '—' : v < 1000 ? `${v.toFixed(0)} ms` : `${(v / 1000).toFixed(1)} s`);
 
-console.log('## OpenMined PSI 2.0.6 (GCS, fpr 1e-9)\n');
-console.log('| n (both sides) | mode | reps | correct | server setup | server process | client request | client intersect | total | on the wire | host load |');
-console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+console.log('## OpenMined PSI 2.0.6 — `@openmined/psi.js`, WebAssembly\n');
+console.log('| n (both sides) | container | fpr | mode | reps | correct | server setup | server process | client request | client intersect | total | on the wire | host load |');
+console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [k, rows] of Object.entries(
-  groupBy(read('results/openmined.jsonl'), (r) => `${r.client_set}|${r.reveal}`),
+  groupBy(read('results/openmined.jsonl'), (r) => `${r.client_set}|${r.reveal}|${r.fpr ?? 1e-9}|${r.ds ?? 'GCS'}`),
 )) {
-  const [n, reveal] = k.split('|');
+  const [n, reveal, fpr, ds] = k.split('|');
+  const fprLabel = Number(fpr).toExponential().replace('e-', 'e-');
   console.log(
-    `| ${(+n).toLocaleString()} | ${reveal === 'true' ? 'intersection' : 'cardinality'} | ${rows.length} | ` +
+    `| ${(+n).toLocaleString()} | \`${ds}\` | ${fprLabel} | ${reveal === 'true' ? 'intersection' : 'cardinality'} | ${rows.length} | ` +
       `${rows.every((r) => r.correct) ? 'yes' : '**NO**'} | ${ms(median(rows.map((r) => r.server_setup_ms)))} | ` +
       `${ms(median(rows.map((r) => r.server_process_ms)))} | ${ms(median(rows.map((r) => r.client_request_ms)))} | ` +
       `${ms(median(rows.map((r) => r.client_intersect_ms)))} | ${ms(median(rows.map((r) => r.total_ms)))} | ` +
@@ -50,15 +55,16 @@ for (const [k, rows] of Object.entries(
   console.log(
     `| ${(+sn).toLocaleString()} | ${(+rn).toLocaleString()} | \`${params}\` | ${rows.length} | ` +
       `${rows.every((r) => r.correct) ? 'yes' : '**NO**'} | ${ms(median(rows.map((r) => r.senderdb_build_ms)))} | ` +
-      `${ms(median(rows.map((r) => r.online_ms)))} | ${kb(median(rows.map((r) => r.kb_receiver_to_sender)) * 1024)} | ` +
-      `${kb(median(rows.map((r) => r.kb_sender_to_receiver)) * 1024)} | ${median(rows.map((r) => r.host_loadavg_1m)) ?? '—'} |`,
+      `${ms(median(rows.map((r) => r.online_ms)))} | ${kb(median(rows.map((r) => r.kb_receiver_to_sender)))} | ` +
+      `${kb(median(rows.map((r) => r.kb_sender_to_receiver)))} | ${median(rows.map((r) => r.host_loadavg_1m)) ?? '—'} |`,
   );
 }
 
-console.log('\n## private-join-and-compute @bf7b099\n');
+console.log('\n## private-join-and-compute @1727ca6\n');
 console.log('| n (both sides) | reps | ok | cardinality correct | Paillier keygen | round 1 | rounds 2–3 | total | C→S | S→C | host load |');
 console.log('|---|---|---|---|---|---|---|---|---|---|---|');
-for (const [k, rows] of Object.entries(groupBy(read('results/pjc.jsonl'), (r) => String(r.n)))) {
+const pjcRows = [...read('results/pjc-small.jsonl'), ...read('results/pjc.jsonl')];
+for (const [k, rows] of Object.entries(groupBy(pjcRows, (r) => String(r.n)))) {
   const ok = rows.every((r) => r.exit_code === 0);
   console.log(
     `| ${(+k).toLocaleString()} | ${rows.length} | ${ok ? 'yes' : '**NO**'} | ` +

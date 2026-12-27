@@ -18,6 +18,8 @@ const SET_OFFSET = Number(process.env.CLIENT_SET_OFFSET ?? 0);
 const EXPECTED = Number(process.env.EXPECTED_INTERSECTION ?? -1);
 const REVEAL = (process.env.PSI_REVEAL ?? 'true') === 'true';
 const LABEL = process.env.RUN_LABEL ?? 'run';
+const FPR = Number(process.env.PSI_FPR ?? 1e-9);
+const DS = (process.env.PSI_DATA_STRUCTURE ?? 'GCS');
 
 const tls = {
   key: readFileSync(`${CERT_DIR}/client.key`),
@@ -72,6 +74,8 @@ console.log(
     label: LABEL,
     reveal: REVEAL,
     client_set: SET_SIZE,
+    fpr: FPR,
+    ds: DS,
     intersection_size: size,
     expected_intersection: EXPECTED,
     correct: EXPECTED < 0 ? null : size === EXPECTED,

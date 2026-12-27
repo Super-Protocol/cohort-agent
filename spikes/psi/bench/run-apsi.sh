@@ -52,7 +52,7 @@ run_case() {
       -v "$ROOT/certs:/certs:ro" -v "$dir:/data:ro" \
       -v "$dir/stunnel-client.conf:/sc.conf:ro" \
       $IMAGE bash -c "stunnel /sc.conf & sleep 1; exec receiver_cli \
-        -q /data/query.txt -o /data/out.txt -a 127.0.0.1 --port 1212 -t $THREADS -l info" \
+        -q /data/query.txt -o /tmp/out.txt -a 127.0.0.1 --port 1212 -t $THREADS -l info" \
       > "$dir/receiver-$i.log" 2>&1 || true
     docker logs apsi-sender > "$dir/sender.log" 2>&1 || true
     python3 bench/parse-apsi.py "$label" "$sender_n" "$receiver_n" "$params" "$i" \
