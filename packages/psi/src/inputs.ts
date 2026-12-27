@@ -45,6 +45,9 @@ export function inputSizeBucket(size: number): string {
  * of *its own* items matched, so a set holding the same identifier twice reports two matches for
  * one patient: the count the gateway then bounds would not be a count of people. Silently
  * deduplicating would hide a caller's bug behind a number that looks right.
+ *
+ * What comes back is a copy. A party holds its inputs until round 1, which is after this check
+ * ran, so returning the caller's own array would let a mutation put back exactly what was refused.
  */
 export function checkInputs(inputs: readonly string[], side: 'client' | 'server'): readonly string[] {
   if (inputs.length === 0) {
@@ -66,5 +69,5 @@ export function checkInputs(inputs: readonly string[], side: 'client' | 'server'
     }
     seen.add(input);
   }
-  return inputs;
+  return [...inputs];
 }

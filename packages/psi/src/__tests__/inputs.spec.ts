@@ -5,9 +5,13 @@ import { checkInputs, inputSizeBucket } from '../inputs.js';
 import { identifierSet } from './identifiers.js';
 
 describe('what a party accepts as input', () => {
-  it('accepts hashed identifiers', () => {
+  it('accepts hashed identifiers, and answers with a copy of them', () => {
     const inputs = identifierSet(5);
-    expect(checkInputs(inputs, 'client')).toBe(inputs);
+    const checked = checkInputs(inputs, 'client');
+    expect(checked).toEqual(inputs);
+    // A party holds its inputs until round 1, so handing back the caller's own array would let a
+    // later mutation put back exactly what this check refused.
+    expect(checked).not.toBe(inputs);
   });
 
   it('refuses a raw record number, which is the mistake the check exists for', () => {

@@ -142,7 +142,16 @@ export async function createPsiServer(options: PsiPartyOptions): Promise<PsiServ
   const handle = create('server', () => binding.createServer(false));
   const facts = factsOf(binding);
 
-  const setup = serialise('setup', () => handle.createSetupMessage(fpr, declaredClientSize, inputs, binding.raw));
+  let setup: Uint8Array;
+  try {
+    setup = serialise('setup', () => handle.createSetupMessage(fpr, declaredClientSize, inputs, binding.raw));
+  } catch (cause) {
+    // The key exists by now and the caller gets no party to close it with, so it is released
+    // here. A server whose setup failed holds a live native handle for the life of the process
+    // otherwise, and that handle is the key.
+    handle.delete();
+    throw cause;
+  }
 
   let answered = false;
   let closed = false;

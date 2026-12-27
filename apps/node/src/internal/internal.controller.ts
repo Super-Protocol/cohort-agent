@@ -55,10 +55,17 @@ export class InternalController {
   // status code here would be read as the handshake having failed.
   @Post('a2a')
   @HttpCode(200)
-  async a2a(@Body() body: { session?: { id?: string }; body?: unknown }): Promise<unknown> {
+  async a2a(@Body() body: { session?: { id?: string; callerHost?: string }; body?: unknown }): Promise<unknown> {
     if (messageTypeOf(body.body) === 'PsiRound') {
       try {
-        return await this.psi.answerRound1(body.body);
+        // The caller and the session come from the gate's envelope and never from the message:
+        // the gate is the component that attested both, and a `PsiRound` names only a cohort
+        // handle, which is in the published bundle (SUP-1246).
+        return await this.psi.answerRound1({
+          sessionId: body.session?.id ?? '',
+          callerHost: body.session?.callerHost ?? '',
+          envelope: body.body,
+        });
       } catch (cause) {
         // The reason is this node's own; nothing about the session it is not running, and
         // nothing the library said (`@cohort-agent/psi` keeps that out of its messages).

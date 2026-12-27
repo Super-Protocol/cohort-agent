@@ -126,6 +126,23 @@ describe('a PSI session between two parties', () => {
 });
 
 describe('what a party refuses', () => {
+  it('holds a copy of the inputs, so the guard cannot be undone after it ran', async () => {
+    const inputs = identifierSet(20);
+    const clientParty = await createPsiClient({ inputs });
+    const serverParty = await createPsiServer({ inputs: identifierSet(20, 10) });
+    try {
+      // A caller that reuses its array after handing it over would otherwise put back exactly
+      // what the check refused — a raw identifier, or the same one twice — and the count would be
+      // taken over whatever the array held at round 1.
+      inputs[0] = 'MRN-12345';
+      inputs[1] = inputs[2] ?? '';
+      expect(clientParty.readCardinality(serverParty.createRound2(clientParty.createRound1()))).toBe(10);
+    } finally {
+      clientParty.close();
+      serverParty.close();
+    }
+  });
+
   it('refuses an over-large session before it creates a key', async () => {
     await expect(createPsiClient({ inputs: identifierSet(2), peerSetSize: 96_039 })).rejects.toThrow(/psi guard/);
   });

@@ -40,6 +40,8 @@ export class PsiSessionService implements OnModuleDestroy {
   readonly #logger = new Logger(PsiSessionService.name);
   /** Responder parties, by cohort handle: the setup message is computed when one is prepared. */
   readonly #prepared = new Map<string, PreparedResponder>();
+  /** Handles a prepare is still computing a setup message for. */
+  readonly #preparing = new Set<string>();
 
   constructor(
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
@@ -57,17 +59,24 @@ export class PsiSessionService implements OnModuleDestroy {
     if (handle === undefined || handle === '') {
       throw new PsiSessionError('a responder cannot be prepared for a session with no cohort handle');
     }
-    if (this.#prepared.has(handle)) {
-      // Not replaced silently: two prepares for one handle are two exchanges that think they own
-      // it, and closing the first one's party mid-session would look like a protocol failure.
+    // The check and the reservation are one synchronous step on purpose. Computing the setup
+    // message is the slow part of a prepare, so a check that only looked at `#prepared` would let
+    // a second prepare for the same handle start during the first one's await, finish last and
+    // replace a party whose key is already in use.
+    if (this.#prepared.has(handle) || this.#preparing.has(handle)) {
       throw new PsiSessionError('a PSI session is already prepared for this cohort handle');
     }
-    const party = await createPsiServer({
-      inputs: args.identifiers,
-      ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
-    });
-    this.#prepared.set(handle, { party, session: args.session });
-    return party.facts;
+    this.#preparing.add(handle);
+    try {
+      const party = await createPsiServer({
+        inputs: args.identifiers,
+        ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
+      });
+      this.#prepared.set(handle, { party, session: args.session });
+      return party.facts;
+    } finally {
+      this.#preparing.delete(handle);
+    }
   }
 
   /** Forget a prepared responder and release its key. */
@@ -90,32 +99,55 @@ export class PsiSessionService implements OnModuleDestroy {
    * egress gateway and not by this method, so a round 2 that any rule refused is not something a
    * caller can be handed.
    */
-  async answerRound1(envelope: unknown): Promise<unknown> {
-    const round = readPsiRound(envelope, { round: 1 });
+  async answerRound1(args: AnswerArgs): Promise<unknown> {
+    const round = readPsiRound(args.envelope, { round: 1 });
     const prepared = this.#prepared.get(round.cohortHandle);
     if (prepared === undefined) {
       // Deliberately not "unknown handle <x>": a caller learns that this node is not running that
       // session and nothing about which sessions it is running.
       throw new PsiSessionError('no PSI session is prepared for this cohort handle');
     }
+
+    // A cohort handle is an identifier, not a capability: it is in the published session bundle,
+    // and an `exchangeHash` names a proposal rather than a peer. So the round is bound to the
+    // session the gate admitted — the caller the gate attested and the session id it issued —
+    // and not to anything the message carries. Without this, any organization with a session of
+    // its own could answer, or be answered, for somebody else's cohort.
+    if (args.callerHost !== trustDomainOf(prepared.session.peerSpiffeId)) {
+      throw new PsiSessionError('this PSI session was prepared for another peer');
+    }
+    if (args.sessionId !== prepared.session.sessionId) {
+      throw new PsiSessionError('the round arrived on a session this cohort was not prepared on');
+    }
     if (round.exchangeHash !== prepared.session.exchangeHash) {
       throw new PsiSessionError('the round names an exchange this session was not admitted for');
     }
 
-    const round2 = prepared.party.createRound2(payloadOf(round));
+    const { facts, inputSize } = prepared.party;
+    let round2: Uint8Array;
+    try {
+      round2 = prepared.party.createRound2(payloadOf(round));
+    } catch (cause) {
+      // The step failed, so the receipt says so; a refusal would be a normal outcome and this is
+      // not one (ADR-006).
+      this.#receipt({ facts, inputSize, resultHash: '', side: 'server', status: 'error' });
+      throw cause;
+    } finally {
+      // One request per session, so the key is spent either way — the library marks the party
+      // answered before it runs. Releasing only on success would wedge the handle: it could
+      // neither be answered again nor prepared again, and the key would live to process exit.
+      this.release(round.cohortHandle);
+    }
+
     this.#receipt({
-      facts: prepared.party.facts,
-      inputSize: prepared.party.inputSize,
+      facts,
+      inputSize,
       // The responder learns no cardinality in this mode, so it has no result to hash. The
       // attribute is present and empty rather than absent: a reader of the bundle is told that
       // this side holds no result, instead of having to infer it from a missing key.
       resultHash: '',
       side: 'server',
     });
-    // One request per session, so the key has done its work. Released here rather than after the
-    // answer: whether the gateway lets round 2 out is a boundary question, and a spent key is
-    // released either way.
-    this.release(round.cohortHandle);
 
     const sent = await this.egress.answerCaller({
       request: {
@@ -256,9 +288,16 @@ export class PsiSessionService implements OnModuleDestroy {
         });
   }
 
-  #receipt(args: { facts: PsiSessionFacts; inputSize: number; resultHash: string; side: 'client' | 'server' }): string {
+  #receipt(args: {
+    facts: PsiSessionFacts;
+    inputSize: number;
+    resultHash: string;
+    side: 'client' | 'server';
+    status?: 'ok' | 'error';
+  }): string {
     return this.receipts.emit({
       name: SPAN.psiRun,
+      ...(args.status === undefined ? {} : { status: args.status }),
       attributes: {
         'psi.protocol': args.facts.protocol,
         'psi.library_version': args.facts.libraryVersion,
@@ -272,16 +311,30 @@ export class PsiSessionService implements OnModuleDestroy {
   }
 }
 
-/** The reason a peer gave for not answering, if its answer was a refusal rather than a round. */
+/**
+ * The reason a peer gave for not answering, if its answer was a refusal rather than a round.
+ *
+ * Two shapes, because two components answer with a 200 and an outcome in the body: the node's own
+ * `{ status, reason }` and the gate's `{ outcome: 'BLOCKED' | 'ERROR', reason }` when it relays a
+ * node it could not reach. Reading both is what keeps the peer's reason in the error instead of
+ * losing it behind "the answer carries no parts".
+ */
 function refusalOf(answer: unknown): string | undefined {
   if (answer === null || typeof answer !== 'object') return undefined;
-  const status = (answer as { status?: unknown }).status;
-  if (typeof status !== 'string') return undefined;
-  const reason = (answer as { reason?: unknown }).reason;
-  const pending = (answer as { pending?: unknown }).pending;
-  return `${status}${typeof reason === 'string' ? `: ${reason}` : ''}${
-    typeof pending === 'string' ? `: ${pending}` : ''
-  }`;
+  const value = answer as { status?: unknown; outcome?: unknown; reason?: unknown; pending?: unknown };
+  const head = typeof value.status === 'string' ? value.status : value.outcome;
+  if (typeof head !== 'string') return undefined;
+  const tail = [value.reason, value.pending].filter((part): part is string => typeof part === 'string');
+  return [head, ...tail].join(': ');
+}
+
+/**
+ * The evidence hostname inside a node's SPIFFE id. The trust domain *is* that hostname
+ * (architecture 1.2), which is what makes it comparable with the caller host the gate attested.
+ */
+function trustDomainOf(spiffeId: string): string {
+  const match = /^spiffe:\/\/([^/]+)\//.exec(spiffeId);
+  return match?.[1] ?? '';
 }
 
 export class PsiSessionError extends Error {
@@ -302,6 +355,15 @@ export interface PrepareResponderArgs {
   readonly identifiers: readonly string[];
   /** The peer's declared set size, if the exchange declared one. */
   readonly peerSetSize?: number;
+}
+
+/** What the gate establishes about a caller, and the envelope it forwarded. */
+export interface AnswerArgs {
+  /** The session id this node's gate issued when it admitted the caller. */
+  readonly sessionId: string;
+  /** The caller's evidence hostname, as the gate attested it. */
+  readonly callerHost: string;
+  readonly envelope: unknown;
 }
 
 export interface RunArgs extends PrepareResponderArgs {

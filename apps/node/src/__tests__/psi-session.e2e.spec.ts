@@ -262,28 +262,129 @@ describe('private set intersection between two admitted nodes', () => {
       identifiers: identifierSet({ count: 20, offset: 0 }),
     });
 
+    const round = (data: Record<string, unknown>) => ({
+      kind: 'message',
+      messageId: 'forged',
+      role: 'agent',
+      parts: [
+        {
+          kind: 'data',
+          data: {
+            messageType: 'PsiRound',
+            exchangeHash: peerSession.exchangeHash,
+            cohortHandle: handle,
+            protocol: 'ecdh-psi-p256',
+            round: 1,
+            payload: 'AAAA',
+            ...data,
+          },
+        },
+      ],
+    });
+    const admitted = { sessionId: peerSession.sessionId, callerHost: hostnameOf('clinic') };
+
     // A round that names the right handle and a different exchange. The handle alone is not a
     // capability: the exchange the handshake admitted is what the session is bounded by.
     await expect(
-      psiOf(cohort.peer('lab-a')).answerRound1({
-        kind: 'message',
-        messageId: 'forged',
-        role: 'agent',
-        parts: [
-          {
-            kind: 'data',
-            data: {
-              messageType: 'PsiRound',
-              exchangeHash: 'f'.repeat(64),
-              cohortHandle: handle,
-              protocol: 'ecdh-psi-p256',
-              round: 1,
-              payload: 'AAAA',
-            },
-          },
-        ],
-      }),
+      psiOf(cohort.peer('lab-a')).answerRound1({ ...admitted, envelope: round({ exchangeHash: 'f'.repeat(64) }) }),
     ).rejects.toThrow(/was not admitted for/);
+
+    // And the handle is not a capability another organization can present either: the caller and
+    // the session id come from the gate's envelope, which is the thing the gate attested.
+    await expect(
+      psiOf(cohort.peer('lab-a')).answerRound1({
+        sessionId: peerSession.sessionId,
+        callerHost: hostnameOf('pharma'),
+        envelope: round({}),
+      }),
+    ).rejects.toThrow(/prepared for another peer/);
+    await expect(
+      psiOf(cohort.peer('lab-a')).answerRound1({ ...admitted, sessionId: 'some-other-session', envelope: round({}) }),
+    ).rejects.toThrow(/not prepared on/);
+
+    // None of the three reached the library, so the responder is still the one that was prepared:
+    // a second prepare for the handle is refused because the first is still holding it.
+    await expect(
+      psiOf(cohort.peer('lab-a')).prepareResponder({
+        session: peerSession,
+        identifiers: identifierSet({ count: 20, offset: 0 }),
+      }),
+    ).rejects.toThrow(/already prepared/);
+  }, 60_000);
+
+  it('releases a spent key when the library refuses the round, rather than wedging the handle', async () => {
+    const handle = randomBytes(16).toString('hex');
+    const decision = await cohort.peer('clinic').handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+    const peerSession = sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic');
+    const identifiers = identifierSet({ count: 20, offset: 0 });
+    await psiOf(cohort.peer('lab-a')).prepareResponder({ session: peerSession, identifiers });
+
+    // The library marks a party answered before it runs, so a round it refuses still spends the
+    // key. Releasing only on success would leave a handle that can be neither answered nor
+    // prepared again, with the key live until the process exits.
+    await expect(
+      psiOf(cohort.peer('lab-a')).answerRound1({
+        sessionId: peerSession.sessionId,
+        callerHost: hostnameOf('clinic'),
+        envelope: {
+          kind: 'message',
+          messageId: 'bad-round',
+          role: 'agent',
+          parts: [
+            {
+              kind: 'data',
+              data: {
+                messageType: 'PsiRound',
+                exchangeHash: peerSession.exchangeHash,
+                cohortHandle: handle,
+                protocol: 'ecdh-psi-p256',
+                round: 1,
+                payload: 'AQIDBAU=',
+              },
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow(/psi round-2/);
+
+    // The step failed, so the receipt says so rather than reading as a normal refusal.
+    const failed = cohort.peer('lab-a').receipts.named(SPAN.psiRun).at(-1);
+    expect(failed?.status).toBe('error');
+    expect(failed?.attributes['psi.side']).toBe('server');
+
+    // And the handle is free: the same cohort can be prepared again.
+    await expect(
+      psiOf(cohort.peer('lab-a')).prepareResponder({ session: peerSession, identifiers }),
+    ).resolves.toMatchObject({ protocol: 'ecdh-psi-p256' });
+    psiOf(cohort.peer('lab-a')).release(handle);
+  }, 60_000);
+
+  it('refuses a second prepare for a handle whose first prepare is still computing', async () => {
+    const handle = randomBytes(16).toString('hex');
+    const decision = await cohort.peer('clinic').handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+    const peerSession = sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic');
+    const prepare = () =>
+      psiOf(cohort.peer('lab-a')).prepareResponder({
+        session: peerSession,
+        identifiers: identifierSet({ count: 300, offset: 0 }),
+      });
+
+    // Computing the setup message is the slow part of a prepare. A check that only looked at the
+    // prepared map would let the second call start inside the first one's await and replace a
+    // party whose key is already in use.
+    const [first, second] = await Promise.allSettled([prepare(), prepare()]);
+    expect([first.status, second.status].sort()).toEqual(['fulfilled', 'rejected']);
+    const rejected = [first, second].find((outcome) => outcome.status === 'rejected');
+    expect(String((rejected as PromiseRejectedResult).reason)).toMatch(/already prepared/);
+    psiOf(cohort.peer('lab-a')).release(handle);
   }, 60_000);
 });
 
