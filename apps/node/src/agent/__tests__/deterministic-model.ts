@@ -116,13 +116,6 @@ const THERAPY_LINES: ReadonlyArray<[RegExp, string]> = [
   [/treatment-naive/i, 'first'],
 ];
 
-const AGE_BANDS: ReadonlyArray<[number, number, string]> = [
-  [35, 44, '35-44'],
-  [45, 54, '45-54'],
-  [55, 64, '55-64'],
-  [65, 74, '65-74'],
-];
-
 function extract(user: string): string {
   // The line the extraction prompt states the permitted ids on. Reading the authoritative line
   // rather than a heading means this stand-in answers with ids the agent asked for, which is what
@@ -135,7 +128,10 @@ function extract(user: string): string {
   const findings = notesIn(user).map(({ noteId, text }) => {
     const values: Array<{ criterionId: string; value: string | null }> = [
       { criterionId: 'dx.primary', value: firstMatch(DIAGNOSIS_CODES, text) },
-      { criterionId: 'age.band', value: bandOf(text) },
+      // The number the note states, not the band it falls in: banding it is the agent's arithmetic
+      // now, and a stand-in that answered the band would be standing in for a model this agent no
+      // longer asks (SUP-1278).
+      { criterionId: 'age.band', value: ageOf(text) },
       { criterionId: 'therapy.line', value: firstMatch(THERAPY_LINES, text) },
     ];
 
@@ -144,7 +140,7 @@ function extract(user: string): string {
     // here because it is in no note: the corpus never mentions it, and that is the
     // fact the Clinic's agent is meant to discover.
     if (attributeClasses.includes('dx.c50') && firstMatch(DIAGNOSIS_CODES, text) === 'c50') present.push('dx.c50');
-    if (attributeClasses.includes('age.band') && bandOf(text) !== null) present.push('age.band');
+    if (attributeClasses.includes('age.band') && ageOf(text) !== null) present.push('age.band');
 
     return { noteId, values, attributeClassesPresent: present };
   });
@@ -171,11 +167,8 @@ function firstMatch(table: ReadonlyArray<[RegExp, string]>, text: string): strin
   return null;
 }
 
-function bandOf(text: string): string | null {
-  const age = Number(/Age \/ sex\s+(\d+)/.exec(text)?.[1] ?? Number.NaN);
-  if (!Number.isFinite(age)) return null;
-  for (const [low, high, band] of AGE_BANDS) if (age >= low && age <= high) return band;
-  return null;
+function ageOf(text: string): string | null {
+  return /Age \/ sex\s+(\d+)/.exec(text)?.[1] ?? null;
 }
 
 function linesAfter(text: string, heading: string): string[] {
