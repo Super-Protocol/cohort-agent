@@ -1,6 +1,6 @@
 # ADR-005: Agent passport — SPIFFE identity, task-bound tokens, scope narrowing
 
-Status: proposed (SUP-1238). Date: 2026-12-27.
+Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
 ## Context
 
@@ -11,24 +11,30 @@ Pod cannot be attested by a SPIRE agent.
 
 ## Decision
 
-1. **SPIFFE ID** per instance: `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>/<instance>`
-   with the trust domain equal to the node's public hostname, `digest12` the first 12 hex
-   characters of the deployment's evidence digest, `instance` random per process start. X509-SVID
-   and JWT-SVID documents follow the SPIFFE specifications and are issued by the node itself with
-   its identity key, whose binding to Deployment Evidence is ADR-001's. No SPIRE.
+1. **SPIFFE ID**: the stable identity `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>`
+   is the Cedar principal and the AuthZEN `subject.id`; the per-instance SVID and the passport
+   `sub` append `/<instance>`, random per process start, carried in `subject.properties` and in
+   tokens, never in the entity store (this reconciles ADR-003's pack-sourced entities with a
+   per-process identity). Trust domain = the node's public hostname; `digest12` = first 12 hex
+   characters of the deployment's evidence digest. X509-SVID and JWT-SVID documents follow the
+   SPIFFE specifications and are issued by the node itself with its identity key, whose binding
+   to Deployment Evidence is ADR-001's. No SPIRE.
 2. **Task-bound token**: JWT (ES256), holder-of-key. Claims: `iss`, `sub`, `aud` (SPIFFE IDs),
    `iat`, `exp` ≤ 15 min, `jti`, `cnf.jkt` (holder's identity key thumbprint), `task {id, purpose,
    parentJti, depth}`, `scope {attributeClasses, outputKinds, kMin, kMax, roundingWidthMin,
    notAfter}`, `policy {hash, signer}`, `exchange {hash}`, and on delegation `act {sub}` in the
-   RFC 8693 shape.
+   RFC 8693 shape. `scope.kMin` and `scope.kMax` are what `passportKMin` / `passportKMax` carry
+   into the Cedar context, so both bounds are enforced by policy and replayable by `verify`.
 3. **Narrowing rule**, enforced by the issuer and re-checked by every receiver: sets lose members
    only; `kMin` rises only; `kMax` falls only; `roundingWidthMin` rises only; `exp` comes earlier
    only; `depth = parent.depth + 1 ≤ 2`. A violation is a Deny with a receipt.
 4. **Verification on receipt**: the full chain travels with the message. Each link is verified with
    the issuer's identity key from that issuer's `identity.json`, obtained when that peer was
    attested, or — for a root issuer the receiver never talked to, such as Pharma seen from a lab —
-   fetched and verified through the same pinned-channel check at verification time. The last link's
-   `cnf.jkt` must be the key that signed the handshake proof. Adjacent links must narrow.
+   fetched and verified through the same pinned-channel check at verification time. **Consequence:
+   every lab's organization pack pins Pharma's cloud root and approved digest**, or the lab cannot
+   attest Pharma and the root token is unverifiable. The last link's `cnf.jkt` must be the key
+   that signed the stored `HandshakeProve`. Adjacent links must narrow.
 5. **Wording** everywhere: "compatible with the IETF WIMSE draft". Never "implements WIMSE".
 
 ## Alternatives considered
@@ -50,5 +56,7 @@ Pod cannot be attested by a SPIRE agent.
   property test for the narrowing rule.
 - The receiver needs the issuer's identity document for every link; for the lab this means one
   extra attestation of Pharma, which is also a receipt and strengthens the chain shown by `verify`.
-- `kMax` in the passport is what makes Lab B's DECLINED exact (ADR-003).
+- `kMax` in the passport, read by the `within-passport-ceiling` forbid, is what makes Lab B's
+  DECLINED exact (ADR-003); `kMin` is read by `within-passport-floor`.
+- Pack contents grow by Pharma's root and digest for every lab (section 1 of the architecture).
 - The CEO owns the voice-over wording (Q7).

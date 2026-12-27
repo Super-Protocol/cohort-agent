@@ -1,6 +1,6 @@
 # ADR-002: Stack
 
-Status: proposed (SUP-1238). Date: 2026-12-27.
+Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
 ## Context
 
@@ -17,7 +17,9 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
 - **Tooling**: pnpm workspaces, Nx, Biome, vitest — the swarm-cloud conventions, including the
   pre-commit checks in the team workflow.
 - **Libraries** (pinned at design time; the lockfile is authoritative):
-  `@swarm-cloud/swarm-attestation` (vendored from swarm-cloud `6a10571e` until published);
+  `@swarm-cloud/swarm-attestation` (vendored from swarm-cloud `6a10571e` until published as
+  `@super-protocol/swarm-attestation`, SUP-1259 — the `@swarm-cloud` npm scope is not ours);
+  `undici` `Agent` for the pinned channel;
   `@super-protocol/attestation-wasm` 0.1.1 and `attestation-common` 0.1.1 for the root quote;
   `@cedar-policy/cedar-wasm` 4.16.0; `@openmined/psi.js` 2.0.6 as the default pending SUP-1239;
   `jose` 6.x and `@peculiar/x509` for JWS, JWT and certificates; `@opentelemetry/api` 1.10 and
@@ -26,7 +28,10 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   `qwen/qwen3-coder-next`), reached through the same pinned-channel check as any peer.
 - **Vendoring rule**: `packages/vendor/swarm-attestation` carries `VENDOR_SOURCE.json`
   `{repo, commit, path}` and a CI job that fails when the copy differs from upstream at that
-  commit. It is replaced by the npm dependency the day the package is published, in one PR.
+  commit, and skips with a visible notice when no token to read the INTERNAL upstream is
+  available (fork PRs). It is replaced by the npm dependency the day the package is published,
+  in one PR. swarm-cloud is INTERNAL with license "Other": vendoring is acceptable only while
+  this repository is private; going public needs the license decision in SUP-1260.
 
 ## Alternatives considered
 
@@ -47,8 +52,9 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
 ## Consequences
 
 - The Developer works in a familiar layout; CI recipes port from swarm-cloud.
-- `@super-protocol/attestation-wasm` is BSL-1.0; its place in an open reference application is a
-  CEO call (Q3). It can be confined to the `pin-root` tool and `verify` if needed.
+- `@super-protocol/attestation-wasm` and `@super-protocol/attestation-common` are both BSL-1.0;
+  their place in an open reference application is the CEO's call (SUP-1260). Both can be
+  confined to the `pin-root` tool and `verify` if needed.
 - The PSI package must be swappable after SUP-1239 without touching `node`; it exposes one
   interface (`PsiParty`) and nothing from the library leaks out.
 - Every runtime dependency appears in the image SBOM by exact version (ADR-007).

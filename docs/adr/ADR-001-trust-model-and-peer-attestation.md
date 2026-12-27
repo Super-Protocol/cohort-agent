@@ -1,6 +1,6 @@
 # ADR-001: Trust model and peer attestation in both directions
 
-Status: proposed (SUP-1238). Date: 2026-12-27.
+Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
 ## Context
 
@@ -33,21 +33,30 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
 
 ## Decision
 
-1. **Outbound** — a `PinnedChannel` per peer: one `https.Agent` whose `checkServerIdentity`
-   records the leaf fingerprint on the first connection and rejects any later connection with a
-   different leaf. The evidence fetch runs through this agent as the verifier's `fetcher`, with
+1. **Outbound** — a `PinnedChannel` per peer: one undici `Agent` (a `Dispatcher`) whose
+   `connect.checkServerIdentity` records the leaf fingerprint on the first connection and rejects
+   any later connection with a different leaf. A `fetch` wrapper passes it as `init.dispatcher`;
+   that wrapper is the verifier's `fetcher` and the A2A client's `fetchImpl` (`@a2a-js/sdk` 1.3.0),
+   so the evidence fetch and every A2A request share the pin. A `node:https` agent cannot do this:
+   Node's global `fetch` takes a dispatcher, not an agent. Agent Cards advertise JSON-RPC over
+   HTTPS only, because a gRPC transport would bypass `fetchImpl`. The evidence fetch runs with
    `observedTlsFingerprint` = the pinned fingerprint, `trustedRoots` = the roots for that peer's
    cloud from the organization pack, `maxBundleAge` = 5 minutes, `requireHardwareBoundSigner:
    true`. Then `hexDigest(payload.evidenceDigest)` must be one of the pack's approved digests for
-   that peer. Then `/.well-known/cohort-agent/identity.json` is fetched over the same agent and
-   must be signed by the receipt key it lists and name the same hostname and digest. All A2A
-   traffic for the session uses the same agent. A pin failure discards the agent and restarts the
-   handshake. Verdicts are cached 30 seconds keyed by `host::digest`.
+   that peer, keyed by the peer cloud's API build (one digest per (cloud build, listing
+   version)). Then `/.well-known/cohort-agent/identity.json` is fetched over the same dispatcher
+   and must be signed by the receipt key it lists and name the same hostname and digest. All A2A
+   traffic for the session uses the same dispatcher. A pin failure discards it and restarts the
+   handshake. Verdicts are cached 30 seconds keyed by `host::digest`. Producers republish every
+   60 s (`ingress-sync-worker.config.ts:6`), so `maxBundleAge` 5 minutes has headroom.
 2. **Inbound** — the `gate` container is the Ingress target and `node` listens on localhost. A
    caller sends `HandshakeHello` naming its evidence host and identity key id; the gate runs the
    outbound check against the caller's host and requires `identity.json` there to list that key;
    the caller then signs a gate nonce bound to both hostnames and the exchange request hash with
-   that key. Only after both checks does the exchange request reach `node`.
+   that key. Only after both checks does the exchange request reach `node`. The identity path
+   and the Agent Card are served unauthenticated and excluded from any auth proxy in the chart
+   (on `analyst-stand` that path hits the oauth2 proxy's 302 today, which would read as an
+   attestation failure). The `HandshakeProve` JWS is stored in the session bundle.
 3. **Key binding** — the client identity key and the receipt key are generated inside the
    workload at start (WebCrypto, non-extractable) and published in `identity.json`, served by the
    node's own gate on the hostname whose TLS leaf is in its Deployment Evidence. The binding is
@@ -61,7 +70,11 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
    for the officer to sign. No runtime path adds a root. Trust-on-first-use is not implemented.
 5. **Outcomes** — BLOCKED when any attestation step fails on either side (no exchange request body
    evaluated, no task message sent); DECLINED when both attested and Cedar denies after at most one
-   counter-proposal; ADMITTED otherwise, with a passport scoped to the admitted request.
+   counter-proposal; ADMITTED otherwise, with a passport scoped to the admitted request; ERROR
+   when a pre-check or the engine fails (ADR-003), which is never rendered as a decision.
+6. **The Confidential Router is not a peer.** It gets the pinned channel, pinned root, approved
+   digest and freshness checks, but `requireHardwareBoundSigner` is waived for the model endpoint
+   only, the observed `signerBinding` is recorded, and `verify` prints it (ADR-004).
 
 ## Alternatives considered
 
@@ -82,11 +95,13 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
 
 ## Consequences
 
-- Stage 2 needs a Node fetch implementation over a pinned `https.Agent` (undici `Agent` with a
-  `connect` option or `node:https` wrapped into a `Response`), tested against a rotating-cert
-  fixture.
-- Stage 4 is blocked until both recording clouds report `hardwareBound: true` for a tenant
-  hostname (Q1).
+- Stage 2 needs a `fetch` wrapper over a pinned undici `Agent` (`connect.checkServerIdentity`),
+  tested against a rotating-cert fixture.
+- Stage 4 is blocked until both recording clouds report `hardwareBound: true` on the control
+  plane and on a tenant hostname (SUP-1258). No application deployment has been observed
+  hardware-bound yet; `qwen-92c2c889` and `release` serve `ControlPlaneEvidence`.
+- Every lab's pack pins Pharma's cloud root and approved digest, because a lab attests Pharma to
+  verify the root passport token (ADR-005).
 - The `verify` CLI can re-verify evidence bundles offline because the pinned roots travel in the
   bundle together with their quote verdicts.
 - Each party's key binding is attested by the other party's observation; a two-party collusion

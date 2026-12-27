@@ -1,6 +1,6 @@
 # ADR-004: A2A message schemas, the egress gateway, and the MCP boundary
 
-Status: proposed (SUP-1238). Date: 2026-12-27.
+Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
 ## Context
 
@@ -10,9 +10,11 @@ the agent needs rich access to notes and a model. The two worlds must not share 
 
 ## Decision
 
-1. **Protocol**: A2A via `@a2a-js/sdk`. The gate serves the Agent Card at the SDK's well-known
-   path. Messages use **DataPart only**; a TextPart or FilePart anywhere is rejected by the gate
-   before `node` sees it and by the egress gateway before anything leaves.
+1. **Protocol**: A2A via `@a2a-js/sdk`, with the pinned fetch injected through `fetchImpl`. The
+   gate serves the Agent Card at the SDK's well-known path, unauthenticated, advertising JSON-RPC
+   over HTTPS only (a gRPC transport would bypass the pin). Messages use **DataPart only**; a
+   TextPart or FilePart anywhere is rejected by the gate before `node` sees it and by the egress
+   gateway before anything leaves. Handshake messages are recorded in the bundle like any other.
 2. **Schemas** (JSON Schema 2020-12, `additionalProperties: false`, `packages/schemas/a2a/`):
    `HandshakeHello`, `HandshakeProve`, `HandshakeDecision`; `CohortCriteria` (Pharma → Clinic:
    criteria as `{id: enum, op: enum, value: enum | range}`, attribute classes, purpose);
@@ -32,9 +34,17 @@ the agent needs rich access to notes and a model. The two worlds must not share 
    `node` over the Pod network only; it is not reachable from the Ingress and is not registered
    with the gate. The local agent's tool loop (notes → model → hypothesis) runs entirely inside
    `node`; its only outward-facing output type is `CohortResult`, which must pass the gateway.
-6. **Model calls** go to the Confidential Router over a pinned channel after the same evidence
-   check as a peer (its host and approved digest are in the pack). The receipt `agent.model.call`
-   records hashes of prompt and completion, never text.
+6. **Model calls** go to the Confidential Router over a pinned channel after the pinned-root,
+   approved-digest and freshness checks (its host and digest are in the pack). The Router is a
+   **model dependency, not a peer**: it runs on `azure-prod`, frozen production whose evidence
+   signer is not hardware-bound today, so `requireHardwareBoundSigner` is waived for this endpoint
+   only, the observed `signerBinding` is recorded in `agent.model.call`, and `verify` prints
+   `model endpoint signer: not hardware-bound`. No production roll is requested for a demo. The
+   receipt records hashes of prompt and completion, never text. The Router key lives in the
+   organization pack only.
+7. **Session budget**: a pure egress function bounds one answer, not a sequence. `apps/node`
+   keeps a per-requester, per-dataset budget of `CohortResult` messages per passport chain
+   (default 3) and per day (default 10); exhaustion is a Deny with a receipt. Defaults are Q13.
 
 ## Alternatives considered
 
