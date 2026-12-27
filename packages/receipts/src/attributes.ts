@@ -1,0 +1,32 @@
+/**
+ * Span names and resource attributes, per architecture section 7. `verify` relies on these exact
+ * strings, so they live in one place and nothing composes them from fragments.
+ */
+export const SPAN = {
+  policyLoaded: 'policy.loaded',
+  handshakePeerTls: 'handshake.peer.tls',
+  handshakePeerEvidence: 'handshake.peer.evidence',
+  handshakePeerDigest: 'handshake.peer.digest',
+  handshakePeerIdentity: 'handshake.peer.identity',
+  handshakePolicyEvaluate: 'handshake.policy.evaluate',
+  handshakeOutcome: 'handshake.outcome',
+  passportIssue: 'passport.issue',
+  passportVerify: 'passport.verify',
+  psiRun: 'psi.run',
+  egressMessage: 'egress.message',
+  agentModelCall: 'agent.model.call',
+} as const;
+
+export type SpanName = (typeof SPAN)[keyof typeof SPAN];
+
+export const RESOURCE_ATTRIBUTES = {
+  sessionId: 'cohort.session_id',
+  spiffeId: 'cohort.node.spiffe_id',
+  evidenceDigest: 'cohort.node.evidence_digest',
+  cloudBuild: 'cohort.node.cloud_build',
+  /** The host the node's Deployment Evidence and `identity.json` are served on. */
+  evidenceHost: 'cohort.node.evidence_host',
+} as const;
+
+/** The instrumentation scope every receipt is recorded under. */
+export const TRACER_NAME = 'cohort-agent';
