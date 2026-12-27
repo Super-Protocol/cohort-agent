@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { hexDigest, isTransportReason, PinnedChannel } from '@cohort-agent/peer-attestation';
+import { hexDigest, isEnvironmentReason, PinnedChannel } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type { HandshakeDecision } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -163,6 +163,70 @@ describe('the node starts its own session', () => {
   }, 120_000);
 
   /**
+   * A peer that has just been published serves a bundle as old as the time it spent dark.
+   *
+   * The platform re-signs a cluster space's evidence continuously and pauses while the space is
+   * unpublished, so for a few seconds after it is published again the space serves the bundle it
+   * last issued before going dark. A probe that sees `identity.json` turn 200 in that gap reads it
+   * on the first attempt: measured on `cohort-dev` as `bundle age 380159ms exceeds
+   * maxBundleAge=300000ms`, to the second the length of the unpublish. That is the environment's
+   * answer and not the peer's — the bundle is fresh again ~30 s later — so it is asked again, and
+   * the attempt after the refresh is ADMITTED (SUP-1281).
+   */
+  it('asks again after a peer that was just published served a stale bundle', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    // The bundle the Clinic's space last issued before it went dark, at the age SUP-1281 measured.
+    await clinic.fake.republishForCurrentLeaf(new Date(Date.now() - 380_159));
+
+    let settled = false;
+    const opening = pharma.driver.openingAct().finally(() => {
+      settled = true;
+    });
+    // The platform's re-signing loop resuming a few seconds after the space is published. Driven
+    // off the refusal the node actually got rather than a wall-clock timer: a timer races the first
+    // attempt, and a refresh that landed before it would leave the retry path untested.
+    const refresh = (async () => {
+      while (!settled && pharma.driver.handshakeAttempts < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await clinic.fake.republishForCurrentLeaf();
+    })();
+
+    const [outcome] = await opening;
+    await refresh;
+    expect(outcome?.stage).toBe('criteria-sent');
+    expect(pharma.driver.handshakeAttempts).toBeGreaterThan(1);
+    // One criteria message for the attempt that was ADMITTED, and none for the refused ones.
+    expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toHaveLength(1);
+    await clinic.sessionState.quiet();
+  }, 120_000);
+
+  /**
+   * And the other half of the freshness check stays final.
+   *
+   * A bundle dated ahead of this verifier's clock beyond the allowed skew is a producer that is
+   * wrong rather than late: waiting only makes it further ahead. The two used to share one code,
+   * which is why splitting them is what lets the first be retried (SUP-1281).
+   */
+  it('does not ask again about a peer whose evidence is dated in the future', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    await clinic.fake.republishForCurrentLeaf(new Date(Date.now() + 15 * 60_000));
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome).toMatchObject({
+      stage: 'handshake',
+      decision: { outcome: 'BLOCKED', stage: 'attestation.evidence' },
+    });
+    expect(outcome?.decision?.reason).toContain('evidence.issued-in-future');
+    expect(pharma.driver.handshakeAttempts).toBe(1);
+    expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toEqual([]);
+  }, 60_000);
+
+  /**
    * The same condition, as the refusal `OutboundHandshakeService` hands back for it.
    *
    * The attestation pipeline codes a transport failure (`pin.transport`, `identity.fetch`) and the
@@ -182,7 +246,7 @@ describe('the node starts its own session', () => {
       proposal: pharma.pharmaAgent.proposal(),
     });
     expect(decision.outcome).toBe('ERROR');
-    expect(isTransportReason(decision.reason)).toBe(true);
+    expect(isEnvironmentReason(decision.reason)).toBe(true);
     expect(decision.reason).toContain('the hello to');
   }, 60_000);
 

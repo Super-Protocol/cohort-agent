@@ -2,7 +2,7 @@ import type { AdmittedSession, DraftCohortResult } from '@cohort-agent/egress';
 import {
   hexDigest,
   IDENTITY_PATH,
-  isTransportReason,
+  isEnvironmentReason,
   PeerVerifier,
   PinnedChannel,
   type PinnedChannelOptions,
@@ -362,12 +362,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * BLOCKED decision, and nothing re-arms it — and on a published cluster space there is no way to
    * restart that Pod short of a marketplace round trip that re-rolls the same dice (SUP-1279).
    *
-   * What is asked again is exactly `TRANSPORT_REASONS`: a connection that was refused, or a
-   * well-known path that is not being served. None of those is a statement about the peer, and each
-   * of the three runs the issue measured was one of them. A DECLINED from either boundary engine, a
-   * digest the officer has not approved, an identity document that does not verify and a rotated
-   * TLS leaf are the opposite — they are the peer's own answer, they are what this handshake exists
-   * to produce, and they stay final however much window is left.
+   * What is asked again is exactly `ENVIRONMENT_REASONS`: a refusal a cloud produces around a
+   * deployment that is coming up and does not produce a few seconds later — a connection that was
+   * refused, a well-known path that is not being served, or evidence the platform has not re-signed
+   * since the cluster space was published again. None of those is a statement about the peer, and
+   * every run SUP-1279 and SUP-1281 measured ended on one of them. A DECLINED from either boundary
+   * engine, a digest the officer has not approved, an identity document that does not verify, a
+   * rotated TLS leaf and evidence dated in the future are the opposite — they are the peer's own
+   * answer, they are what this handshake exists to produce, and they stay final however much window
+   * is left.
    *
    * The channel is discarded between attempts, so each one restarts from the TLS step. A peer whose
    * Pod came up between two attempts terminates TLS on a leaf of its own, and a retry that kept the
@@ -377,7 +380,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   async #handshakeWithin(args: InitiateArgs, hostname: string, deadline: number): Promise<HandshakeDecision> {
     this.#handshakeAttempts += 1;
     let decision = await this.handshake.initiate(args);
-    while (decision.outcome !== 'ADMITTED' && isTransportReason(decision.reason)) {
+    while (decision.outcome !== 'ADMITTED' && isEnvironmentReason(decision.reason)) {
       if (this.#stopped || Date.now() >= deadline) break;
       this.#logger.log(
         `${args.peerOrganization}: ${decision.outcome} at ${decision.stage} — ${decision.reason}; asking again`,
