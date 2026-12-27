@@ -190,14 +190,24 @@ and then every story in Chromium with axe, in both themes, and CI installs the b
 end-to-end suite is a separate target (`test-e2e`) and a separate CI step, because it stands up
 five nodes and a server.
 
-**The image.** `apps/dashboard/Dockerfile` builds the Next.js standalone output; `dashboard` is in
-the `image` matrix of both workflows, and its smoke test starts the server and asks it for
-`/api/healthz` rather than importing a module.
+**The image, and the chart.** `apps/dashboard/Dockerfile` builds the Next.js standalone output;
+`dashboard` is in the `image` matrix of both workflows, and its smoke test starts the server and
+asks it for `/api/healthz` rather than importing a module. The chart gained a `dashboard.enabled`
+container and a second Ingress host, **off by default**: enabling it changes the Deployment spec
+and therefore the listing version's evidence digest, so a deployment that serves a board is a
+different measured version from one that does not. With it off the render is byte-identical, and
+the chart tests render the enabled case as its own golden.
 
 **One design file changed.** `normalizeDigest` in `src/lib/identifiers.ts` now strips the
 `sha256/` framing the application actually writes, and lower-cases only a hex digest: a live
 policy hash was reaching the screen as `sha256/8`, and lower-casing base64url would have printed a
 value nobody signed. Shortening lengths are untouched.
+
+**For the recording (SUP-1252).** The board the Videographer films is the Clinic's: set
+`dashboard.enabled`, give it a hostname of its own, and point `dashboard.peerStatusUrls` at
+Pharma's gate. The `COHORT_BOARD_ORDER` for the storyboard's scene 1 is Pharma then the Clinic.
+The digest of that deployment is not the digest of a node without a board, which is SUP-1251's to
+declare.
 
 **Still open for Denis**, unchanged: whether the raw synthetic notes scroll inside the perimeter
 frame during the question scene. The perimeter is wired for either answer — the conclusion line

@@ -57,6 +57,12 @@ COHORT_BOARD_POLL_MS=1000                        # how live the board is
 COHORT_BOARD_TIMEOUT_MS=2000                     # when a node counts as unreachable
 ```
 
+## Deploying it
+
+`listing/chart` has a `dashboard.enabled` container and a second Ingress host, off by default:
+enabling it changes the Deployment spec and therefore the evidence digest, so it is a decision a
+deployment makes rather than a default. `listing/chart/README.md` has the values.
+
 ## The recording
 
 `pnpm test-e2e` stands up five real nodes in one process — real gates, real pinned channels, both
