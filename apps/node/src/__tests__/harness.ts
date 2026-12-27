@@ -78,6 +78,8 @@ export interface Peer {
   readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
   readonly nodeRequests: string[];
+  /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
+  readonly receiptsDirectory: string;
 }
 
 /**
@@ -132,7 +134,8 @@ export class Cohort {
 
       const trust = await loadRunTrust(pack, fakes);
       const nodeRequests: string[] = [];
-      const node = await startNode({ organization, pack, trust, channelOptions, nodeRequests });
+      const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
+      const node = await startNode({ organization, pack, trust, channelOptions, nodeRequests, receiptsDirectory });
       const gate = await startGate({ organization, trust, nodeUrl: originOf(node), channelOptions });
 
       // The cloud gateway in front of the gate: TLS and the platform's evidence.
@@ -154,6 +157,7 @@ export class Cohort {
         passportStore: node.get(PassportStore),
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
+        receiptsDirectory,
       });
     }
 
@@ -282,6 +286,7 @@ async function startNode(args: {
   trust: TrustStore;
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
+  receiptsDirectory: string;
 }): Promise<INestApplication> {
   const config: NodeConfig = {
     trust: args.trust,
@@ -294,7 +299,7 @@ async function startNode(args: {
     policyDirectory: join(repoRoot, 'policies', args.organization),
     port: 0,
     sessionId: `s-${args.organization}`,
-    receiptsDirectory: mkdtempSync(join(tmpdir(), `cohort-receipts-${args.organization}-`)),
+    receiptsDirectory: args.receiptsDirectory,
   };
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })

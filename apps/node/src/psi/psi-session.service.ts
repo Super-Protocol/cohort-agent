@@ -1,0 +1,444 @@
+import { randomBytes } from 'node:crypto';
+
+import type { AdmittedSession, BudgetState, DraftCohortResult, EgressSendResult } from '@cohort-agent/egress';
+import {
+  createPsiClient,
+  createPsiServer,
+  inputSizeBucket,
+  PSI_PROTOCOL,
+  type PsiServerParty,
+  type PsiSessionFacts,
+} from '@cohort-agent/psi';
+import { jcs, SPAN, sha256Hex } from '@cohort-agent/receipts';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+
+import { EgressService } from '../egress/egress.service.js';
+import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-round.js';
+
+/**
+ * A PSI session between two admitted nodes (architecture 5.4, ADR-004).
+ *
+ * Both protocol messages cross as `PsiRound` and therefore both go through the egress gateway —
+ * the requester's round 1 as a request over its pinned channel, the responder's round 2 as the
+ * answer through its own gate — so each side holds its own `egress.message` receipt for the
+ * traffic it emitted, and neither side's bytes reach the network any other way.
+ *
+ * The requester is the PSI client and is the side that learns the cardinality; the responder is
+ * the PSI server and learns nothing. That assignment follows from the transport: the admitted
+ * caller is the only side that can open a request, round 1 is the client's set by definition, and
+ * the storyboard's result is the requester's to report onward ("the result reaches Pharma only
+ * through the egress gateway"). The Lab-as-client reading of architecture 5.1 needs a `LabRequest`
+ * to bootstrap, and a `LabRequest` carries the passport chain SUP-1247 issues.
+ *
+ * What this service does **not** do is decide to run: the criteria, the cohort handle and the
+ * identifiers come from the local agent over MCP (SUP-1248). It is handed an admitted session and
+ * a set of hashed identifiers, and it is the only thing in the node that touches the protocol.
+ */
+@Injectable()
+export class PsiSessionService implements OnModuleDestroy {
+  readonly #logger = new Logger(PsiSessionService.name);
+  /** Responder parties, by cohort handle: the setup message is computed when one is prepared. */
+  readonly #prepared = new Map<string, PreparedResponder>();
+  /** Handles a prepare is still computing a setup message for. */
+  readonly #preparing = new Set<string>();
+
+  constructor(
+    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(EgressService) private readonly egress: EgressService,
+  ) {}
+
+  /**
+   * Stand up the responder half for a cohort handle, which computes the setup message.
+   *
+   * Called when the exchange is agreed and before round 1 can arrive, because the setup message is
+   * the expensive step and it depends on nothing the client sends (architecture 5.4).
+   */
+  async prepareResponder(args: PrepareResponderArgs): Promise<PsiSessionFacts> {
+    const handle = args.session.cohortHandle;
+    if (handle === undefined || handle === '') {
+      throw new PsiSessionError('a responder cannot be prepared for a session with no cohort handle');
+    }
+    // The check and the reservation are one synchronous step on purpose. Computing the setup
+    // message is the slow part of a prepare, so a check that only looked at `#prepared` would let
+    // a second prepare for the same handle start during the first one's await, finish last and
+    // replace a party whose key is already in use.
+    if (this.#prepared.has(handle) || this.#preparing.has(handle)) {
+      throw new PsiSessionError('a PSI session is already prepared for this cohort handle');
+    }
+    this.#preparing.add(handle);
+    try {
+      const party = await createPsiServer({
+        inputs: args.identifiers,
+        ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
+      });
+      this.#prepared.set(handle, { party, session: args.session });
+      return party.facts;
+    } finally {
+      this.#preparing.delete(handle);
+    }
+  }
+
+  /** Forget a prepared responder and release its key. */
+  release(cohortHandle: string): void {
+    const prepared = this.#prepared.get(cohortHandle);
+    if (prepared === undefined) return;
+    this.#prepared.delete(cohortHandle);
+    prepared.party.close();
+  }
+
+  /** Every prepared responder, released. A PSI key does not outlive the process that made it. */
+  onModuleDestroy(): void {
+    for (const handle of [...this.#prepared.keys()]) this.release(handle);
+  }
+
+  /**
+   * The responder half of the protocol: answer a round 1 with a round 2.
+   *
+   * Returns the A2A envelope the gate hands back to the caller. The answer is produced by the
+   * egress gateway and not by this method, so a round 2 that any rule refused is not something a
+   * caller can be handed.
+   */
+  async answerRound1(args: AnswerArgs): Promise<unknown> {
+    const round = readPsiRound(args.envelope, { round: 1 });
+    const prepared = this.#prepared.get(round.cohortHandle);
+    if (prepared === undefined) this.#refuseBinding('no PSI session is prepared for this cohort handle');
+
+    // A cohort handle is an identifier, not a capability: it is in the published session bundle,
+    // and an `exchangeHash` names a proposal rather than a peer. So the round is bound to the
+    // session the gate admitted — the caller the gate attested and the session id it issued —
+    // and not to anything the message carries. Without this, any organization with a session of
+    // its own could answer, or be answered, for somebody else's cohort.
+    if (args.callerHost !== trustDomainOf(prepared.session.peerSpiffeId)) {
+      this.#refuseBinding('the session was prepared for another peer');
+    }
+    if (args.sessionId !== prepared.session.sessionId) {
+      this.#refuseBinding('the round arrived on a session this cohort was not prepared on');
+    }
+    if (round.exchangeHash !== prepared.session.exchangeHash) {
+      this.#refuseBinding('the round names an exchange this session was not admitted for');
+    }
+
+    const { facts, inputSize } = prepared.party;
+    let round2: Uint8Array;
+    try {
+      round2 = prepared.party.createRound2(payloadOf(round));
+    } catch (cause) {
+      // The step failed, so the receipt says so; a refusal would be a normal outcome and this is
+      // not one (ADR-006).
+      this.#receipt({ facts, inputSize, resultHash: '', side: 'server', status: 'error' });
+      throw cause;
+    } finally {
+      // One request per session, so the key is spent either way — the library marks the party
+      // answered before it runs. Releasing only on success would wedge the handle: it could
+      // neither be answered again nor prepared again, and the key would live to process exit.
+      this.release(round.cohortHandle);
+    }
+
+    this.#receipt({
+      facts,
+      inputSize,
+      // The responder learns no cardinality in this mode, so it has no result to hash. The
+      // attribute is present and empty rather than absent: a reader of the bundle is told that
+      // this side holds no result, instead of having to infer it from a missing key.
+      resultHash: '',
+      side: 'server',
+    });
+
+    const sent = await this.egress.answerCaller({
+      request: {
+        schema: 'PsiRound',
+        envelope: dataEnvelope(
+          `psi-2-${round.cohortHandle}`,
+          psiRoundMessage({
+            exchangeHash: prepared.session.exchangeHash,
+            cohortHandle: round.cohortHandle,
+            round: 2,
+            payload: round2,
+          }),
+        ),
+        session: prepared.session,
+      },
+    });
+    if (sent.decision === 'reject') {
+      throw new PsiSessionError(`the egress gateway refused round 2: ${sent.rule} — ${sent.reason}`);
+    }
+    return sent.response;
+  }
+
+  /**
+   * The requester half: round 1 out over the pinned channel, round 2 back, one cardinality.
+   *
+   * Nothing but the cardinality comes out of the protocol, and nothing but a hash of it goes into
+   * a receipt.
+   */
+  async run(args: RunArgs): Promise<PsiRun> {
+    const handle = args.session.cohortHandle;
+    if (handle === undefined || handle === '') {
+      throw new PsiSessionError('a PSI session needs a cohort handle');
+    }
+    const party = await createPsiClient({
+      inputs: args.identifiers,
+      ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
+    });
+
+    try {
+      const sent = await this.egress.sendToPeer({
+        hostname: args.hostname,
+        request: {
+          schema: 'PsiRound',
+          envelope: dataEnvelope(
+            `psi-1-${handle}`,
+            psiRoundMessage({
+              exchangeHash: args.session.exchangeHash,
+              cohortHandle: handle,
+              round: 1,
+              payload: party.createRound1(),
+            }),
+          ),
+          session: args.session,
+        },
+      });
+      if (sent.decision === 'reject') {
+        throw new PsiSessionError(`the egress gateway refused round 1: ${sent.rule} — ${sent.reason}`);
+      }
+
+      // A peer that cannot answer says so in the body with a 200, the way every other node
+      // answer does (`/internal/a2a`). Reading that first is what turns "the answer carries no
+      // parts" into the reason the peer actually gave.
+      const refusal = refusalOf(sent.response);
+      if (refusal !== undefined) {
+        throw new PsiSessionError(`${args.hostname} refused the round: ${refusal}`);
+      }
+
+      const answer = readPsiRound(sent.response, { round: 2 });
+      if (answer.exchangeHash !== args.session.exchangeHash || answer.cohortHandle !== handle) {
+        throw new PsiSessionError('round 2 names a different exchange or cohort than round 1');
+      }
+      const cardinality = party.readCardinality(payloadOf(answer));
+      const resultHash = psiResultHash({
+        exchangeHash: args.session.exchangeHash,
+        cohortHandle: handle,
+        cardinality,
+        salt: randomBytes(32).toString('hex'),
+      });
+      const receiptSpanId = this.#receipt({
+        facts: party.facts,
+        inputSize: party.inputSize,
+        resultHash,
+        side: 'client',
+      });
+      this.#logger.log(`psi ${PSI_PROTOCOL} over ${handle}: a cardinality was computed`);
+      return { cardinality, resultHash, receiptSpanId, facts: party.facts };
+    } finally {
+      party.close();
+    }
+  }
+
+  /**
+   * Hand a PSI result to the egress gateway as a `CohortResult`.
+   *
+   * The exact count goes in as a draft and the gateway is what turns it into a bucket of the
+   * admitted width or into a suppression marker below the admitted `k` (ADR-004 rules 4 and 5).
+   * The node does not round it first: a second place that bounded a count would be a second place
+   * that could get it wrong, and the gateway's receipt would then describe a number it did not
+   * produce.
+   */
+  async reportCohortResult(args: ReportArgs): Promise<EgressSendResult> {
+    const handle = args.session.cohortHandle;
+    if (handle === undefined || handle === '') {
+      throw new PsiSessionError('a cohort result needs the cohort handle of its session');
+    }
+    const draft: DraftCohortResult = {
+      messageType: 'CohortResult',
+      exchangeHash: args.session.exchangeHash,
+      cohortHandle: handle,
+      cohortSize: { kind: 'count', n: args.run.cardinality },
+      dropoutFactor: [...(args.dropoutFactor ?? [])],
+      provenance: {
+        psiResultHash: args.run.resultHash,
+        policyHash: args.session.policyHash,
+        receiptSpanIds: [args.run.receiptSpanId, ...(args.alsoCites ?? [])],
+      },
+    };
+    const vocabulary = { criterionIds: args.criterionIds ?? [] };
+    return args.hostname === undefined
+      ? await this.egress.answerCaller({
+          request: {
+            schema: 'CohortResult',
+            envelope: dataEnvelope(`result-${handle}`, draft),
+            session: args.session,
+            budget: args.budget,
+          },
+          vocabulary,
+        })
+      : await this.egress.sendToPeer({
+          hostname: args.hostname,
+          request: {
+            schema: 'CohortResult',
+            envelope: dataEnvelope(`result-${handle}`, draft),
+            session: args.session,
+            budget: args.budget,
+          },
+          vocabulary,
+        });
+  }
+
+  /** One text out, the distinction in the log and on the error. Never returns. */
+  #refuseBinding(detail: string): never {
+    this.#logger.warn(`a PsiRound was refused: ${detail}`);
+    throw new PsiSessionError(BINDING_REFUSAL, detail);
+  }
+
+  #receipt(args: {
+    facts: PsiSessionFacts;
+    inputSize: number;
+    resultHash: string;
+    side: 'client' | 'server';
+    status?: 'ok' | 'error';
+  }): string {
+    return this.receipts.emit({
+      name: SPAN.psiRun,
+      ...(args.status === undefined ? {} : { status: args.status }),
+      attributes: {
+        'psi.protocol': args.facts.protocol,
+        'psi.library_version': args.facts.libraryVersion,
+        // Bucketed, never exact: sizes are public to the peer, and a receipt is published
+        // (architecture 5.4, ADR-008).
+        'psi.input_size_self_bucket': inputSizeBucket(args.inputSize),
+        'psi.result_hash': args.resultHash,
+        'psi.side': args.side,
+      },
+    });
+  }
+}
+
+/**
+ * The reason a peer gave for not answering, if its answer was a refusal rather than a round.
+ *
+ * Two shapes, because two components answer with a 200 and an outcome in the body: the node's own
+ * `{ status, reason }` and the gate's `{ outcome: 'BLOCKED' | 'ERROR', reason }` when it relays a
+ * node it could not reach. Reading both is what keeps the peer's reason in the error instead of
+ * losing it behind "the answer carries no parts".
+ */
+function refusalOf(answer: unknown): string | undefined {
+  if (answer === null || typeof answer !== 'object') return undefined;
+  const value = answer as { status?: unknown; outcome?: unknown; reason?: unknown; pending?: unknown };
+  const head = typeof value.status === 'string' ? value.status : value.outcome;
+  if (typeof head !== 'string') return undefined;
+  const tail = [value.reason, value.pending].filter((part): part is string => typeof part === 'string');
+  return [head, ...tail].join(': ');
+}
+
+/**
+ * The evidence hostname inside a node's SPIFFE id. The trust domain *is* that hostname
+ * (architecture 1.2), which is what makes it comparable with the caller host the gate attested.
+ */
+function trustDomainOf(spiffeId: string): string {
+  const match = /^spiffe:\/\/([^/]+)\//.exec(spiffeId);
+  return match?.[1] ?? '';
+}
+
+export class PsiSessionError extends Error {
+  /**
+   * What the node knows and the caller is not told.
+   *
+   * A refusal that crosses the boundary carries `message` and nothing else (`/internal/a2a`), so
+   * a distinction that would tell a caller something about this node's state goes here, where the
+   * log and the tests can read it.
+   */
+  readonly detail: string | undefined;
+
+  constructor(message: string, detail?: string) {
+    super(message);
+    this.name = 'PsiSessionError';
+    this.detail = detail;
+  }
+}
+
+/**
+ * The one answer every binding failure gets.
+ *
+ * An unknown handle, a handle prepared for another peer, a round on another session and a round
+ * naming another exchange are four different facts about this node, and four different texts would
+ * let any admitted organization probe which cohorts are running here — cohort handles are in the
+ * published session bundle, so learning that one is *currently prepared* is the part that is not
+ * already public. The caller gets one sentence; the log gets which of the four it was.
+ */
+const BINDING_REFUSAL = 'no PSI session of this node matches this round';
+
+interface PreparedResponder {
+  readonly party: PsiServerParty;
+  readonly session: AdmittedSession;
+}
+
+export interface PrepareResponderArgs {
+  readonly session: AdmittedSession;
+  /** This node's hashed identifiers for the cohort; lower-case sha-256 hex, all distinct. */
+  readonly identifiers: readonly string[];
+  /** The peer's declared set size, if the exchange declared one. */
+  readonly peerSetSize?: number;
+}
+
+/** What the gate establishes about a caller, and the envelope it forwarded. */
+export interface AnswerArgs {
+  /** The session id this node's gate issued when it admitted the caller. */
+  readonly sessionId: string;
+  /** The caller's evidence hostname, as the gate attested it. */
+  readonly callerHost: string;
+  readonly envelope: unknown;
+}
+
+export interface RunArgs extends PrepareResponderArgs {
+  /** The peer's evidence hostname — the host its pinned channel was attested on. */
+  readonly hostname: string;
+}
+
+export interface PsiRun {
+  /** How many of this node's identifiers the peer also holds. */
+  readonly cardinality: number;
+  /** `psi.result_hash`, and what `CohortResult.provenance.psiResultHash` carries. */
+  readonly resultHash: string;
+  /** Span id of this run's `psi.run` receipt. */
+  readonly receiptSpanId: string;
+  readonly facts: PsiSessionFacts;
+}
+
+export interface ReportArgs {
+  readonly session: AdmittedSession;
+  readonly run: PsiRun;
+  readonly budget: BudgetState;
+  /** Where the result goes; omitted when it answers a request the caller is still holding. */
+  readonly hostname?: string;
+  readonly dropoutFactor?: DraftCohortResult['dropoutFactor'];
+  /** Criterion ids the exchange declared; a result may name no others. */
+  readonly criterionIds?: readonly string[];
+  /** Further receipt spans this result rests on, beyond its own `psi.run`. */
+  readonly alsoCites?: readonly string[];
+}
+
+/**
+ * The commitment a `CohortResult` carries to the PSI run behind it (ADR-006 verify step 8).
+ *
+ * Salted, and the salt never leaves the node. A cardinality is a small integer and a session's
+ * exchange hash and cohort handle are both in the published bundle, so an unsalted hash over them
+ * would be a commitment anyone could invert by trying every count — which would hand a reader the
+ * exact number the k-threshold and the rounding exist to withhold. With a 32-byte salt the hash
+ * proves only what step 8 needs it to prove: that the span and the message describe one run.
+ */
+export function psiResultHash(input: {
+  exchangeHash: string;
+  cohortHandle: string;
+  cardinality: number;
+  salt: string;
+}): string {
+  return sha256Hex(
+    jcs({
+      protocol: PSI_PROTOCOL,
+      exchangeHash: input.exchangeHash,
+      cohortHandle: input.cohortHandle,
+      cardinality: input.cardinality,
+      salt: input.salt,
+    }),
+  );
+}

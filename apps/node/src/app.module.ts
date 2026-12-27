@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { BoundaryService } from './boundary/boundary.service.js';
 import { ConfigModule } from './config/config.module.js';
+import { EgressService } from './egress/egress.service.js';
 import { InboundHandshakeService } from './handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from './handshake/outbound-handshake.service.js';
 import { HealthController } from './health.controller.js';
@@ -9,6 +10,7 @@ import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
 import { PassportService } from './passport/passport.service.js';
 import { PassportStore } from './passport/passport.store.js';
+import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { TrustModule } from './trust/trust.module.js';
 
@@ -32,7 +34,17 @@ import { TrustModule } from './trust/trust.module.js';
     PassportService,
     InboundHandshakeService,
     OutboundHandshakeService,
+    EgressService,
+    PsiSessionService,
   ],
-  exports: [BoundaryService, NodeIdentityService, PassportService, PassportStore, OutboundHandshakeService],
+  exports: [
+    BoundaryService,
+    NodeIdentityService,
+    PassportService,
+    PassportStore,
+    OutboundHandshakeService,
+    EgressService,
+    PsiSessionService,
+  ],
 })
 export class AppModule {}

@@ -15,6 +15,12 @@ allowBuilds:
   # Denied on purpose, not merely unlisted: protobufjs' postinstall only prints a warning
   # about version schemes (scripts/postinstall.js), so nothing needs it to run.
   protobufjs: false
+  # Pulled in by @openmined/psi.js (SUP-1246) as a *runtime* dependency although it is a
+  # code generator. Its postinstall downloads a protoc plugin binary from a GitHub release
+  # (post-install.js), which is remote code in an install step and would fail the image's
+  # `--network=none` build anyway. Nothing in this workspace generates protobuf code, so the
+  # plugin binary is never needed.
+  protoc-gen-js: false
 
 # pnpm holds back packages published within its minimum release age. These are the
 # ones admitted anyway, pinned to the exact version that was reviewed: the two

@@ -1,10 +1,11 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
 import { type HandshakeDecision, internalInitiateSchema } from '@cohort-agent/schemas';
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Logger, Post } from '@nestjs/common';
 
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { PsiSessionService } from '../psi/psi-session.service.js';
 
 /**
  * The node's localhost surface. Only the gate, which shares the Pod, can reach
@@ -18,10 +19,13 @@ import { NodeIdentityService } from '../identity/node-identity.service.js';
  */
 @Controller('internal')
 export class InternalController {
+  readonly #logger = new Logger(InternalController.name);
+
   constructor(
     @Inject(InboundHandshakeService) private readonly inbound: InboundHandshakeService,
     @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
+    @Inject(PsiSessionService) private readonly psi: PsiSessionService,
   ) {}
 
   @Get('identity')
@@ -72,22 +76,60 @@ export class InternalController {
   /**
    * A2A traffic of a session the gate admitted.
    *
-   * There is nothing to serve yet and this says so rather than acknowledging a
-   * request it did nothing with: the typed messages are SUP-1244's egress
-   * gateway and the cohort computation is SUP-1248. What it does prove, and what
-   * the end-to-end suite asserts, is that the gate lets an admitted session
-   * through to here and lets nothing else through at all.
+   * A `PsiRound` is answered by the PSI session (SUP-1246): the responder half computes round 2
+   * and the egress gateway is what produces the envelope that goes back. Every other schema is
+   * still unimplemented and says so rather than acknowledging a request it did nothing with — the
+   * criteria, the cohort handle and the identifiers come from the local agent (SUP-1248).
    */
   // 200 with an outcome in the body, like `/internal/exchange`: the gate relays
   // a node answer and turns a non-2xx into an ERROR envelope of its own, so a
   // status code here would be read as the handshake having failed.
   @Post('a2a')
   @HttpCode(200)
-  a2a(@Body() body: { session?: { id?: string } }): { status: 'not-implemented'; sessionId: string; pending: string } {
+  async a2a(@Body() body: { session?: { id?: string; callerHost?: string }; body?: unknown }): Promise<unknown> {
+    if (messageTypeOf(body.body) === 'PsiRound') {
+      try {
+        // The caller and the session come from the gate's envelope and never from the message:
+        // the gate is the component that attested both, and a `PsiRound` names only a cohort
+        // handle, which is in the published bundle (SUP-1246).
+        return await this.psi.answerRound1({
+          sessionId: body.session?.id ?? '',
+          callerHost: body.session?.callerHost ?? '',
+          envelope: body.body,
+        });
+      } catch (cause) {
+        // The reason is this node's own; nothing about the session it is not running, and
+        // nothing the library said (`@cohort-agent/psi` keeps that out of its messages).
+        this.#logger.warn(`a PsiRound was refused: ${messageOf(cause)}`);
+        return { status: 'refused', stage: 'psi', reason: messageOf(cause) };
+      }
+    }
     return {
       status: 'not-implemented',
       sessionId: body.session?.id ?? '',
-      pending: 'the typed A2A messages are SUP-1244 and the cohort computation is SUP-1248',
+      pending: 'the cohort computation and the criteria that open it are SUP-1248',
     };
   }
+}
+
+/**
+ * The declared type of a payload, without validating it.
+ *
+ * Routing is not validation: the handler the message reaches is what checks it against the
+ * published schema. A payload that declares nothing recognisable falls through to the
+ * unimplemented answer rather than being matched against each schema in turn (ADR-004 decision 1).
+ */
+function messageTypeOf(envelope: unknown): string | undefined {
+  if (envelope === null || typeof envelope !== 'object') return undefined;
+  const parts = (envelope as { parts?: unknown }).parts;
+  if (!Array.isArray(parts) || parts.length !== 1) return undefined;
+  const part = parts[0] as { data?: unknown } | null;
+  const data = part === null ? undefined : part.data;
+  if (data === null || typeof data !== 'object') return undefined;
+  const messageType = (data as { messageType?: unknown }).messageType;
+  return typeof messageType === 'string' ? messageType : undefined;
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }

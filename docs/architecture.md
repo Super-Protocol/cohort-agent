@@ -651,7 +651,7 @@ Span names and the attributes `verify` relies on (all under `cohort.*`):
 | `handshake.policy.evaluate` | `exchange.hash`, `policy.hash`, `entities.hash`, `cedar.decision`, `cedar.diagnostics` (policy ids), `cedar.engine_version`, `side` (`requester`/`responder`), `round` |
 | `handshake.outcome` | `outcome` (ADMITTED/DECLINED/BLOCKED/ERROR), `stage`, `reason` |
 | `passport.issue` / `passport.verify` | `token.jti`, `token.parent_jti`, `token.scope_hash`, `token.depth`, `narrowing.ok` |
-| `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` |
+| `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` (empty on the responder: in cardinality mode it learns no result), `psi.side` (`client`/`server`) |
 | `egress.message` | `message.schema`, `message.hash` (empty for a rejection: a refused message is not stored), `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining`, `egress.decision`, `egress.rule`, `egress.reason` |
 | `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
 
