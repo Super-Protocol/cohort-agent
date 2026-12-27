@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
 import { RECORDS_CONFIG, type RecordsConfig } from '../config.js';
-import { type Dataset, loadDataset } from './corpus.js';
+import { type Dataset, holdsNotes, loadDataset } from './corpus.js';
 
 /**
  * The organization's notes, loaded once at start-up.
@@ -19,11 +19,18 @@ export class DatasetProvider implements OnModuleInit {
   constructor(@Inject(RECORDS_CONFIG) private readonly config: RecordsConfig) {}
 
   onModuleInit(): void {
-    if (this.config.datasetDirectory === null) {
+    const directory = this.config.datasetDirectory;
+    if (directory === null) {
       this.#logger.log('no dataset pointer in this organization pack; the tools answer "no dataset"');
       return;
     }
-    this.#dataset = loadDataset(this.config.datasetDirectory);
+    if (!holdsNotes(directory)) {
+      // A laboratory's dataset is a set of pseudonymous identifiers, which the PSI party reads and
+      // this server does not serve (SUP-1246). Inert, as in a deployment with no pointer at all.
+      this.#logger.log(`${directory} holds no notes; the tools answer "no dataset"`);
+      return;
+    }
+    this.#dataset = loadDataset(directory);
     const { datasetId, noteCount, corpusVersion } = this.#dataset.descriptor;
     this.#logger.log(`dataset ${datasetId}: ${noteCount} synthetic notes, corpus version ${corpusVersion}`);
   }

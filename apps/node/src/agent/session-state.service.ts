@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 
 import type { CohortAssessment, FeasibilityVerdict } from './contracts.js';
 
@@ -17,8 +17,52 @@ import type { CohortAssessment, FeasibilityVerdict } from './contracts.js';
  */
 @Injectable()
 export class SessionStateService {
+  readonly #logger = new Logger(SessionStateService.name);
   readonly #assessments = new Map<string, CohortAssessment>();
   readonly #verdicts = new Map<string, FeasibilityVerdict>();
+  readonly #running = new Map<string, Promise<void>>();
+
+  /**
+   * Track an agent run that is happening off a request.
+   *
+   * A `CohortCriteria` is acknowledged before the agent reads anything, so the run is nobody's
+   * awaited promise and a rejection would be an unhandled one. This is where it is awaited: the
+   * failure is logged with the exchange it belongs to, and `settled` is what a suite — or a
+   * dashboard asking "is it still thinking" — waits on instead of waiting on an acknowledgement
+   * that said nothing about the outcome.
+   */
+  begin(exchangeHash: string, run: Promise<unknown>): void {
+    const tracked = run.then(
+      () => undefined,
+      (cause: unknown) => {
+        // The detail stays in this node's log: an error from inside the perimeter is the one
+        // thing that could carry a note across it.
+        this.#logger.error(
+          `the local agent failed for ${exchangeHash}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      },
+    );
+    this.#running.set(exchangeHash, tracked);
+    void tracked.finally(() => {
+      if (this.#running.get(exchangeHash) === tracked) this.#running.delete(exchangeHash);
+    });
+  }
+
+  /** Resolves when the run for this exchange has finished, or at once when none is running. */
+  async settled(exchangeHash: string): Promise<void> {
+    await this.#running.get(exchangeHash);
+  }
+
+  /** Resolves when every run this node started has finished. */
+  async quiet(): Promise<void> {
+    while (this.#running.size > 0) {
+      await Promise.all([...this.#running.values()]);
+    }
+  }
+
+  get running(): readonly string[] {
+    return [...this.#running.keys()];
+  }
 
   recordAssessment(assessment: CohortAssessment): void {
     this.#assessments.set(assessment.exchangeHash, assessment);

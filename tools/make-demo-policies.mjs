@@ -63,6 +63,11 @@ const ORGS = [
     role: 'sponsor',
     cloud: 'recording-cloud-1',
     dataset: null,
+    // The sponsor is the one organization that asks, and the question is as
+    // organization-specific as a dataset pointer, so it travels in the pack
+    // (`trust.study`, SUP-1248). The committed brief is the source; the
+    // recording pack gets the same one through `tools/make-pack.mjs`.
+    study: 'data/synthetic/pharma/study-brief.json',
     floor: 10,
     digest: HONEST_DIGEST,
     depth: 0,
@@ -258,6 +263,11 @@ function trustSection(org) {
       cloudBuild: CLOUD_BUILD,
     })),
     approvedDigests: approvedDigests(),
+    // The typed question, where this organization asks one. The Confidential
+    // Router's endpoint and key are **not** here and must not be: the key is a
+    // secret and a committed pack is a template (`policies/README.md`); a real
+    // pack gets them from `tools/make-pack.mjs`.
+    ...(org.study === undefined ? {} : { study: JSON.parse(readFileSync(join(repoRoot, org.study), 'utf8')) }),
     // The boundary half of the pack lives inside `trust` so that one officer
     // signature covers it (architecture 1, ADR-003 item 7).
     boundary: {

@@ -1,30 +1,41 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
 import type { CohortCriteria, CohortResult, HandshakeDecision, SchemaName } from '@cohort-agent/schemas';
-import { inspectEnvelope, sharedValidator } from '@cohort-agent/schemas';
-import { Body, Controller, Get, HttpCode, Inject, Logger, Param, Post } from '@nestjs/common';
+import { inspectEnvelope, internalInitiateSchema, SCHEMA_NAMES, sharedValidator } from '@cohort-agent/schemas';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Logger, Param, Post } from '@nestjs/common';
 
-import { ClinicAgentService } from '../agent/clinic-agent.service.js';
+import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import type { CohortAssessment, FeasibilityVerdict } from '../agent/contracts.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { admittedSessionOf } from '../egress/admitted-session.js';
+import { cohortHandleFor } from '../egress/cohort-handle.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
+import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { PsiSessionService } from '../psi/psi-session.service.js';
 
 /**
- * Why the acknowledgement is an enum.
+ * Why a refusal is an enum.
  *
- * The gate relays whatever this returns straight back to the caller, so an answer
- * from `/internal/a2a` crosses the boundary just as surely as a message does. It
- * is not an application message — the typed answer to a `CohortCriteria` is a
- * later `CohortResult` through the egress gateway — so it carries nothing but the
- * exchange it is about, the schema it accepted, and, when it refused, one of
- * these reasons. There is no field here a sentence could go in.
+ * The gate relays whatever this returns straight back to the caller, so an answer from
+ * `/internal/a2a` crosses the boundary just as surely as a message does. It is not an application
+ * message — the typed answer to a `CohortCriteria` is a later `CohortResult` through the egress
+ * gateway — so it carries nothing but the exchange it is about, the schema it accepted, and, when
+ * it refused, one of these reasons. There is no field here a sentence could go in.
+ *
+ * `not-admitted` is deliberately one reason for every way of not matching an agreement: an
+ * exchange nobody admitted, one admitted for another peer, and one on another session are three
+ * different facts about this node, and three texts would let any admitted organization probe
+ * which exchanges are live here (the same reasoning as `PsiSessionService`'s single binding
+ * refusal). The log says which it was.
  */
 export const A2A_REFUSALS = [
   'envelope-data-parts-only',
   'unknown-message-type',
   'schema-validation',
+  'not-admitted',
   'not-accepted-by-this-role',
   'no-dataset',
   'agent-error',
@@ -34,6 +45,12 @@ export type A2aRefusal = (typeof A2A_REFUSALS)[number];
 export type A2aAcknowledgement =
   | { accepted: true; exchangeHash: string; schema: SchemaName }
   | { accepted: false; exchangeHash: string; reason: A2aRefusal };
+
+/** What the gate establishes about a caller before it forwards anything. */
+interface GateSession {
+  readonly id?: string;
+  readonly callerHost?: string;
+}
 
 /**
  * The node's localhost surface. Only the gate, which shares the Pod, can reach
@@ -52,8 +69,11 @@ export class InternalController {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(InboundHandshakeService) private readonly inbound: InboundHandshakeService,
+    @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
-    @Inject(ClinicAgentService) private readonly clinic: ClinicAgentService,
+    @Inject(PsiSessionService) private readonly psi: PsiSessionService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(CohortDriverService) private readonly driver: CohortDriverService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
   ) {}
@@ -75,50 +95,87 @@ export class InternalController {
   }
 
   /**
+   * Start a handshake with a peer: the requester's half of architecture 2.3.
+   *
+   * The requester's half has to be driven by something, and that something is
+   * the local agent (`CohortDriverService`, SUP-1248). Localhost-only, like
+   * everything else here, so it is reachable from inside this Pod and from
+   * nowhere on the network — which is why it needs no authentication of its own
+   * and must never be routed through the Ingress. On a published cluster space
+   * nothing outside the Pod can reach it at all, measured rather than assumed
+   * (architecture 2.7).
+   *
+   * Nothing about the handshake is relaxed by being started this way: the peer
+   * is still attested first, the node still evaluates its own proposal against
+   * its own boundary before anything is sent, and the body here can name a peer
+   * organization and a proposal and nothing else. Where that organization is,
+   * what cloud it runs in and which digests are approved for it stay the signed
+   * pack's answer.
+   */
+  @Post('handshake/initiate')
+  @HttpCode(200)
+  async initiate(@Body() body: unknown): Promise<HandshakeDecision> {
+    const parsed = internalInitiateSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`),
+      );
+    }
+    return await this.outbound.initiate(parsed.data);
+  }
+
+  /**
    * A2A traffic of a session the gate admitted.
    *
-   * The inbound half of the boundary discipline: DataPart only, the payload
-   * validates against the schema it names, and a payload naming no advertised
-   * schema is dropped without being matched against any of them (ADR-004 item 1).
-   * Only then does a message reach an agent.
+   * The inbound half of the boundary discipline, in this order and for this reason: DataPart only
+   * (a property of the envelope, not of any payload), then the payload validates against the
+   * schema it *names* — a payload naming no advertised schema is dropped without being matched
+   * against any of them (ADR-004 item 1) — and only then does anything reach an agent.
+   *
+   * A `CohortCriteria` is acknowledged at once and the agent runs off the request. The typed
+   * answer is a later `CohortResult` through the egress gateway, which is what this comment used
+   * to promise and the code did not do: an assessment is one planning call plus a model call per
+   * batch of notes, and the caller is waiting on a pinned channel whose headers timeout is 15 s.
+   * A `PsiRound` is answered inline, because round 2 *is* the answer (SUP-1246).
    */
   // 200 with an outcome in the body, like `/internal/exchange`: the gate relays
   // a node answer and turns a non-2xx into an ERROR envelope of its own, so a
   // status code here would be read as the handshake having failed.
   @Post('a2a')
   @HttpCode(200)
-  async a2a(@Body() body: unknown): Promise<A2aAcknowledgement> {
-    // The gate wraps the caller's A2A envelope as `{ session, body }` (SUP-1242's
-    // `NodeClient.a2a`). The envelope itself is what the discipline applies to.
-    const envelope = (body as { body?: unknown }).body ?? body;
+  async a2a(@Body() body: { session?: GateSession; body?: unknown }): Promise<unknown> {
+    const session: GateSession = body.session ?? {};
+    const envelope = body.body ?? body;
+
     const inspection = inspectEnvelope(envelope);
     if (!inspection.ok || inspection.dataParts.length !== 1) {
-      return { accepted: false, exchangeHash: '', reason: 'envelope-data-parts-only' };
+      return refuse('', 'envelope-data-parts-only');
     }
 
     const payload = inspection.dataParts[0] as { messageType?: unknown; exchangeHash?: unknown };
     const schema = payload.messageType;
     const exchangeHash = typeof payload.exchangeHash === 'string' ? payload.exchangeHash : '';
     if (typeof schema !== 'string' || !isAdvertised(schema)) {
-      return { accepted: false, exchangeHash, reason: 'unknown-message-type' };
+      return refuse(exchangeHash, 'unknown-message-type');
     }
 
     const validation = sharedValidator().validate(schema, payload);
     if (!validation.valid) {
       this.#logger.warn(`an inbound ${schema} did not validate: ${validation.errors.join('; ')}`);
-      return { accepted: false, exchangeHash, reason: 'schema-validation' };
+      return refuse(exchangeHash, 'schema-validation');
     }
 
     switch (schema) {
       case 'CohortCriteria':
-        return await this.#onCriteria(payload as unknown as CohortCriteria);
+        return await this.#onCriteria(payload as unknown as CohortCriteria, session);
+      case 'PsiRound':
+        return await this.#onPsiRound(envelope, session);
       case 'CohortResult':
-        return this.#onResult(payload as unknown as CohortResult);
+        return this.#onResult(payload as unknown as CohortResult, session);
       default:
-        // `LabRequest` and `PsiRound` are the PSI party's inbound messages
-        // (SUP-1246); refusing by role is a decision, not a gap, so it names a
-        // reason rather than acknowledging a message nothing acted on.
-        return { accepted: false, exchangeHash, reason: 'not-accepted-by-this-role' };
+        // A `LabRequest` opens the laboratory's half, which no reference policy permits yet
+        // (ADR-003's `RunPsi` follow-up). Refusing by role is a decision, not a gap.
+        return refuse(exchangeHash, 'not-accepted-by-this-role');
     }
   }
 
@@ -141,40 +198,99 @@ export class InternalController {
     return { conclusion: this.sessions.conclusionLine(exchangeHash) };
   }
 
-  async #onCriteria(criteria: CohortCriteria): Promise<A2aAcknowledgement> {
-    if (this.config.boundary.datasetId === null) {
-      return { accepted: false, exchangeHash: criteria.exchangeHash, reason: 'no-dataset' };
+  /**
+   * Bind the criteria to what this node admitted, then acknowledge and run.
+   *
+   * The three checks are the ones `PsiSessionService.answerRound1` makes, for the same reason: an
+   * exchange hash names a proposal, not a peer, so without them any admitted organization could
+   * send criteria for an exchange this node's Cedar engine never permitted and drive 120 note
+   * reads and thirteen model calls on it. The egress rules would still refuse the result, but by
+   * then the reading and the model calls have happened.
+   */
+  async #onCriteria(criteria: CohortCriteria, session: GateSession): Promise<A2aAcknowledgement> {
+    const callerHost = session.callerHost ?? '';
+    const sessionId = session.id ?? '';
+    const admitted = this.admitted.find(criteria.exchangeHash, callerHost);
+    if (admitted === null) {
+      this.#logger.warn(`criteria from ${callerHost || '<no caller>'} name an exchange this node has no agreement for`);
+      return refuse(criteria.exchangeHash, 'not-admitted');
     }
+    if (sessionId === '') {
+      this.#logger.warn('criteria arrived without a session id from the gate');
+      return refuse(criteria.exchangeHash, 'not-admitted');
+    }
+
+    if (this.config.boundary.datasetId === null) {
+      return refuse(criteria.exchangeHash, 'no-dataset');
+    }
+
+    let admittedSession: ReturnType<typeof admittedSessionOf>;
     try {
-      const assessment = await this.clinic.assess(criteria);
-      this.sessions.recordAssessment(assessment);
-      return { accepted: true, exchangeHash: criteria.exchangeHash, schema: 'CohortCriteria' };
+      admittedSession = admittedSessionOf({
+        // The gate issues the session id after the node's decision, so it is folded in here; the
+        // caller, the exchange and the proposal are the ones this node recorded itself.
+        decision: { ...admitted.decision, sessionId },
+        proposal: admitted.proposal,
+        peerSpiffeId: admitted.callerSpiffeId,
+        cohortHandle: cohortHandleFor(criteria.exchangeHash),
+        policyHash: admitted.decision.policyHash ?? '',
+      });
     } catch (cause) {
-      // The detail stays here, in this node's log: an error message from inside
-      // the perimeter is the one thing that could carry a note across it.
-      this.#logger.error(`the local agent failed for ${criteria.exchangeHash}: ${messageOf(cause)}`);
-      return { accepted: false, exchangeHash: criteria.exchangeHash, reason: 'agent-error' };
+      this.#logger.error(`an admitted exchange did not yield a session: ${messageOf(cause)}`);
+      return refuse(criteria.exchangeHash, 'agent-error');
+    }
+
+    // Acknowledged before the agent runs, and the run is tracked so a failure is not silent and a
+    // suite can wait on it (`SessionStateService.settled`).
+    this.sessions.begin(criteria.exchangeHash, this.driver.respondToCriteria({ criteria, session: admittedSession }));
+    return { accepted: true, exchangeHash: criteria.exchangeHash, schema: 'CohortCriteria' };
+  }
+
+  async #onPsiRound(envelope: unknown, session: GateSession): Promise<unknown> {
+    try {
+      // The caller and the session come from the gate's envelope and never from the message:
+      // the gate is the component that attested both, and a `PsiRound` names only a cohort
+      // handle, which is in the published bundle (SUP-1246).
+      return await this.psi.answerRound1({
+        sessionId: session.id ?? '',
+        callerHost: session.callerHost ?? '',
+        envelope,
+      });
+    } catch (cause) {
+      // The reason is this node's own; nothing about the session it is not running, and
+      // nothing the library said (`@cohort-agent/psi` keeps that out of its messages).
+      this.#logger.warn(`a PsiRound was refused: ${messageOf(cause)}`);
+      return { status: 'refused', stage: 'psi', reason: messageOf(cause) };
     }
   }
 
-  #onResult(result: CohortResult): A2aAcknowledgement {
-    if (this.config.studyBriefFile === null) {
-      return { accepted: false, exchangeHash: result.exchangeHash, reason: 'not-accepted-by-this-role' };
+  #onResult(result: CohortResult, session: GateSession): A2aAcknowledgement {
+    if (!this.pharma.hasBrief) {
+      return refuse(result.exchangeHash, 'not-accepted-by-this-role');
+    }
+    // Pharma is the requester, so the result arrives as the answer to its own request and not as
+    // an inbound one; this path is for a result pushed on a session Pharma admitted. Bound the
+    // same way as criteria are.
+    const admitted = this.admitted.find(result.exchangeHash, session.callerHost ?? '');
+    if (admitted === null) {
+      return refuse(result.exchangeHash, 'not-admitted');
     }
     try {
       this.sessions.recordVerdict(this.pharma.consume(result));
       return { accepted: true, exchangeHash: result.exchangeHash, schema: 'CohortResult' };
     } catch (cause) {
       this.#logger.error(`the result for ${result.exchangeHash} could not be read: ${messageOf(cause)}`);
-      return { accepted: false, exchangeHash: result.exchangeHash, reason: 'agent-error' };
+      return refuse(result.exchangeHash, 'agent-error');
     }
   }
 }
 
-const ADVERTISED: readonly string[] = ['CohortCriteria', 'LabRequest', 'PsiRound', 'CohortResult'];
+function refuse(exchangeHash: string, reason: A2aRefusal): A2aAcknowledgement {
+  return { accepted: false, exchangeHash, reason };
+}
 
 function isAdvertised(schema: string): schema is SchemaName {
-  return ADVERTISED.includes(schema);
+  return (SCHEMA_NAMES as readonly string[]).includes(schema);
 }
 
 function messageOf(cause: unknown): string {

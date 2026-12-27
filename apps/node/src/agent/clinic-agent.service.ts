@@ -76,6 +76,10 @@ export class ClinicAgentService {
     //    report it.
     const probeMatches = new Map<string, readonly string[]>();
     let notesConsidered = 0;
+    // A tool answer that was cut by its limit cannot support a conclusion about coverage: the
+    // notes it left out are notes nobody looked at. `records-mcp` reports it, so the agent carries
+    // it through to the decision rather than reading a short list as the whole corpus.
+    let truncated = false;
     for (const probe of plan.probes) {
       const result = await this.#tool('list_cohort_candidates', { terms: probe.terms, limit: TOOL_LIMIT }, () =>
         this.records.listCohortCandidates(probe.terms, TOOL_LIMIT),
@@ -85,6 +89,7 @@ export class ClinicAgentService {
         result.candidates.map((candidate) => candidate.noteId),
       );
       notesConsidered = Math.max(notesConsidered, result.noteCount);
+      truncated ||= result.truncated;
     }
 
     // 2. Narrow, then read. The union of the plan's narrowing terms: a criterion is
@@ -96,6 +101,7 @@ export class ClinicAgentService {
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
     );
     notesConsidered = Math.max(notesConsidered, candidates.noteCount);
+    truncated ||= candidates.truncated;
 
     const notes: { noteId: string; text: string }[] = [];
     for (const candidate of candidates.candidates) {
@@ -122,12 +128,17 @@ export class ClinicAgentService {
       notesConsidered,
       notesReadIds: notes.map((note) => note.noteId),
       notesRefused: refused,
+      truncated,
       findings,
       probeMatches,
     });
 
+    if (truncated) {
+      this.#logger.warn(`a tool answer for ${criteria.exchangeHash} was truncated; the run is not answerable`);
+    }
+
     const { kMin } = this.config.boundary.passportScope;
-    this.receipts.emit({
+    const conclusionSpanId = this.receipts.emit({
       name: SPAN.agentConclusion,
       attributes: {
         'agent.dataset_id': datasetId,
@@ -135,6 +146,7 @@ export class ClinicAgentService {
         'agent.notes_considered': assessment.notesConsidered,
         'agent.notes_read': assessment.notesRead,
         'agent.notes_refused': assessment.notesRefused,
+        'agent.truncated': assessment.truncated,
         // Never the count, and never a range narrower than the one that crossed:
         // this bundle is publishable (ADR-006, `countBand`).
         'agent.matching_count_band': countBand(assessment.matchingCount, kMin),
@@ -148,7 +160,7 @@ export class ClinicAgentService {
       `assessment for ${criteria.exchangeHash}: ${assessment.decision}` +
         (assessment.labRequest === undefined ? '' : ` (${assessment.labRequest.attributeClass})`),
     );
-    return assessment;
+    return { ...assessment, conclusionSpanId };
   }
 
   /**

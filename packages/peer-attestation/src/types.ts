@@ -79,8 +79,19 @@ export interface IdentityDocumentBody {
   hostname: string;
   /** Lower-case hex of the node's own `evidenceDigest`, as the pack declares digests. */
   evidenceDigest: string;
-  /** SPIFFE id of the node, instance included (ADR-005). */
+  /**
+   * The **stable** SPIFFE id of the node: trust domain, role and the first 12
+   * hex of the evidence digest, derivable from an organization pack and so
+   * always present in a pack-sourced entity store (architecture 4.1).
+   */
   spiffeId: string;
+  /**
+   * The per-process instance segment. The workload's own SVID and the `iss`,
+   * `sub` and `aud` of an agent passport are `${spiffeId}/${instance}`
+   * (ADR-005 item 1); it is random per process start, which is why it is
+   * published here rather than derived from the pack.
+   */
+  instance: string;
   issuedAt: string;
   keys: {
     /** Signs handshake proofs and A2A client requests. */

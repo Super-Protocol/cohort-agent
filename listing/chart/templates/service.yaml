@@ -1,0 +1,19 @@
+{{/*
+One port, the gate's. `node` and `records-mcp` listen on 127.0.0.1 and are
+deliberately not addressable: there is nothing here to point at them.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cohort-agent.fullname" . }}
+  labels:
+    {{- include "cohort-agent.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "cohort-agent.selectorLabels" . | nindent 4 }}

@@ -100,6 +100,7 @@ describe('assembleAssessment', () => {
       notesConsidered: 3,
       notesReadIds: ['CLN-0001', 'CLN-0002', 'CLN-0003'],
       notesRefused: 0,
+      truncated: false,
       findings,
       probeMatches,
     });
@@ -167,6 +168,7 @@ describe('assembleAssessment', () => {
       notesConsidered: 120,
       notesReadIds: [],
       notesRefused: 120,
+      truncated: false,
       findings: [],
       probeMatches: new Map(),
     });

@@ -78,10 +78,18 @@ jobs:
           - app: node
             smoke: node --input-type=module -e "await import('/app/dist/app.module.js')"
           # `records-mcp` listens forever too since SUP-1248, so its smoke is the
-          # same module import as the other services': it resolves the whole DI
-          # graph, which is what a pruned dependency tree can break.
+          # same module import as the other services' — and then it loads the
+          # corpus, because the notes travel in this image and a smoke that only
+          # resolved the DI graph would not notice them missing.
           - app: records-mcp
-            smoke: node --input-type=module -e "await import('/app/dist/app.module.js')"
+            smoke: >-
+              node --input-type=module -e "await import('/app/dist/app.module.js')" &&
+              node --input-type=module -e "
+                const { loadDataset } = await import('/app/dist/records/corpus.js');
+                const dataset = loadDataset('/app/data/synthetic/clinic-records');
+                if (dataset.notes.length !== dataset.descriptor.noteCount) process.exit(1);
+                console.log(dataset.descriptor.datasetId, dataset.notes.length);
+              "
           - app: verify
             smoke: node /app/dist/cli.js --help
     steps:

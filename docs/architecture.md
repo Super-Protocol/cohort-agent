@@ -134,6 +134,22 @@ pin-root` has verified the root certificate's embedded TEE quote (section 2.6).
 
 ### 2.3 Outbound: before this node sends anything
 
+The requester's half has to be started by something **inside the Pod**: `POST
+/internal/handshake/initiate` on the node's localhost surface (SUP-1269), the same surface as
+`/internal/identity`, with no route to it from the Ingress. It takes a peer *organization*, a
+dataset and a proposal, and nothing else — where that organization is, what cloud it runs in and
+which digests are approved for it stay the signed pack's answer — so starting a handshake this way
+relaxes nothing below. The local agent calls it (SUP-1248); the dashboard does not, because the
+dashboard is a read-only view of session state (1.1).
+
+**"Inside the Pod" is not a preference, it is the only option, and that is a constraint on the
+recording.** Measured on `cohort-dev` on 2026-12-27 (SUP-1269): a cluster space's tenant
+credential carries no `pods/exec` and no `pods/portforward` while the space is published, and an
+*unpublished* space's hostname is not routable from inside the cluster — so a peer cannot read its
+evidence. A handshake between two deployments therefore needs both of them published, and nothing
+outside either Pod can start one. Whatever begins the storyboard's first act has to be a decision
+the node makes itself.
+
 ```mermaid
 sequenceDiagram
   participant N as node (caller)
@@ -262,6 +278,8 @@ node refuses to start with an unsigned pack. There is no code path that adds a r
 | `swarm-attestation` does not verify `rootCaTeeQuote` client-side | README of the library; the bundle field carries the sentinel `{"status":"not-implemented"}` on every live host checked; the real quote is in the root certificate extension (`trust-and-attestation.md`, "The root of trust") | **Yes**, for the line "chain verified to the TEE root". Closed on the application side: `pin-root` verifies the root's embedded quote with `@super-protocol/attestation-wasm`, and `verify` re-runs that check from the collateral cached in the pack. **Measured 2026-12-27 (SUP-1242):** `cohort-dev`'s root is an **Azure** TDX quote (`TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE`), so the verdict depends on Microsoft Azure Attestation — nothing else proves the paravisor is Azure's, because Microsoft publishes no measurement for it. All nine policy clauses pass on it: quote integrity, cert-chain revocation, TDX and QE TCB severity, MAA compliance, paravisor not in debug, measurement signed in Super Protocol's registry (`70910a3a1fb665a2d8702e3ddfc11454904ca6d983ab50808c4be898e24eea3a`), report data bound to the root's public key, network type `trusted`. | Platform: a `quoteVerifier` injection point in `verifyHostname` so every consumer gets it. Filed by the CTO as a swarm-cloud issue; not blocking. |
 | Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). **Updated 2026-12-27 (SUP-1242 against SUP-1262's `cohort-dev`, sp-vm `build-523-release`):** two statements in this row are now out of date. `tdx-azure` **has** been seen live, and it has been seen on **tenant** hostnames: `cohort-dev-s3.conf-apps.superprotocol.dev` and `cohort-dev-s3-console.conf-apps.superprotocol.dev` both serve `DeploymentEvidence` whose signer reports `{challengeType: 'tdx-azure', kind: 'quote', hardwareBound: true, teeEvidenceEmbedded: true}` and pass `requireHardwareBoundSigner: true` with observed channel binding against `cohort-dev`'s root (`sha256/GFgwpLXZNCso9j7MnELufsraMtgbiJBWGFTjdoJA3Q8`). Both attest to the same digest `1eb69841c355d2e493c6a5f0b2a3bda010547f7bd76ec464a05e2e8775f5538e`, as one listing version in one cloud should. So an application deployment **has** now been observed hardware-bound. | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
 | Node-local attestation API not implemented | No handler for `/v1/attestation/request` in `apps/swarm-node/src` | No. Identity-by-publication (2.4) is sufficient for the storyboard's claims. | Platform roadmap (SUP-637). When it lands, `identity.json` gains a `NodeRequestEnvelope` over the client key and `verify` gains a quote-level binding. |
+| Nothing outside a Pod can start a handshake | Measured on `cohort-dev`, 2026-12-27 (SUP-1269). A cluster space's tenant credential carries `get list watch` and no `pods/exec` or `pods/portforward` while the space is published, and an unpublished space's hostname is not routable from inside the cluster, so a peer cannot read its evidence. The two states do not overlap: a handshake needs both deployments published, and then neither `/internal/handshake/initiate` nor any other in-Pod surface is reachable. Observed end to end — with the Clinic unpublished and Lab A published, the Clinic verified Lab A (strict, hardware-bound, digest approved, identity verified), evaluated its own boundary, sent the hello, and Lab A's gate refused it because the Clinic's own hostname was not routable. | **Yes.** Something has to begin the first act, and the recording cannot exec into a node. | SUP-1248's local agent is the answer by design: the node decides to act. Until it exists, a deployed node pair can be attested and cannot shake hands. Needs a CTO decision on which it is — the local agent, or a trigger the officer signs into the pack. |
+| A deployed node's receipt bundle cannot be read from outside its Pod | The receipt store is written under `COHORT_RECEIPTS_DIR`, an `emptyDir` in the chart (SUP-1269), and the tenant credential of a published space grants `pods/log` and nothing that can read a file. | **Yes**, for the line "re-check the receipts yourself": `verify` has no input on a real deployment today. | SUP-1250. A bundle has to leave the Pod by a path the node controls — served by the gate to an attested peer, or written to a storage the deployment declares — and that is a decision of the same kind as the trigger above. |
 | `@swarm-cloud/swarm-attestation` is `private: true`, not published; swarm-cloud is an INTERNAL repository with license "Other" | `libs/swarm-attestation/package.json`; repository metadata | Yes, to build at all. | Decided 2026-12-27 (SUP-1260): the verifier library is released under Apache-2.0 as `@super-protocol/swarm-attestation`. SUP-1259 (DevOps, stage 2, in progress): publish with OIDC trusted publishing, copied from `build-swarm-cli.yml`. Interim: vendored copy with recorded commit (ADR-002). |
 | Confidential Router signer is not hardware-bound | `api.router.superprotocol.com` runs on `azure-prod`, frozen production on `build395` | Handled by design, not by a roll: the Router is a model dependency with the hardware-bound requirement waived (section 5.3). | None for the video. A production roll of azure-prod is not requested for a demo. |
 | Cluster-scoped RBAC is not attested | `deployment-evidence.md`, "It is not proof that nobody anywhere can enter the pods" | No; stated in the threat model (section 9). | None. |
@@ -489,6 +507,36 @@ day), outside the egress function, and the threat model says so (section 9).
 The one-line Lab C patch lives here, in `packages/egress/src/rules/k-threshold.ts`, and that is
 what makes Lab C's digest differ.
 
+### 5.2a What starts a session on a real deployment
+
+Nothing outside a Pod can reach `/internal/*` on a published cluster space, and an unpublished
+space's hostname is not routable in-cluster — measured on `cohort-dev` in SUP-1269. So the only
+thing that can begin the first act is a decision the node makes itself: an officer-signed trigger
+in the pack would put a runbook step inside a signed trust document, and an operator endpoint on
+the gate would reopen the surface the gate exists to close.
+
+The node that holds a **study brief** is therefore the requester (`CohortDriverService`,
+SUP-1248). It acts on the mandate the pack already carries and takes no new parameter: on start it
+waits until its own evidence and the evidence of each organization the brief is addressed to are
+readable — a space that is not published yet is a retry, not a failure — then attests the peer,
+evaluates its own proposal against its own boundary, handshakes, and on ADMITTED sends the
+`CohortCriteria` through the egress gateway. The brief names the organizations it is put to
+because a pack says where a peer is and which digests are approved for it, and nothing in it says
+which peer holds the dataset a brief names.
+
+Two things follow from the 15-second headers timeout of the pinned channel. A `CohortCriteria` is
+**acknowledged at once** and the Clinic's agent runs off the request: a run is one planning call
+plus a model call per batch of notes, and a caller that waited for it would time out after the
+allow receipt had already been written. And the answer therefore travels as a **message of its
+own**, over a session the Clinic opens in the other direction — the same path it uses to reach a
+laboratory — because by the time there is something to say the caller holds no open request.
+
+An inbound `CohortCriteria` is bound to what this node admitted, as a `PsiRound` is: the caller
+host and the session id come from the gate's envelope, the exchange hash from the message, and all
+three are compared against the agreement the responder recorded when its own engine permitted it
+(`AdmittedExchangeStore`). An exchange hash names a proposal and not a peer, so without that any
+admitted organization could make this node read its notes for an exchange it never agreed to.
+
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
 `records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
@@ -600,6 +648,30 @@ intersection. `packages/psi` implements `PsiParty` with exactly this configurati
   cloud root and approved digest** (section 1). The last link's `cnf.jkt` must be the key that
   signed the handshake proof; adjacent links must narrow.
 - Wording in all material: **compatible with the IETF WIMSE draft**, never "implements WIMSE".
+  The draft cited is `draft-ietf-wimse-workload-creds-02` (the Workload Identity Token), with
+  `draft-ietf-wimse-http-signature-08`; the two replace `draft-ietf-wimse-s2s-protocol-07`, which
+  ADR-005 was written against. Versions as the IETF datatracker listed them on 2026-12-27.
+
+Implemented in SUP-1247 (`packages/passport`, wired in `apps/node`). Six points the
+implementation settled, with the reasoning in ADR-005's implementation notes:
+
+- the **caller** presents the chain with its `HandshakeProve` and the responder verifies it, so
+  `cnf.jkt` is the presenter's identity key at every link and `child.iss === parent.aud` is what
+  makes a chain unforgeable in the middle. An ADMITTED decision carries the identifiers, hashes
+  and bounds of the passport it was *admitted under* — never a token;
+- the chain is verified **before** the engine: until it has been checked, `context.passportKMin`
+  and `context.passportKMax` are a claim the requester made about itself and
+  `within-passport-ceiling` would forbid nothing a caller did not want forbidden;
+- a root is depth 0, and `passportScope.depth` in a pack is the deepest chain that organization's
+  officer accepts from a caller (pharma 0, clinic 1, the labs 2);
+- a refused chain is **BLOCKED**, not DECLINED: no boundary declined anything and the engine was
+  never asked (ADR-001 item 5, ADR-003 item 4). The stages are `passport.*`;
+- `identity.json` publishes `instance` beside the stable `spiffeId`, so a receiver derives the
+  SVID a passport names from a document it fetched over a pinned channel;
+- **no SVID documents are issued.** Nothing here consumes an X509-SVID or a bare JWT-SVID — the
+  channel is the platform's pinned TLS and the identity document already publishes the SPIFFE ID
+  with the keys — so the ID scheme and the task-bound token are implemented and the document
+  formats are not. This is the one departure from ADR-005 as written.
 
 ## 7. Decision 6 — Receipts (ADR-006)
 
@@ -626,12 +698,12 @@ Span names and the attributes `verify` relies on (all under `cohort.*`):
 | `handshake.policy.evaluate` | `exchange.hash`, `policy.hash`, `entities.hash`, `cedar.decision`, `cedar.diagnostics` (policy ids), `cedar.engine_version`, `side` (`requester`/`responder`), `round` |
 | `handshake.outcome` | `outcome` (ADMITTED/DECLINED/BLOCKED/ERROR), `stage`, `reason` |
 | `passport.issue` / `passport.verify` | `token.jti`, `token.parent_jti`, `token.scope_hash`, `token.depth`, `narrowing.ok` |
-| `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` |
+| `psi.run` | `psi.protocol`, `psi.library_version`, `psi.input_size_self_bucket`, `psi.result_hash` (empty on the responder: in cardinality mode it learns no result), `psi.side` (`client`/`server`) |
 | `egress.message` | `message.schema`, `message.hash` (empty for a rejection: a refused message is not stored), `egress.k`, `egress.width`, `egress.suppressed`, `budget.remaining`, `egress.decision`, `egress.rule`, `egress.reason` |
 | `agent.plan` | `agent.plan_source` (`model`/`fallback`), `agent.plan_hash`, `agent.criteria_hash`, `agent.probe_classes` |
 | `agent.tool.call` | `agent.tool`, `agent.tool_arguments_hash`, `agent.tool_result_hash` |
 | `agent.model.call` | `model.endpoint_host`, `model.evidence_digest`, `model.signer_binding`, `model.name`, `prompt.hash`, `completion.hash` (no text) |
-| `agent.conclusion` | `agent.dataset_id`, `agent.decision`, `agent.notes_considered`, `agent.notes_read`, `agent.notes_refused`, `agent.matching_count_band` (`below-k`/`at-or-above-k`), `agent.passport_k_min`, `agent.missing_attribute_classes`, `agent.assessment_hash` |
+| `agent.conclusion` | `agent.dataset_id`, `agent.decision`, `agent.notes_considered`, `agent.notes_read`, `agent.notes_refused`, `agent.truncated`, `agent.matching_count_band` (`below-k`/`at-or-above-k`), `agent.passport_k_min`, `agent.missing_attribute_classes`, `agent.assessment_hash` |
 
 The four `agent.*` spans are the local agent's steps (SUP-1248) and are written by the agent
 itself, not by the client that reached a tool or an endpoint: reading a note and asking for a
@@ -707,12 +779,13 @@ data/synthetic/      notes and candidate tables, every file headed "SYNTHETIC DA
 listing/
   app.yaml           the marketplace listing (mirrored to swarm-marketplace-catalog by PR)
   chart/             Helm chart `cohort-agent`
+  tests/             helm lint, golden renders and the one-digest-per-version invariants
   versions/labc/     the Lab C listing version — stand only, never the public catalog
 docs/architecture.md, docs/adr/
 .github/workflows/
   ci.yml             lint, typecheck, unit tests, schema tests, policy tests, verify over a fixture bundle
   image.yml          buildx per app → ghcr.io/super-protocol/cohort-agent/<app>; SBOM (syft, SPDX) attached with oras; digests in the job summary
-  listing-check.yml  the catalog's apps/tests against listing/
+  listing-check.yml  listing/tests/run.sh, plus the catalog's apps/tests against listing/app.yaml
   vendor-check.yml   vendored verifier equals upstream at VENDOR_SOURCE commit; skips with a notice when no token is available
 ```
 
@@ -769,7 +842,7 @@ Residual risks and their owners are in ADR-008.
 | Stage | This document's inputs |
 |---|---|
 | 2 — core | ADR-001, 002, 003, 004, 006; `packages/peer-attestation`, `boundary`, `egress`, `receipts`; `apps/gate`, `apps/node` with the handshake and the outcomes; SUP-1259 and SUP-1260 run in parallel; the hardware-bound signer requirement is a **stand** requirement (SUP-1258), not a code switch |
-| 3 — PSI, passport, local agent, dashboard | ADR-005, section 5.4 (SUP-1239 result), `records-mcp`, Confidential Router as a model dependency; SUP-1258 clouds ready. The local agent is built (SUP-1248): `docs/local-agent.md`. |
+| 3 — PSI, passport, local agent, dashboard | ADR-005 (`packages/passport`, done in SUP-1247), section 5.4 (SUP-1239 result, done in SUP-1246), `records-mcp` and the local agent (done in SUP-1248, `docs/local-agent.md`), Confidential Router as a model dependency; SUP-1258 clouds ready |
 | 4 — verify, listing, deployments, recording | ADR-007, SUP-1251, two deployments to read the digest, Lab C version on the stand in the fixed order |
 
 ## 11. Open questions
@@ -790,7 +863,7 @@ Residual risks and their owners are in ADR-008.
 | Q12 | Platform `quoteVerifier` injection in `verifyHostname`; node-local attestation API | CTO | — | Roadmap, not blocking. The `quoteVerifier` issue is filed in the swarm-cloud tracker by the CTO. |
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Settled 2026-12-27 (SUP-1244, PR #6): 3 `CohortResult` messages per passport chain and 10 per requester and dataset per day, the defaults ADR-004 decision 7 proposed. The counters live in `apps/node`; the gateway refuses when the budget is spent and records it in the `egress.message` receipt (`budget.remaining`). |
 | Q14 | The policy vocabulary (purposes, criterion ids, criterion values) is not in the signed policy set | Developer, raised by SUP-1248 | before stage 4 | Open. Section 5.1 says every enum is drawn from the policy set's vocabulary and `packages/egress` takes one, but the Cedar schema types `purpose` as `String` and has no place for criterion ids or values, so there is nothing in `policies/<org>/` to read them from. Today they are a committed constant in `apps/node/src/agent/vocabulary.ts` — in the image, covered by the digest, not settable by a Secret — and the attribute classes already come from the signed entity set. Fix: a `vocabulary.json` in the policy-set manifest, under the officer's signature, with the meaning hash recomputed. |
-| Q15 | An exchange hash has two spellings on the two halves of the protocol | Developer, raised by SUP-1248 | before stage 4 | Open. The handshake documents write `sha256/<base64url>` (ADR-001) and the A2A messages write 64 hex (`a2a/common.schema.json`), so a node carrying an exchange hash from a handshake into a `CohortCriteria` has to cross between them. The crossing is `boundaryHash` / `documentHash` in `packages/schemas/src/common.ts` and `admittedSessionFrom` is the one place a node uses it; unifying the two touches published schemas and the handshake proof they are compared inside, which is why it was not done on the way past. |
+| Q15 | An exchange hash has two spellings on the two halves of the protocol | Developer, raised by SUP-1248 | — | Answered 2026-12-27 (CTO): **not** unified in stage 3. The handshake documents write `sha256/<base64url>` (ADR-001) and the A2A messages write 64 hex (`a2a/common.schema.json`); they are the same 32 bytes in two framings, the crossing is `hexDigest` and `admittedSessionOf` is the one place a node does it (SUP-1247). Unifying the two would touch published schemas and the handshake proof they are compared inside, for no gain the recording needs. |
 
 Nothing in this list is implicit: a question without an owner does not exist here.
 

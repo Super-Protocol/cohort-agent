@@ -11,6 +11,30 @@ be involved. This document is what that is made of, and why each part is where i
 is. Raw text never leaves the perimeter; the only thing that does is a typed
 message through the egress gateway.
 
+## 0. Who starts it, and who waits
+
+Nothing outside a Pod can reach `/internal/*` on a published cluster space (measured on
+`cohort-dev`, SUP-1269), so the node that holds a study brief is what begins the first act —
+`CohortDriverService`, on the mandate the pack already carries. It waits until its own evidence and
+the evidence of each organization the brief names are readable (a space that is not published yet
+is a retry, not a failure), attests the peer, evaluates its own proposal against its own boundary,
+handshakes, and on ADMITTED sends the criteria.
+
+Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
+bound, and the reading happens off the request: a run is one planning call plus a model call per
+batch of notes, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
+travels as a message of its own, over a session the Clinic opens in the other direction — the same
+path it uses to reach a laboratory. `SessionStateService.settled` is what a dashboard or a suite
+waits on instead, and a run that fails is logged against the exchange it belongs to rather than
+becoming an unhandled rejection.
+
+Binding is the other half of accepting early. The caller host and the session id come from the
+gate's envelope, the exchange hash from the message, and all three are compared against the
+agreement the responder recorded when its own engine permitted it (`AdmittedExchangeStore`). An
+exchange hash names a proposal and not a peer: without the binding, any admitted organization could
+make the Clinic read 120 notes and spend thirteen model calls on an exchange it never agreed to,
+and the egress rules refusing the result afterwards would be too late.
+
 ## 1. The shape of a run
 
 ```mermaid
@@ -23,6 +47,9 @@ sequenceDiagram
 
   P->>G: CohortCriteria (A2A, pinned channel, admitted session)
   G->>N: /internal/a2a
+  N->>N: bind to the admitted exchange
+  N-->>G: accepted
+  Note over N: the agent runs off the request
   N->>R: plan (system + user prompt)
   R-->>N: typed plan
   N->>M: list_cohort_candidates (probe per attribute class)
@@ -31,7 +58,7 @@ sequenceDiagram
   N->>R: extract (batch of notes)
   R-->>N: typed findings per note
   N->>N: count, dropout, coverage → CohortAssessment
-  N-->>G: accepted
+  N->>P: CohortResult, or a lab request first (SUP-1246)
 ```
 
 Every arrow on the Clinic's side stays inside the Pod. `records-mcp` listens on
@@ -63,9 +90,12 @@ annotated `readOnlyHint` and `destructiveHint: false`:
 - `read_note({ noteId })` — one note in full. The only tool that returns a whole
   record.
 - `list_cohort_candidates({ terms, limit })` — the notes mentioning at least one
-  term, plus `noteCount` for the whole corpus. `noteCount` is what coverage is
-  reported against, so "how much did you look at" has an answer that does not
-  depend on the agent having counted correctly.
+  term, plus `noteCount` for the whole corpus and `truncated` when the limit cut
+  the list. `noteCount` is what coverage is reported against, so "how much did you
+  look at" has an answer that does not depend on the agent having counted
+  correctly, and a `truncated` answer makes the run `not-answerable`: the notes it
+  left out are notes nobody looked at, and a coverage conclusion over them would
+  be a claim about records that were never read.
 
 There is no tool that writes, and the test asserts the *absence of the name*
 rather than a refusal: a refusing write tool would still be a write tool in the
@@ -189,10 +219,24 @@ environment carries is where things are:
 
 | Variable | Container | Meaning |
 |---|---|---|
-| `COHORT_DATASET_DIR` | `records-mcp` | The dataset directory the pack's `datasetId` points at, under `/app/data/synthetic`. Unset in a deployment with no dataset, and then the server is inert. |
+| `COHORT_PACK_FILE`, `COHORT_DATA_ROOT` | `records-mcp` | The pack and the corpus root. The same two values in every deployment; the pack's `datasetId` chooses the directory under the root, and a pack with no pointer leaves the server inert. The signature is not checked here and that is deliberate — see below. |
+| `COHORT_DATASET_DIR` | `records-mcp` | An explicit directory, overriding the two above. Development and the suites. |
 | `RECORDS_MCP_HOST`, `RECORDS_MCP_PORT` | `records-mcp` | Where it listens. Defaults to `127.0.0.1:8082` — the Pod network, never the Ingress. |
-| `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it, e.g. `http://127.0.0.1:8082/mcp`. Unset where there is no dataset. |
-| `COHORT_STUDY_BRIEF` | `node` | Pharma's typed study brief. Unset in a deployment that asks nothing. |
+| `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it: `http://127.0.0.1:8082/mcp`, the same everywhere. |
+| `COHORT_STUDY_BRIEF` | `node` | A study brief from a file, overriding the pack's. Development and the suites. |
+| `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. |
+
+The **study brief is in the signed pack** (`trust.study`), like the dataset pointer and everything
+else organization-specific: a chart value naming it would be rendered into the manifest and every
+role would attest to a different digest, so "approved digest" would mean "approved role deployment"
+(ADR-007 item 6). The dataset pointer is in the pack for the same reason, which is why
+`records-mcp` reads the pack rather than taking a directory from the chart.
+
+`records-mcp` does **not** verify the officer's signature over that pack, and that is a decision
+rather than an omission: the directory the pointer selects is inside that container's own attested
+image, every file in it is synthetic and carries the header, and the component that *acts* on what
+it reads — `node` — is the one that refuses to start on a pack it cannot verify. The worst a forged
+pointer achieves is serving one attested synthetic corpus instead of another.
 
 The synthetic corpus travels **in the `records-mcp` image**, not in a volume: it
 is synthetic by construction, every file carries a `SYNTHETIC DATA` header, and
@@ -211,13 +255,13 @@ the attested workload.
   and the attribute classes are already read from the organization's signed entity
   set. Moving the rest into a `vocabulary.json` under the officer's signature is a
   follow-up.
-- **An exchange hash has two spellings.** The handshake documents write
-  `sha256/<base64url>` and the A2A messages write 64 hex. `boundaryHash` and
-  `documentHash` in `packages/schemas/src/common.ts` are the crossing, and
-  `admittedSessionFrom` is the one place a node uses it. Unifying the two is a
-  change to published schemas and to the handshake proof they are compared inside,
-  so it is a follow-up and not something done on the way past.
 - **The Clinic does not yet send the `LabRequest` it drafts.** The typed decision
-  and the message it implies are here (`ClinicAgentService.labRequestFor`); the
-  PSI round that follows it is SUP-1246 and the passport chain it carries is
-  SUP-1247.
+  and the message it implies are here (`ClinicAgentService.labRequestFor`), and
+  when the decision is `answerable` the Clinic reports its own `CohortResult`; when
+  it is `needs-lab` the cohort still depends on a PSI run with a laboratory, so the
+  result waits. That run is SUP-1246's `PsiSessionService` and the passport chain a
+  `LabRequest` carries is SUP-1247's.
+- **An exchange hash has two spellings**, and stays that way in stage 3 (Q15,
+  answered by the CTO). The handshake documents write `sha256/<base64url>` and the
+  A2A messages write 64 hex; `hexDigest` is the crossing and `admittedSessionOf` is
+  the one place a node does it.

@@ -12,6 +12,10 @@ import { DatasetProvider } from './records/dataset.provider.js';
  * It is not registered with the gate, it is not behind the Ingress, and it has no
  * write path: the raw notes it serves are the inside of the perimeter, and the
  * only thing that leaves is a typed message through the egress gateway.
+ *
+ * It also answers `/healthz` on localhost, because a container that exits is a Pod
+ * that restarts forever: the server is inert where the pack carries no dataset
+ * pointer, and inert means up and saying so (SUP-1269).
  */
 @Module({
   controllers: [HealthController, McpController],

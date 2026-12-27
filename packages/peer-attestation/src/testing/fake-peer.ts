@@ -37,6 +37,7 @@ export interface FakePeerOptions {
   /** Replaces the identity document wholesale, for the binding checks. */
   identityOverride?: (document: IdentityDocument) => IdentityDocument | null;
   spiffeId?: string;
+  instance?: string;
 }
 
 /**
@@ -117,7 +118,10 @@ export class FakePeer {
     const built = await buildIdentityDocument({
       hostname,
       evidenceDigest: evidenceDigestHex,
-      spiffeId: options.spiffeId ?? `spiffe://${hostname}/cohort-agent/node/i-01`,
+      // The stable id of the deployment this fixture attests to, which is what a real node
+      // publishes: the trust domain plus the first 12 hex of its own evidence digest.
+      spiffeId: options.spiffeId ?? `spiffe://${hostname}/cohort-agent/node/${evidenceDigestHex.slice(0, 12)}`,
+      instance: options.instance ?? 'i-01',
       keys,
     });
 
@@ -280,38 +284,6 @@ async function buildEvidence(args: {
   return bundle;
 }
 
-/**
- * Headers a cloud gateway passes to the workload behind it.
- *
- * Everything but the hop-by-hop ones and `host`, which belong to this connection
- * and not to the forwarded one. A fixture that forwarded only `content-type`
- * would silently drop the session header the gate requires on every A2A request
- * and the bearer token the model endpoint authenticates on, and the tests for
- * both would be testing the fixture (SUP-1248).
- */
-const HOP_BY_HOP = new Set([
-  'host',
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-  'content-length',
-]);
-
-function forwardedHeaders(headers: IncomingMessage['headers']): Record<string, string> {
-  const forwarded: Record<string, string> = { 'content-type': 'application/json' };
-  for (const [name, value] of Object.entries(headers)) {
-    if (HOP_BY_HOP.has(name)) continue;
-    if (typeof value === 'string') forwarded[name] = value;
-    else if (Array.isArray(value)) forwarded[name] = value.join(', ');
-  }
-  return forwarded;
-}
-
 function servedPayload(bundle: AttestationBundle): DeploymentEvidencePayload {
   return JSON.parse(
     Buffer.from(bundle.jws.split('.')[1] as string, 'base64url').toString(),
@@ -325,4 +297,35 @@ async function privateKeyPem(key: CryptoKey): Promise<string> {
   return createPrivateKey({ key: Buffer.from(pkcs8), format: 'der', type: 'pkcs8' })
     .export({ type: 'pkcs8', format: 'pem' })
     .toString();
+}
+
+/**
+ * Connection headers never cross a proxy; everything else does.
+ *
+ * A cloud gateway relays the caller's headers, and two components behind one recognise a caller by
+ * a header: the gate by the admitted session (`x-cohort-session`, SUP-1242) and the Confidential
+ * Router by the bearer token (SUP-1248). Forwarding only `content-type` would make every request
+ * after the handshake arrive as an anonymous one, so a suite would see a 403 that no node refused.
+ */
+const HOP_BY_HOP = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function forwardedHeaders(incoming: IncomingMessage['headers']): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(incoming)) {
+    if (value === undefined || HOP_BY_HOP.has(name)) continue;
+    headers[name] = Array.isArray(value) ? value.join(', ') : value;
+  }
+  headers['content-type'] ??= 'application/json';
+  return headers;
 }

@@ -13,12 +13,19 @@ Each data file starts with a `SYNTHETIC DATA` header, every dataset declares
 | Path | What it is |
 |---|---|
 | `generate.mjs` | The generator. The corpus below is a pure function of its seed. |
-| `clinic/dataset.json` | The Clinic's dataset descriptor: id, note count, generator provenance. |
-| `clinic/notes/CLN-####.txt` | 120 discharge summaries as prose, one file per patient. |
-| `lab-a/identifiers.txt` | 900 pseudonymous identifiers of patients a laboratory has assayed biomarker X for. |
-| `lab-b/identifiers.txt` | 640 identifiers, a smaller overlap with the Clinic's cohort. |
-| `lab-c/identifiers.txt` | 720 identifiers. Lab C's data is honest; what differs about Lab C is the listing version it runs (ADR-007 item 7). |
-| `pharma/study-brief.json` | Pharma's typed study brief — the criteria it puts to the Clinic. |
+| `clinic-records/dataset.json` | The Clinic's dataset descriptor: id, note count, generator provenance. |
+| `clinic-records/notes/CLN-####.txt` | 120 discharge summaries as prose, one file per patient. |
+| `lab-a-assays/identifiers.txt` | 900 pseudonymous identifiers of patients a laboratory has assayed biomarker X for. |
+| `lab-b-assays/identifiers.txt` | 640 identifiers, a smaller overlap with the Clinic's cohort. |
+| `lab-c-assays/identifiers.txt` | 720 identifiers. Lab C's data is honest; what differs about Lab C is the listing version it runs (ADR-007 item 7). |
+| `pharma/study-brief.json` | Pharma's typed study brief — the criteria it puts to the Clinic, and whom it puts them to. |
+
+Every directory but `pharma/` is named by the **dataset id** the matching organization pack
+declares (`trust.boundary.datasetId`), so a pointer resolves to a directory of this corpus with no
+mapping table in between: `records-mcp` joins the corpus root and the pointer, and that is the whole
+of it. A laboratory's dataset is identifiers rather than notes, so a pointer at one leaves that
+server inert — the PSI party is what reads them (SUP-1246). `pharma/` is the typed question, not a
+dataset, and nothing resolves it by id.
 
 ## What the corpus is built to contain
 
@@ -44,6 +51,9 @@ Each data file starts with a `SYNTHETIC DATA` header, every dataset declares
   so neither side's file carries the other's identifiers. Known intersections
   with the Clinic's matching cohort: Lab A 31, Lab B 12, Lab C 19 — the number a
   PSI run is checked against (SUP-1246).
+- **A typed study brief for the sponsor**, naming the dataset it asks about and the organizations
+  it asks. The pack is where a deployment's own brief lives (`trust.study`); this file is the
+  committed source a pack is built from, and what the suites run against.
 
 ## Regenerating
 

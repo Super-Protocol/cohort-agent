@@ -10,7 +10,7 @@ import type { CandidateResult, NoteResult, RecordsPort, SearchResult } from '../
 /** Repository root, from `apps/node/src/agent/__tests__`. */
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
 
-export const CLINIC_DATASET = join(repoRoot, 'data', 'synthetic', 'clinic');
+export const CLINIC_DATASET = join(repoRoot, 'data', 'synthetic', 'clinic-records');
 export const PHARMA_BRIEF = join(repoRoot, 'data', 'synthetic', 'pharma', 'study-brief.json');
 
 /**

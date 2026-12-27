@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -40,6 +40,19 @@ export interface Dataset {
 }
 
 const NOTE_ID = /^[A-Z]{2,8}-\d{4,8}$/;
+
+/**
+ * Whether `directory` is a dataset of **notes**.
+ *
+ * The packs point at a dataset each, and not every dataset is notes: the laboratories' are
+ * pseudonymous identifier sets, read by the PSI party and not by MCP (SUP-1246). So a pointer to
+ * one of those leaves this server inert the same way a missing pointer does — the image is the
+ * same in all five organizations and only the Clinic has notes — while a descriptor that is
+ * present and wrong stays an error, because that is a misconfiguration and not a role.
+ */
+export function holdsNotes(directory: string): boolean {
+  return existsSync(join(directory, 'dataset.json'));
+}
 
 /**
  * Load the dataset in `directory`.

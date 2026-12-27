@@ -38,6 +38,7 @@ pnpm lint                        # biome check
 pnpm typecheck                   # tsc -b per project
 pnpm build                       # tsc -b per project, dependency order from Nx
 pnpm test                        # vitest per project
+listing/tests/run.sh             # helm lint, golden renders, the listing invariants
 ```
 
 Node 22 LTS (`.nvmrc`), TypeScript strict, ESM. Relative imports carry the `.js`

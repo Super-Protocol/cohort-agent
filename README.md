@@ -26,9 +26,9 @@ three outcomes, each of them explainable from the receipts alone:
 
 | Outcome | Decided by | What the peer got |
 |---|---|---|
-| `ADMITTED` | Evidence valid, digest approved, both Cedar engines permit the same canonical request | A passport scoped to the admitted request |
+| `ADMITTED` | Evidence valid, digest approved, the presented passport chain verifies, both Cedar engines permit the same canonical request | A session scoped to the passport it presented |
 | `DECLINED` | Both sides attested, Cedar on at least one side yields no permit for the proposal and for the one counter-proposal | The exchange request, no data |
-| `BLOCKED` | Evidence invalid or digest not approved | Handshake metadata only — no application bytes after the verdict |
+| `BLOCKED` | Evidence invalid, digest not approved, or a passport chain this node will not accept — forged, widened, expired or unbound | Handshake metadata only — no application bytes after the verdict |
 
 A fourth result, `ERROR`, exists for a failed pre-check or a failed engine. It is never
 rendered as a boundary decision: a configuration bug must not look like a privacy decision
@@ -100,7 +100,9 @@ against the live Confidential Router when it is given an endpoint and a key.
 
 Stage 3 of SUP-1237. Done: the workspace, peer attestation and the inbound gate (SUP-1242), the
 egress gateway and signed receipts (SUP-1244), the Cedar boundary engine and the handshake
-(SUP-1243), and the synthetic corpus, the MCP server and the local agent over it (SUP-1248).
-PSI, the agent passport, the dashboard on live node state, the `verify` CLI over a receipt
-bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries a
-README naming the issue that fills it.
+(SUP-1243), the agent passport with scope-narrowing delegation (SUP-1247, `packages/passport`),
+private set intersection between admitted nodes (SUP-1246, `packages/psi`), the first-cut Helm
+chart (SUP-1269), and the synthetic corpus, the MCP server and the local agent over it
+(SUP-1248). The dashboard on live node state, the `verify` CLI over a receipt bundle and the
+marketplace listing are the rest of stages 3 and 4; each directory carries a README naming the
+issue that fills it.

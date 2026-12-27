@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CohortResult } from '@cohort-agent/schemas';
 import { sharedValidator } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
 
 import { PharmaAgentService } from '../pharma-agent.service.js';
 import { clinicConfig } from './clinic-config.js';
-import { PHARMA_BRIEF } from './local-records.js';
+import { PHARMA_BRIEF, repoRoot } from './local-records.js';
 
 /** The boundary spelling of an exchange hash: 64 lower-case hex (`a2a/common.schema.json`). */
 const EXCHANGE_HASH = 'a'.repeat(64);
@@ -52,6 +54,56 @@ describe('the criteria Pharma puts to the Clinic', () => {
    */
   it('are the same message on a second run', () => {
     expect(pharma().criteriaFor(EXCHANGE_HASH)).toEqual(criteria);
+  });
+
+  it('name the organizations the brief is addressed to and the dataset it is about', () => {
+    const brief = pharma().brief;
+    // The pack says where a peer is and which digests are approved for it; nothing in it says
+    // which peer holds the dataset a brief names, so the brief says it (SUP-1248).
+    expect(brief.peerOrganizations).toEqual(['clinic']);
+    expect(brief.datasetId).toBe('clinic-records');
+  });
+
+  /**
+   * The exchange the brief becomes. `rawRecords` and `freeText` are not the brief's to set: they
+   * are what the two `forbid` policies read, and a requester that could declare them true would be
+   * proposing an exchange no boundary in this application permits.
+   */
+  it('become an exchange proposal with the forbidden context fixed false', () => {
+    expect(pharma().proposal()).toEqual({
+      outputKind: 'range',
+      minSampleSize: 10,
+      roundingWidth: 20,
+      attributeClasses: ['dx.c50', 'age.band', 'biomarker.x.presence'],
+      rawRecords: false,
+      freeText: false,
+      purpose: 'cohort-feasibility',
+    });
+  });
+
+  /**
+   * The committed Pharma pack carries the same brief as the committed file. Two copies that could
+   * drift would make the suites assert against one question and the stand ask another.
+   */
+  it('are the same question in the committed pack as in the committed file', () => {
+    const pack = JSON.parse(readFileSync(join(repoRoot, 'policies', 'pharma', 'pack.json'), 'utf8')) as {
+      trust: { study?: unknown };
+    };
+    expect(pack.trust.study).toEqual(JSON.parse(readFileSync(PHARMA_BRIEF, 'utf8')));
+  });
+
+  it('come from the signed pack where the pack carries them', () => {
+    const fromPack = new PharmaAgentService(
+      clinicConfig({ studyBriefFile: null, study: JSON.parse(readFileSync(PHARMA_BRIEF, 'utf8')) }),
+    );
+    expect(fromPack.hasBrief).toBe(true);
+    expect(fromPack.criteriaFor(EXCHANGE_HASH)).toEqual(criteria);
+  });
+
+  it('are absent in a deployment that asks nothing', () => {
+    const silent = pharma({ studyBriefFile: null });
+    expect(silent.hasBrief).toBe(false);
+    expect(() => silent.brief).toThrow(/no study brief/);
   });
 
   it('refuse a brief whose purpose is not in the policy vocabulary', () => {

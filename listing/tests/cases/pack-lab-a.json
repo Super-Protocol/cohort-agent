@@ -1,0 +1,49 @@
+{
+  "version": "1",
+  "organization": "lab-a",
+  "officer": {
+    "kid": "fixture-officer",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "FIXTURE",
+      "y": "FIXTURE"
+    }
+  },
+  "trust": {
+    "version": "1",
+    "organization": "lab-a",
+    "roots": [],
+    "peers": [
+      {
+        "hostname": "clinic.example.test",
+        "organization": "clinic",
+        "cloud": "fixture",
+        "cloudBuild": "fixture"
+      }
+    ],
+    "approvedDigests": [],
+    "boundary": {
+      "role": "lab",
+      "evidenceDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "cloud": "fixture",
+      "cloudBuild": "fixture",
+      "datasetId": "lab-a-records",
+      "passportScope": {
+        "depth": 1,
+        "kMin": 10,
+        "kMax": 20
+      }
+    }
+  },
+  "trustSignature": "FIXTURE.NOT.A.SIGNATURE",
+  "policies": {
+    "boundary.cedar": "@id(\"fixture-lab-a\")\npermit(principal, action, resource);\n",
+    "entities.json": "[]\n",
+    "policy-set.json": "{\"version\":\"fixture\"}\n",
+    "policy-set.sig": "FIXTURE\n",
+    "schema.cedarschema": "// fixture\n"
+  }
+}

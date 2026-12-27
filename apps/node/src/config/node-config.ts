@@ -53,8 +53,17 @@ export interface NodeConfig {
    * (architecture 1.1).
    */
   readonly recordsMcpUrl: string | null;
-  /** Pharma's typed study brief, or `null` in a deployment that asks nothing. */
+  /**
+   * The typed study brief out of the signed pack, or `null` in a deployment that asks nothing.
+   *
+   * Unparsed here on purpose: `PharmaAgentService` owns its shape, and the pack schema has no
+   * business re-declaring a document another package validates.
+   */
+  readonly study: Record<string, unknown> | null;
+  /** A study brief read from a file instead — development and the suites (SUP-1248). */
   readonly studyBriefFile: string | null;
+  /** What drives the opening act on a real deployment (`CohortDriverService`). */
+  readonly driver: DriverConfig;
   /**
    * The attribute classes this organization's **signed** entity set declares.
    *
@@ -64,6 +73,19 @@ export interface NodeConfig {
    * (`apps/node/src/agent/vocabulary.ts`).
    */
   readonly attributeClasses: readonly string[];
+}
+
+/**
+ * How long the opening act waits for a deployment to appear, and how often it looks.
+ *
+ * A cluster space that is not published yet has no routable hostname, so a peer that is not there
+ * is a retry; the deadline is what keeps the retry from being forever. `autostart: false` is for
+ * the suites, which drive the act by hand so they can assert on its outcome.
+ */
+export interface DriverConfig {
+  readonly autostart: boolean;
+  readonly readinessIntervalMs: number;
+  readonly readinessTimeoutMs: number;
 }
 
 export const NODE_CONFIG = Symbol('NODE_CONFIG');
@@ -108,7 +130,13 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
+    study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,
     studyBriefFile: env.COHORT_STUDY_BRIEF ?? null,
+    driver: {
+      autostart: env.COHORT_DRIVER_AUTOSTART !== 'false',
+      readinessIntervalMs: integer(env.COHORT_DRIVER_INTERVAL_MS, 5_000, 'COHORT_DRIVER_INTERVAL_MS'),
+      readinessTimeoutMs: integer(env.COHORT_DRIVER_TIMEOUT_MS, 10 * 60_000, 'COHORT_DRIVER_TIMEOUT_MS'),
+    },
     attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
     peers: pack.trust.peers,
     organization: pack.organization,

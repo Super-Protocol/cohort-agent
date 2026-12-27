@@ -3,13 +3,21 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BoundaryEngine, exchangeHash, loadEntityStore, loadPolicySet, verifyPolicySet } from '@cohort-agent/boundary';
+import {
+  buildIdentityDocument,
+  generateNodeKeys,
+  hexDigest,
+  type IdentityDocument,
+  identityHashOf,
+} from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import type { AdmittedCaller, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
+import type { AdmittedCaller, AdmittedPassport, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
 import { organizationPackSchema } from '@cohort-agent/schemas';
 import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { RecordingReceipts } from '../__tests__/recording-receipts.js';
 import type { BoundaryService } from '../boundary/boundary.service.js';
-import type { NodeConfig } from '../config/node-config.js';
+import type { PassportCheck, PassportService } from '../passport/passport.service.js';
+import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -28,33 +36,69 @@ function spiffeIdOf(organization: string, digest: string): string {
   return `spiffe://${hostnameOf(organization)}/cohort-agent/node/${digest.slice(0, 12)}`;
 }
 
-/** The facts a gate establishes about a caller before anything reaches the node. */
-function callerOf(organization: string, overrides: Partial<AdmittedCaller> = {}): AdmittedCaller {
+/** The real identity documents the envelopes below summarise, one per deployment. */
+const documents = new Map<string, IdentityDocument>();
+
+async function documentOf(hostname: string, evidenceDigest: string): Promise<IdentityDocument> {
+  const key = `${hostname}:${evidenceDigest}`;
+  const held = documents.get(key);
+  if (held !== undefined) return held;
+  const built = await buildIdentityDocument({
+    hostname,
+    evidenceDigest,
+    spiffeId: `spiffe://${hostname}/cohort-agent/node/${evidenceDigest.slice(0, 12)}`,
+    instance: 'i-01',
+    keys: await generateNodeKeys(),
+  });
+  documents.set(key, built);
+  return built;
+}
+
+function digestOf(organization: string): string {
   const pack = packOf(organization);
   const approved = (pack.trust.approvedDigests as { hostname: string; digest: string }[]).find(
     (entry) => entry.hostname === hostnameOf(organization),
   );
-  const digest = approved?.digest ?? pack.trust.boundary.evidenceDigest;
+  return approved?.digest ?? pack.trust.boundary.evidenceDigest;
+}
+
+/**
+ * The facts a gate establishes about a caller before anything reaches the node.
+ *
+ * The identity document is a real signed one, because the node checks the envelope against it:
+ * a summary that does not describe the document it travels with is a bug in this Pod, and the
+ * cases below say so.
+ */
+async function callerOf(organization: string, overrides: Partial<AdmittedCaller> = {}): Promise<AdmittedCaller> {
+  const pack = packOf(organization);
+  // The document describes the deployment the envelope names, overrides included: a case about
+  // an unknown principal is not a case about an inconsistent envelope, and conflating the two
+  // would hide whichever check runs first.
+  const hostname = overrides.hostname ?? hostnameOf(organization);
+  const evidenceDigest = overrides.evidenceDigest ?? digestOf(organization);
+  const identity = await documentOf(hostname, evidenceDigest);
   return {
-    hostname: hostnameOf(organization),
-    keyId: `${organization}-identity`,
-    evidenceDigest: digest,
-    identityHash: `sha256/${'i'.repeat(43)}`,
+    hostname,
+    keyId: identity.keys.identity.kid,
+    evidenceDigest,
+    identityHash: await identityHashOf(identity),
     tlsFingerprint: `sha256/${'t'.repeat(43)}`,
-    spiffeId: spiffeIdOf(organization, digest),
+    spiffeId: identity.spiffeId,
+    instance: identity.instance,
+    identity: identity as unknown as AdmittedCaller['identity'],
     policyHash: `sha256/${'p'.repeat(43)}`,
     policySigner: pack.officer.kid,
     exchangeHash: `sha256/${'x'.repeat(43)}`,
     proofJws: 'aaa.bbb.ccc',
+    passportChain: ['a.root.token'],
     ...overrides,
   };
 }
 
 function requestFrom(organization: string, overrides: Record<string, unknown> = {}): ExchangeRequest {
-  const caller = callerOf(organization);
   const clinic = packOf('clinic');
   return {
-    subject: { type: 'agent', id: caller.spiffeId, properties: { instance: 'i-01' } },
+    subject: { type: 'agent', id: spiffeIdOf(organization, digestOf(organization)), properties: { instance: 'i-01' } },
     action: { name: 'exchange' },
     resource: { type: 'dataset', id: 'clinic-records' },
     context: {
@@ -65,13 +109,36 @@ function requestFrom(organization: string, overrides: Record<string, unknown> = 
       rawRecords: false,
       freeText: false,
       purpose: 'cohort-feasibility',
-      passportDepth: clinic.trust.boundary.passportScope.depth,
+      passportDepth: 0,
       passportKMin: clinic.trust.boundary.passportScope.kMin,
       passportKMax: clinic.trust.boundary.passportScope.kMax,
       ...overrides,
     },
   } as ExchangeRequest;
 }
+
+/** The passport the stubbed check reports as admitted; the chain itself is checked elsewhere. */
+const ADMITTED_PASSPORT: AdmittedPassport = {
+  jti: '0123456789abcdef',
+  chainId: '0123456789abcdef',
+  taskId: 'fedcba9876543210',
+  depth: 0,
+  maxDepth: 2,
+  issuer: `spiffe://${hostnameOf('clinic')}/cohort-agent/node/45ef61b52212/i-01`,
+  audience: `spiffe://${hostnameOf('lab-a')}/cohort-agent/node/45ef61b52212/i-01`,
+  issuedAt: '2026-12-27T12:00:00.000Z',
+  expiresAt: '2026-12-27T12:15:00.000Z',
+  exchangeHash: `sha256/${'x'.repeat(43)}`,
+  scopeHash: `sha256/${'s'.repeat(43)}`,
+  scope: {
+    attributeClasses: ['age.band', 'biomarker.x.presence', 'dx.c50'],
+    outputKinds: ['range'],
+    kMin: 10,
+    kMax: 20,
+    roundingWidthMin: 20,
+    notAfter: '2026-12-27T12:15:00.000Z',
+  },
+};
 
 /**
  * The responder's state machine, with the real engine of a committed policy set
@@ -84,8 +151,11 @@ function requestFrom(organization: string, overrides: Record<string, unknown> = 
 describe('the responder-side handshake', () => {
   let service: InboundHandshakeService;
   let receipts: RecordingReceipts;
+  let admitted: AdmittedExchangeStore;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
+  /** What the passport check answers. The chain itself is `@cohort-agent/passport`'s suite. */
+  let passportAnswer: PassportCheck;
 
   beforeAll(async () => {
     const organization = 'lab-a';
@@ -96,23 +166,87 @@ describe('the responder-side handshake', () => {
     evaluate = vi.spyOn(engine, 'evaluate');
 
     receipts = new RecordingReceipts();
-    const config = {
-      organization,
-      boundary: pack.trust.boundary,
-    } as unknown as NodeConfig;
-    service = new InboundHandshakeService(config, receipts, { engine } as unknown as BoundaryService);
+    passportAnswer = { ok: true, chain: {} as never, admitted: ADMITTED_PASSPORT };
+    const passports = {
+      verify: async (): Promise<PassportCheck> => passportAnswer,
+    } as unknown as PassportService;
+    admitted = new AdmittedExchangeStore();
+    service = new InboundHandshakeService(receipts, { engine } as unknown as BoundaryService, passports, admitted);
   });
 
   const decide = async (organization: string, request: ExchangeRequest, overrides: Partial<AdmittedCaller> = {}) =>
     await service.decide({
-      caller: callerOf(organization, { exchangeHash: await exchangeHash(request), ...overrides }),
+      caller: await callerOf(organization, { exchangeHash: await exchangeHash(request), ...overrides }),
       exchangeRequest: request,
     });
+
+  /**
+   * The responder has to remember what it agreed to, or a later message on the session can only be
+   * checked against itself — and a message's contents are not a credential (SUP-1248).
+   */
+  it('records what it admitted, so a later message can be bound to it', async () => {
+    const request = requestFrom('clinic');
+    const decision = await decide('clinic', request);
+    expect(decision.outcome).toBe('ADMITTED');
+
+    const [recorded] = admitted.live();
+    expect(recorded?.exchangeHash).toBe(hexDigest(decision.exchangeHash));
+    expect(recorded?.callerHost).toBe('clinic.conf-apps.superprotocol.dev');
+    expect(recorded?.proposal.minSampleSize).toBe(request.context.minSampleSize);
+    expect(recorded?.proposal.attributeClasses).toEqual(request.context.attributeClasses);
+    // And it is only findable for the caller it was admitted for.
+    expect(admitted.find(hexDigest(decision.exchangeHash), 'pharma.conf-apps.superprotocol.dev')).toBeNull();
+  });
+
+  it('records nothing for a request it did not admit', async () => {
+    const request = requestFrom('clinic');
+    // Below the Clinic's own floor, so its engine yields no permit.
+    request.context.minSampleSize = 1;
+    const declined = await decide('clinic', request);
+    expect(declined.outcome).toBe('DECLINED');
+    expect(admitted.find(hexDigest(declined.exchangeHash), 'clinic.conf-apps.superprotocol.dev')).toBeNull();
+  });
 
   it('admits a request whose principal is the caller the gate attested', async () => {
     const decision = await decide('clinic', requestFrom('clinic'));
     expect(decision.outcome).toBe('ADMITTED');
-    expect(decision.passport?.exchangeHash).toBe(decision.exchangeHash);
+    expect(decision.passport?.jti).toBe(ADMITTED_PASSPORT.jti);
+    expect(decision.passport?.scope).toEqual(ADMITTED_PASSPORT.scope);
+  });
+
+  it('blocks a caller whose passport chain the check refused, before the engine', async () => {
+    // A widened scope is a caller this node will not serve. It is not DECLINED: no boundary
+    // declined anything, and the engine was never asked (ADR-003 item 4, ADR-005 item 3).
+    const request = requestFrom('clinic');
+    passportAnswer = {
+      ok: false,
+      stage: 'narrowing',
+      reason: 'passport.scope-widened',
+      detail: 'k-ceiling-falls: kMax rose from 20 to 50',
+      link: 1,
+    };
+    evaluate.mockClear();
+
+    const decision = await decide('clinic', request);
+    expect(decision.outcome).toBe('BLOCKED');
+    expect(decision.stage).toBe('passport.narrowing');
+    expect(decision.reason).toContain('passport.scope-widened');
+    expect(decision.reason).toContain('k-ceiling-falls');
+    expect(decision.passport).toBeUndefined();
+    expect(evaluate).not.toHaveBeenCalled();
+
+    passportAnswer = { ok: true, chain: {} as never, admitted: ADMITTED_PASSPORT };
+  });
+
+  it('errors on an envelope whose summary does not describe the document it carries', async () => {
+    // The gate established every fact itself; the node still checks that the document it
+    // forwarded is the one those facts summarise, because the passport chain is verified
+    // against the identity key inside it.
+    const request = requestFrom('clinic');
+    const decision = await decide('clinic', request, { keyId: 'some-other-key' });
+    expect(decision.outcome).toBe('ERROR');
+    expect(decision.stage).toBe('error.pre-check');
+    expect(decision.reason).toContain('identity key');
   });
 
   it('refuses a request whose principal is somebody else, before the engine', async () => {
@@ -142,7 +276,7 @@ describe('the responder-side handshake', () => {
   it('refuses a request that does not hash to what the caller was attested for', async () => {
     const request = requestFrom('clinic');
     const decision = await service.decide({
-      caller: callerOf('clinic', { exchangeHash: `sha256/${'z'.repeat(43)}` }),
+      caller: await callerOf('clinic', { exchangeHash: `sha256/${'z'.repeat(43)}` }),
       exchangeRequest: request,
     });
     expect(decision.outcome).toBe('ERROR');
@@ -174,7 +308,7 @@ describe('the responder-side handshake', () => {
   });
 
   it('reports an envelope the published schema does not describe as an error', async () => {
-    const decision = await service.decide({ caller: callerOf('clinic'), exchangeRequest: { nonsense: true } });
+    const decision = await service.decide({ caller: await callerOf('clinic'), exchangeRequest: { nonsense: true } });
     expect(decision.outcome).toBe('ERROR');
     expect(decision.stage).toBe('error.protocol');
   });
@@ -191,7 +325,7 @@ describe('the responder-side handshake', () => {
   it('records an outcome receipt for every answer it gives, errors included', async () => {
     const before = receipts.named(SPAN.handshakeOutcome).length;
     await decide('clinic', requestFrom('clinic'));
-    await service.decide({ caller: callerOf('clinic'), exchangeRequest: { nonsense: true } });
+    await service.decide({ caller: await callerOf('clinic'), exchangeRequest: { nonsense: true } });
     const outcomes = receipts.named(SPAN.handshakeOutcome).slice(before);
     expect(outcomes.map((span) => span.attributes.outcome)).toEqual(['ADMITTED', 'ERROR']);
     expect(outcomes.at(-1)?.status).toBe('error');

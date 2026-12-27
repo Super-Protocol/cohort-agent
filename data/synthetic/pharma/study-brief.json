@@ -2,6 +2,10 @@
   "SYNTHETIC DATA": "SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.",
   "studyId": "sp-demo-01",
   "purpose": "cohort-feasibility",
+  "datasetId": "clinic-records",
+  "peerOrganizations": [
+    "clinic"
+  ],
   "criteria": [
     {
       "id": "dx.primary",

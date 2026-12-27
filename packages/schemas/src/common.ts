@@ -45,46 +45,49 @@ export const agentSpiffeIdSchema = z
     'must be spiffe://<trust-domain>/cohort-agent/<component>/<digest12>',
   );
 
+/**
+ * The **per-instance** SPIFFE ID of one running workload: the stable id above
+ * with the instance appended, which is what the agent passport puts in `iss`,
+ * `sub` and `aud` and what a node's identity document derives from `spiffeId`
+ * and `instance` (ADR-005 item 1).
+ *
+ * It is deliberately not the Cedar principal: a principal has to be derivable
+ * from the pack, and the instance is random per process start.
+ */
+export const workloadSpiffeIdSchema = z
+  .string()
+  .regex(
+    /^spiffe:\/\/[a-z0-9.-]+\/cohort-agent\/[a-z0-9-]+\/[0-9a-f]{12}\/[a-z0-9][a-z0-9._:-]{0,63}$/,
+    'must be spiffe://<trust-domain>/cohort-agent/<component>/<digest12>/<instance>',
+  );
+
+/**
+ * Why an exchange is being asked for. A closed list, because it travels in the
+ * Cedar context and in the passport, and the two must mean the same thing.
+ */
+export const purposeSchema = z.enum(['cohort-feasibility', 'cohort-refinement']);
+
 /** A hostname as it appears in a pack, an identity document or a handshake. */
 export const hostnameSchema = z
   .string()
   .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/, 'must be a DNS hostname');
 
+/**
+ * A key id: the RFC 7638 JWK thumbprint a document labels a key with.
+ *
+ * Base64url, so it is **not** a boundary token — thumbprints are mixed case and the token
+ * pattern is not. Nothing with a key id in it crosses an organization boundary as data; it
+ * travels in documents a peer fetched and verified.
+ */
+export const keyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,86}$/, 'must be a base64url key id');
+
 /** A bare hex digest, as a listing and an organization pack declare one. */
 export const evidenceDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'must be 64 lower-case hex digits');
 
-/**
- * The two spellings of one digest, and how to get from either to the other.
- *
- * The handshake documents write a digest as `sha256/<base64url>` (ADR-001, the
- * framing the platform's evidence bundle uses) and the A2A messages write it as
- * 64 lower-case hex (`$defs/sha256` in `a2a/common.schema.json`). Both are the
- * same 32 bytes, and a node that carries an exchange hash from a handshake into a
- * `CohortCriteria` has to cross between them — so the crossing is one function
- * here rather than an inline `Buffer.from` wherever it comes up.
- *
- * Unifying the two spellings is a change to published schemas and to the
- * handshake proof those schemas are compared inside, so it is a follow-up rather
- * than something SUP-1248 does on the way past; until then this is the seam, and
- * it is lossless in both directions.
- */
-export function boundaryHash(documentHashValue: string): string {
-  const match = /^sha256\/([A-Za-z0-9_-]{43})$/.exec(documentHashValue);
-  if (match?.[1] === undefined) {
-    throw new TypeError(`${documentHashValue} is not a sha256/<base64url> digest`);
-  }
-  return Buffer.from(match[1], 'base64url').toString('hex');
-}
-
-/** The inverse of {@link boundaryHash}: 64 hex to `sha256/<base64url>`. */
-export function documentHash(boundaryHashValue: string): string {
-  if (!/^[a-f0-9]{64}$/.test(boundaryHashValue)) {
-    throw new TypeError(`${boundaryHashValue} is not 64 lower-case hex digits`);
-  }
-  return `sha256/${Buffer.from(boundaryHashValue, 'hex').toString('base64url')}`;
-}
-
 export type Sha256 = z.infer<typeof sha256Schema>;
 export type AgentSpiffeId = z.infer<typeof agentSpiffeIdSchema>;
+export type WorkloadSpiffeId = z.infer<typeof workloadSpiffeIdSchema>;
+export type KeyId = z.infer<typeof keyIdSchema>;
+export type ExchangePurpose = z.infer<typeof purposeSchema>;
 export type Hostname = z.infer<typeof hostnameSchema>;
 export type EvidenceDigest = z.infer<typeof evidenceDigestSchema>;

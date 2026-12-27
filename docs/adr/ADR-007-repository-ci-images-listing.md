@@ -86,7 +86,11 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    convention; and the corpus travels **in the `records-mcp` image** rather than in a volume, so
    the deployment digest covers the notes as well as the code and the data on screen is the data
    in the attested workload. `data/synthetic/**/*.json` is excluded from the formatter, because a
-   formatter editing a generated file would break the byte-for-byte check.
+   formatter editing a generated file would break the byte-for-byte check. Which directory of that
+   corpus a deployment serves is the **pack's** `datasetId`, read by `records-mcp` from the pack
+   the chart mounts — not a chart value, which would be rendered into the manifest and make every
+   role attest to a different digest (item 6). The same reasoning puts the study brief in the pack
+   (`trust.study`).
 
 ## Alternatives considered
 

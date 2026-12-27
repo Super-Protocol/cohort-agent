@@ -1,0 +1,359 @@
+import type { AdmittedSession, DraftCohortResult } from '@cohort-agent/egress';
+import { hexDigest, PinnedChannel, type PinnedChannelOptions } from '@cohort-agent/peer-attestation';
+import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
+
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { admittedSessionOf } from '../egress/admitted-session.js';
+import { cohortHandleFor } from '../egress/cohort-handle.js';
+import { EgressService } from '../egress/egress.service.js';
+import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
+import { ClinicAgentService } from './clinic-agent.service.js';
+import type { CohortAssessment } from './contracts.js';
+import { PharmaAgentService } from './pharma-agent.service.js';
+import { SessionStateService } from './session-state.service.js';
+
+const EVIDENCE_PATH = '/.well-known/swarm-evidence';
+
+/**
+ * What drives a session on a real deployment (SUP-1269 decision, 2026-12-27).
+ *
+ * Measured on `cohort-dev`: nothing outside a Pod can reach `/internal/*` on a published cluster
+ * space, and an unpublished space's hostname is not routable in-cluster. So the only thing that
+ * can begin the first act is a decision the node makes itself — an officer-signed trigger in the
+ * pack would put a runbook step inside a signed trust document, and an operator endpoint on the
+ * gate would reopen the surface the gate exists to close.
+ *
+ * The mandate is the one the pack already carries, with no new parameter: a node that holds a
+ * study brief is the requester, the peers it may talk to are the pack's peers, and where they are
+ * and which digests are approved for them stay the pack's answer. On start the node waits until
+ * its own evidence and the peer's evidence are readable — a cluster space that is not published
+ * yet is a retry, not a failure — then initiates. Nothing about the handshake is relaxed by being
+ * started here: the peer is attested first and the node evaluates its own proposal against its own
+ * boundary before anything is sent.
+ *
+ * It is also where a cohort answer is carried back. The Clinic acknowledges a `CohortCriteria` at
+ * once and reads its notes off the request (`InternalController`), so by the time there is
+ * something to say the caller holds no open request — the answer therefore travels as a message of
+ * its own, over a session the Clinic opens in the other direction, which is the same path it uses
+ * to reach a laboratory.
+ */
+@Injectable()
+export class CohortDriverService implements OnApplicationBootstrap, OnApplicationShutdown {
+  readonly #logger = new Logger(CohortDriverService.name);
+  #opening: Promise<void> | null = null;
+  #stopped = false;
+  #readinessAttempts = 0;
+
+  constructor(
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
+    @Inject(CHANNEL_OPTIONS) private readonly channelOptions: ChannelOptionsFactory,
+    @Inject(OutboundHandshakeService) private readonly handshake: OutboundHandshakeService,
+    @Inject(EgressService) private readonly egress: EgressService,
+    @Inject(ClinicAgentService) private readonly clinic: ClinicAgentService,
+    @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
+    @Inject(SessionStateService) private readonly sessions: SessionStateService,
+  ) {}
+
+  /**
+   * Start the opening act, if this node is the one that asks.
+   *
+   * Not awaited: a Pod must become ready whether or not its peers are published yet, and the
+   * readiness probe answers on `/healthz` while this is still retrying. The promise is kept so
+   * `openingAct` can be awaited by a suite and so shutdown can stop waiting on it.
+   */
+  onApplicationBootstrap(): void {
+    if (!this.pharma.hasBrief) return;
+    if (this.config.driver.autostart === false) return;
+    this.#opening = this.openingAct().then(
+      () => undefined,
+      (cause: unknown) => {
+        this.#logger.error(`the opening act did not complete: ${messageOf(cause)}`);
+      },
+    );
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    this.#stopped = true;
+    await this.#opening;
+  }
+
+  /** Whatever the bootstrap started, for a suite that wants to wait for it. */
+  get opening(): Promise<void> | null {
+    return this.#opening;
+  }
+
+  /**
+   * How many times an evidence endpoint has been asked.
+   *
+   * A peer that is not published yet is a retry rather than a failure, and "it retried" is not
+   * something a log assertion should have to stand in for.
+   */
+  get readinessAttempts(): number {
+    return this.#readinessAttempts;
+  }
+
+  /**
+   * Put the study brief to each organization it names, one after another.
+   *
+   * The brief says whom it is addressed to and the pack says where those organizations are; a
+   * driver that fanned out to every peer in the pack instead would put a question about the
+   * Clinic's dataset to three laboratories that do not hold it, and would wait for each of them to
+   * be published first.
+   *
+   * Sequential on purpose: each peer is a separate handshake over its own pinned channel, and the
+   * first ADMITTED between two real nodes is what this issue is accepted on — a failure against
+   * one peer must not stop the others, and each one's outcome is logged under its own name.
+   */
+  async openingAct(): Promise<readonly OpeningOutcome[]> {
+    const outcomes: OpeningOutcome[] = [];
+    for (const organization of this.pharma.brief.peerOrganizations) {
+      if (this.#stopped) break;
+      try {
+        outcomes.push(await this.open(organization));
+      } catch (cause) {
+        this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
+        outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
+      }
+    }
+    return outcomes;
+  }
+
+  /** Wait for evidence, handshake, and on ADMITTED send the criteria. */
+  async open(peerOrganization: string): Promise<OpeningOutcome> {
+    const hostname = this.config.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
+    if (hostname === undefined) {
+      return { organization: peerOrganization, stage: 'error', detail: 'not a peer in this organization’s pack' };
+    }
+
+    const ready = await this.#waitForEvidence([this.config.hostname, hostname]);
+    if (!ready) {
+      return { organization: peerOrganization, stage: 'evidence', detail: 'evidence did not become readable' };
+    }
+
+    const proposal = this.pharma.proposal();
+    const decision = await this.handshake.initiate({
+      peerOrganization,
+      datasetId: this.pharma.brief.datasetId,
+      proposal,
+    });
+    if (decision.outcome !== 'ADMITTED') {
+      this.#logger.log(`${peerOrganization}: ${decision.outcome} at ${decision.stage}`);
+      return { organization: peerOrganization, stage: 'handshake', decision };
+    }
+
+    const session = admittedSessionOf({
+      decision,
+      proposal,
+      // The peer's own SPIFFE id is in the identity document the verifier read; what the session
+      // needs it for is the trust domain, which *is* the evidence hostname (architecture 1.2), and
+      // the digest segment is not compared by anything downstream of here.
+      peerSpiffeId: `spiffe://${hostname}/cohort-agent/node/${'0'.repeat(12)}`,
+      cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
+      policyHash: decision.policyHash ?? '',
+    });
+
+    const criteria = this.pharma.criteriaFor(session.exchangeHash);
+    const sent = await this.egress.sendToPeer({
+      hostname,
+      request: {
+        schema: 'CohortCriteria',
+        envelope: dataEnvelope(`criteria-${session.exchangeHash}`, criteria),
+        session,
+      },
+      // The purpose and the criterion ids are the requester's to declare: they are what opens the
+      // exchange, and the responder's vocabulary for a later result is drawn from them (SUP-1244).
+      vocabulary: {
+        purposes: [criteria.purpose],
+        criterionIds: criteria.criteria.map((criterion) => criterion.id),
+        criterionValues: criterionValuesOf(criteria),
+      },
+    });
+    if (sent.decision === 'reject') {
+      return { organization: peerOrganization, stage: 'egress', detail: `${sent.rule}: ${sent.reason}`, decision };
+    }
+    this.#logger.log(`${peerOrganization}: ADMITTED, criteria sent for ${session.exchangeHash}`);
+    return { organization: peerOrganization, stage: 'criteria-sent', decision, session, response: sent.response };
+  }
+
+  /**
+   * Read the Clinic's notes for an admitted exchange and, when the Clinic can answer on its own,
+   * carry the result back.
+   *
+   * Called off the request by `InternalController`, so nothing here is on a caller's clock. When
+   * the agent concludes that a laboratory is needed the result is not this node's to send yet: the
+   * cohort still depends on a PSI run with a laboratory (SUP-1246), and a result sent now would
+   * answer a narrower question than the one that was asked.
+   */
+  async respondToCriteria(args: { criteria: CohortCriteria; session: AdmittedSession }): Promise<CohortAssessment> {
+    const assessment = await this.clinic.assess(args.criteria);
+    this.sessions.recordAssessment(assessment);
+    if (assessment.decision !== 'answerable') {
+      this.#logger.log(
+        `${args.criteria.exchangeHash}: ${assessment.decision}; the result waits on a laboratory (SUP-1246)`,
+      );
+      return assessment;
+    }
+    await this.#reportCohortResult(args.session, assessment);
+    return assessment;
+  }
+
+  /**
+   * The Clinic's own answer, as a message of its own.
+   *
+   * It goes out over a session the Clinic opens to the requester's organization, because the
+   * request the criteria arrived on was acknowledged long before there was anything to say. The
+   * exact count goes in as a draft and the egress gateway is what turns it into a bucket of the
+   * admitted width or a suppression marker below the admitted `k` — the node does not round it
+   * first, or a second place could get it wrong and the gateway's receipt would describe a number
+   * it did not produce.
+   */
+  async #reportCohortResult(inbound: AdmittedSession, assessment: CohortAssessment): Promise<void> {
+    const organization = this.config.peers.find(
+      (peer) => peer.hostname === trustDomainOf(inbound.peerSpiffeId),
+    )?.organization;
+    const hostname = trustDomainOf(inbound.peerSpiffeId);
+    if (organization === undefined) {
+      this.#logger.warn(`no peer of this pack answers on ${hostname}; the result has nowhere to go`);
+      return;
+    }
+
+    const proposal: ExchangeProposal = {
+      outputKind: 'range',
+      minSampleSize: inbound.scope.minSampleSize,
+      roundingWidth: inbound.scope.roundingWidth,
+      attributeClasses: [...inbound.scope.attributeClasses],
+      rawRecords: false,
+      freeText: false,
+      purpose: 'cohort-feasibility',
+    };
+    const decision = await this.handshake.initiate({
+      peerOrganization: organization,
+      datasetId: assessment.datasetId,
+      proposal,
+    });
+    if (decision.outcome !== 'ADMITTED') {
+      this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
+      return;
+    }
+
+    const outbound = admittedSessionOf({
+      decision,
+      proposal,
+      peerSpiffeId: inbound.peerSpiffeId,
+      cohortHandle: inbound.cohortHandle ?? cohortHandleFor(inbound.exchangeHash),
+      policyHash: decision.policyHash ?? '',
+    });
+    const draft: DraftCohortResult = {
+      messageType: 'CohortResult',
+      exchangeHash: outbound.exchangeHash,
+      cohortHandle: outbound.cohortHandle ?? cohortHandleFor(outbound.exchangeHash),
+      cohortSize: { kind: 'count', n: assessment.matchingCount },
+      dropoutFactor: assessment.dropout.map((entry) => ({
+        criterionId: entry.criterionId,
+        share: { kind: 'exact', value: entry.share },
+      })),
+      // The step the number came out of: `agent.conclusion`, which is what a reader checking this
+      // result is pointed at (ADR-006 verify step 7).
+      provenance: { policyHash: outbound.policyHash, receiptSpanIds: [assessment.conclusionSpanId] },
+    };
+    const sent = await this.egress.sendToPeer({
+      hostname,
+      request: {
+        schema: 'CohortResult',
+        envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),
+        session: outbound,
+        budget: { remainingForChain: 1, remainingForDay: 1 },
+      },
+      vocabulary: { criterionIds: assessment.dropout.map((entry) => entry.criterionId) },
+    });
+    if (sent.decision === 'reject') {
+      this.#logger.warn(`the egress gateway refused the cohort result: ${sent.rule} — ${sent.reason}`);
+    }
+  }
+
+  /**
+   * Wait until every host's Deployment Evidence is readable.
+   *
+   * Only readability, not verification: `PeerVerifier` is what checks a bundle, and it runs inside
+   * the handshake a moment later. What this answers is "is there a deployment there yet", because
+   * a cluster space that has not been published has no routable hostname at all, and that is a
+   * retry rather than a refusal.
+   */
+  async #waitForEvidence(hostnames: readonly string[]): Promise<boolean> {
+    const deadline = Date.now() + this.config.driver.readinessTimeoutMs;
+    const pending = new Set(hostnames);
+    while (pending.size > 0) {
+      if (this.#stopped) return false;
+      for (const hostname of [...pending]) {
+        if (await this.#evidenceReadable(hostname)) pending.delete(hostname);
+      }
+      if (pending.size === 0) break;
+      if (Date.now() >= deadline) {
+        this.#logger.warn(`evidence is still unreadable for ${[...pending].join(', ')}`);
+        return false;
+      }
+      this.#logger.log(`waiting for evidence on ${[...pending].join(', ')}`);
+      await sleep(this.config.driver.readinessIntervalMs);
+    }
+    return true;
+  }
+
+  async #evidenceReadable(hostname: string): Promise<boolean> {
+    this.#readinessAttempts += 1;
+    const channel = new PinnedChannel({ hostname, ...this.channelOptions(hostname) } as PinnedChannelOptions);
+    try {
+      const response = await channel.fetch(`${channel.origin}${EVIDENCE_PATH}`, {
+        headers: { accept: 'application/json' },
+      });
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      await channel.close();
+    }
+  }
+}
+
+/** What one peer's opening act came to. */
+export interface OpeningOutcome {
+  readonly organization: string;
+  readonly stage: 'evidence' | 'handshake' | 'egress' | 'criteria-sent' | 'error';
+  readonly decision?: HandshakeDecision;
+  readonly session?: AdmittedSession;
+  readonly response?: unknown;
+  readonly detail?: string;
+}
+
+/** The A2A envelope a boundary message travels in: one DataPart, nothing else. */
+export function dataEnvelope(messageId: string, payload: unknown): unknown {
+  return { kind: 'message', messageId, role: 'agent', parts: [{ kind: 'data', data: payload }] };
+}
+
+function trustDomainOf(spiffeId: string): string {
+  return /^spiffe:\/\/([^/]+)\//.exec(spiffeId)?.[1] ?? '';
+}
+
+/**
+ * Every enum value the criteria name, so the string rule admits exactly those and nothing else.
+ *
+ * A criterion's value is the requester's declaration, like the criterion id itself; collecting it
+ * here is what keeps the gateway's vocabulary the *admitted* one rather than a node-wide list.
+ */
+function criterionValuesOf(criteria: CohortCriteria): string[] {
+  const values = new Set<string>();
+  for (const criterion of criteria.criteria) {
+    if (typeof criterion.value === 'string') values.add(criterion.value);
+    else if (Array.isArray(criterion.value)) for (const value of criterion.value) values.add(value);
+  }
+  return [...values];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

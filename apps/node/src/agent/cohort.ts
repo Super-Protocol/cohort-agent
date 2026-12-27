@@ -69,6 +69,15 @@ export interface AssembleArgs {
   /** References of the notes that were read, in the order they were read. */
   readonly notesReadIds: readonly string[];
   readonly notesRefused: number;
+  /**
+   * Whether a tool answer was cut by its limit.
+   *
+   * `records-mcp` reports it and its own contract says a truncated list must not be read as the
+   * whole corpus. A coverage conclusion over a list that was cut is a claim about notes nobody
+   * looked at, so it is not drawn at all: the run is `not-answerable` and the count it did reach
+   * is reported as what it is.
+   */
+  readonly truncated: boolean;
   readonly findings: readonly NoteFinding[];
   /**
    * For each requested attribute class, the notes the corpus-wide probe matched.
@@ -85,7 +94,17 @@ export interface AssembleArgs {
   readonly probeMatches: ReadonlyMap<string, readonly string[]>;
 }
 
-export function assembleAssessment(args: AssembleArgs): CohortAssessment {
+/**
+ * The conclusion, minus the one thing arithmetic cannot know.
+ *
+ * `conclusionSpanId` is a fact about a receipt that does not exist until the step is recorded, so
+ * it is not this function's to invent: `ClinicAgentService` adds it when it writes the receipt. A
+ * placeholder here would put an empty string into a document whose every string is a boundary
+ * token.
+ */
+export type AssembledAssessment = Omit<CohortAssessment, 'conclusionSpanId'>;
+
+export function assembleAssessment(args: AssembleArgs): AssembledAssessment {
   const { criteria, findings } = args;
 
   // The funnel, criterion by criterion in the order Pharma asked for them. The
@@ -114,13 +133,19 @@ export function assembleAssessment(args: AssembleArgs): CohortAssessment {
     .map((entry) => entry.attributeClass)
     .sort();
 
-  const decision = decide({ notesRead: read.size, extracted: findings.length, missing: missingAttributeClasses });
+  const decision = decide({
+    notesRead: read.size,
+    extracted: findings.length,
+    truncated: args.truncated,
+    missing: missingAttributeClasses,
+  });
 
   return {
     datasetId: args.datasetId,
     exchangeHash: args.exchangeHash,
     notesConsidered: args.notesConsidered,
     notesRead: read.size,
+    truncated: args.truncated,
     notesRefused: args.notesRefused,
     matchingCount: standing.length,
     dropout,
@@ -139,16 +164,22 @@ export function assembleAssessment(args: AssembleArgs): CohortAssessment {
 /**
  * The decision.
  *
- * `not-answerable` covers both ways a run can fail to see the records: nothing to
- * read, and nothing successfully extracted from what was read. The second is the
- * one that matters — a model outage refuses every batch, which leaves *every*
- * requested attribute class looking unreported, and a run that then said
- * "needs-lab" would be asking a laboratory for a class the Clinic records
- * perfectly well. A conclusion about coverage needs at least one note somebody
- * actually read.
+ * `not-answerable` covers the three ways a run can fail to see the records: nothing
+ * to read, nothing successfully extracted from what was read, and a tool answer
+ * that was cut by its limit. The second is the one that matters most — a model
+ * outage refuses every batch, which leaves *every* requested attribute class
+ * looking unreported, and a run that then said "needs-lab" would be asking a
+ * laboratory for a class the Clinic records perfectly well. A conclusion about
+ * coverage needs at least one note somebody actually read, and it needs the list
+ * of notes to have been whole.
  */
-function decide(args: { notesRead: number; extracted: number; missing: readonly string[] }): CohortDecision {
-  if (args.notesRead === 0 || args.extracted === 0) return 'not-answerable';
+function decide(args: {
+  notesRead: number;
+  extracted: number;
+  truncated: boolean;
+  missing: readonly string[];
+}): CohortDecision {
+  if (args.notesRead === 0 || args.extracted === 0 || args.truncated) return 'not-answerable';
   return args.missing.length > 0 ? 'needs-lab' : 'answerable';
 }
 

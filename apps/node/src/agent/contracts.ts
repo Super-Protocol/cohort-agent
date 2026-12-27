@@ -119,6 +119,8 @@ export interface CohortAssessment {
   readonly notesRead: number;
   /** Notes whose extraction the vocabulary refused; they never join the cohort. */
   readonly notesRefused: number;
+  /** True when a tool answer was cut by its limit, which makes the run `not-answerable`. */
+  readonly truncated: boolean;
   /** Exact count of notes satisfying every answerable criterion. Bounded on egress. */
   readonly matchingCount: number;
   readonly dropout: readonly CriterionDropout[];
@@ -126,6 +128,16 @@ export interface CohortAssessment {
   /** Requested attribute classes no note reports. Empty means the Clinic can answer alone. */
   readonly missingAttributeClasses: readonly string[];
   readonly decision: CohortDecision;
+  /**
+   * Span id of this assessment's `agent.conclusion` receipt. Added by
+   * `ClinicAgentService` when it writes that receipt, not by `assembleAssessment`.
+   *
+   * What a `CohortResult` built from it cites in `provenance.receiptSpanIds`: the published schema
+   * requires at least one, and the right one is the step the number came out of — a reader
+   * checking the result is pointed at the receipt that recorded the decision rather than at
+   * nothing.
+   */
+  readonly conclusionSpanId: string;
   /** Present exactly when `decision` is `needs-lab`: the class a laboratory must supply. */
   readonly labRequest?: { readonly attributeClass: string };
 }

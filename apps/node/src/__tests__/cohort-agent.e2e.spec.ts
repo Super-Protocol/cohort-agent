@@ -1,87 +1,101 @@
+import { hexDigest } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import { boundaryHash, type CohortCriteria } from '@cohort-agent/schemas';
+import type { CohortCriteria } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
+import { GatedModel } from '../agent/__tests__/gated-model.js';
 import { CLINIC_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
 import type { CohortAssessment } from '../agent/contracts.js';
-import { admittedSessionFrom } from '../egress/admitted-session.js';
-import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer } from './harness.js';
+import { admittedSessionOf } from '../egress/admitted-session.js';
+import { cohortHandleFor } from '../egress/cohort-handle.js';
+import { SESSION_HEADER } from '../egress/session-header.js';
+import { Cohort, hostnameOf, type Peer } from './harness.js';
 import type { RecordingReceipts } from './recording-receipts.js';
 
 /**
- * Pharma asks, the Clinic reads its own notes, and the Clinic decides a laboratory
- * is needed — end to end, over the real gate, the real pinned channel, both Cedar
- * engines, the real MCP server and the real egress gateway.
+ * Pharma asks, the Clinic reads its own notes, and the Clinic decides a laboratory is needed — end
+ * to end, over the real gate, the real pinned channel, both Cedar engines, the real MCP server and
+ * the real egress gateway.
  *
- * The one stand-in is the model (`DeterministicModel`), because a test cannot
- * predict a language model's prose. Everything the agent does *with* a completion
- * — validating it against the vocabulary, counting, deciding, refusing — is the
- * real code, and the live endpoint is covered by `agent/__tests__/router-model.spec.ts`.
+ * The opening act is the node's own (`CohortDriverService`, SUP-1269 decision): on `cohort-dev`
+ * nothing outside a Pod can reach `/internal/*`, so the only thing that can begin the first act is
+ * a decision the node makes itself. This suite drives it the way a deployment does, with
+ * `autostartDriver` off so that the promise is the suite's to hold.
  *
- * What this suite is for is the seam SUP-1248 adds: that a typed question crosses
- * one boundary, that the reading happens inside the other perimeter, and that the
- * agent's own prose cannot follow the answer out.
+ * The one stand-in is the model, because a test cannot predict a language model's prose.
+ * Everything the agent does *with* a completion — validating it against the vocabulary, counting,
+ * deciding, refusing — is the real code, and the live endpoint is covered by
+ * `agent/__tests__/router-model.spec.ts`.
  */
 describe('Pharma → Clinic → "a laboratory is needed"', () => {
   let cohort: Cohort;
   let pharma: Peer;
   let clinic: Peer;
-  let criteria: CohortCriteria;
+  let model: GatedModel;
+  let exchangeHash: string;
   let assessment: CohortAssessment;
+  /** The acknowledgement, and whether the agent had finished when it arrived. */
+  let acknowledgement: unknown;
+  let heldWhenAcknowledged: number;
 
   beforeAll(async () => {
+    model = new GatedModel(new DeterministicModel());
     cohort = await Cohort.start(['pharma', 'clinic'], {
       datasets: { clinic: CLINIC_DATASET },
       studyBriefs: { pharma: PHARMA_BRIEF },
-      models: { clinic: new DeterministicModel() },
+      models: { clinic: model },
     });
     pharma = cohort.peer('pharma');
     clinic = cohort.peer('clinic');
 
-    // 1. The handshake. Nothing of the question crosses before this is ADMITTED:
-    //    the hello carries the hash of the exchange request and not its body.
-    const decision = await pharma.handshake.initiate({
-      peerOrganization: 'clinic',
-      datasetId: 'clinic-records',
-      proposal: { ...CLINIC_PROPOSAL },
-    });
-    expect(decision.outcome).toBe('ADMITTED');
+    // The opening act: wait for evidence, attest the peer, evaluate our own proposal, handshake,
+    // and send the criteria through the egress gateway. Nothing of the question crosses before
+    // ADMITTED — the hello carries the hash of the exchange request and not its body.
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    acknowledgement = outcome?.response;
+    // Still shut: the acknowledgement came back while the agent was waiting on its first
+    // completion, which is the whole point of answering off the request.
+    heldWhenAcknowledged = model.held;
 
-    // 2. Pharma's typed question, through its own egress gateway.
-    criteria = pharma.pharmaAgent.criteriaFor(boundaryHash(decision.exchangeHash));
-    const result = await pharma.egress.send({
-      peerHostname: hostnameOf('clinic'),
-      gateSessionId: decision.sessionId ?? '',
-      schema: 'CohortCriteria',
-      payload: criteria,
-      session: admittedSessionFrom({
-        decision,
-        proposal: { ...CLINIC_PROPOSAL },
-        peerSpiffeId: `spiffe://${hostnameOf('clinic')}/cohort-agent/node/45ef61b52212`,
-        policyHash: decision.policyHash ?? '',
-      }),
-    });
-
-    expect(result.decision).toBe('allow');
-    if (result.decision !== 'allow') throw new Error('the criteria did not pass Pharma’s own gateway');
-    // The Clinic's gate relays its node's answer: the question was accepted and the
-    // agent ran behind it.
-    expect(result.response).toMatchObject({ accepted: true, schema: 'CohortCriteria' });
-
-    const recorded = clinic.sessionState.assessment(criteria.exchangeHash);
+    exchangeHash = hexDigest(outcome?.decision?.exchangeHash ?? '');
+    model.release();
+    await clinic.sessionState.quiet();
+    const recorded = clinic.sessionState.assessment(exchangeHash);
     expect(recorded).not.toBeNull();
     assessment = recorded as CohortAssessment;
-  }, 60_000);
+  }, 120_000);
 
   afterAll(async () => {
+    model.release();
     await cohort.stop();
+  });
+
+  it('is the node itself that starts the session', () => {
+    const outcome = pharma.receipts.named(SPAN.handshakeOutcome).at(-1);
+    expect(outcome?.attributes.outcome).toBe('ADMITTED');
+    // The driver reached the handshake in process; on a deployment the same path is
+    // `POST /internal/handshake/initiate`, which only this Pod can reach.
+    expect(clinic.nodeRequests).toContain('/internal/exchange');
+  });
+
+  /**
+   * Item 2 of the CTO's review, as the property rather than as a timing: the caller is answered
+   * while the agent is still waiting on its first completion. Against the live Router the run is
+   * thirteen completions and the channel's headers timeout is 15 s, so an acknowledgement that
+   * waited for it would have failed on the stand after the allow receipt was already written.
+   */
+  it('acknowledges before the agent has read anything', () => {
+    expect(acknowledgement).toMatchObject({ accepted: true, schema: 'CohortCriteria' });
+    expect(heldWhenAcknowledged).toBeGreaterThan(0);
   });
 
   it('reads the Clinic’s own notes inside the Clinic’s perimeter', () => {
     expect(assessment.datasetId).toBe('clinic-records');
     expect(assessment.notesConsidered).toBe(120);
     expect(assessment.notesRead).toBe(120);
+    expect(assessment.truncated).toBe(false);
   });
 
   it('answers the recorded criteria with the cohort the corpus holds', () => {
@@ -91,7 +105,7 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
   it('decides a laboratory is needed, and says which attribute class for', () => {
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.labRequest).toEqual({ attributeClass: 'biomarker.x.presence' });
-    expect(clinic.sessionState.conclusionLine(criteria.exchangeHash)).toBe(
+    expect(clinic.sessionState.conclusionLine(exchangeHash)).toBe(
       'biomarker.x.presence is not recorded in these notes; a laboratory is needed',
     );
   });
@@ -104,29 +118,21 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
     expect(receipts.named(SPAN.agentConclusion)[0]?.attributes['agent.decision']).toBe('needs-lab');
   });
 
-  it('stores the message that crossed, and records it on Pharma’s side', async () => {
-    const receipts = pharma.receipts as RecordingReceipts;
-    const span = receipts.named(SPAN.egressMessage).at(-1);
+  it('records the message that crossed on Pharma’s side', () => {
+    const span = (pharma.receipts as RecordingReceipts).named(SPAN.egressMessage).at(-1);
     expect(span?.attributes['message.schema']).toBe('CohortCriteria');
     expect(span?.attributes['egress.decision']).toBe('allow');
-
-    const hash = String(span?.attributes['message.hash']);
-    expect(receipts.messages.get(hash)).toEqual(criteria);
   });
 
   /**
-   * Nothing of the inside crossed. The Clinic's receipts and the message store are
-   * what a session bundle is built from, and the storyboard's claim is that a note
-   * is not in it — so the claim is checked over the bundle's own contents rather
-   * than asserted about the design.
+   * Nothing of the inside crossed. The Clinic's receipts are what a session bundle is built from,
+   * and the storyboard's claim is that a note is not in it — so the claim is checked over the
+   * bundle's own contents rather than asserted about the design.
    */
   it('puts no note, and nothing from one, on either side of the boundary', () => {
-    const clinicReceipts = clinic.receipts as RecordingReceipts;
     const bundle = JSON.stringify([
-      clinicReceipts.spans,
-      [...clinicReceipts.messages.values()],
+      (clinic.receipts as RecordingReceipts).spans,
       (pharma.receipts as RecordingReceipts).spans,
-      [...(pharma.receipts as RecordingReceipts).messages.values()],
     ]);
     for (const fragment of ['DISCHARGE SUMMARY', 'carcinoma', 'ECOG', 'CLN-0', 'Histology']) {
       expect(bundle).not.toContain(fragment);
@@ -134,11 +140,104 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
   });
 
   /**
-   * The guardrail SUP-1248 asks for, stated as a property of the gateway rather
-   * than of the agent: even if a later step tried to put the agent's reasoning on
-   * the boundary, the gateway refuses it. Three shapes are tried — prose in a
-   * typed field, prose as a text part, and prose as a whole payload — because
-   * "the reasoning never reaches the gateway" is only worth as much as what the
+   * Item 3: an exchange hash names a proposal, not a peer. Without the binding any admitted peer
+   * could send criteria for an exchange this node's Cedar engine never permitted and drive 120
+   * reads and thirteen model calls on it — the egress rules would still refuse the result, but by
+   * then the reading and the model calls have happened.
+   */
+  describe('criteria are bound to what the Clinic admitted', () => {
+    const forged = (overrides: Partial<CohortCriteria>): unknown => ({
+      kind: 'message',
+      messageId: 'forged',
+      role: 'agent',
+      parts: [
+        {
+          kind: 'data',
+          data: {
+            messageType: 'CohortCriteria',
+            exchangeHash,
+            purpose: 'cohort-feasibility',
+            outputKind: 'range',
+            attributeClasses: ['dx.c50'],
+            criteria: [{ id: 'dx.primary', op: 'eq', value: 'c50' }],
+            ...overrides,
+          },
+        },
+      ],
+    });
+
+    const post = async (sessionId: string, envelope: unknown): Promise<unknown> => {
+      const response = await fetch(`${clinic.gateOrigin}/a2a`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [SESSION_HEADER]: sessionId },
+        body: JSON.stringify(envelope),
+      });
+      return await response.json();
+    };
+
+    it('refuses an exchange this node has no agreement for, and reads nothing', async () => {
+      const sessionId = clinic.sessions.live()[0]?.id ?? '';
+      const before = (clinic.receipts as RecordingReceipts).named(SPAN.agentToolCall).length;
+
+      await expect(post(sessionId, forged({ exchangeHash: 'f'.repeat(64) }))).resolves.toMatchObject({
+        accepted: false,
+        reason: 'not-admitted',
+      });
+
+      await clinic.sessionState.quiet();
+      expect((clinic.receipts as RecordingReceipts).named(SPAN.agentToolCall).length).toBe(before);
+    });
+
+    it('refuses criteria that arrive with no session the gate issued', async () => {
+      await expect(post('', forged({}))).resolves.toMatchObject({
+        outcome: 'BLOCKED',
+      });
+    });
+
+    it('refuses a payload that does not validate, before any agent sees it', async () => {
+      const sessionId = clinic.sessions.live()[0]?.id ?? '';
+      await expect(post(sessionId, forged({ criteria: [] }))).resolves.toMatchObject({
+        accepted: false,
+        reason: 'schema-validation',
+      });
+    });
+
+    it('refuses a schema this role does not answer', async () => {
+      const sessionId = clinic.sessions.live()[0]?.id ?? '';
+      const envelope = {
+        kind: 'message',
+        messageId: 'lab-request',
+        role: 'agent',
+        parts: [
+          {
+            kind: 'data',
+            data: {
+              messageType: 'LabRequest',
+              exchangeHash,
+              cohortHandle: cohortHandleFor(exchangeHash),
+              attributeClass: 'biomarker.x.presence',
+              psi: {
+                protocol: 'ecdh-psi-p256',
+                dataStructure: 'raw',
+                revealIntersection: false,
+                outputKind: 'psi-cardinality',
+              },
+              passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
+            },
+          },
+        ],
+      };
+      await expect(post(sessionId, envelope)).resolves.toMatchObject({
+        accepted: false,
+        reason: 'not-accepted-by-this-role',
+      });
+    });
+  });
+
+  /**
+   * The guardrail SUP-1248 asks for, stated as a property of the gateway rather than of the
+   * agent: even if a later step tried to put the agent's reasoning on the boundary, the gateway
+   * refuses it. "The reasoning never reaches the gateway" is only worth as much as what the
    * gateway does when something does.
    */
   describe('the agent’s reasoning cannot leave the perimeter', () => {
@@ -147,7 +246,7 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
       'report biomarker X, so a laboratory will have to supply it.';
 
     const session = () =>
-      admittedSessionFrom({
+      admittedSessionOf({
         decision: {
           outcome: 'ADMITTED',
           stage: 'boundary.admitted',
@@ -155,31 +254,57 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
           exchangeHash: `sha256/${'A'.repeat(43)}`,
           sessionId: 's',
         },
-        proposal: { ...CLINIC_PROPOSAL },
-        peerSpiffeId: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/45ef61b52212',
+        proposal: {
+          outputKind: 'psi-cardinality',
+          minSampleSize: 10,
+          roundingWidth: 20,
+          attributeClasses: ['biomarker.x.presence'],
+          rawRecords: false,
+          freeText: false,
+          purpose: 'cohort-feasibility',
+        },
+        peerSpiffeId: `spiffe://${hostnameOf('lab-a')}/cohort-agent/node/45ef61b52212`,
+        cohortHandle: 'b'.repeat(32),
         policyHash: `sha256/${'C'.repeat(43)}`,
-        passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
       });
 
-    it('refuses prose in a typed field', async () => {
-      const result = await clinic.egress.evaluate({
-        schema: 'LabRequest',
-        payload: {
-          messageType: 'LabRequest',
-          exchangeHash: boundaryHash(`sha256/${'A'.repeat(43)}`),
-          cohortHandle: 'b'.repeat(32),
-          // The decision's own words where the attribute class belongs.
-          attributeClass: REASONING,
-          psi: {
-            protocol: 'ecdh-psi-p256',
-            dataStructure: 'raw',
-            revealIntersection: false,
-            outputKind: 'psi-cardinality',
+    const labRequest = (overrides: Record<string, unknown>) => {
+      const admitted = session();
+      return {
+        request: {
+          schema: 'LabRequest' as const,
+          envelope: {
+            kind: 'message',
+            messageId: 'lab-request',
+            role: 'agent',
+            parts: [
+              {
+                kind: 'data',
+                data: {
+                  messageType: 'LabRequest',
+                  exchangeHash: admitted.exchangeHash,
+                  cohortHandle: admitted.cohortHandle,
+                  attributeClass: 'biomarker.x.presence',
+                  psi: {
+                    protocol: 'ecdh-psi-p256',
+                    dataStructure: 'raw',
+                    revealIntersection: false,
+                    outputKind: 'psi-cardinality',
+                  },
+                  passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
+                  ...overrides,
+                },
+              },
+            ],
           },
-          passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
+          session: admitted,
         },
-        session: { ...session(), cohortHandle: 'b'.repeat(32) },
-      });
+      };
+    };
+
+    it('refuses prose in a typed field', async () => {
+      // The decision's own words where the attribute class belongs.
+      const result = await clinic.egress.evaluate(labRequest({ attributeClass: REASONING }));
       expect(result.decision).toBe('reject');
       if (result.decision !== 'reject') return;
       expect(['schema-validation', 'string-discipline']).toContain(result.rule);
@@ -188,35 +313,19 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
     });
 
     it('refuses a field the schemas do not have', async () => {
-      const result = await clinic.egress.evaluate({
-        schema: 'LabRequest',
-        payload: {
-          messageType: 'LabRequest',
-          exchangeHash: boundaryHash(`sha256/${'A'.repeat(43)}`),
-          cohortHandle: 'b'.repeat(32),
-          attributeClass: 'biomarker.x.presence',
-          psi: {
-            protocol: 'ecdh-psi-p256',
-            dataStructure: 'raw',
-            revealIntersection: false,
-            outputKind: 'psi-cardinality',
-          },
-          passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
-          reasoning: REASONING,
-        },
-        session: { ...session(), cohortHandle: 'b'.repeat(32) },
-      });
+      const result = await clinic.egress.evaluate(labRequest({ reasoning: REASONING }));
       expect(result.decision).toBe('reject');
       if (result.decision !== 'reject') return;
       expect(result.rule).toBe('schema-validation');
     });
 
-    /** Anything that is not one data part is refused by the envelope rule itself. */
     it('refuses a payload that is not a data part at all', async () => {
       const result = await clinic.egress.evaluate({
-        schema: 'LabRequest',
-        payload: null,
-        session: session(),
+        request: {
+          schema: 'LabRequest',
+          envelope: { kind: 'message', messageId: 'empty', role: 'agent', parts: [{ kind: 'text', text: REASONING }] },
+          session: session(),
+        },
       });
       expect(result.decision).toBe('reject');
       if (result.decision !== 'reject') return;

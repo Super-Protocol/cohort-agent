@@ -1,0 +1,11 @@
+# A local render, where there is no listing to declare digests: tags instead.
+# Nothing deploys from this, and the test only checks that the chart says which
+# image it would run rather than defaulting to one nobody named.
+hostname: dev.conf-apps.example.test
+images:
+  gate:
+    tag: main-4c8bbaa8a868
+  node:
+    tag: main-4c8bbaa8a868
+  recordsMcp:
+    tag: main-4c8bbaa8a868

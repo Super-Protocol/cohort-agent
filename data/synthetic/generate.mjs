@@ -42,6 +42,17 @@ const MATCHING_NOTES = 47;
 const HEADER = 'SYNTHETIC DATA — Cohort Agent demonstration. Not a real person, record or dataset.';
 
 /**
+ * Directories are named by the **dataset id** the organization packs declare, so that a pack's
+ * `trust.boundary.datasetId` resolves to a directory of this corpus with no mapping table in
+ * between: `records-mcp` joins the corpus root and the pointer and that is the whole of it
+ * (SUP-1248). `pharma/` is not a dataset — it is the typed question — and nothing resolves it by
+ * id.
+ */
+const CLINIC_DATASET = 'clinic-records';
+const LAB_DATASETS = { 'lab-a': 'lab-a-assays', 'lab-b': 'lab-b-assays', 'lab-c': 'lab-c-assays' };
+const DIRECTORIES = [CLINIC_DATASET, ...Object.values(LAB_DATASETS), 'pharma'];
+
+/**
  * A 32-bit linear congruential generator. Deliberately not `Math.random`: the
  * corpus has to be a function of the seed alone, and a named weak generator is
  * easier to reason about than a seeded library.
@@ -255,15 +266,15 @@ function clinicFiles(patients) {
   const files = new Map();
 
   for (const patient of patients) {
-    files.set(join('clinic', 'notes', `${patient.ref}.txt`), renderNote(patient));
+    files.set(join(CLINIC_DATASET, 'notes', `${patient.ref}.txt`), renderNote(patient));
   }
 
   files.set(
-    join('clinic', 'dataset.json'),
+    join(CLINIC_DATASET, 'dataset.json'),
     `${JSON.stringify(
       {
         'SYNTHETIC DATA': HEADER,
-        datasetId: 'clinic-records',
+        datasetId: CLINIC_DATASET,
         synthetic: true,
         organization: 'clinic',
         corpusVersion: CORPUS_VERSION,
@@ -325,6 +336,10 @@ function pharmaFile() {
       'SYNTHETIC DATA': HEADER,
       studyId: 'sp-demo-01',
       purpose: 'cohort-feasibility',
+      // The dataset the question is about: the Clinic's, named as its Cedar entity names it,
+      // and the organization that holds it, by the name Pharma's pack knows it under.
+      datasetId: 'clinic-records',
+      peerOrganizations: ['clinic'],
       // Pharma's brief is already typed: the criteria it puts to the Clinic are
       // drawn from the closed policy vocabulary, so nothing on this side has to
       // be read out of prose (docs/local-agent.md, "Why only one side reasons").
@@ -353,16 +368,25 @@ function build() {
   }
 
   const files = clinicFiles(patients);
-  files.set(join('lab-a', 'identifiers.txt'), labFile('lab-a', patients, { size: 900, overlap: 31, seed: SEED + 1 }));
-  files.set(join('lab-b', 'identifiers.txt'), labFile('lab-b', patients, { size: 640, overlap: 12, seed: SEED + 2 }));
-  files.set(join('lab-c', 'identifiers.txt'), labFile('lab-c', patients, { size: 720, overlap: 19, seed: SEED + 3 }));
+  files.set(
+    join(LAB_DATASETS['lab-a'], 'identifiers.txt'),
+    labFile('lab-a', patients, { size: 900, overlap: 31, seed: SEED + 1 }),
+  );
+  files.set(
+    join(LAB_DATASETS['lab-b'], 'identifiers.txt'),
+    labFile('lab-b', patients, { size: 640, overlap: 12, seed: SEED + 2 }),
+  );
+  files.set(
+    join(LAB_DATASETS['lab-c'], 'identifiers.txt'),
+    labFile('lab-c', patients, { size: 720, overlap: 19, seed: SEED + 3 }),
+  );
   files.set(join('pharma', 'study-brief.json'), pharmaFile());
   return files;
 }
 
 function onDisk() {
   const found = new Map();
-  for (const directory of ['clinic', 'lab-a', 'lab-b', 'lab-c', 'pharma']) {
+  for (const directory of DIRECTORIES) {
     const root = join(HERE, directory);
     let entries;
     try {
@@ -394,7 +418,7 @@ function check(files) {
 }
 
 function write(files) {
-  for (const directory of ['clinic', 'lab-a', 'lab-b', 'lab-c', 'pharma']) {
+  for (const directory of DIRECTORIES) {
     rmSync(join(HERE, directory), { recursive: true, force: true });
   }
   for (const [path, content] of files) {

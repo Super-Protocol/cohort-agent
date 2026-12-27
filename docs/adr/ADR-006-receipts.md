@@ -72,7 +72,11 @@ over the span object alone would not cover Resource attributes; and
       the key that signed the stored `handshake/<peer>.prove.jws`;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
-   8. `psi.run` result hashes match the `CohortResult` provenance;
+   8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two
+      values and does not recompute either: the hash commits to the cardinality under a 32-byte
+      per-session salt the node never publishes, because an unsalted hash over a small count and
+      two values the bundle already carries could be inverted by trying every count — which is
+      the number `k` and the rounding exist to withhold (SUP-1246);
    9. `agent.model.call` spans: endpoint evidence verified against its pinned root and approved
       digest; the signer binding is printed (`model endpoint signer: not hardware-bound` today);
    10. the three outcomes for Lab A, Lab B and Lab C are present with their reasons.

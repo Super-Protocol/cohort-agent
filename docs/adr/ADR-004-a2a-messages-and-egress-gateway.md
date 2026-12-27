@@ -38,6 +38,15 @@ the agent needs rich access to notes and a model. The two worlds must not share 
    transport is stateless Streamable HTTP on localhost, the agent's own outputs are typed
    documents with no free-text field, and the conclusion the dashboard shows is node session
    state rather than a receipt, because `agent.model.call` records hashes and no text.
+
+   Two consequences of the 15-second headers timeout of the pinned channel, settled in review:
+   an inbound `CohortCriteria` is **acknowledged as soon as it is validated and bound** and the
+   agent runs off the request, because a run is one planning call plus a model call per batch of
+   notes; and the typed answer therefore travels as a **message of its own** over a session the
+   responder opens in the other direction, since by the time there is one the caller holds no open
+   request. Binding is what makes accepting early safe: caller host and session id from the gate's
+   envelope, exchange hash from the message, all three against the agreement the responder recorded
+   when its own engine permitted it — an exchange hash names a proposal, not a peer.
 6. **Model calls** go to the Confidential Router over a pinned channel after the pinned-root,
    approved-digest and freshness checks (its host and digest are in the pack). The Router is a
    **model dependency, not a peer**: it runs on `azure-prod`, frozen production whose evidence

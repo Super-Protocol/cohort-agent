@@ -1,9 +1,9 @@
-import type { CohortCriteria, CohortResult } from '@cohort-agent/schemas';
+import type { CohortCriteria, CohortResult, ExchangeProposal } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import type { FeasibilityVerdict } from './contracts.js';
-import { loadStudyBrief, type StudyBrief } from './study-brief.js';
+import { loadStudyBrief, parseStudyBrief, type StudyBrief } from './study-brief.js';
 import { CRITERION_VOCABULARY } from './vocabulary.js';
 
 /**
@@ -28,13 +28,56 @@ export class PharmaAgentService {
 
   constructor(@Inject(NODE_CONFIG) private readonly config: NodeConfig) {}
 
+  /**
+   * Whether this deployment asks anything at all.
+   *
+   * Three of the five organizations do not: a laboratory answers and the Clinic answers, and only
+   * the sponsor holds a brief. It is what the driver keys off, so it must not throw.
+   */
+  get hasBrief(): boolean {
+    return this.config.study !== null || this.config.studyBriefFile !== null;
+  }
+
+  /**
+   * The brief, from the signed pack.
+   *
+   * The pack is where everything organization-specific lives (ADR-007 item 6), and a brief is as
+   * organization-specific as a dataset pointer: a chart value would be rendered into the manifest
+   * and every role would then attest to a different digest. `COHORT_STUDY_BRIEF` stays as a file
+   * override for development and for the suites, which run against the committed
+   * `data/synthetic/pharma/study-brief.json` the pack is built from.
+   */
   get brief(): StudyBrief {
     if (this.#brief === null) {
-      const path = this.config.studyBriefFile;
-      if (path === null) throw new Error('this deployment carries no study brief');
-      this.#brief = loadStudyBrief(path);
+      if (this.config.study !== null) {
+        this.#brief = parseStudyBrief(this.config.study, 'the pack’s study section');
+      } else if (this.config.studyBriefFile !== null) {
+        this.#brief = loadStudyBrief(this.config.studyBriefFile);
+      } else {
+        throw new Error('this deployment carries no study brief');
+      }
     }
     return this.#brief;
+  }
+
+  /**
+   * The exchange this brief proposes, as the handshake's context.
+   *
+   * `rawRecords` and `freeText` are false and are not the brief's to set: they are what the two
+   * `forbid` policies read, and a requester that could declare them true would be proposing an
+   * exchange no boundary in this application permits.
+   */
+  proposal(): ExchangeProposal {
+    const brief = this.brief;
+    return {
+      outputKind: brief.outputKind,
+      minSampleSize: brief.minSampleSize,
+      roundingWidth: brief.roundingWidth,
+      attributeClasses: [...brief.attributeClasses],
+      rawRecords: false,
+      freeText: false,
+      purpose: brief.purpose,
+    };
   }
 
   /** The typed question, ready for the egress gateway. */

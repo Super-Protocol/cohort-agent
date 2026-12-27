@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { exchangeRequestSchema } from '../authzen.js';
 import { admittedCallerSchema, handshakeDecisionSchema, identityDocumentSchema } from '../handshake.js';
 import { allDocumentJsonSchemas, DOCUMENT_SCHEMA_NAMES, documentJsonSchema } from '../json-schema.js';
+import { MAX_PASSPORT_DEPTH, passportClaimsSchema } from '../passport.js';
 import { organizationPackSchema, policySetManifestSchema } from '../policy-set.js';
 
 /**
@@ -121,6 +122,62 @@ describe('the handshake documents', () => {
 
   it('refuses an identity document without a signature', () => {
     expect(identityDocumentSchema.safeParse({ version: '1', hostname: 'a.example.org' }).success).toBe(false);
+  });
+});
+
+describe('the agent passport', () => {
+  const scope = {
+    attributeClasses: ['biomarker.x.presence'],
+    outputKinds: ['range'],
+    kMin: 10,
+    kMax: 20,
+    roundingWidthMin: 20,
+    notAfter: '2026-12-27T12:15:00.000Z',
+  };
+  const claims = {
+    iss: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01',
+    sub: 'spiffe://pharma.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01',
+    aud: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-07',
+    iat: 1_798_000_000,
+    exp: 1_798_000_900,
+    jti: '6a19f2c8b05d43e7',
+    cnf: { jkt: 'q1GV9GfrA2ZeZRY-aUT1aSQEmA5Jy9GKtWv8DBb7AmE' },
+    task: { id: 'ace8cd189445479a', purpose: 'cohort-feasibility', depth: 1, parentJti: '0fd22682b948a728' },
+    scope,
+    policy: { hash: `sha256/${'p'.repeat(43)}`, signer: 'clinic-officer' },
+    exchange: { hash: `sha256/${'e'.repeat(43)}` },
+    act: { sub: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01' },
+  };
+
+  it('accepts the delegated link of architecture 6', () => {
+    expect(passportClaimsSchema.safeParse(claims).success).toBe(true);
+  });
+
+  it('requires the per-instance SVID, not the stable id the Cedar principal is', () => {
+    // The instance is what makes the token one workload's; the stable id is what a pack can
+    // derive and an entity store can hold (ADR-005 item 1).
+    const stable = { ...claims, iss: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e' };
+    expect(passportClaimsSchema.safeParse(stable).success).toBe(false);
+  });
+
+  it(`refuses a depth past ${MAX_PASSPORT_DEPTH}, because the chain is bounded by construction`, () => {
+    const deep = { ...claims, task: { ...claims.task, depth: MAX_PASSPORT_DEPTH + 1 } };
+    expect(passportClaimsSchema.safeParse(deep).success).toBe(false);
+  });
+
+  it('refuses a scope field it does not describe, so an unread bound cannot travel', () => {
+    const extra = { ...claims, scope: { ...scope, kCeilingReally: 50 } };
+    expect(passportClaimsSchema.safeParse(extra).success).toBe(false);
+  });
+
+  it('refuses a claim set with no holder key, which a bearer token would have', () => {
+    const { cnf: _cnf, ...bearer } = claims;
+    expect(passportClaimsSchema.safeParse(bearer).success).toBe(false);
+  });
+
+  it('refuses an attribute class that is not a boundary token', () => {
+    const free = { ...claims, scope: { ...scope, attributeClasses: ['Patient Name'] } };
+    expect(passportClaimsSchema.safeParse(free).success).toBe(false);
   });
 });
 

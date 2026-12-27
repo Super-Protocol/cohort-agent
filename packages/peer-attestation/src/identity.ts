@@ -10,7 +10,9 @@ export interface BuildIdentityDocumentParams {
   hostname: string;
   /** Lower-case hex of this node's own evidence digest. */
   evidenceDigest: string;
+  /** The stable id; the instance is a separate field, as the document publishes it. */
   spiffeId: string;
+  instance: string;
   keys: NodeKeys;
   issuedAt?: Date;
 }
@@ -21,6 +23,7 @@ export async function buildIdentityDocument(params: BuildIdentityDocumentParams)
     hostname: params.hostname,
     evidenceDigest: params.evidenceDigest,
     spiffeId: params.spiffeId,
+    instance: params.instance,
     issuedAt: (params.issuedAt ?? new Date()).toISOString(),
     keys: {
       identity: { kid: params.keys.identity.kid, jwk: params.keys.identity.publicJwk },
@@ -97,7 +100,7 @@ function parseIdentityDocument(
   if (value.version !== '1') {
     return { ok: false, reason: 'malformed', detail: `unsupported identity document version ${String(value.version)}` };
   }
-  for (const field of ['hostname', 'evidenceDigest', 'spiffeId', 'issuedAt', 'signature'] as const) {
+  for (const field of ['hostname', 'evidenceDigest', 'spiffeId', 'instance', 'issuedAt', 'signature'] as const) {
     if (typeof value[field] !== 'string' || (value[field] as string).length === 0) {
       return { ok: false, reason: 'malformed', detail: `identity document field "${field}" is missing` };
     }
@@ -120,6 +123,18 @@ function parseIdentityDocument(
     }
   }
   return { ok: true, document: raw as IdentityDocument };
+}
+
+/**
+ * The SVID of the workload that published a document: the stable id with the
+ * instance appended (ADR-005 item 1).
+ *
+ * One function rather than one string concatenation per call site, because this
+ * is the value a passport's `iss`, `sub` and `aud` are compared against and two
+ * spellings of it would be two answers to "is this the peer I attested?".
+ */
+export function svidOf(document: Pick<IdentityDocumentBody, 'spiffeId' | 'instance'>): string {
+  return `${document.spiffeId}/${document.instance}`;
 }
 
 /** The hash a receipt records for a document, over the canonical form of its body. */

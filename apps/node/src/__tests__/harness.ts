@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { exchangeHash } from '@cohort-agent/boundary';
 import {
   CHANNEL_OPTIONS as GATE_CHANNEL_OPTIONS,
   GATE_CONFIG,
@@ -24,15 +24,18 @@ import { buildPack, FakePeer } from '@cohort-agent/peer-attestation/testing';
 import { RECORDS_CONFIG, type RecordsConfig, RecordsMcpModule } from '@cohort-agent/records-mcp';
 import {
   type ExchangeProposal,
+  type ExchangeRequest,
   type OrganizationPack,
   organizationPackSchema,
   type PackModel,
+  type PassportChain,
 } from '@cohort-agent/schemas';
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { CompactSign, importJWK } from 'jose';
 import { ClinicAgentService } from '../agent/clinic-agent.service.js';
+import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { MODEL, type ModelPort } from '../agent/model/model.port.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
@@ -40,7 +43,11 @@ import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { PassportService } from '../passport/passport.service.js';
+import { PassportStore } from '../passport/passport.store.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { RecordingReceipts } from './recording-receipts.js';
@@ -69,18 +76,28 @@ export interface Peer {
   readonly node: INestApplication;
   readonly gate: INestApplication;
   readonly gateOrigin: string;
+  /** The node's localhost surface, which only its own gate can reach. */
+  readonly nodeOrigin: string;
   readonly handshake: OutboundHandshakeService;
   readonly receipts: RecordingReceipts;
   readonly gateReceipts: RecordingReceiptEmitter;
   readonly sessions: SessionStore;
+  readonly passports: PassportService;
+  readonly passportStore: PassportStore;
+  /** This workload's SVID — what a passport addressed to it carries as `aud`. */
+  readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
   readonly nodeRequests: string[];
+  /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
+  readonly receiptsDirectory: string;
   /** The records server of this Pod, where the organization holds a dataset. */
   readonly records: INestApplication | null;
   readonly clinicAgent: ClinicAgentService;
   readonly pharmaAgent: PharmaAgentService;
   readonly sessionState: SessionStateService;
+  readonly driver: CohortDriverService;
   readonly egress: EgressService;
+  readonly admittedExchanges: AdmittedExchangeStore;
 }
 
 /**
@@ -94,12 +111,20 @@ export interface Peer {
 export interface CohortOptions {
   /** Organization to dataset directory, for the Pod's records server. */
   readonly datasets?: Readonly<Record<string, string>>;
-  /** Organization to study brief file (Pharma's typed question). */
+  /** Organization to study brief file (the typed question the driver puts). */
   readonly studyBriefs?: Readonly<Record<string, string>>;
   /** Organization to the model its agent reasons with. */
   readonly models?: Readonly<Record<string, ModelPort>>;
   /** Organization to the Confidential Router its pack declares. */
   readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel }>>;
+  /**
+   * Let the opening act start itself on bootstrap.
+   *
+   * Off by default: a suite that asserts on an outcome has to be holding the promise, and a
+   * handshake that began during `Cohort.start` would race the peer that has not been created yet
+   * (`CohortDriverService.openingAct` is what a suite calls instead).
+   */
+  readonly autostartDriver?: boolean;
 }
 
 /** The `trust.modelEndpoint` half of a pack: what a verification needs. */
@@ -168,15 +193,18 @@ export class Cohort {
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
+      const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
       const node = await startNode({
         organization,
         pack,
         trust,
         channelOptions,
         nodeRequests,
+        receiptsDirectory,
         recordsMcpUrl: records === null ? null : `${originOf(records)}/mcp`,
         studyBriefFile: options.studyBriefs?.[organization] ?? null,
         model: endpoint?.model ?? null,
+        autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
       });
       const gate = await startGate({ organization, trust, nodeUrl: originOf(node), channelOptions });
@@ -191,16 +219,23 @@ export class Cohort {
         node,
         gate,
         gateOrigin: originOf(gate),
+        nodeOrigin: originOf(node),
         handshake: node.get(OutboundHandshakeService),
         receipts: node.get<NodeReceipts>(RECEIPTS) as RecordingReceipts,
         gateReceipts: gate.get<RecordingReceiptEmitter>(GATE_RECEIPTS),
         sessions: gate.get(SessionStore),
+        passports: node.get(PassportService),
+        passportStore: node.get(PassportStore),
+        svid: node.get(NodeIdentityService).svid,
         nodeRequests,
+        receiptsDirectory,
         records,
         clinicAgent: node.get(ClinicAgentService),
         pharmaAgent: node.get(PharmaAgentService),
         sessionState: node.get(SessionStateService),
+        driver: node.get(CohortDriverService),
         egress: node.get(EgressService),
+        admittedExchanges: node.get(AdmittedExchangeStore),
       });
     }
 
@@ -221,6 +256,40 @@ export class Cohort {
       await peer.fake.close();
     }
   }
+}
+
+/**
+ * A real root passport from one node to another, for a request built by hand.
+ *
+ * The cases that drive a gate over HTTP need a chain a correct caller would have sent, and the
+ * issuer is the caller's own `PassportService` — the same code the outbound handshake uses — so
+ * nothing here is a second implementation of what a passport is.
+ */
+export async function rootPassportFor(args: {
+  from: Peer;
+  to: Peer;
+  request: ExchangeRequest;
+}): Promise<PassportChain> {
+  const { context } = args.request;
+  const plan = args.from.passports.plan({
+    proposal: {
+      outputKind: context.outputKind,
+      minSampleSize: context.minSampleSize,
+      roundingWidth: context.roundingWidth,
+      attributeClasses: [...context.attributeClasses],
+      rawRecords: context.rawRecords,
+      freeText: context.freeText,
+      purpose: context.purpose,
+    },
+  });
+  if ('error' in plan) throw new Error(plan.error);
+  const presented = await args.from.passports.present({
+    plan,
+    audience: args.to.svid,
+    exchangeHash: await exchangeHash(args.request),
+    purpose: context.purpose,
+  });
+  return presented.chain;
 }
 
 export function hostnameOf(organization: string): string {
@@ -330,9 +399,11 @@ async function startNode(args: {
   trust: TrustStore;
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
+  receiptsDirectory: string;
   recordsMcpUrl: string | null;
   studyBriefFile: string | null;
   model: PackModel | null;
+  autostartDriver: boolean;
   modelPort?: ModelPort;
 }): Promise<INestApplication> {
   const config: NodeConfig = {
@@ -346,10 +417,12 @@ async function startNode(args: {
     policyDirectory: join(repoRoot, 'policies', args.organization),
     port: 0,
     sessionId: `s-${args.organization}`,
-    receiptsDirectory: mkdtempSync(join(tmpdir(), `cohort-receipts-${args.organization}-`)),
+    receiptsDirectory: args.receiptsDirectory,
     model: args.model,
     recordsMcpUrl: args.recordsMcpUrl,
+    study: null,
     studyBriefFile: args.studyBriefFile,
+    driver: { autostart: args.autostartDriver, readinessIntervalMs: 25, readinessTimeoutMs: 1_500 },
     attributeClasses: attributeClassesOf(
       JSON.parse(readFileSync(join(repoRoot, 'policies', args.organization, 'entities.json'), 'utf8')) as unknown[],
     ),

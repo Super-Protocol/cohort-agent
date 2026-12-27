@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { agentSpiffeIdSchema, outputKindSchema, sha256Schema, tokenSchema } from './common.js';
+import { agentSpiffeIdSchema, outputKindSchema, purposeSchema, sha256Schema, tokenSchema } from './common.js';
 
 /**
  * The exchange request that travels at handshake time, in the shape of an
@@ -22,12 +22,24 @@ export const exchangeContextSchema = z
     attributeClasses: z.array(tokenSchema).min(1),
     rawRecords: z.boolean(),
     freeText: z.boolean(),
-    purpose: z.enum(['cohort-feasibility', 'cohort-refinement']),
+    purpose: purposeSchema,
     passportDepth: z.int().min(0).max(8),
     passportKMin: z.int().min(0),
     passportKMax: z.int().min(0),
   })
   .strict();
+
+/**
+ * The same context without the three passport fields: what a requester may
+ * propose (ADR-003 item 5). Derived from `exchangeContextSchema` rather than
+ * written out again, so the two cannot drift — the scope fields are the only
+ * difference and the omission says exactly that.
+ */
+export const exchangeProposalSchema = exchangeContextSchema.omit({
+  passportDepth: true,
+  passportKMin: true,
+  passportKMax: true,
+});
 
 export const authZenSubjectSchema = z
   .object({

@@ -1,14 +1,19 @@
 import { Module } from '@nestjs/common';
 
 import { AgentModule } from './agent/agent.module.js';
+import { CohortDriverService } from './agent/cohort-driver.service.js';
 import { BoundaryService } from './boundary/boundary.service.js';
 import { ConfigModule } from './config/config.module.js';
 import { EgressService } from './egress/egress.service.js';
+import { AdmittedExchangeStore } from './handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from './handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from './handshake/outbound-handshake.service.js';
 import { HealthController } from './health.controller.js';
 import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
+import { PassportService } from './passport/passport.service.js';
+import { PassportStore } from './passport/passport.store.js';
+import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { TrustModule } from './trust/trust.module.js';
 
@@ -22,11 +27,35 @@ import { TrustModule } from './trust/trust.module.js';
  * pack, then the receipts whose key the identity document publishes, then the
  * outbound trust built from that pack, and then the local agent, which needs the
  * pinned channel that trust builds before it can reach the model (SUP-1248).
+ *
+ * `CohortDriverService` is last for the same reason: it is what starts the first
+ * handshake on a real deployment, and it cannot run before any of the above.
  */
 @Module({
   imports: [ConfigModule, ReceiptsModule, TrustModule, AgentModule],
   controllers: [HealthController, InternalController],
-  providers: [BoundaryService, NodeIdentityService, InboundHandshakeService, OutboundHandshakeService, EgressService],
-  exports: [BoundaryService, NodeIdentityService, OutboundHandshakeService, EgressService],
+  providers: [
+    BoundaryService,
+    NodeIdentityService,
+    PassportStore,
+    PassportService,
+    AdmittedExchangeStore,
+    InboundHandshakeService,
+    OutboundHandshakeService,
+    EgressService,
+    PsiSessionService,
+    CohortDriverService,
+  ],
+  exports: [
+    BoundaryService,
+    NodeIdentityService,
+    PassportService,
+    PassportStore,
+    AdmittedExchangeStore,
+    OutboundHandshakeService,
+    EgressService,
+    PsiSessionService,
+    CohortDriverService,
+  ],
 })
 export class AppModule {}
