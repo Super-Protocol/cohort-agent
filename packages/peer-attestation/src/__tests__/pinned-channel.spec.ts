@@ -76,6 +76,27 @@ describe('PinnedChannel', () => {
     );
   });
 
+  it('lets one connection establish the pin, however many requests start at once', async () => {
+    const target = await peer();
+    const channel = channelTo(target);
+
+    // Without serialising the first connection, two requests issued before the channel has a
+    // pin open two sockets, and which leaf becomes the pin is decided by whichever TLS
+    // handshake finishes first — the peer's choice by timing rather than an observation.
+    const [first, second] = await Promise.all([
+      channel.fetch(`${channel.origin}/.well-known/swarm-evidence`),
+      channel.fetch(`${channel.origin}/.well-known/cohort-agent/identity.json`),
+    ]);
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    // One leaf, no violation: the second request did not start until the pin existed, so it was
+    // checked against it rather than racing to set its own.
+    expect(channel.fingerprint).toBe(target.bundle.certFingerprint);
+    expect(channel.violation).toBeNull();
+    expect(channel.usable).toBe(true);
+  });
+
   it('carries requests to its own host only', async () => {
     const [target, other] = await Promise.all([peer(), peer()]);
     const channel = channelTo(target);

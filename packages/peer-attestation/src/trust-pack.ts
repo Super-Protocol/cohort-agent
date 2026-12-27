@@ -28,8 +28,14 @@ export interface PinnedRoot {
     mrEnclave?: string;
     /** Every policy clause `pin-root` evaluated, by name, as the officer signed it off. */
     checks?: Record<string, boolean | 'not-evaluated'>;
-    /** `sha256/<base64url>` over the canonical form of the collateral cached in the pack. */
-    collateralHash?: string;
+    /**
+     * `sha256/<base64url>` over the canonical form of the verifier's verdict at pin time.
+     *
+     * Not the collateral: `attestation-wasm` fetches Intel's collateral inside the WASM module
+     * and does not hand the bytes back, so a pack cannot carry them (SUP-1268). This pins what
+     * the verifier concluded, which is what the officer signed off on.
+     */
+    verdictHash?: string;
   };
   pinnedBy: string;
   pinnedAt: string;

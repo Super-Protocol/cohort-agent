@@ -12,18 +12,30 @@ export class StubNode {
   #server: Server;
   #port = 0;
   #answer: (path: string, body: unknown) => unknown;
+  /**
+   * What `GET /internal/identity` serves. `null` makes the node answer 503, which is what it
+   * does before its keys exist.
+   */
+  #identity: unknown;
 
-  private constructor(answer: (path: string, body: unknown) => unknown) {
+  private constructor(answer: (path: string, body: unknown) => unknown, identity: unknown) {
     this.#answer = answer;
+    this.#identity = identity;
     this.#server = createServer();
   }
 
   static async create(
     answer: (path: string, body: unknown) => unknown = () => ({ outcome: 'ADMITTED' }),
+    identity: unknown = null,
   ): Promise<StubNode> {
-    const stub = new StubNode(answer);
+    const stub = new StubNode(answer, identity);
     await stub.#start();
     return stub;
+  }
+
+  /** Replaces the published document, as a restart of `node` would. */
+  publish(identity: unknown): void {
+    this.#identity = identity;
   }
 
   get url(): string {
@@ -37,6 +49,18 @@ export class StubNode {
 
   async #start(): Promise<void> {
     this.#server = createServer((request, response) => {
+      if (request.method === 'GET' && request.url === '/internal/identity') {
+        this.requests.push({ path: request.url, body: null });
+        if (this.#identity === null) {
+          response.writeHead(503, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: 'the node has not generated its keys yet' }));
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(this.#identity));
+        return;
+      }
+
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {

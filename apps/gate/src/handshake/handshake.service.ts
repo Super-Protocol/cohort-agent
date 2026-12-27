@@ -22,7 +22,8 @@ import type {
   ProveResult,
 } from './handshake.contract.js';
 
-interface PendingHandshake {
+/** What the gate learned while verifying a caller, carried under the nonce's own expiry. */
+export interface VerifiedCaller {
   hello: HandshakeHello;
   peer: VerifiedPeer;
 }
@@ -38,15 +39,13 @@ interface PendingHandshake {
 @Injectable()
 export class HandshakeService {
   readonly #logger = new Logger(HandshakeService.name);
-  /** Verified callers waiting for their proof, keyed by the nonce they were issued. */
-  readonly #pending = new Map<string, PendingHandshake>();
 
   // Every dependency is named explicitly rather than inferred from its type: the tests run the
   // module through vitest, whose esbuild transform does not emit `design:paramtypes`, and a
   // container that resolves differently under test than in the image is not worth the brevity.
   constructor(
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
-    @Inject(NonceStore) private readonly nonces: NonceStore,
+    @Inject(NonceStore) private readonly nonces: NonceStore<VerifiedCaller>,
     @Inject(SessionStore) private readonly sessions: SessionStore,
     @Inject(NodeClient) private readonly node: NodeClient,
     @Inject(RECEIPTS) private readonly receipts: ReceiptEmitter,
@@ -77,13 +76,12 @@ export class HandshakeService {
       );
     }
 
-    this.nonces.prune();
     const record = this.nonces.issue({
       callerHost: hello.callerHost,
       callerKeyId: hello.callerKeyId,
       exchangeHash: hello.exchangeHash,
+      context: { hello, peer: verdict.peer },
     });
-    this.#pending.set(record.nonce, { hello, peer: verdict.peer });
 
     return {
       outcome: 'CHALLENGED',
@@ -98,20 +96,17 @@ export class HandshakeService {
   /** Spends the nonce, checks the proof and the request it covers, then forwards to `node`. */
   async prove(prove: HandshakeProve): Promise<ProveResult> {
     const claim = this.nonces.claim(prove.nonce);
-    const pending = this.#pending.get(prove.nonce);
-    this.#pending.delete(prove.nonce);
-
-    if (!claim.ok || !pending) {
+    if (!claim.ok) {
       return this.#refuse(
         'BLOCKED',
         'proof',
-        claim.ok === false && claim.reason === 'expired' ? 'proof.nonce-expired' : 'proof.nonce-unknown',
+        claim.reason === 'expired' ? 'proof.nonce-expired' : 'proof.nonce-unknown',
         'the nonce is not one this gate issued, or it has already been spent',
-        pending?.hello.callerHost ?? '',
+        '',
       );
     }
 
-    const { hello, peer } = pending;
+    const { hello, peer } = claim.record.context;
 
     // The request body only now arrives, and it has to be the one the hello announced.
     const exchangeHash = await sha256OfJson(prove.exchangeRequest as never);

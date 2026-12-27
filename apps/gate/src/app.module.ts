@@ -4,8 +4,8 @@ import { A2aController } from './a2a/a2a.controller.js';
 import { HandshakeController } from './handshake/handshake.controller.js';
 import { HandshakeService } from './handshake/handshake.service.js';
 import { HealthController } from './health.controller.js';
-import { IdentityService } from './identity/identity.service.js';
-import { WellKnownController } from './identity/well-known.controller.js';
+import { IdentityController } from './identity/identity.controller.js';
+import { IdentityDocumentService } from './identity/identity-document.service.js';
 import { NodeClient } from './node/node-client.service.js';
 import { TrustModule } from './trust/trust.module.js';
 
@@ -16,7 +16,7 @@ import { TrustModule } from './trust/trust.module.js';
  */
 @Module({
   imports: [TrustModule],
-  controllers: [HealthController, WellKnownController, HandshakeController, A2aController],
-  providers: [IdentityService, HandshakeService, NodeClient],
+  controllers: [HealthController, IdentityController, HandshakeController, A2aController],
+  providers: [IdentityDocumentService, HandshakeService, NodeClient],
 })
 export class AppModule {}

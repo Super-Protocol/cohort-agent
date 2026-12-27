@@ -1,5 +1,8 @@
 import {
+  buildIdentityDocument,
+  generateNodeKeys,
   type HandshakeBinding,
+  type IdentityDocument,
   type NodeKeys,
   sha256OfJson,
   signHandshakeProof,
@@ -35,6 +38,8 @@ export interface Harness {
   app: INestApplication;
   caller: FakePeer;
   node: StubNode;
+  /** The document the stub `node` publishes — the gate must serve exactly this. */
+  nodeIdentity: IdentityDocument;
   exchangeHash: string;
   close(): Promise<void>;
 }
@@ -44,11 +49,22 @@ export interface HarnessOptions {
   /** What the pack approves for the caller. Defaults to what it attests to. */
   approvedDigest?: string;
   nodeAnswer?: (path: string, body: unknown) => unknown;
+  /** Start with a node that has published nothing, as it is before its keys exist. */
+  withoutNodeIdentity?: boolean;
+  nonceTtlMs?: number;
 }
 
 export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const caller = await Peer.create(options.peerOptions ?? {});
-  const node = await StubNode.create(options.nodeAnswer);
+  // `node` owns the keys and signs the document; the gate only publishes it (architecture 1.1).
+  const nodeKeys = await generateNodeKeys();
+  const nodeIdentity = await buildIdentityDocument({
+    hostname: CALLEE_HOST,
+    evidenceDigest: 'd'.repeat(64),
+    spiffeId: `spiffe://${CALLEE_HOST}/cohort-agent/node/i-01`,
+    keys: nodeKeys,
+  });
+  const node = await StubNode.create(options.nodeAnswer, options.withoutNodeIdentity ? null : nodeIdentity);
 
   const { pack } = await buildPack({
     organization: 'pharma',
@@ -68,11 +84,9 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const config: GateConfig = {
     port: 0,
     hostname: CALLEE_HOST,
-    spiffeId: `spiffe://${CALLEE_HOST}/cohort-agent/node/i-01`,
-    evidenceDigest: 'd'.repeat(64),
     packFile: '/does/not/exist',
     nodeUrl: node.url,
-    nonceTtlMs: 60_000,
+    nonceTtlMs: options.nonceTtlMs ?? 60_000,
     sessionTtlMs: 900_000,
   };
 
@@ -92,6 +106,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     app,
     caller,
     node,
+    nodeIdentity,
     exchangeHash: await sha256OfJson(EXCHANGE_REQUEST),
     async close(): Promise<void> {
       await app.close();

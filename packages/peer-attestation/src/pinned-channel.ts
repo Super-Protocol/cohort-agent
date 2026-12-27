@@ -76,6 +76,8 @@ export class PinnedChannel {
   #pin: { fingerprint: string; leafPem: string } | null = null;
   #violation: PinViolation | null = null;
   #closed = false;
+  /** Held while the first connection is being made, so only one of them can set the pin. */
+  #establishing: Promise<void> | null = null;
 
   constructor(options: PinnedChannelOptions) {
     const port = options.port ?? DEFAULTS.port;
@@ -140,7 +142,7 @@ export class PinnedChannel {
     const method = (init?.method ?? 'GET').toUpperCase();
 
     try {
-      return await this.#send(url, init);
+      return await this.#whilePinIsEstablished(() => this.#send(url, init));
     } catch (error) {
       // undici wraps a TLS failure, so the violation this channel recorded is the reliable
       // signal of what happened.
@@ -152,7 +154,7 @@ export class PinnedChannel {
       // retry opens a fresh socket, which either connects to the same leaf or trips the pin.
       if (alreadyPinned && (method === 'GET' || method === 'HEAD')) {
         try {
-          return await this.#send(url, init);
+          return await this.#whilePinIsEstablished(() => this.#send(url, init));
         } catch (retryError) {
           if (this.#violation) throw new PinViolationError(this.#violation);
           throw retryError;
@@ -161,6 +163,37 @@ export class PinnedChannel {
       throw error;
     }
   };
+
+  /**
+   * Lets exactly one request establish the pin.
+   *
+   * Without this, two requests issued before the channel has a pin open two sockets, and
+   * whichever `checkServerIdentity` callback runs first decides what the channel is pinned to —
+   * a peer could pick by timing which of two leaves becomes the pin. The second socket would
+   * still trip the pin and kill the channel, so nothing unverified ever got through, but which
+   * leaf the session binds to would be the peer's choice rather than an observation. Serialising
+   * the first connection makes it an observation; everything after it runs concurrently.
+   */
+  async #whilePinIsEstablished<T>(run: () => Promise<T>): Promise<T> {
+    if (this.#pin !== null) return run();
+
+    const inFlight = this.#establishing;
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
+      return run();
+    }
+
+    let release: () => void = () => undefined;
+    this.#establishing = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      return await run();
+    } finally {
+      this.#establishing = null;
+      release();
+    }
+  }
 
   async #send(url: URL, init: RequestInit | undefined): Promise<Response> {
     // undici's own `fetch`, not the global one: both are the same implementation, but the

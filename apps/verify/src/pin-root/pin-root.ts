@@ -1,11 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import {
   hexDigest,
+  type JsonValue,
   PinnedChannel,
   type PinnedChannelOptions,
   type PinnedRoot,
   sha256Of,
-  sha256OfText,
+  sha256OfJson,
 } from '@cohort-agent/peer-attestation';
 import { X509Certificate } from '@peculiar/x509';
 import { type DeploymentEvidencePayload, verifyHostname } from '@super-protocol/swarm-attestation';
@@ -123,7 +124,7 @@ export async function pinRoot(params: PinRootParams): Promise<PinRootResult> {
         // Every clause the officer is signing off on, named. A reader of the pack can tell
         // which checks were run without re-running them.
         checks: quote.checks,
-        collateralHash: await sha256OfText(JSON.stringify(quote.result)),
+        verdictHash: await sha256OfJson(quote.result as JsonValue),
       },
       pinnedBy: params.operator,
       pinnedAt: new Date(now()).toISOString(),

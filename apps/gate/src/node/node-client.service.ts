@@ -33,6 +33,19 @@ export class NodeClient {
 
   constructor(@Inject(GATE_CONFIG) private readonly config: GateConfig) {}
 
+  /**
+   * The identity document `node` publishes. The gate serves it unchanged; the keys behind it
+   * are non-extractable and stay in the node's process.
+   */
+  async identity(): Promise<unknown> {
+    const url = new URL('/internal/identity', this.config.nodeUrl);
+    const response = await fetch(url, { headers: { accept: 'application/json' } });
+    if (!response.ok) {
+      throw new Error(`node answered ${response.status} for GET /internal/identity`);
+    }
+    return response.json();
+  }
+
   /** Forwards an exchange request. Only ever called after `prove` succeeded. */
   async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
     return this.#post('/internal/exchange', body);

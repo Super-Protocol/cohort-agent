@@ -45,7 +45,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuiltPack> {
         kind: 'tdx',
         networkType: root.networkType ?? 'trusted',
         mrEnclave: 'a'.repeat(96),
-        collateralHash: `sha256/${'c'.repeat(43)}`,
+        verdictHash: `sha256/${'c'.repeat(43)}`,
       },
       pinnedBy: 'privacy-officer@clinic.example',
       pinnedAt: new Date('2026-12-20T10:00:00Z').toISOString(),

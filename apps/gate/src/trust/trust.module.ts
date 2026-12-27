@@ -3,6 +3,7 @@ import { NonceStore, PeerVerifier, RecordingReceiptEmitter, TrustStore } from '@
 import { Global, Logger, Module } from '@nestjs/common';
 import { type GateConfig, loadGateConfig } from '../config/gate-config.js';
 import { GATE_CONFIG } from '../config/gate-config.token.js';
+import type { VerifiedCaller } from '../handshake/handshake.service.js';
 import { RECEIPTS } from '../receipts/receipts.token.js';
 import { SessionStore } from '../session/session.store.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.token.js';
@@ -49,7 +50,7 @@ import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.t
     {
       provide: NonceStore,
       inject: [GATE_CONFIG],
-      useFactory: (config: GateConfig) => new NonceStore({ ttlMs: config.nonceTtlMs }),
+      useFactory: (config: GateConfig) => new NonceStore<VerifiedCaller>({ ttlMs: config.nonceTtlMs }),
     },
     {
       provide: SessionStore,

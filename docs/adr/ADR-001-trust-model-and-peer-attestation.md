@@ -59,7 +59,9 @@ Facts that shaped the decision (swarm-cloud `develop` `6a10571e`, live checks 20
    attestation failure). The `HandshakeProve` JWS is stored in the session bundle.
 3. **Key binding** — the client identity key and the receipt key are generated inside the
    workload at start (WebCrypto, non-extractable) and published in `identity.json`, served by the
-   node's own gate on the hostname whose TLS leaf is in its Deployment Evidence. The binding is
+   node's own gate on the hostname whose TLS leaf is in its Deployment Evidence. They are
+   generated in the **`node`** container, which signs with them; the gate fetches the signed
+   document on localhost and publishes it unchanged, holding no key material (SUP-1242 review). The binding is
    "served by the attested deployment", observed by the peer over a pinned channel, and recorded
    in the peer's signed receipt. When the node-local attestation API ships, `identity.json` gains a
    `NodeRequestEnvelope` over the client key and the binding becomes quote-level; this is the

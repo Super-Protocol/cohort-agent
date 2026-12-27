@@ -1,4 +1,4 @@
-import { verifyIdentityDocument } from '@cohort-agent/peer-attestation';
+import { NonceStore, verifyIdentityDocument } from '@cohort-agent/peer-attestation';
 import { TOKEN_SIGNER } from '@cohort-agent/peer-attestation/testing';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,6 +26,24 @@ describe('the discovery documents are served unauthenticated', () => {
     expect(checked.ok).toBe(true);
     expect(response.body.keys.identity.jwk.d).toBeUndefined();
     expect(response.body.keys.receipt.jwk.d).toBeUndefined();
+  });
+
+  it('publishes exactly the document `node` signed, and holds no keys of its own', async () => {
+    const { app, node, nodeIdentity } = await given();
+    const response = await request(app.getHttpServer()).get('/.well-known/cohort-agent/identity.json').expect(200);
+
+    // Byte-for-byte: the signature covers the canonical body, so anything the gate rewrote
+    // would fail the peer's check. The keys are generated in `node` and are non-extractable,
+    // which is why they cannot be here.
+    expect(response.body).toEqual(JSON.parse(JSON.stringify(nodeIdentity)));
+    expect(node.requests.filter((entry) => entry.path === '/internal/identity').length).toBeGreaterThan(0);
+  });
+
+  it('serves no document at all while `node` has published none', async () => {
+    const { app } = await given({ withoutNodeIdentity: true });
+    // Inventing one, or serving a stale one, would have a peer pin keys this deployment cannot
+    // sign with — worse than answering nothing.
+    await request(app.getHttpServer()).get('/.well-known/cohort-agent/identity.json').expect(503);
   });
 
   it('serves an Agent Card that advertises JSON-RPC over HTTPS and nothing else', async () => {
@@ -326,5 +344,47 @@ describe('a malformed request is rejected before any check runs', () => {
     const { app, node } = await given();
     await request(app.getHttpServer()).post('/a2a/handshake/hello').send(body).expect(400);
     expect(node.requests).toHaveLength(0);
+  });
+});
+
+describe('the gate does not accumulate state for callers that never prove', () => {
+  it('prunes a verified caller whose proof never arrives', async () => {
+    // A short window so the pruning that happens on every issue is observable without a clock
+    // seam: the entry from the first hello is already past its expiry when the second arrives.
+    const harnessed = await given({ nonceTtlMs: 1 });
+    const { app, caller, exchangeHash } = harnessed;
+    const nonces = app.get<NonceStore<unknown>>(NonceStore);
+
+    await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash)).expect(200);
+    expect(nonces.size).toBe(1);
+
+    await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash)).expect(200);
+    expect(nonces.size).toBe(1);
+  });
+
+  it('keeps nothing once a proof has been spent', async () => {
+    const harnessed = await given();
+    const { app, caller, exchangeHash } = harnessed;
+    const nonces = app.get<NonceStore<unknown>>(NonceStore);
+
+    const hello = await request(app.getHttpServer())
+      .post('/a2a/handshake/hello')
+      .send(helloBody(caller, exchangeHash))
+      .expect(200);
+    expect(nonces.size).toBe(1);
+
+    await request(app.getHttpServer())
+      .post('/a2a/handshake/prove')
+      .send(
+        await proveBody(caller.keys, {
+          nonce: hello.body.challenge.nonce,
+          calleeHost: CALLEE_HOST,
+          callerHost: caller.hostname,
+          exchangeHash,
+        }),
+      )
+      .expect(200);
+
+    expect(nonces.size).toBe(0);
   });
 });

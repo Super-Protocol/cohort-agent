@@ -204,7 +204,13 @@ failed attestation never holding a nonce at all.
 The caller's **client identity key** is generated inside the attested workload at start-up
 (WebCrypto ES256, non-extractable) and bound to the caller's evidence by publication: the
 caller's own gate serves `identity.json` on the hostname whose TLS leaf is in the caller's
-Deployment Evidence. The gate of the callee fetched that document over a channel pinned to that
+Deployment Evidence. Which container generates it is not a detail: **`node` does** (SUP-1242
+review). `node` is the A2A client, the handshake orchestrator and the receipt signer (1.1), and
+a non-extractable key cannot cross a container boundary — a key generated in the gate could
+not sign a single proof or receipt. `node` serves the signed document to the gate on localhost
+(`GET /internal/identity`) and the gate publishes it unchanged; the gate holds no key material
+at all, and it verifies the document on the way through so a node that signs with a key it does
+not publish is caught once rather than by every peer in turn. The gate of the callee fetched that document over a channel pinned to that
 leaf. Whoever can serve on that hostname is, by the platform's own claim, the deployment the
 evidence describes. An application owns its `/.well-known/` space (only
 `/.well-known/swarm-evidence` is intercepted by the platform), and the chart must serve the

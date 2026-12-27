@@ -8,11 +8,11 @@
  */
 export interface GateConfig {
   port: number;
-  /** This node's evidence hostname — the host its Deployment Evidence is published on. */
+  /**
+   * This node's evidence hostname — the host its Deployment Evidence is published on, and the
+   * `calleeHost` every handshake proof is bound to.
+   */
   hostname: string;
-  spiffeId: string;
-  /** This node's own evidence digest, lower-case hex, as the pack declares digests. */
-  evidenceDigest: string;
   /** Path to the signed organization pack, mounted from the Secret. */
   packFile: string;
   /** When set, the only privacy officer whose signature this node accepts. */
@@ -31,12 +31,12 @@ export class GateConfigError extends Error {
 }
 
 export function loadGateConfig(env: NodeJS.ProcessEnv = process.env): GateConfig {
-  const hostname = required(env, 'COHORT_HOSTNAME');
   const config: GateConfig = {
     port: integer(env.GATE_PORT, 8080, 'GATE_PORT'),
-    hostname,
-    spiffeId: env.COHORT_SPIFFE_ID ?? `spiffe://${hostname}/cohort-agent/node/${env.HOSTNAME ?? 'i-01'}`,
-    evidenceDigest: digest(required(env, 'COHORT_EVIDENCE_DIGEST')),
+    // The node's own SPIFFE id and evidence digest are deliberately absent: they belong to the
+    // identity document `node` signs, and the digest has to come from the Secret-mounted pack —
+    // an env value in the Deployment spec is part of what that digest covers.
+    hostname: required(env, 'COHORT_HOSTNAME'),
     packFile: required(env, 'COHORT_PACK_FILE'),
     nodeUrl: env.COHORT_NODE_URL ?? 'http://127.0.0.1:8081',
     nonceTtlMs: integer(env.COHORT_NONCE_TTL_MS, 60_000, 'COHORT_NONCE_TTL_MS'),
@@ -59,11 +59,4 @@ function integer(raw: string | undefined, fallback: number, name: string): numbe
     throw new GateConfigError(`${name} must be a positive integer, got ${raw}`);
   }
   return value;
-}
-
-function digest(raw: string): string {
-  if (!/^[a-f0-9]{64}$/i.test(raw)) {
-    throw new GateConfigError('COHORT_EVIDENCE_DIGEST must be 64 hex characters');
-  }
-  return raw.toLowerCase();
 }

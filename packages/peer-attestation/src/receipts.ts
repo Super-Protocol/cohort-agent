@@ -31,7 +31,13 @@ export interface ReceiptEmitter {
 /** Drops every span. Only for code paths that have no session yet; never a production default. */
 export const nullReceiptEmitter: ReceiptEmitter = { emit: () => undefined };
 
-/** Keeps spans in memory — what the tests assert on and what the dashboard reads in stage 3. */
+/**
+ * Keeps spans in memory — what the tests assert on.
+ *
+ * TODO(SUP-1244): the gate binds this today because `packages/receipts` is still a placeholder.
+ * When the signing span processor lands, the gate's `RECEIPTS` provider binds the adapter over
+ * it instead, and this stays test-only. Nothing about the span content changes.
+ */
 export class RecordingReceiptEmitter implements ReceiptEmitter {
   readonly spans: ReceiptSpan[] = [];
 
