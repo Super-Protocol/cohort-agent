@@ -45,15 +45,49 @@ export const agentSpiffeIdSchema = z
     'must be spiffe://<trust-domain>/cohort-agent/<component>/<digest12>',
   );
 
+/**
+ * The **per-instance** SPIFFE ID of one running workload: the stable id above
+ * with the instance appended, which is what the agent passport puts in `iss`,
+ * `sub` and `aud` and what a node's identity document derives from `spiffeId`
+ * and `instance` (ADR-005 item 1).
+ *
+ * It is deliberately not the Cedar principal: a principal has to be derivable
+ * from the pack, and the instance is random per process start.
+ */
+export const workloadSpiffeIdSchema = z
+  .string()
+  .regex(
+    /^spiffe:\/\/[a-z0-9.-]+\/cohort-agent\/[a-z0-9-]+\/[0-9a-f]{12}\/[a-z0-9][a-z0-9._:-]{0,63}$/,
+    'must be spiffe://<trust-domain>/cohort-agent/<component>/<digest12>/<instance>',
+  );
+
+/**
+ * Why an exchange is being asked for. A closed list, because it travels in the
+ * Cedar context and in the passport, and the two must mean the same thing.
+ */
+export const purposeSchema = z.enum(['cohort-feasibility', 'cohort-refinement']);
+
 /** A hostname as it appears in a pack, an identity document or a handshake. */
 export const hostnameSchema = z
   .string()
   .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/, 'must be a DNS hostname');
+
+/**
+ * A key id: the RFC 7638 JWK thumbprint a document labels a key with.
+ *
+ * Base64url, so it is **not** a boundary token — thumbprints are mixed case and the token
+ * pattern is not. Nothing with a key id in it crosses an organization boundary as data; it
+ * travels in documents a peer fetched and verified.
+ */
+export const keyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,86}$/, 'must be a base64url key id');
 
 /** A bare hex digest, as a listing and an organization pack declare one. */
 export const evidenceDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'must be 64 lower-case hex digits');
 
 export type Sha256 = z.infer<typeof sha256Schema>;
 export type AgentSpiffeId = z.infer<typeof agentSpiffeIdSchema>;
+export type WorkloadSpiffeId = z.infer<typeof workloadSpiffeIdSchema>;
+export type KeyId = z.infer<typeof keyIdSchema>;
+export type ExchangePurpose = z.infer<typeof purposeSchema>;
 export type Hostname = z.infer<typeof hostnameSchema>;
 export type EvidenceDigest = z.infer<typeof evidenceDigestSchema>;

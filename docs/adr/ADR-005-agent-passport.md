@@ -1,6 +1,6 @@
 # ADR-005: Agent passport — SPIFFE identity, task-bound tokens, scope narrowing
 
-Status: accepted after review (SUP-1238). Date: 2026-12-27.
+Status: accepted after review (SUP-1238), implemented in SUP-1247. Date: 2026-12-27.
 
 ## Context
 
@@ -49,6 +49,59 @@ Pod cannot be attested by a SPIRE agent.
   Holder-of-key is what WIMSE moves toward. Rejected.
 - **Unbounded delegation depth.** The storyboard has depth 1; a bound of 2 keeps the chain
   verifiable at a glance and removes a class of loops. Rejected.
+
+## Implementation notes (SUP-1247)
+
+What the implementation settled that this record left open, and the one place it departs from it.
+
+1. **The draft version.** "Compatible with the IETF WIMSE draft" now cites
+   `draft-ietf-wimse-workload-creds-02`, the Workload Identity Token, together with
+   `draft-ietf-wimse-http-signature-08`; the two replace the `draft-ietf-wimse-s2s-protocol-07`
+   this record was written against. Versions as the IETF datatracker listed them on 2026-12-27.
+   The passport is a key-bound JWS-signed JWT whose subject is a SPIFFE ID, which is the WIT's
+   shape; the two differences stay deliberate and stay in the wording — WIMSE has no delegation
+   chain, and its token comes from an identity server where here the attested workload issues its
+   own.
+
+2. **Chain direction.** The **caller** presents the chain, with its `HandshakeProve`; the
+   responder verifies it and keeps the link addressed to it, which is what it may later delegate
+   from. Decision 2's `cnf.jkt` is therefore the *presenter's* identity key at every link, and
+   the adjacency rule `child.iss === parent.aud` is what makes a chain unforgeable in the middle:
+   the parent names who may extend it, and only that workload's own key can sign the next link.
+   The stage-2 placeholder had the responder mint a passport at ADMITTED; an ADMITTED decision
+   now carries the identifiers, hashes and bounds of the passport it was **admitted under**, and
+   never a token — the caller issued it and holds it.
+
+3. **Depth.** A root is depth 0 and `passportScope.depth` in an organization pack is read as the
+   deepest chain that organization's privacy officer accepts from a caller (pharma 0, clinic 1,
+   the labs 2), bounded by `MAX_PASSPORT_DEPTH = 2`. The context's `passportDepth` is the depth of
+   the link actually presented, so it is a fact about a verified token rather than a number the
+   requester wrote down.
+
+4. **A refused chain is BLOCKED.** Decision 3 calls a violation "a receiver Deny", written before
+   ADR-001 item 5 fixed the outcome vocabulary. A forged, widened, expired or unbound passport is
+   a caller this node will not serve, and no boundary declined anything — the engine is not even
+   asked. Rendering it as DECLINED would put a configuration or attack artefact on screen as a
+   privacy decision, which ADR-003 item 4 forbids for exactly this reason. The handshake stages
+   gain `passport.*`, named as `PassportStage` names them.
+
+5. **The instance is published.** `identity.json` carries `spiffeId` (stable) **and** `instance`,
+   so a receiver derives the same workload SVID a passport names from a document it fetched over
+   a pinned channel, instead of taking the instance from the token it is checking. Decision 1 said
+   the instance travels "in tokens" and left the document ambiguous; this is that ambiguity
+   closed. It adds no security over the key binding — nothing attests one process of an image
+   against another — but it makes `iss`, `aud` and the attested peer one comparison.
+
+6. **No SVID documents, which is a departure from decision 1.** This record says X509-SVID and
+   JWT-SVID documents "follow the SPIFFE specifications and are issued by the node itself".
+   Nothing in this application consumes either: the channel is the platform's pinned TLS, bound
+   to Deployment Evidence, and the identity document already publishes the SPIFFE ID with the
+   keys. Issuing an SVID document would be a format with no reader — a stub that pretends, which
+   the quality bar forbids — so `packages/passport` implements the **ID scheme** and the
+   task-bound token and no SVID document, and the conformance suite decision 1's consequences ask
+   for is the narrowing and chain suite instead. Reopen this the day something speaks mTLS with
+   SVIDs or a WIMSE identity server appears. *CTO: this is the one item of ADR-005 that SUP-1247
+   does not deliver as written.*
 
 ## Consequences
 

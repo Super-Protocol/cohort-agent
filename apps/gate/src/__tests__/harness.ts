@@ -30,7 +30,7 @@ export const CLOUD_BUILD = 'build-523-release';
 
 /** The AuthZEN exchange request the storyboard's caller proposes (architecture section 4.3). */
 export const EXCHANGE_REQUEST = {
-  subject: { type: 'agent', id: 'spiffe://localhost/cohort-agent/node/i-01', properties: { instance: 'i-01' } },
+  subject: { type: 'agent', id: 'spiffe://localhost/cohort-agent/node/45ef61b52212', properties: { instance: 'i-01' } },
   action: { name: 'exchange' },
   resource: { type: 'dataset', id: 'clinic-records' },
   context: { outputKind: 'range', minSampleSize: 10, roundingWidth: 20, purpose: 'cohort-feasibility' },
@@ -74,7 +74,8 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const nodeIdentity = await buildIdentityDocument({
     hostname: CALLEE_HOST,
     evidenceDigest: 'd'.repeat(64),
-    spiffeId: `spiffe://${CALLEE_HOST}/cohort-agent/node/i-01`,
+    spiffeId: `spiffe://${CALLEE_HOST}/cohort-agent/node/dddddddddddd`,
+    instance: 'i-01',
     keys: nodeKeys,
   });
   const node = await StubNode.create(options.nodeAnswer, options.withoutNodeIdentity ? null : nodeIdentity);

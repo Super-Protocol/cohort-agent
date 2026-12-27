@@ -7,6 +7,7 @@ import {
   identityDocumentSchema,
   internalExchangeSchema,
 } from './handshake.js';
+import { admittedPassportSchema, passportClaimsSchema } from './passport.js';
 import { organizationPackSchema, policySetManifestSchema } from './policy-set.js';
 
 /**
@@ -30,6 +31,8 @@ const DOCUMENT_SCHEMAS = {
   AdmittedCaller: admittedCallerSchema,
   InternalExchange: internalExchangeSchema,
   IdentityDocument: identityDocumentSchema,
+  Passport: passportClaimsSchema,
+  AdmittedPassport: admittedPassportSchema,
   PolicySetManifest: policySetManifestSchema,
   OrganizationPack: organizationPackSchema,
 } as const;

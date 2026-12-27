@@ -5,7 +5,7 @@ import {
   exchangeHash,
   parseExchangeRequest,
 } from '@cohort-agent/boundary';
-import { PeerVerifier, type PinnedChannel } from '@cohort-agent/peer-attestation';
+import { PeerVerifier, type PinnedChannel, svidOf } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import {
   type CounterProposal,
@@ -14,12 +14,14 @@ import {
   type HandshakeDecision,
   type HandshakeStage,
   handshakeDecisionSchema,
+  type PassportChain,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
+import { type PassportPlan, PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 
 export interface InitiateArgs {
@@ -27,8 +29,17 @@ export interface InitiateArgs {
   readonly peerOrganization: string;
   /** The dataset the exchange is about. */
   readonly datasetId: string;
-  /** What the requester proposes. The passport scope is added from the pack. */
+  /** What the requester proposes. The passport scope is not its to choose. */
   readonly proposal: ExchangeProposal;
+  /**
+   * The task to continue, when this node was itself admitted under a passport
+   * and is now bringing in a third party (ADR-005 item 3).
+   *
+   * With it, the scope comes from that passport and the new link is a child of
+   * it. Without it, this is an originating request and the node issues the root
+   * of a fresh chain under the bounds its own officer signed.
+   */
+  readonly taskId?: string;
 }
 
 /** What a peer's gate answers a `HandshakeHello` with (SUP-1242's contract). */
@@ -72,6 +83,7 @@ export class OutboundHandshakeService {
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
+    @Inject(PassportService) private readonly passports: PassportService,
   ) {}
 
   async initiate(args: InitiateArgs): Promise<HandshakeDecision> {
@@ -84,10 +96,17 @@ export class OutboundHandshakeService {
       );
     }
 
+    // The scope first: it decides three fields of the request, so it cannot be
+    // chosen after the request has been hashed.
+    const plan = this.passports.plan({ proposal: args.proposal, taskId: args.taskId });
+    if ('error' in plan) {
+      return this.error('error.pre-check', plan.error, UNKNOWN_HASH);
+    }
+
     let request: ExchangeRequest;
     let hash: string;
     try {
-      request = this.buildRequest(args);
+      request = this.buildRequest(args, plan);
       hash = await exchangeHash(request);
     } catch (cause) {
       return this.errorFrom(cause, UNKNOWN_HASH);
@@ -108,6 +127,10 @@ export class OutboundHandshakeService {
     if (channel === null) {
       return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash);
     }
+
+    // The passport is addressed to the workload this node just attested, by the
+    // SVID that peer's own identity document publishes.
+    const audience = svidOf(verdict.peer.identity);
 
     // 2. The requester evaluates its own proposal first.
     let requesterEvaluation: BoundaryEvaluation;
@@ -132,21 +155,19 @@ export class OutboundHandshakeService {
       });
     }
 
-    // 3. The hash crosses the boundary, then the body.
-    const decision = await this.exchange(channel, hostname, request, hash);
+    // 3. The hash crosses the boundary, then the body and the passport chain.
+    const leg: Leg = { channel, hostname, audience, plan };
+    const decision = await this.exchange(leg, request, hash);
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
       return this.finish(decision);
     }
 
     // 4. One counter-proposal, evaluated once.
-    return this.finish(
-      await this.followCounterProposal(channel, hostname, request, decision, decision.counterProposal),
-    );
+    return this.finish(await this.followCounterProposal(leg, request, decision, decision.counterProposal));
   }
 
   private async followCounterProposal(
-    channel: PinnedChannel,
-    hostname: string,
+    leg: Leg,
     request: ExchangeRequest,
     declined: HandshakeDecision,
     counterProposal: CounterProposal,
@@ -187,7 +208,7 @@ export class OutboundHandshakeService {
     // The requester accepts, so the raised request is put to the responder once.
     // Whatever comes back, this is the last round: a second counter-proposal is
     // not followed, so the protocol's length never depends on the peer.
-    const answer = await this.exchange(channel, hostname, raised, raisedHash);
+    const answer = await this.exchange(leg, raised, raisedHash);
     if (answer.outcome === 'DECLINED' && answer.counterProposal !== undefined) {
       const { counterProposal: _ignored, ...final } = answer;
       return {
@@ -199,13 +220,30 @@ export class OutboundHandshakeService {
     return answer;
   }
 
-  /** One hello/prove round against a peer's gate, over the pinned channel. */
-  private async exchange(
-    channel: PinnedChannel,
-    hostname: string,
-    request: ExchangeRequest,
-    hash: string,
-  ): Promise<HandshakeDecision> {
+  /**
+   * One hello/prove round against a peer's gate, over the pinned channel.
+   *
+   * The passport is issued for *this* round, before the hello: it is bound to the
+   * exchange hash, so a counter-proposal — a different request with a different
+   * hash — gets its own link under the same task rather than one that no longer
+   * binds. Issuing first keeps the ordering of 2.3: a node that cannot issue a
+   * lawful passport for this leg sends nothing at all, not even a hello.
+   */
+  private async exchange(leg: Leg, request: ExchangeRequest, hash: string): Promise<HandshakeDecision> {
+    const { channel, hostname } = leg;
+    let passportChain: PassportChain;
+    try {
+      const presented = await this.passports.present({
+        plan: leg.plan,
+        audience: leg.audience,
+        exchangeHash: hash,
+        purpose: request.context.purpose,
+      });
+      passportChain = presented.chain;
+    } catch (cause) {
+      return this.errorFrom(cause, hash);
+    }
+
     let answer: unknown;
     try {
       answer = await this.post(channel, hostname, '/a2a/handshake/hello', {
@@ -243,13 +281,19 @@ export class OutboundHandshakeService {
         nonce: challenge.nonce,
         jws,
         exchangeRequest: request,
+        passportChain,
       });
     } catch (cause) {
       return this.error('error.protocol', `the proof to ${hostname} failed: ${messageOf(cause)}`, hash);
     }
 
-    const proveRefusal = this.refusalOf(proved, hash);
-    if (proveRefusal !== undefined) return proveRefusal;
+    // A node-side refusal — a passport this peer would not accept — comes back as
+    // the node's own decision under the gate's BLOCKED, so the decision is read
+    // first and the attestation-shaped refusal only when there is none.
+    if (!hasDecision(proved)) {
+      const proveRefusal = this.refusalOf(proved, hash);
+      if (proveRefusal !== undefined) return proveRefusal;
+    }
 
     return this.decisionOf(proved, hash, hostname);
   }
@@ -311,8 +355,14 @@ export class OutboundHandshakeService {
     return this.config.peers.find((peer) => peer.organization === organization)?.hostname;
   }
 
-  private buildRequest(args: InitiateArgs): ExchangeRequest {
-    const { boundary } = this.config;
+  /**
+   * The AuthZEN request, with the three passport fields taken from the plan.
+   *
+   * They are not the proposal's and not the caller's: they are the scope this
+   * node holds for this task, and the responder checks them against the chain it
+   * is presented with (ADR-003 item 5, ADR-005 item 4).
+   */
+  private buildRequest(args: InitiateArgs, plan: PassportPlan): ExchangeRequest {
     return parseExchangeRequest({
       subject: {
         type: 'agent',
@@ -323,9 +373,7 @@ export class OutboundHandshakeService {
       resource: { type: 'dataset', id: args.datasetId },
       context: {
         ...args.proposal,
-        passportDepth: boundary.passportScope.depth,
-        passportKMin: boundary.passportScope.kMin,
-        passportKMax: boundary.passportScope.kMax,
+        ...PassportService.contextOf(plan),
       },
     });
   }
@@ -355,6 +403,18 @@ export class OutboundHandshakeService {
     });
     return decision;
   }
+}
+
+/** What one leg of a task needs: where it goes, who it is addressed to, what scope it carries. */
+interface Leg {
+  readonly channel: PinnedChannel;
+  readonly hostname: string;
+  readonly audience: string;
+  readonly plan: PassportPlan;
+}
+
+function hasDecision(answer: unknown): boolean {
+  return answer !== null && typeof answer === 'object' && 'decision' in (answer as Record<string, unknown>);
 }
 
 function challengeOf(answer: unknown): Challenge | undefined {

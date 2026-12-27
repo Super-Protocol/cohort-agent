@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildIdentityDocument, identityHashOf, verifyIdentityDocument } from '../identity.js';
+import { buildIdentityDocument, identityHashOf, svidOf, verifyIdentityDocument } from '../identity.js';
 import { generateNodeKeys } from '../keys.js';
 import type { IdentityDocument } from '../types.js';
 
@@ -8,7 +8,8 @@ async function document(): Promise<IdentityDocument> {
   return buildIdentityDocument({
     hostname: 'clinic.conf-apps.superprotocol.dev',
     evidenceDigest: 'a'.repeat(64),
-    spiffeId: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/i-01',
+    spiffeId: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/45ef61b52212',
+    instance: 'i-01',
     keys,
   });
 }
@@ -21,6 +22,11 @@ describe('identity document', () => {
     if (!checked.ok) return;
     expect(checked.document.keys.identity.kid).not.toBe(checked.document.keys.receipt.kid);
     expect(checked.identityHash).toBe(await identityHashOf(identity));
+    // The workload identity of ADR-005 item 1 is the pair: the stable id the
+    // Cedar principal is, plus the instance a passport's `iss` and `sub` carry.
+    expect(svidOf(checked.document)).toBe(
+      'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/45ef61b52212/i-01',
+    );
   });
 
   it('refuses a body that was edited after it was signed', async () => {
@@ -35,7 +41,8 @@ describe('identity document', () => {
     const identity = await buildIdentityDocument({
       hostname: 'lab-a.example',
       evidenceDigest: 'c'.repeat(64),
-      spiffeId: 'spiffe://lab-a.example/cohort-agent/node/i-01',
+      spiffeId: 'spiffe://lab-a.example/cohort-agent/node/45ef61b52212',
+      instance: 'i-01',
       keys: { identity: mine.identity, receipt: theirs.receipt },
     });
     // Publish my own receipt key while the signature was made with another one.
@@ -60,7 +67,14 @@ describe('identity document', () => {
   it.each([
     ['not an object', 42],
     ['an unknown version', { version: '2' }],
-    ['no hostname', { version: '1', evidenceDigest: 'x', spiffeId: 's', issuedAt: 'i', signature: 'j' }],
+    [
+      'no hostname',
+      { version: '1', evidenceDigest: 'x', spiffeId: 's', instance: 'i-01', issuedAt: 'i', signature: 'j' },
+    ],
+    [
+      'no instance, which an SVID cannot be derived without',
+      { version: '1', hostname: 'h', evidenceDigest: 'x', spiffeId: 's', issuedAt: 'i', signature: 'j' },
+    ],
     [
       'no receipt key',
       {
@@ -68,6 +82,7 @@ describe('identity document', () => {
         hostname: 'h',
         evidenceDigest: 'x',
         spiffeId: 's',
+        instance: 'i-01',
         issuedAt: 'i',
         signature: 'j',
         keys: { identity: { kid: 'k', jwk: {} } },
