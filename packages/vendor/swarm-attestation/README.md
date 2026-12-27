@@ -14,3 +14,18 @@ request.
 
 **Do not edit the files under `src/` here.** A fix belongs upstream; this copy
 only mirrors it.
+
+## What this copy ships
+
+`src/` is byte-identical to upstream, test fixtures included: the evidence
+bundles `packages/peer-attestation` verifies in its own tests are built with
+upstream's `buildPki` / `buildBundle`, so a change in what the platform produces
+shows up here as a failing test rather than as a stale hand-written fixture. The
+fixtures reach consumers through the `./fixtures` export, which is why
+`@peculiar/webcrypto` — a fixtures-only dependency, used for the secp256k1
+support Node's own Web Crypto lacks — is a dependency of this package.
+
+Only `package.json`, the three `tsconfig` files and `vitest.config.mts` are
+ours: upstream's are part of the swarm-cloud Nx graph and resolve a `dist/`
+build this repository does not produce. `vendor-check.yml` compares `src/`
+alone, so adding them does not make the check lie.

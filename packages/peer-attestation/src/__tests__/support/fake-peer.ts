@@ -1,0 +1,249 @@
+import { createPrivateKey } from 'node:crypto';
+import { createServer, type Server } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { Crypto } from '@peculiar/webcrypto';
+import {
+  type AttestationBundle,
+  type DeploymentEvidencePayload,
+  sha256Fingerprint,
+} from '@super-protocol/swarm-attestation';
+import {
+  buildBundle,
+  buildPki,
+  buildSiblingLeaf,
+  type Pki,
+  type SignerChallengeFixture,
+} from '@super-protocol/swarm-attestation/fixtures';
+import { hexDigest } from '../../hash.js';
+import { buildIdentityDocument } from '../../identity.js';
+import { generateNodeKeys, type NodeKeys } from '../../keys.js';
+import type { IdentityDocument } from '../../types.js';
+import type { CryptoKey } from '../../webcrypto.js';
+
+const peculiar = new Crypto();
+
+/** A hardware-bound evidence signer — the only kind a Cohort Agent peer may present. */
+export const HARDWARE_BOUND: SignerChallengeFixture = { type: 'tdx', teeEvidence: true };
+/** What every cloud below the SUP-636/SUP-922 floor presents today, azure-test included. */
+export const TOKEN_SIGNER: SignerChallengeFixture = { type: 'token' };
+
+export interface FakePeerOptions {
+  hostname?: string;
+  rootName?: string;
+  signerChallenge?: SignerChallengeFixture | undefined;
+  /** When the producer says it published the bundle. Defaults to now. */
+  issuedAt?: Date;
+  /** `sha256/<base64url>` or hex. Defaults to the fixture's own digest. */
+  evidenceDigest?: string;
+  /** Replaces the identity document wholesale, for the binding checks. */
+  identityOverride?: (document: IdentityDocument) => IdentityDocument | null;
+  spiffeId?: string;
+}
+
+/**
+ * A local process that behaves like a Cohort Agent node: real TLS, the platform's Deployment
+ * Evidence at `/.well-known/swarm-evidence`, an identity document at
+ * `/.well-known/cohort-agent/identity.json`.
+ *
+ * It mirrors production's two-certificate topology: the JWS is signed by the cloud PKI's
+ * evidence leaf (the certificate that carries the hardware challenge), while TLS terminates on
+ * an unrelated leaf issued under a public CA, whose fingerprint the producer publishes as
+ * `payload.certFingerprint`. Rotating the TLS leaf therefore changes nothing about the signer,
+ * which is exactly the situation a pinned channel exists to notice.
+ *
+ * The bundles come from the platform verifier's own fixtures, so a change in what the platform
+ * produces breaks these tests instead of leaving them agreeing with a stale copy.
+ */
+export class FakePeer {
+  readonly hostname: string;
+  /** Root of the evidence chain — the one an organization pack pins. */
+  readonly rootPem: string;
+  /** Root of the TLS chain — the public CA's stand-in. */
+  readonly tlsRootPem: string;
+  readonly keys: NodeKeys;
+  /** Lower-case hex, as an organization pack declares an approved digest. */
+  readonly evidenceDigestHex: string;
+
+  readonly #evidencePki: Pki;
+  #tlsPki: Pki;
+  #server: Server;
+  #bundle: AttestationBundle;
+  #identity: IdentityDocument | null;
+  #port = 0;
+
+  private constructor(args: {
+    hostname: string;
+    evidencePki: Pki;
+    tlsPki: Pki;
+    bundle: AttestationBundle;
+    identity: IdentityDocument | null;
+    keys: NodeKeys;
+    evidenceDigestHex: string;
+  }) {
+    this.hostname = args.hostname;
+    this.rootPem = args.evidencePki.root.pem;
+    this.tlsRootPem = args.tlsPki.root.pem;
+    this.keys = args.keys;
+    this.evidenceDigestHex = args.evidenceDigestHex;
+    this.#evidencePki = args.evidencePki;
+    this.#tlsPki = args.tlsPki;
+    this.#bundle = args.bundle;
+    this.#identity = args.identity;
+    this.#server = createServer();
+  }
+
+  static async create(options: FakePeerOptions = {}): Promise<FakePeer> {
+    const hostname = options.hostname ?? 'localhost';
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const [evidencePki, tlsPki] = await Promise.all([
+      buildPki(hostname, {
+        algo: 'rsa',
+        rootName: options.rootName ?? `cohort-test-cloud-root-${suffix}`,
+        signerChallenge: options.signerChallenge === undefined ? HARDWARE_BOUND : options.signerChallenge,
+      }),
+      buildPki(hostname, { algo: 'rsa', rootName: `cohort-test-tls-root-${suffix}` }),
+    ]);
+
+    const bundle = await buildEvidence({
+      hostname,
+      evidencePki,
+      tlsLeaf: tlsPki.leaf,
+      ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
+      ...(options.evidenceDigest ? { evidenceDigest: options.evidenceDigest } : {}),
+    });
+
+    const keys = await generateNodeKeys();
+    const evidenceDigestHex = hexDigest(servedPayload(bundle).evidenceDigest);
+    const built = await buildIdentityDocument({
+      hostname,
+      evidenceDigest: evidenceDigestHex,
+      spiffeId: options.spiffeId ?? `spiffe://${hostname}/cohort-agent/node/i-01`,
+      keys,
+    });
+
+    const peer = new FakePeer({
+      hostname,
+      evidencePki,
+      tlsPki,
+      bundle,
+      identity: options.identityOverride ? options.identityOverride(built) : built,
+      keys,
+      evidenceDigestHex,
+    });
+    await peer.#start();
+    return peer;
+  }
+
+  get port(): number {
+    return this.#port;
+  }
+
+  get origin(): string {
+    return `https://${this.hostname}:${this.#port}`;
+  }
+
+  /** The bundle as served, for assertions about what the verifier was handed. */
+  get bundle(): AttestationBundle {
+    return this.#bundle;
+  }
+
+  /**
+   * Serves a different TLS leaf from now on, under the same TLS chain.
+   *
+   * This is the rotation a pinned channel must refuse: the hostname, the chain and the CA are
+   * all still valid, and only the certificate the peer terminates TLS with has changed.
+   */
+  async rotateLeaf(): Promise<void> {
+    const rotated = await buildSiblingLeaf(this.#tlsPki, this.hostname);
+    this.#tlsPki = { ...this.#tlsPki, leaf: rotated.leaf };
+    this.#server.setSecureContext({
+      key: await privateKeyPem(rotated.leaf.privateKey),
+      cert: rotated.leaf.pem,
+      // setSecureContext replaces the whole context, so the intermediate has to be named again
+      // or the peer would stop sending it and the chain would fail before the pin does.
+      ca: [this.#tlsPki.intermediate.pem],
+    });
+    this.#server.closeAllConnections();
+  }
+
+  /**
+   * Publishes a bundle for the TLS leaf currently served, as the platform's producer does
+   * within 60 seconds of a certificate renewal.
+   */
+  async republishForCurrentLeaf(): Promise<void> {
+    this.#bundle = await buildEvidence({
+      hostname: this.hostname,
+      evidencePki: this.#evidencePki,
+      tlsLeaf: this.#tlsPki.leaf,
+      evidenceDigest: servedPayload(this.#bundle).evidenceDigest,
+    });
+  }
+
+  async close(): Promise<void> {
+    this.#server.closeAllConnections();
+    await new Promise<void>((resolve) => this.#server.close(() => resolve()));
+  }
+
+  async #start(): Promise<void> {
+    this.#server = createServer(
+      {
+        key: await privateKeyPem(this.#tlsPki.leaf.privateKey),
+        cert: this.#tlsPki.leaf.pem,
+        ca: [this.#tlsPki.intermediate.pem],
+      },
+      (request, response) => {
+        if (request.url === '/.well-known/swarm-evidence') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(this.#bundle));
+          return;
+        }
+        if (request.url === '/.well-known/cohort-agent/identity.json') {
+          if (this.#identity === null) {
+            response.writeHead(404).end();
+            return;
+          }
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(this.#identity));
+          return;
+        }
+        response.writeHead(404).end();
+      },
+    );
+    await new Promise<void>((resolve) => this.#server.listen(0, '127.0.0.1', () => resolve()));
+    this.#port = (this.#server.address() as AddressInfo).port;
+  }
+}
+
+async function buildEvidence(args: {
+  hostname: string;
+  evidencePki: Pki;
+  tlsLeaf: Pki['leaf'];
+  issuedAt?: Date;
+  evidenceDigest?: string;
+}): Promise<AttestationBundle> {
+  const tlsFingerprint = await sha256Fingerprint(new Uint8Array(args.tlsLeaf.cert.rawData));
+  const { bundle } = await buildBundle({
+    hostname: args.hostname,
+    pki: args.evidencePki,
+    payloadOverride: (payload) => ({
+      ...(payload as DeploymentEvidencePayload),
+      certFingerprint: tlsFingerprint,
+      ...(args.issuedAt ? { issuedAt: args.issuedAt.toISOString() } : {}),
+      ...(args.evidenceDigest ? { evidenceDigest: args.evidenceDigest } : {}),
+    }),
+  });
+  return bundle;
+}
+
+function servedPayload(bundle: AttestationBundle): DeploymentEvidencePayload {
+  return JSON.parse(
+    Buffer.from(bundle.jws.split('.')[1] as string, 'base64url').toString(),
+  ) as DeploymentEvidencePayload;
+}
+
+async function privateKeyPem(key: CryptoKey): Promise<string> {
+  const pkcs8 = await peculiar.subtle.exportKey('pkcs8', key as never);
+  return createPrivateKey({ key: Buffer.from(pkcs8), format: 'der', type: 'pkcs8' })
+    .export({ type: 'pkcs8', format: 'pem' })
+    .toString();
+}
