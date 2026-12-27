@@ -1,8 +1,9 @@
 # `cohort-agent` chart
 
-One Cohort Agent node: one Pod with `gate`, `node` and `records-mcp`, one
-Service, one Ingress on the chosen hostname, a ConfigMap that carries the
-hostname and two Secrets that carry everything organization-specific.
+One Cohort Agent node: one Pod with `gate`, `node` and `records-mcp` — and
+`dashboard` when a deployment asks for it — one Service, one Ingress on the
+chosen hostname, a ConfigMap that carries the hostname and two Secrets that carry
+everything organization-specific.
 
 A first cut, landed in SUP-1269 so that the first real node pair could be
 deployed on the development cloud before the recording clouds existed. SUP-1251
@@ -17,6 +18,7 @@ it.
 | `organizationPack` | The signed organization pack, as a JSON string. Sensitive. |
 | `images.*.digest` | One digest per image. The listing declares them and the marketplace rewrites the spec to them. |
 | `imagePullSecret.dockerconfigjson` or `.name` | Only until the GHCR packages go public with the repository (SUP-1260, ADR-007 item 4). |
+| `dashboard.*` | The demo dashboard, off by default. See below. |
 
 ## The pack is the whole of the organization
 
@@ -31,8 +33,11 @@ evidence digest, the dataset pointer, the officer's public key — and, under
   "version": "1",
   "organization": "clinic",
   "officer": { "kid": "…", "jwk": { … } },
-  "trust": { "organization": "clinic", "roots": [ … ], "peers": [ … ],
-             "approvedDigests": [ … ], "boundary": { … } },
+  "trust": { "organization": "clinic", "roots": [ … ],
+             "peers": [ { "hostname": "…", "organization": "…", "displayName": "Lab A",
+                          "cloud": "…", "cloudBuild": "…" } ],
+             "approvedDigests": [ … ],
+             "boundary": { "displayName": "Clinic", … } },
   "trustSignature": "…",
   "policies": {
     "boundary.cedar": "…", "entities.json": "…",
@@ -91,6 +96,30 @@ A third is not the chart's to fix: nothing outside the Pod can reach `/internal/
 cluster space, which is what makes the gate's monopoly real and also means a handshake has to be
 started by the node itself (architecture 2.3 and 2.7).
 
+## The demo dashboard
+
+`dashboard.enabled` adds a fourth container and a second Ingress host: a
+read-only screen of this node's own session, for this organization (SUP-1249,
+ADR-009).
+
+**Enabling it changes the evidence digest.** It is a container in the Pod, so the
+Deployment spec differs, and a deployment that serves a board is a different
+measured version from one that does not. That is why it is off by default and why
+the chart tests render it as its own case — the listing has to declare which
+version a deployment runs, and "with the dashboard" is one.
+
+| Value | |
+|---|---|
+| `dashboard.enabled` | Off by default. |
+| `dashboard.hostname` | The host the board is served on. Its **own**, never a path under the gate's: everything on the gate's hostname is protocol surface a peer reads before it trusts anything. Required when enabled. |
+| `dashboard.peerStatusUrls` | The other organizations' public status pages (`https://<peer>/public/status`). The only addresses the dashboard reaches over the network; its own node and gate it reads over loopback. |
+| `dashboard.boardOrder` | Hostnames in the order the organizations appear on screen. |
+
+The last two are per-organization, so they go through the public ConfigMap whose
+`/data` is excluded from the evidence, exactly as the hostname does. A list of
+peers rendered into the Pod spec would make two deployments of one listing version
+measure differently (ADR-007 item 6); the chart tests check that it does not.
+
 ## The public surface, and the surface that must stay private
 
 The Ingress routes `/` to `gate`, and everything `gate` serves is
@@ -107,6 +136,10 @@ If a deployment ever puts an auth proxy here, the `/.well-known/` paths and the
 handshake have to be excluded from it: on a stand where the identity path answers
 with a redirect or a 403, a handshake fails in a way that reads as an attestation
 failure.
+
+With the dashboard enabled, its own hostname routes to its own port and serves
+one read-only page and the stream behind it. It is on a second host rather than a
+path so that nothing about a screen sits in front of the handshake.
 
 `node` and `records-mcp` bind `127.0.0.1` and have no container port and no
 Service. That is what makes "the gate is the only way in" a boundary rather than

@@ -1,0 +1,27 @@
+# A deployment with the demo dashboard (SUP-1249, ADR-009).
+#
+# The dashboard is a fourth container and a second hostname, so this is a
+# different measured version from `clinic.yaml` — which is the point of rendering
+# it as its own case: the digest of a recording deployment is not the digest of a
+# deployment that only serves the protocol.
+#
+# `organizationPack` is injected by `run.sh` with `--set-file`, from
+# `cases/pack-clinic.json`.
+hostname: clinic.conf-apps.example.test
+images:
+  gate:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  node:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  recordsMcp:
+    digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+  dashboard:
+    digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
+dashboard:
+  enabled: true
+  hostname: clinic-board.conf-apps.example.test
+  peerStatusUrls:
+    - https://pharma.conf-apps.example.test/public/status
+  boardOrder:
+    - pharma.conf-apps.example.test
+    - clinic.conf-apps.example.test

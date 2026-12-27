@@ -60,7 +60,7 @@ render() {
 }
 
 note "helm lint"
-for name in clinic lab-a existing-pull-secret tls tag-render; do
+for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
   if helm lint "$chart" \
       --values "$cases/$name.yaml" \
       --set-file "organizationPack=$(pack_for "$name")" > "$out/lint-$name.txt" 2>&1; then
@@ -72,7 +72,7 @@ for name in clinic lab-a existing-pull-secret tls tag-render; do
 done
 
 note "render against golden"
-for name in clinic lab-a existing-pull-secret tls tag-render; do
+for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
   if ! render "$name" > "$out/$name.yaml" 2> "$out/$name.err"; then
     fail "$name (render)"
     sed 's/^/        /' "$out/$name.err"
@@ -102,14 +102,16 @@ note "a render has no hostname outside the two places the listing excludes"
 # appear is the Ingress rule (and its TLS host list, where TLS is on). Anywhere
 # else is a field that varies between two deployments of one listing version and
 # is not declared as varying.
-for name in clinic lab-a tls; do
+for name in clinic lab-a tls dashboard; do
   host=$(awk '/^hostname:/ { print $2; exit }' "$cases/$name.yaml")
   # Drop every Secret document first: a Secret is lifted out of the manifests
   # before they are attested, so what is in one cannot move a digest.
-  # The three shapes that are allowed to carry it, matched whole: the
-  # ConfigMap's `hostname`, the Ingress rule's `host`, and an entry of the TLS
-  # host list. Anything else that mentions the hostname is reported.
-  allowed="^[0-9]+:[[:space:]]+(hostname: |- host: |- )\"?${host//./\\.}\"?$"
+  # The shapes that are allowed to carry it, matched whole: the three keys of the
+  # public ConfigMap's `data` — all of it excluded, and all three per-organization
+  # by nature — the Ingress rule's `host`, and an entry of the TLS host list.
+  # Anything else that mentions the hostname is reported.
+  config_keys="hostname|dashboardBoardOrder|dashboardPeerStatusUrls"
+  allowed="^[0-9]+:[[:space:]]+((${config_keys}): |- host: |- )\"?[^\"]*${host//./\\.}[^\"]*\"?$"
   unexpected=$(python3 "$here/documents.py" --drop-kind Secret < "$out/$name.yaml" \
     | grep -n -F -- "$host" \
     | grep -v -E "$allowed" || true)
@@ -142,7 +144,7 @@ note "every container is admissible on a cluster space"
 # A LimitRange the cloud writes refuses a container whose request is not its
 # limit, or whose request is under 100m / 128Mi — at admission, so the Pod never
 # exists and the hostname answers 503. See `limits.py`.
-for name in clinic tag-render; do
+for name in clinic tag-render dashboard; do
   if output=$(python3 "$here/limits.py" < "$out/$name.yaml" 2>&1); then
     pass "$name: $output"
   else
@@ -189,6 +191,24 @@ assert_absent "$out/clinic.yaml" "containerPort: 8082" "records-mcp publishes no
 # hostname.
 assert_contains "$out/clinic.yaml" 'replicas: 1' "one replica"
 
+# The demo dashboard (SUP-1249, ADR-009) is off unless a deployment asks for it,
+# and asking for it is a different measured version: a fourth container and a
+# second hostname are both in the Deployment spec.
+assert_absent "$out/clinic.yaml" '- name: dashboard' "no dashboard container unless one is asked for"
+assert_absent "$out/clinic.yaml" 'containerPort: 3000' "no board port unless one is asked for"
+assert_contains "$out/dashboard.yaml" '- name: dashboard' "the dashboard renders when it is enabled"
+assert_contains "$out/dashboard.yaml" 'containerPort: 3000' "the dashboard publishes its own port"
+assert_contains "$out/dashboard.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host,/spec/rules/1/host"' \
+  "the dashboard render excludes both Ingress hostnames"
+# Which organizations the board reads is per-deployment and belongs in the
+# excluded ConfigMap; in the Pod spec it would measure differently per
+# organization (ADR-007 item 6).
+assert_absent "$out/dashboard.yaml" 'value: "https://pharma.conf-apps.example.test/public/status"' \
+  "the board's peers are not a value in the Pod spec"
+assert_contains "$out/dashboard.yaml" 'key: dashboardPeerStatusUrls' "the board's peers come from the excluded ConfigMap"
+# The dashboard is still only a reader: the node's surface stays on loopback.
+assert_absent "$out/dashboard.yaml" '/internal' "no route to the node's internal surface, dashboard or not"
+
 # The pull secret is a deploy-time credential, not part of the listing.
 assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"
 assert_absent "$out/existing-pull-secret.yaml" 'type: kubernetes.io/dockerconfigjson' "no pull secret is rendered when one already exists"
@@ -201,6 +221,20 @@ if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
   fail "a pack with no policies rendered anyway"
 else
   if printf '%s' "$render_error" | grep -q 'carries no `policies`'; then
+    pass "refused, naming what is missing"
+  else
+    fail "refused for the wrong reason"
+    printf '%s\n' "$render_error" | sed 's/^/        /'
+  fi
+fi
+
+note "a dashboard without a hostname of its own is refused"
+if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
+      --values "$cases/dashboard.yaml" --set dashboard.hostname= \
+      --set-file 'organizationPack=listing/tests/cases/pack-clinic.json' 2>&1); then
+  fail "a dashboard with no hostname rendered anyway"
+else
+  if printf '%s' "$render_error" | grep -q 'dashboard.hostname is required'; then
     pass "refused, naming what is missing"
   else
     fail "refused for the wrong reason"

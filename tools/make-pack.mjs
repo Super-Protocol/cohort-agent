@@ -99,6 +99,23 @@ function assertPolicySetSignedBy(directory, key) {
   if (!ok) throw new Error(`${directory}/policy-set.sig does not verify under officer ${key.kid}`);
 }
 
+/**
+ * The names that end up on screen. `boundary.displayName` is this organization's
+ * own; `peers[].displayName` is what it calls each approved peer, which is what a
+ * card for a peer whose own status page is unreachable — a blocked one, say — is
+ * labelled with.
+ */
+function assertDisplayNames(spec) {
+  if (typeof spec.boundary?.displayName !== 'string' || spec.boundary.displayName === '') {
+    throw new Error("boundary.displayName is required: it is the name on this organization's card");
+  }
+  for (const peer of spec.peers ?? []) {
+    if (typeof peer.displayName !== 'string' || peer.displayName === '') {
+      throw new Error(`peers[${peer.hostname}].displayName is required: it is the name on that peer's card`);
+    }
+  }
+}
+
 function main(argv) {
   const specPath = argv[0];
   if (specPath === undefined) {
@@ -121,6 +138,12 @@ function main(argv) {
   // verified a quote for.
   const roots = spec.roots.map((path) => JSON.parse(readFileSync(resolve(dirname(specPath), path), 'utf8')));
   if (roots.length === 0) throw new Error('a pack with no pinned root trusts no cloud; run `policy pin-root` first');
+
+  // Both display names are what the dashboard puts on a card (SUP-1249), and a
+  // card titled from an organization id would be titled from outside the officer's
+  // signature. Checked here rather than at the node's start-up, because that is
+  // where an operator can still do something about it.
+  assertDisplayNames(spec);
 
   const trust = {
     version: '1',
