@@ -60,6 +60,39 @@ export type AttestationReason =
   | 'proof.key-mismatch'
   | 'proof.binding-mismatch';
 
+/**
+ * The reasons that say nothing at all about the peer.
+ *
+ * Each of these means the check never got an answer: the connection was refused, or the path it
+ * asked for is not being served. On a confidential cloud that is what an unpublished cluster space
+ * and a Pod that has not finished booting both look like from outside, so a caller that is waiting
+ * for a deployment to appear may ask again. Everything else — a digest that is not approved, a
+ * document that does not verify, a rotated leaf — *is* an answer about the peer, and asking again
+ * cannot change it (SUP-1279).
+ *
+ * `identity.fetch` belongs here even on a 404: `identity.json` is served by the node's own gate and
+ * 404s or 503s until the application behind the ingress is serving, which is precisely the
+ * condition that resolves itself.
+ */
+export const TRANSPORT_REASONS: readonly AttestationReason[] = [
+  'pin.transport',
+  'pin.not-established',
+  'evidence.fetch',
+  'identity.fetch',
+];
+
+/**
+ * Whether a refusal is one of those.
+ *
+ * Takes the reason code, or a `${reason}: ${detail}` line that begins with one — which is the shape
+ * a handshake decision carries a refusal in (`HandshakeDecision.reason`), the detail being prose
+ * for a human and the code the part that is stable.
+ */
+export function isTransportReason(reason: string): boolean {
+  const code = (reason.split(':', 1)[0] ?? '').trim();
+  return (TRANSPORT_REASONS as readonly string[]).includes(code);
+}
+
 export interface IdentityKeyEntry {
   /** RFC 7638 JWK thumbprint of `jwk`. */
   kid: string;
