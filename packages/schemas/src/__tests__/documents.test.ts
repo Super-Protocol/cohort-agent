@@ -208,6 +208,7 @@ describe('the policy-set manifest and the organization pack', () => {
           peers: [],
           boundary: {
             role: 'clinic',
+            displayName: 'Clinic',
             evidenceDigest: 'not-a-digest',
             cloud: 'recording-cloud-2',
             cloudBuild: 'api-6d36444',
@@ -234,6 +235,7 @@ describe('the policy-set manifest and the organization pack', () => {
         peers: [],
         boundary: {
           role: 'clinic',
+          displayName: 'Clinic',
           evidenceDigest: 'a'.repeat(64),
           cloud: 'recording-cloud-2',
           cloudBuild: 'api-6d36444',

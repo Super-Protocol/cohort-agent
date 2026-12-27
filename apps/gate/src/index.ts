@@ -11,6 +11,7 @@ export { SESSION_HEADER } from './a2a/session.guard.js';
 export { AppModule as GateModule } from './app.module.js';
 export { type GateConfig, GateConfigError, loadGateConfig } from './config/gate-config.js';
 export { GATE_CONFIG } from './config/gate-config.token.js';
-export { RECEIPTS as GATE_RECEIPTS } from './receipts/receipts.token.js';
+export { RECEIPT_SINK as GATE_RECEIPT_SINK, RECEIPTS as GATE_RECEIPTS } from './receipts/receipts.token.js';
+export { InboundVerdicts } from './session/inbound-verdicts.service.js';
 export { type AdmittedSession, SessionStore } from './session/session.store.js';
 export { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './trust/channel-options.token.js';

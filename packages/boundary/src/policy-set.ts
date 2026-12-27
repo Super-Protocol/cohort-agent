@@ -12,6 +12,17 @@ import { BoundaryError } from './errors.js';
 import { bytesDigest, type JsonValue, jcs, sha256OfJson } from './hash.js';
 
 const ID_ANNOTATION = /^\s*@id\("([^"]+)"\)\s*$/m;
+/**
+ * The officer's own one-line reading of the policy.
+ *
+ * It is an annotation rather than a file next to the policies so that the prose
+ * and the rule it describes cannot drift apart, and so the officer signs both at
+ * once: an annotation is part of Cedar's AST, so editing the text moves the
+ * meaning hash exactly as editing the rule does. The dashboard renders this line
+ * (SUP-1249) and nothing paraphrases a policy for a screen.
+ */
+const SUMMARY_ANNOTATION = /^\s*@summary\("((?:[^"\\]|\\.)*)"\)\s*$/m;
+const EFFECT = /^\s*(permit|forbid)\b/m;
 
 const MANIFEST_FILE = 'policy-set.json';
 const SIGNATURE_FILE = 'policy-set.sig';
@@ -20,6 +31,10 @@ const SCHEMA_FILE = 'schema.cedarschema';
 export interface LoadedPolicy {
   /** The id from the `@id("…")` annotation — what appears in the diagnostics. */
   readonly id: string;
+  /** The `@summary("…")` annotation: the rule as its author wrote it for a reader. */
+  readonly summary: string;
+  /** Which way the policy decides, read from the policy itself. */
+  readonly effect: 'permit' | 'forbid';
   /** The policy as the officer wrote it. */
   readonly source: string;
   readonly file: string;
@@ -215,7 +230,14 @@ function readPolicySetSchema(directory: string): string {
   return text;
 }
 
-function readPolicies(directory: string): LoadedPolicy[] {
+/**
+ * Every policy in a directory, parsed and annotated.
+ *
+ * Exported because the officer's signing tool has to read a set exactly the way
+ * the engine will: a second parser in the CLI was one `@summary` annotation away
+ * from signing a set the node would then refuse to load.
+ */
+export function readPolicies(directory: string): LoadedPolicy[] {
   const files = readdirSync(directory)
     .filter((file) => file.endsWith('.cedar'))
     .sort();
@@ -239,6 +261,17 @@ function readPolicies(directory: string): LoadedPolicy[] {
           `${file} holds a policy without an @id("…") annotation; the id is what the diagnostics and the receipt name, so a human has to write it`,
         );
       }
+      const summary = SUMMARY_ANNOTATION.exec(source);
+      if (summary?.[1] === undefined) {
+        throw new BoundaryError(
+          'policy-set',
+          `${file}: policy ${match[1]} has no @summary("…") annotation; the dashboard renders that line and nothing paraphrases a policy for a screen (SUP-1249)`,
+        );
+      }
+      const effect = EFFECT.exec(source);
+      if (effect?.[1] === undefined) {
+        throw new BoundaryError('policy-set', `${file}: policy ${match[1]} is neither a permit nor a forbid`);
+      }
       const json = cedar.policyToJson(source);
       if (json.type === 'failure') {
         throw new BoundaryError(
@@ -247,7 +280,14 @@ function readPolicies(directory: string): LoadedPolicy[] {
           errorMessages(json.errors),
         );
       }
-      policies.push({ id: match[1], source, file: basename(file), ast: json.json });
+      policies.push({
+        id: match[1],
+        summary: unescapeAnnotation(summary[1]),
+        effect: effect[1] as 'permit' | 'forbid',
+        source,
+        file: basename(file),
+        ast: json.json,
+      });
     }
   }
 
@@ -255,6 +295,11 @@ function readPolicies(directory: string): LoadedPolicy[] {
   const duplicate = policies.find((policy, index) => index > 0 && policies[index - 1]?.id === policy.id);
   if (duplicate) throw new BoundaryError('policy-set', `${directory} holds two policies with the id ${duplicate.id}`);
   return policies;
+}
+
+/** Cedar annotation strings escape `\` and `"`; nothing else is special in them. */
+function unescapeAnnotation(raw: string): string {
+  return raw.replace(/\\(["\\])/g, '$1');
 }
 
 /**

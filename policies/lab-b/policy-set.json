@@ -9,7 +9,7 @@
   "files": [
     {
       "path": "boundary.cedar",
-      "sha256": "sha256/U5XCnYGlEAoqxa5IJhHKcNPwi1MXbsfxUpr4AaRxDaM"
+      "sha256": "sha256/kW9ELaivhIgt1SHfncDE3Il2BJfM92mQaFtLCFlMOTs"
     },
     {
       "path": "entities.json",
@@ -20,5 +20,5 @@
       "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
     }
   ],
-  "meaningHash": "sha256/0x83wBRM2giWZohBsXdUG3Jz-Ml4DhWBrovPssHxJ18"
+  "meaningHash": "sha256/IMGr8da_9JsrKDUy6uRAhtoN9yH4q2iHDEFOFVp5n-Q"
 }

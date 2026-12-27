@@ -50,6 +50,16 @@ export const packBoundarySchema = z
   .object({
     /** The organization's role, as a Cedar `Agent` attribute. */
     role: tokenSchema,
+    /**
+     * The organization's name as a reader sees it — `Pharma`, `Clinic`, `Lab A`.
+     *
+     * In the signed pack because the dashboard puts it on screen next to the
+     * digest (SUP-1249): a display name derived from the organization id would be
+     * the one label on that card that nobody approved, and a node that titled its
+     * own card from an environment variable would be titling it from outside the
+     * evidence digest.
+     */
+    displayName: z.string().min(1).max(40),
     /** This node's own Deployment Evidence digest, lower-case hex. */
     evidenceDigest: evidenceDigestSchema,
     /** The cloud this node runs in and the API build that collects its evidence. */

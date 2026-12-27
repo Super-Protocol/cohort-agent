@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import * as cedar from '@cedar-policy/cedar-wasm/nodejs';
 import { describe, expect, it } from 'vitest';
 
 import { canonicalSchemaText } from '../cedar-schema.js';
-import { type LoadedPolicy, loadPolicySet, meaningHash, verifyPolicySet } from '../policy-set.js';
+import { loadPolicySet, meaningHash, readPolicies, verifyPolicySet } from '../policy-set.js';
 import { ORGANIZATIONS, type Organization, policiesDir, readPack } from './fixtures.js';
 
 function copyOf(organization: Organization): string {
@@ -19,18 +18,6 @@ function copyOf(organization: Organization): string {
 async function load(organization: Organization, directory = join(policiesDir, organization)) {
   const pack = readPack(organization);
   return await verifyPolicySet(await loadPolicySet({ organization, directory }), pack.officer);
-}
-
-/** The policies of one file, as the loader reads them, without the manifest checks. */
-function parsePolicies(path: string): LoadedPolicy[] {
-  const parts = cedar.policySetTextToParts(readFileSync(path, 'utf8'));
-  if (parts.type === 'failure') throw new Error(parts.errors.map((error) => error.message).join('\n'));
-  return parts.policies.map((source) => {
-    const id = /^\s*@id\("([^"]+)"\)\s*$/m.exec(source)?.[1] ?? '';
-    const json = cedar.policyToJson(source);
-    if (json.type === 'failure') throw new Error(json.errors.map((error) => error.message).join('\n'));
-    return { id, source, file: 'boundary.cedar', ast: json.json };
-  });
 }
 
 /** Rewrite `files[].sha256` so the manifest describes the files on disk again. */
@@ -100,7 +87,7 @@ describe('the committed policy sets', () => {
     expect(
       await meaningHash({
         schemaText: canonicalSchemaText(),
-        policies: parsePolicies(path),
+        policies: readPolicies(dirname(path)),
         cedarLangVersion: committed.cedarLangVersion,
       }),
     ).toBe(committed.hash);
@@ -132,7 +119,7 @@ describe('the committed policy sets', () => {
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
       manifest.meaningHash = await meaningHash({
         schemaText: canonicalSchemaText(),
-        policies: parsePolicies(path),
+        policies: readPolicies(dirname(path)),
         cedarLangVersion: '4.7',
       });
       writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -196,12 +183,27 @@ describe('the committed policy sets', () => {
     const directory = copyOf('clinic');
     writeFileSync(
       join(directory, 'extra.cedar'),
-      '@id("quietly-added")\npermit (principal, action, resource);\n',
+      '@id("quietly-added")\n@summary("Allow everything.")\npermit (principal, action, resource);\n',
       'utf8',
     );
     await expect(loadPolicySet({ organization: 'clinic', directory })).rejects.toThrow(
       /extra\.cedar: on disk and not listed/,
     );
+  });
+
+  it('refuses a policy without an @summary annotation, because the dashboard renders that line', async () => {
+    const directory = copyOf('clinic');
+    writeFileSync(join(directory, 'extra.cedar'), '@id("no-prose")\npermit (principal, action, resource);\n', 'utf8');
+    await expect(loadPolicySet({ organization: 'clinic', directory })).rejects.toThrow(/no @summary/);
+  });
+
+  it('reads the summary and the effect of every committed policy, which is what a card shows', async () => {
+    const set = await loadPolicySet({ organization: 'clinic', directory: join(policiesDir, 'clinic') });
+    expect(set.policies.map((policy) => policy.effect)).toEqual(['permit', 'forbid', 'forbid', 'forbid', 'forbid']);
+    expect(set.policies.find((policy) => policy.id === 'clinic-no-raw-records')?.summary).toBe(
+      'Never release a raw record.',
+    );
+    for (const policy of set.policies) expect(policy.summary).not.toBe('');
   });
 
   it('refuses a policy without an @id annotation, because the id is what the receipt names', async () => {

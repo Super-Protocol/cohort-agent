@@ -36,6 +36,7 @@ export interface NodeReceipts {
    * Record a step. Returns the span id the receipt was written under, because a message that
    * cites its own evidence needs it: `CohortResult.provenance.receiptSpanIds` names the spans a
    * reader is to check, and a caller that had to guess them would cite spans that do not exist.
+   * The session view the dashboard reads points at `handshake.outcome` the same way (SUP-1249).
    */
   emit(span: NodeReceiptSpan): string;
   flush(): Promise<void>;

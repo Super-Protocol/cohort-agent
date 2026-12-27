@@ -1,11 +1,28 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import { type HandshakeDecision, internalInitiateSchema } from '@cohort-agent/schemas';
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Logger, Post } from '@nestjs/common';
+import {
+  type HandshakeDecision,
+  internalInitiateSchema,
+  type NodeSessionState,
+  type PublicNodeStatus,
+} from '@cohort-agent/schemas';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Logger,
+  Post,
+} from '@nestjs/common';
 
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PsiSessionService } from '../psi/psi-session.service.js';
+import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
 
 /**
  * The node's localhost surface. Only the gate, which shares the Pod, can reach
@@ -26,11 +43,53 @@ export class InternalController {
     @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PsiSessionService) private readonly psi: PsiSessionService,
+    @Inject(SessionViewService) private readonly sessions: SessionViewService,
   ) {}
 
   @Get('identity')
   identityDocument(): IdentityDocument {
     return this.identity.document;
+  }
+
+  /**
+   * This node's whole session state, for the dashboard container of this Pod
+   * (SUP-1249).
+   *
+   * Localhost, like everything else here, and deliberately so: it carries the
+   * inside of the perimeter — what the agent read and what it concluded — which
+   * is served to the organization's own screen and to nothing else. What a peer
+   * may see is `GET /internal/public-status`, which the gate publishes.
+   */
+  @Get('session')
+  session(): NodeSessionState {
+    return this.#orNoSession(() => this.sessions.session());
+  }
+
+  /**
+   * The reduced document the gate serves to anybody: identity, boundary, the
+   * verdicts this node reached about its peers, the outcomes of its handshakes.
+   * Nothing derived from a record is in it.
+   */
+  @Get('public-status')
+  publicStatus(): PublicNodeStatus {
+    return this.#orNoSession(() => this.sessions.publicStatus());
+  }
+
+  /**
+   * A node that has written no receipt has no session, and says so with a status
+   * code rather than with an empty document: the dashboard renders "waiting for
+   * the node", and an empty document would have it render a session with nothing
+   * in it, which is a different claim.
+   */
+  #orNoSession<T>(read: () => T): T {
+    try {
+      return read();
+    } catch (cause) {
+      if (cause instanceof NoSessionYet) {
+        throw new HttpException({ status: 'no-session', reason: cause.message }, HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      throw cause;
+    }
   }
 
   /**

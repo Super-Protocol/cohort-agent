@@ -8,7 +8,7 @@ import { exchangeHash } from '@cohort-agent/boundary';
 import {
   CHANNEL_OPTIONS as GATE_CHANNEL_OPTIONS,
   GATE_CONFIG,
-  GATE_RECEIPTS,
+  GATE_RECEIPT_SINK,
   type GateConfig,
   GateModule,
   SessionStore,
@@ -38,7 +38,10 @@ import { OutboundHandshakeService } from '../handshake/outbound-handshake.servic
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PassportService } from '../passport/passport.service.js';
 import { PassportStore } from '../passport/passport.store.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { RECEIPT_SINK } from '../receipts/receipts.module.js';
+import type { NodeReceipts } from '../receipts/receipts.port.js';
+import { SessionProjection } from '../session/session-projection.service.js';
+import { SessionViewService } from '../session/session-view.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { RecordingReceipts } from './recording-receipts.js';
 
@@ -70,6 +73,9 @@ export interface Peer {
   readonly nodeOrigin: string;
   readonly handshake: OutboundHandshakeService;
   readonly receipts: RecordingReceipts;
+  /** The session the dashboard reads, projected from this node's own receipts. */
+  readonly sessionView: SessionViewService;
+  readonly projection: SessionProjection;
   readonly gateReceipts: RecordingReceiptEmitter;
   readonly sessions: SessionStore;
   readonly passports: PassportService;
@@ -150,8 +156,13 @@ export class Cohort {
         gateOrigin: originOf(gate),
         nodeOrigin: originOf(node),
         handshake: node.get(OutboundHandshakeService),
-        receipts: node.get<NodeReceipts>(RECEIPTS) as RecordingReceipts,
-        gateReceipts: gate.get<RecordingReceiptEmitter>(GATE_RECEIPTS),
+        // The sink, not `RECEIPTS`: the tap that feeds the session projection
+        // wraps it, so a suite that replaced `RECEIPTS` would drive the protocol
+        // with the dashboard's state left empty (SUP-1249).
+        receipts: node.get<NodeReceipts>(RECEIPT_SINK) as RecordingReceipts,
+        sessionView: node.get(SessionViewService),
+        projection: node.get(SessionProjection),
+        gateReceipts: gate.get<RecordingReceiptEmitter>(GATE_RECEIPT_SINK),
         sessions: gate.get(SessionStore),
         passports: node.get(PassportService),
         passportStore: node.get(PassportStore),
@@ -307,7 +318,7 @@ async function startNode(args: {
     .useValue(config)
     .overrideProvider(CHANNEL_OPTIONS)
     .useValue(args.channelOptions)
-    .overrideProvider(RECEIPTS)
+    .overrideProvider(RECEIPT_SINK)
     .useValue(new RecordingReceipts())
     .compile();
 

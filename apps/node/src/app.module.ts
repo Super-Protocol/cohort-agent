@@ -12,6 +12,7 @@ import { PassportService } from './passport/passport.service.js';
 import { PassportStore } from './passport/passport.store.js';
 import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
+import { SessionViewService } from './session/session-view.service.js';
 import { TrustModule } from './trust/trust.module.js';
 
 /**
@@ -36,6 +37,7 @@ import { TrustModule } from './trust/trust.module.js';
     OutboundHandshakeService,
     EgressService,
     PsiSessionService,
+    SessionViewService,
   ],
   exports: [
     BoundaryService,
@@ -45,6 +47,7 @@ import { TrustModule } from './trust/trust.module.js';
     OutboundHandshakeService,
     EgressService,
     PsiSessionService,
+    SessionViewService,
   ],
 })
 export class AppModule {}

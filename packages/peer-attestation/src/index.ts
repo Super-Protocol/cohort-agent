@@ -19,6 +19,13 @@ export { CanonicalisationError, type JsonValue, jcs, jcsBytes } from './jcs.js';
 export { generateNodeKey, generateNodeKeys, importPublicKey, type NodeKey, type NodeKeys } from './keys.js';
 export { DEFAULT_NONCE_TTL_MS, type NonceClaim, type NonceRecord, NonceStore } from './nonce.js';
 export {
+  attestationOf,
+  type ObservableSpan,
+  type ObservedPeer,
+  PeerObservations,
+  tapReceipts,
+} from './peer-observations.js';
+export {
   DEFAULT_MAX_BUNDLE_AGE_MS,
   DEFAULT_VERDICT_CACHE_TTL_MS,
   PeerVerifier,
