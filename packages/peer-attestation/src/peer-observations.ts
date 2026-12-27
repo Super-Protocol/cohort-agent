@@ -163,6 +163,22 @@ export function tapReceipts(
 }
 
 /**
+ * The verdict this side reached about a peer, or `undefined` while it is still
+ * reaching one.
+ *
+ * An outcome span is written at the end of a handshake, after the boundary has
+ * decided, so a caller that has verified and is holding a challenge has none yet.
+ * The verifier writes `handshake.peer.identity` as the last step of a successful
+ * run, so that span is the verification having completed — and a peer with
+ * neither is a peer this side has not finished checking, which is said by
+ * leaving the field out rather than by calling it an error.
+ */
+export function verdictOf(peer: ObservedPeer): 'VERIFIED' | 'BLOCKED' | 'ERROR' | undefined {
+  if (peer.attestation !== undefined) return peer.attestation;
+  return peer.identityHash !== undefined ? 'VERIFIED' : undefined;
+}
+
+/**
  * The attestation verdict a `handshake.outcome` span carries.
  *
  * ADMITTED and DECLINED are boundary decisions reached *after* attestation

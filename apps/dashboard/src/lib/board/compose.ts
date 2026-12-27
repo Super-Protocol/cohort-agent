@@ -317,7 +317,9 @@ function stepsOf(verdict: PeerVerdictView | undefined, handshake: HandshakeView 
     if (verdict.observedDigest !== undefined && verdict.approvedDigests?.includes(verdict.observedDigest) === true) {
       state.digest = 'pass';
     }
-    if (verdict.outcome !== 'VERIFIED' && verdict.stage !== undefined) {
+    // A verdict with no outcome is a verification still running; its steps are
+    // whatever has been observed, and nothing is marked failed.
+    if (verdict.outcome !== undefined && verdict.outcome !== 'VERIFIED' && verdict.stage !== undefined) {
       const failed = stepOfStage(verdict.stage);
       state[failed] = 'fail';
       if (verdict.reason !== undefined) detail[failed] = verdict.reason;

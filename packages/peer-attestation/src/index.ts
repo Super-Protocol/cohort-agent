@@ -24,6 +24,7 @@ export {
   type ObservedPeer,
   PeerObservations,
   tapReceipts,
+  verdictOf,
 } from './peer-observations.js';
 export {
   DEFAULT_MAX_BUNDLE_AGE_MS,

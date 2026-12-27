@@ -32,7 +32,18 @@ export async function GET(request: Request): Promise<Response> {
         const payload = JSON.stringify(read);
         if (payload === previous) return;
         previous = payload;
-        controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+        } catch {
+          // The client went away between the read and the write. Nothing to
+          // recover: the next tick finds the stream closed and stops it.
+          stop();
+        }
+      };
+
+      // Declared before `send` uses it; assigned below, once the timer exists.
+      let stop = (): void => {
+        open = false;
       };
 
       const tick = async (): Promise<void> => {
@@ -50,7 +61,7 @@ export async function GET(request: Request): Promise<Response> {
         if (open) void tick();
       }, config.pollIntervalMs);
 
-      const stop = (): void => {
+      stop = (): void => {
         if (!open) return;
         open = false;
         clearInterval(timer);

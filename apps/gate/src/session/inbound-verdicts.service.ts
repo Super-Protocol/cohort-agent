@@ -1,4 +1,4 @@
-import { type ObservedPeer, PeerObservations } from '@cohort-agent/peer-attestation';
+import { type ObservedPeer, PeerObservations, verdictOf } from '@cohort-agent/peer-attestation';
 import type { PeerVerdictView } from '@cohort-agent/schemas';
 import { Injectable } from '@nestjs/common';
 
@@ -26,7 +26,7 @@ function toVerdict(peer: ObservedPeer): PeerVerdictView {
   return {
     hostname: peer.hostname,
     direction: 'inbound',
-    outcome: peer.attestation ?? 'ERROR',
+    ...optional('outcome', verdictOf(peer)),
     ...optional('stage', peer.stage),
     ...optional('reason', peer.reason),
     ...optional('tlsFingerprint', peer.tlsFingerprint),

@@ -1,4 +1,4 @@
-import { type ObservedPeer, PeerVerifier } from '@cohort-agent/peer-attestation';
+import { type ObservedPeer, PeerVerifier, verdictOf } from '@cohort-agent/peer-attestation';
 import {
   type CedarRuleView,
   type HandshakeView,
@@ -145,7 +145,7 @@ export class SessionViewService {
       // The node's own verifier runs before it sends; a caller's verification is
       // the gate's, and the gate publishes its own half (SUP-1249).
       direction: 'outbound',
-      outcome: peer.attestation ?? 'ERROR',
+      ...optional('outcome', verdictOf(peer)),
       ...optional('stage', peer.stage),
       ...optional('reason', peer.reason),
       ...optional('tlsFingerprint', peer.tlsFingerprint),

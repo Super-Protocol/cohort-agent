@@ -67,8 +67,6 @@ export interface Peer {
   /** The TLS front and the platform's Deployment Evidence; the gate is behind it. */
   readonly fake: FakePeer;
   readonly node: INestApplication;
-  /** Where this node listens on localhost — what the dashboard container reads. */
-  readonly nodeOrigin: string;
   readonly gate: INestApplication;
   readonly gateOrigin: string;
   /** The node's localhost surface, which only its own gate can reach. */
@@ -154,7 +152,6 @@ export class Cohort {
         hostname: fake.hostname,
         fake,
         node,
-        nodeOrigin: originOf(node),
         gate,
         gateOrigin: originOf(gate),
         nodeOrigin: originOf(node),

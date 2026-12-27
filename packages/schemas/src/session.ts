@@ -27,6 +27,20 @@ import { handshakeOutcomeSchema } from './handshake.js';
  * in `apps/dashboard` says the same thing from the other side.
  */
 
+/**
+ * A hash of a payload, in either framing this repository writes.
+ *
+ * The handshake and policy documents use `sha256/<base64url>` (`sha256Schema`);
+ * the egress gateway writes `message.hash` as bare lower-case hex, because that
+ * is what `messageHash` produces and what the receipt carries. A view of the
+ * receipts has to accept what the receipts say, so this accepts both and nothing
+ * normalises one into the other — a hash rewritten for a screen is a hash that no
+ * longer matches the span it came from.
+ */
+export const payloadHashSchema = z
+  .string()
+  .regex(/^(sha256\/[A-Za-z0-9_-]{43}|[0-9a-f]{64})$/, 'must be sha256/<base64url> or 64 lower-case hex digits');
+
 /** One policy of a signed set, as its `@summary` annotation reads. */
 export const cedarRuleViewSchema = z
   .object({
@@ -93,8 +107,14 @@ export const peerVerdictViewSchema = z
     /** From the pack, when the peer is one this organization approved. */
     organization: tokenSchema.optional(),
     direction: z.enum(['outbound', 'inbound']),
-    /** `handshake.outcome.outcome` of the attestation half. */
-    outcome: z.enum(['VERIFIED', 'BLOCKED', 'ERROR']),
+    /**
+     * The attestation half of the verdict.
+     *
+     * Absent while this side is still reaching one: a caller that verified and is
+     * holding a challenge has no outcome span yet, and publishing an `ERROR` for
+     * it would be a claim about a check that has not finished.
+     */
+    outcome: z.enum(['VERIFIED', 'BLOCKED', 'ERROR']).optional(),
     /** The stage a refusal was reached at; absent when it verified. */
     stage: z.string().min(1).optional(),
     /** The machine-readable reason, with the prose the verifier wrote for a human. */
@@ -179,8 +199,8 @@ export const psiViewSchema = z
     selfSizeBucket: z.string().min(1).optional(),
     peerSizeBucket: z.string().min(1).optional(),
     matches: z.int().min(0).optional(),
-    /** `psi.result_hash`. */
-    resultHash: sha256Schema.optional(),
+    /** `psi.result_hash`, in whichever framing the party writes it (SUP-1246). */
+    resultHash: payloadHashSchema.optional(),
   })
   .strict();
 
@@ -224,8 +244,8 @@ export const crossingViewSchema = z
     direction: z.enum(['in', 'out']),
     /** `message.schema`. */
     schema: z.string().min(1),
-    /** `message.hash`. */
-    hash: sha256Schema,
+    /** `message.hash`, as the egress receipt writes it. */
+    hash: payloadHashSchema,
     /** `egress.k` and `egress.width` as admitted. Outbound only. */
     k: z.int().min(0).optional(),
     width: z.int().min(0).optional(),
@@ -340,6 +360,7 @@ export interface PassportScopeView {
   parentScope?: PassportScopeViewScope;
 }
 
+export type PayloadHash = z.infer<typeof payloadHashSchema>;
 export type CedarRuleView = z.infer<typeof cedarRuleViewSchema>;
 export type NodePolicyView = z.infer<typeof nodePolicyViewSchema>;
 export type NodeIdentityView = z.infer<typeof nodeIdentityViewSchema>;
