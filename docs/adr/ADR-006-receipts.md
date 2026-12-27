@@ -29,7 +29,10 @@ over the span object alone would not cover Resource attributes; and
    `handshake.peer.identity` span (`peer.identity_hash`, `peer.receipt_key_kid`,
    `peer.evidence_digest`, `peer.tls_fingerprint`). Resource attributes on every span:
    `cohort.session_id`, `cohort.node.spiffe_id`, `cohort.node.evidence_digest`,
-   `cohort.node.cloud_build` — inside the signature by decision 2.
+   `cohort.node.cloud_build`, `cohort.node.evidence_host` — inside the signature by decision 2.
+   The host is listed because the binding above is a statement about a hostname: a receipt that
+   names it can be checked against `identity.json` without deriving the host from the trust domain
+   (SUP-1244).
 4. **Attributes** per step are fixed in `docs/architecture.md` section 7; they are under `cohort.*`
    and contain hashes, ids, decisions and ranges — never text, never records.
 5. **Bundle layout** (`receipts/<session-id>/`): `manifest.json`; `spans/<node>.otlp.json`;

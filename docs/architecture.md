@@ -435,7 +435,9 @@ layering: the platform attests the code, the code attests its configuration.
 All cross-boundary traffic is A2A (`@a2a-js/sdk`) with **DataPart only**. The Agent Card is served
 by the gate at the SDK's well-known path, unauthenticated, advertising JSON-RPC over HTTPS only,
 and lists exactly these schemas (JSON Schema 2020-12, `additionalProperties: false`, in
-`packages/schemas/a2a/`):
+`packages/schemas/a2a/`). Every payload names its own schema in a required `messageType` const, so
+the receive side identifies a message instead of trying each schema in turn, and a payload that
+names no advertised schema is dropped without being matched against any of them (SUP-1244):
 
 | Schema | Direction | Content |
 |---|---|---|
@@ -738,6 +740,6 @@ Residual risks and their owners are in ADR-008.
 | Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). |
 | Q11 | Hostnames and trust domains | CTO, DevOps | stage 4 | Answered: marketplace-managed `conf-apps.superprotocol.dev`, no zone conflict; hostnames chosen explicitly and frozen for the recording window (SUP-1258 carries it). |
 | Q12 | Platform `quoteVerifier` injection in `verifyHostname`; node-local attestation API | CTO | — | Roadmap, not blocking. The `quoteVerifier` issue is filed in the swarm-cloud tracker by the CTO. |
-| Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Open; defaults proposed in ADR-004. |
+| Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Settled 2026-12-27 (SUP-1244, PR #6): 3 `CohortResult` messages per passport chain and 10 per requester and dataset per day, the defaults ADR-004 decision 7 proposed. The counters live in `apps/node`; the gateway refuses when the budget is spent and records it in the `egress.message` receipt (`budget.remaining`). |
 
 Nothing in this list is implicit: a question without an owner does not exist here.

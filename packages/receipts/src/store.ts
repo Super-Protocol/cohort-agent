@@ -1,12 +1,42 @@
 import { constants } from 'node:fs';
 import { appendFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, normalize, sep } from 'node:path';
+import { basename, dirname, join, normalize, sep } from 'node:path';
 import type { ReceiptPayload } from './otlp.js';
 
 export class AppendOnlyViolation extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AppendOnlyViolation';
+  }
+}
+
+/**
+ * Raised when a name would put a file outside the store. Separate from
+ * {@link AppendOnlyViolation} because it is not an append-only question: the store refuses the
+ * path before any append-only rule applies, and a log that says so is easier to act on.
+ */
+export class InvalidReceiptPath extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidReceiptPath';
+  }
+}
+
+/**
+ * A session id and a node name become directory and file names, so each must be one path segment
+ * and nothing else. A session id of `../escaped` would otherwise write a bundle outside the root
+ * the caller gave, and a node name is what `spans/<node>.otlp.json` is built from.
+ */
+function assertPathSegment(label: string, value: string): void {
+  if (value.length === 0) {
+    throw new InvalidReceiptPath(`${label} is empty`);
+  }
+  if (value === '.' || value === '..' || basename(value) !== value || value.includes('\\')) {
+    throw new InvalidReceiptPath(`${label} must be a single path segment, got ${JSON.stringify(value)}`);
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a NUL truncates a path at the syscall.
+  if (/[\u0000]/.test(value)) {
+    throw new InvalidReceiptPath(`${label} contains a NUL byte`);
   }
 }
 
@@ -47,6 +77,8 @@ export class ReceiptStore {
   }
 
   static async open(root: string, sessionId: string, node: string): Promise<ReceiptStore> {
+    assertPathSegment('session id', sessionId);
+    assertPathSegment('node name', node);
     const store = new ReceiptStore(sessionId, node, join(root, sessionId));
     await mkdir(dirname(store.journalPath), { recursive: true });
     await mkdir(store.bundleDir, { recursive: true });
@@ -144,7 +176,7 @@ export class ReceiptStore {
   #resolve(relativePath: string): string {
     const normalised = normalize(relativePath);
     if (normalised.startsWith('..') || normalised.startsWith(sep)) {
-      throw new AppendOnlyViolation(`${relativePath} is outside the bundle`);
+      throw new InvalidReceiptPath(`${relativePath} is outside the bundle`);
     }
     return join(this.bundleDir, normalised);
   }

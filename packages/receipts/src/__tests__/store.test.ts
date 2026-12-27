@@ -1,8 +1,9 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AppendOnlyViolation, ReceiptStore } from '../store.js';
+import { AppendOnlyViolation, InvalidReceiptPath, ReceiptStore } from '../store.js';
 
 async function store(): Promise<ReceiptStore> {
   const root = await mkdtemp(join(tmpdir(), 'cohort-receipts-'));
@@ -51,7 +52,7 @@ describe('the receipt store is append-only', () => {
 
   it('refuses a path outside the bundle', async () => {
     const receipts = await store();
-    expect(() => receipts.putArtifact('../escaped.json', '{}')).toThrow(AppendOnlyViolation);
+    expect(() => receipts.putArtifact('../escaped.json', '{}')).toThrow(InvalidReceiptPath);
   });
 
   it('refuses writes once the session is closed', async () => {
@@ -65,5 +66,33 @@ describe('the receipt store is append-only', () => {
     const receipts = await store();
     await receipts.appendReceipt(entry('d'.repeat(16)));
     expect(receipts.journalPath.startsWith(receipts.bundleDir)).toBe(false);
+  });
+});
+
+describe('the session id and the node name are path segments', () => {
+  it('refuses a session id that would write outside the root', async () => {
+    // The root sits one level inside a fresh directory, so `root/../escaped` is a path only this
+    // test could have created.
+    const parent = await mkdtemp(join(tmpdir(), 'cohort-receipts-'));
+    const root = join(parent, 'root');
+    await mkdir(root);
+    await expect(ReceiptStore.open(root, '../escaped', 'clinic')).rejects.toThrow(InvalidReceiptPath);
+    await expect(ReceiptStore.open(root, 'nested/session', 'clinic')).rejects.toThrow(InvalidReceiptPath);
+    await expect(ReceiptStore.open(root, '..', 'clinic')).rejects.toThrow(InvalidReceiptPath);
+    await expect(ReceiptStore.open(root, '', 'clinic')).rejects.toThrow(InvalidReceiptPath);
+    expect(existsSync(join(parent, 'escaped'))).toBe(false);
+  });
+
+  it('refuses a node name that would write outside the bundle', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cohort-receipts-'));
+    await expect(ReceiptStore.open(root, 'session-1', '../clinic')).rejects.toThrow(InvalidReceiptPath);
+    await expect(ReceiptStore.open(root, 'session-1', 'spans/clinic')).rejects.toThrow(InvalidReceiptPath);
+  });
+
+  it('accepts the names a node actually uses', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cohort-receipts-'));
+    const receipts = await ReceiptStore.open(root, 'session-1', 'lab-a');
+    expect(receipts.sessionDir).toBe(join(root, 'session-1'));
+    expect(receipts.bundleDir.startsWith(receipts.sessionDir)).toBe(true);
   });
 });

@@ -46,6 +46,11 @@ is already final". Re-putting identical bytes is a no-op so a retried step is id
 different bytes at a path that exists is an `AppendOnlyViolation`. Nothing deletes or truncates, and
 the journal is kept outside the bundle so the bundle directory is exactly what a verifier walks.
 
+A name that would put a file outside the store is an `InvalidReceiptPath` rather than an
+append-only question: the session id and the node name become a directory and a file name, so each
+has to be a single path segment, and a relative path handed to `putArtifact` is refused the same
+way.
+
 `cohort-receipts export --session <dir>` writes the spans file, the signatures file and the
 manifest. The public `verify` CLI is stage 4 (SUP-1250); `src/__tests__/helpers/verify-bundle.ts` is a
 throwaway verifier that covers the steps a stage-2 bundle can prove — manifest, identity signature,

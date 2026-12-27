@@ -36,7 +36,12 @@ export {
 } from './otlp.js';
 export { createNodeResource, type NodeIdentityFacts } from './resource.js';
 export { SigningSpanProcessor, UnsignedSpansError } from './signing-span-processor.js';
-export { AppendOnlyViolation, type ReceiptEntry, ReceiptStore } from './store.js';
+export {
+  AppendOnlyViolation,
+  InvalidReceiptPath,
+  type ReceiptEntry,
+  ReceiptStore,
+} from './store.js';
 export {
   createReceiptRecorder,
   type ReceiptRecorder,
