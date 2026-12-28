@@ -1,5 +1,5 @@
 import type { TrustAnchor } from './anchor.js';
-import { DisplayNames } from './brief.js';
+import { DisplayNames, fit } from './brief.js';
 import { Bundle } from './bundle.js';
 import { reportOf, type StepId, StepRecorder, type VerifyReport } from './report.js';
 import { nodeFactsOf, type Receipt, receiptsOf, text } from './spans.js';
@@ -75,9 +75,6 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
   );
   const recorder = (id: StepId): StepRecorder => recorders.get(id) as StepRecorder;
 
-  // Step 1 first, and over the directory rather than over anything a later step parsed.
-  checkManifest(bundle, recorder('manifest'));
-
   const byNode = new Map<string, Receipt[]>();
   for (const node of bundle.spanNodes) {
     byNode.set(node, receiptsOf(bundle, node) ?? []);
@@ -86,23 +83,40 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
 
   const window = sessionWindow(bundle, receipts);
   const hosts = hostsOf(bundle, byNode);
-  windowFindings({ bundle, step: recorder('manifest'), window, hasSpans: receipts.length > 0 });
 
   const trusts: LoadedTrust[] = [];
+  const broken: Array<{ organization: string; reason: string }> = [];
   for (const load of await loadTrustSections(bundle)) {
     if (load.ok) trusts.push(load.trust);
     // An absent section is reported against the participant list in `checkEvidence`, which knows
     // which organizations the bundle had to carry one for; here only a broken one is a finding.
-    else if (!('absent' in load)) recorder('evidence').fail(`trust section of ${load.organization}: ${load.reason}`);
+    else if (!('absent' in load)) broken.push({ organization: load.organization, reason: load.reason });
   }
 
   // One name per party on screen, from the officer-signed packs rather than from this tool.
-  const names = new DisplayNames(trusts, hosts);
+  //
+  // Built before step 1 prints, because a party is called the same thing on every line of the
+  // frame, step 1's included. Nothing here changes what step 1 checks — it reads the directory and
+  // the manifest, and every later step still reads through the same in-memory `Bundle` — and its
+  // findings are still the first ones printed.
+  const displayNames = new DisplayNames(trusts, hosts);
+
+  for (const section of broken) {
+    recorder('evidence').fail(
+      `trust section of ${section.organization}: ${section.reason}`,
+      undefined,
+      fit(`${displayNames.ofNode(section.organization)}: its trust section does not load — ${section.reason}`),
+    );
+  }
+
+  // Step 1 first, and over the directory rather than over anything a later step parsed.
+  checkManifest(bundle, recorder('manifest'), displayNames);
+  windowFindings({ bundle, step: recorder('manifest'), window, hasSpans: receipts.length > 0 });
 
   const evidence = await checkEvidence({
     bundle,
     step: recorder('evidence'),
-    names,
+    names: displayNames,
     trusts,
     anchor,
     hosts,
@@ -114,7 +128,7 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
   const { documents } = await checkIdentity({
     bundle,
     step: recorder('identity'),
-    names,
+    names: displayNames,
     hosts,
     receipts,
     evidence,
@@ -123,18 +137,19 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
   await checkSignatures({
     bundle,
     step: recorder('signatures'),
+    names: displayNames,
     byNode,
     documents,
     evidence,
     sessionId: bundle.manifest.sessionId,
   });
 
-  await checkCedar({ bundle, step: recorder('cedar'), receipts, trusts });
-  await checkPassports({ bundle, step: recorder('passports'), receipts, documents, window });
-  checkMessages({ bundle, step: recorder('messages'), receipts });
-  checkPsi({ bundle, step: recorder('psi'), names, receipts });
-  await checkModel({ bundle, step: recorder('model'), receipts, trusts, evidence, window });
-  checkOutcomes({ step: recorder('laboratories'), names, receipts, trusts, hosts });
+  await checkCedar({ bundle, step: recorder('cedar'), names: displayNames, receipts, trusts });
+  await checkPassports({ bundle, step: recorder('passports'), names: displayNames, receipts, documents, window });
+  checkMessages({ bundle, step: recorder('messages'), names: displayNames, receipts });
+  checkPsi({ bundle, step: recorder('psi'), names: displayNames, receipts });
+  await checkModel({ bundle, step: recorder('model'), names: displayNames, receipts, trusts, evidence, window });
+  checkOutcomes({ step: recorder('laboratories'), names: displayNames, receipts, trusts, hosts });
 
   return reportOf({
     bundleDir,
@@ -254,6 +269,8 @@ function windowFindings(args: {
   if (declaredStart > args.window.startedAt || declaredEnd < args.window.endedAt) {
     args.step.fail(
       `the manifest declares ${args.bundle.manifest.startedAt}..${args.bundle.manifest.endedAt}, which does not contain the signed spans ${new Date(args.window.startedAt).toISOString()}..${new Date(args.window.endedAt).toISOString()}`,
+      undefined,
+      'the session window the manifest declares does not contain the signed spans',
     );
     return;
   }

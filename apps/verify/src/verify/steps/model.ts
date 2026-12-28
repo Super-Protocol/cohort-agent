@@ -1,6 +1,7 @@
 import { encodeSignerBinding, hexDigest } from '@cohort-agent/peer-attestation';
 import { X509Certificate } from '@peculiar/x509';
 import { type DeploymentEvidencePayload, sha256Fingerprint, verifyHostname } from '@super-protocol/swarm-attestation';
+import { type DisplayNames, digestHandle, fit } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -10,6 +11,8 @@ import type { EvidenceOutcome } from './evidence.js';
 export interface ModelCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   receipts: readonly Receipt[];
   trusts: readonly LoadedTrust[];
   /** Step 2's outcome, for the one list of roots both steps are allowed to trust. */
@@ -59,9 +62,14 @@ export async function checkModel(params: ModelCheckParams): Promise<void> {
 async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: string; calls: number }): Promise<void> {
   const { step, call, host } = args;
   const organization = call.node;
+  const name = args.names.ofNode(organization);
 
   if (host.length === 0) {
-    step.fail(`${organization}: an agent.model.call names no endpoint host`);
+    step.fail(
+      `${organization}: an agent.model.call names no endpoint host`,
+      undefined,
+      fit(`${name}: one of its model calls names no endpoint host`),
+    );
     return;
   }
 
@@ -73,24 +81,38 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
   if (trust === undefined) {
     step.missing(
       `${organization}: no trust section in this bundle, so its model endpoint cannot be checked against a pack`,
+      undefined,
+      fit(`${name}: no trust section, so its model endpoint cannot be checked against a pack`),
     );
   } else if (trust.modelEndpoint === null) {
-    step.fail(`${organization}: its pack declares no model endpoint and its agent called ${host}`);
+    step.fail(
+      `${organization}: its pack declares no model endpoint and its agent called ${host}`,
+      undefined,
+      fit(`${name}: its pack declares no model endpoint and its agent called ${host}`),
+    );
     return;
   } else if (trust.modelEndpoint.hostname !== host) {
     step.fail(
       `${organization}: its pack declares model endpoint ${trust.modelEndpoint.hostname} and its agent called ${host}`,
+      undefined,
+      fit(`${name}: its agent called ${host}, which its pack does not declare as its model endpoint`),
     );
     return;
   } else {
     const approved = trust.store.approvedDigests(host, trust.modelEndpoint.cloudBuild);
     if (digest.length === 0) {
-      step.fail(`${organization}: the call to ${host} records no readable evidence digest`);
+      step.fail(
+        `${organization}: the call to ${host} records no readable evidence digest`,
+        undefined,
+        fit(`${name}: its call to ${host} records no readable evidence digest`),
+      );
       return;
     }
     if (!approved.includes(digest)) {
       step.fail(
         `${organization}: ${host} attested to ${digest}, which its pack does not approve for cloud build ${trust.modelEndpoint.cloudBuild}`,
+        undefined,
+        fit(`${name}: ${host} attested to ${digestHandle(digest)}, which its pack does not approve`),
       );
       return;
     }
@@ -110,11 +132,21 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
       `model endpoint signer: ${binding} — the hardware-bound requirement is waived for the Confidential Router only`,
       { signerBinding: binding },
       `Model endpoint signer: ${signerWords(binding)}${archived ? '' : ', and no archived evidence to re-check'}`,
+      MODEL_ENDPOINT_ABSENCE,
     );
   } else {
     step.headline(`model endpoint signer: ${binding}`, { signerBinding: binding });
   }
 }
+
+/**
+ * The fold the waiver carries: whether the endpoint's own evidence was archived.
+ *
+ * Named from both sides, so the suite can check that the line doing the carrying reached the frame
+ * (`Finding.fold`, SUP-1289). It is only ever folded where the waiver prints, which is the one
+ * place that can say both of these things on one line.
+ */
+const MODEL_ENDPOINT_ABSENCE = 'model-endpoint-absence';
 
 /** The enum a receipt records, in the words ADR-008 asks the transcript to use. */
 function signerWords(binding: string): string {
@@ -140,6 +172,7 @@ async function replayEndpointEvidence(
       `${file} is not in the bundle, so the model endpoint's evidence rests on the receipt that recorded it`,
       undefined,
       args.foldAbsence ? false : 'Model endpoint: no archived evidence, only the receipt that recorded it',
+      MODEL_ENDPOINT_ABSENCE,
     );
     return false;
   }
@@ -147,7 +180,11 @@ async function replayEndpointEvidence(
   try {
     JSON.parse(evidenceText);
   } catch (cause) {
-    step.fail(`${file} is not JSON: ${messageOf(cause)}`);
+    step.fail(
+      `${file} is not JSON: ${messageOf(cause)}`,
+      undefined,
+      'Model endpoint: its archived evidence is not JSON',
+    );
     return true;
   }
 
@@ -156,7 +193,11 @@ async function replayEndpointEvidence(
   // quietly re-admit exactly those.
   const roots = args.evidence.roots;
   if (roots.length === 0) {
-    step.notProven(`${file}: the bundle pins no root to check the model endpoint's evidence against`);
+    step.notProven(
+      `${file}: the bundle pins no root to check the model endpoint's evidence against`,
+      undefined,
+      'Model endpoint: no pinned root to check its archived evidence against',
+    );
     return true;
   }
 
@@ -166,7 +207,11 @@ async function replayEndpointEvidence(
     try {
       observedTlsFingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(leafPem).rawData));
     } catch (cause) {
-      step.fail(`${BUNDLE.evidenceTlsLeaf(host)} does not parse: ${messageOf(cause)}`);
+      step.fail(
+        `${BUNDLE.evidenceTlsLeaf(host)} does not parse: ${messageOf(cause)}`,
+        undefined,
+        'Model endpoint: its archived TLS leaf does not parse',
+      );
       return true;
     }
   }
@@ -185,11 +230,19 @@ async function replayEndpointEvidence(
   } catch (cause) {
     // A finding, like the same call in step 2: a bundle that makes the platform verifier throw
     // must not cost the reader the nine steps that already ran.
-    step.fail(`${file}: the platform verifier threw: ${messageOf(cause)}`);
+    step.fail(
+      `${file}: the platform verifier threw: ${messageOf(cause)}`,
+      undefined,
+      fit(`Model endpoint: the platform verifier threw — ${messageOf(cause)}`),
+    );
     return true;
   }
   if (!result.ok) {
-    step.fail(`${file}: the model endpoint's evidence does not verify (${result.stage}): ${result.reason}`);
+    step.fail(
+      `${file}: the model endpoint's evidence does not verify (${result.stage}): ${result.reason}`,
+      undefined,
+      fit(`Model endpoint: its archived evidence does not verify (${result.stage}) — ${result.reason}`),
+    );
     return true;
   }
   const payload = result.payload as DeploymentEvidencePayload;

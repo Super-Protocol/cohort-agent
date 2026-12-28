@@ -10,6 +10,7 @@ import {
   verifyPolicySet,
 } from '@cohort-agent/boundary';
 import { hexDigest } from '@cohort-agent/peer-attestation';
+import { type DisplayNames, fit, handle } from '../brief.js';
 import { BUNDLE, type Bundle, isDirectory, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { count, list, type Receipt, text } from '../spans.js';
@@ -18,8 +19,40 @@ import type { LoadedTrust } from '../trust.js';
 export interface CedarCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   receipts: readonly Receipt[];
   trusts: readonly LoadedTrust[];
+}
+
+/**
+ * What the frame calls an organization whose archived policy set is not here.
+ *
+ * Said the same way wherever it is found — by `policy.loaded`, and by every decision of that
+ * organization the replay could not reach — so the default form prints the one sentence once
+ * instead of printing it twelve times for one swapped directory (SUP-1289).
+ */
+function noArchivedSet(params: CedarCheckParams, organization: string): string {
+  return fit(`${params.names.ofNode(organization)}: no archived policy set of it travels in the bundle`);
+}
+
+/**
+ * Which evaluation this is, in a frame.
+ *
+ * `evaluation.id` is already prefixed with the organization that ran it — `clinic:requester:0` — so
+ * the display name in front of it would say the party twice. What is left is the probe, which is
+ * what tells one of a counter-proposal search's rounds from the next (ADR-003 item 4).
+ */
+function probeWords(params: CedarCheckParams, receipt: Receipt): string {
+  const organization = receipt.node;
+  const probe = text(receipt.attributes['evaluation.id']);
+  const own =
+    probe === undefined
+      ? handle(receipt.spanId)
+      : probe.startsWith(`${organization}:`)
+        ? probe.slice(organization.length + 1)
+        : probe;
+  return `${params.names.ofNode(organization)} ${own}`;
 }
 
 /** The archived AuthZEN request, with the evaluations the node ran over it. */
@@ -75,17 +108,27 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
     const hash = text(loaded.attributes['policy.hash']);
     const set = sets.get(loaded.node);
     if (set === undefined) {
-      step.missing(`${loaded.node}: policy.loaded names ${String(hash)} and no policy set of it travels in the bundle`);
+      step.missing(
+        `${loaded.node}: policy.loaded names ${String(hash)} and no policy set of it travels in the bundle`,
+        undefined,
+        noArchivedSet(params, loaded.node),
+      );
       continue;
     }
     if (set.hash !== hash) {
-      step.fail(`${loaded.node}: policy.loaded names ${String(hash)} and the archived set means ${set.hash}`);
+      step.fail(
+        `${loaded.node}: policy.loaded names ${String(hash)} and the archived set means ${set.hash}`,
+        undefined,
+        fit(`${params.names.ofNode(loaded.node)}: the archived policy set is not the one its receipts name`),
+      );
       continue;
     }
     const signer = text(loaded.attributes['policy.signer_kid']);
     if (signer !== set.signerKid) {
       step.fail(
         `${loaded.node}: policy.loaded names signer ${String(signer)} and the archived set is signed by ${set.signerKid}`,
+        undefined,
+        fit(`${params.names.ofNode(loaded.node)}: the archived policy set is signed by another officer key`),
       );
       continue;
     }
@@ -108,6 +151,8 @@ async function loadPolicySets(params: CedarCheckParams): Promise<Map<string, Pol
     if (trust === undefined) {
       step.missing(
         `${organization}: a policy set travels in the bundle and no officer-signed trust section names the key that signed it`,
+        undefined,
+        fit(`${params.names.ofNode(organization)}: a policy set no officer-signed trust section anchors`),
       );
       continue;
     }
@@ -124,7 +169,11 @@ async function loadPolicySets(params: CedarCheckParams): Promise<Map<string, Pol
         }),
       );
     } catch (cause) {
-      step.fail(`${organization}: the archived policy set does not load: ${messageOf(cause)}`);
+      step.fail(
+        `${organization}: the archived policy set does not load: ${messageOf(cause)}`,
+        undefined,
+        fit(`${params.names.ofNode(organization)}: its archived policy set does not load — ${messageOf(cause)}`),
+      );
     }
   }
 
@@ -137,44 +186,73 @@ async function replay(
   const { step, receipt } = args;
   const organization = receipt.node;
   const where = `${organization} ${text(receipt.attributes['evaluation.id']) ?? receipt.spanId}`;
+  const shown = probeWords(args, receipt);
 
   const exchangeHash = text(receipt.attributes['exchange.hash']);
   if (exchangeHash === undefined) {
-    step.fail(`${where}: the evaluation names no exchange hash`);
+    step.fail(
+      `${where}: the evaluation names no exchange hash`,
+      undefined,
+      `${shown}: the evaluation names no exchange hash`,
+    );
     return false;
   }
   const hex = hexDigest(exchangeHash);
 
   const set = args.sets.get(organization);
   if (set === undefined) {
-    step.missing(`${where}: no archived policy set of ${organization}, so its decision cannot be replayed`);
+    step.missing(
+      `${where}: no archived policy set of ${organization}, so its decision cannot be replayed`,
+      undefined,
+      noArchivedSet(args, organization),
+    );
     return false;
   }
   const policyHash = text(receipt.attributes['policy.hash']);
   if (policyHash !== set.hash) {
-    step.fail(`${where}: the evaluation names policy set ${String(policyHash)} and the archived set means ${set.hash}`);
+    step.fail(
+      `${where}: the evaluation names policy set ${String(policyHash)} and the archived set means ${set.hash}`,
+      undefined,
+      fit(`${shown}: the archived policy set is not the one this decision names`),
+    );
     return false;
   }
 
   const requestFile = BUNDLE.request(hex);
   const archived = args.bundle.json<ArchivedRequest>(requestFile);
   if (archived === undefined) {
-    step.missing(`${where}: ${requestFile} is not in the bundle, so there is no request to replay`);
+    step.missing(
+      `${where}: ${requestFile} is not in the bundle, so there is no request to replay`,
+      undefined,
+      fit(`${shown}: the archived request for this decision is not in the bundle`),
+    );
     return false;
   }
   if (archived === null || archived.request === undefined) {
-    step.fail(`${where}: ${requestFile} carries no canonical exchange request`);
+    step.fail(
+      `${where}: ${requestFile} carries no canonical exchange request`,
+      undefined,
+      fit(`${shown}: the archived request carries no canonical exchange request`),
+    );
     return false;
   }
 
   const entitiesFile = BUNDLE.entities(organization, hex);
   const entities = args.bundle.json<Entities>(entitiesFile);
   if (entities === undefined) {
-    step.missing(`${where}: ${entitiesFile} is not in the bundle, so there are no facts to replay the decision with`);
+    step.missing(
+      `${where}: ${entitiesFile} is not in the bundle, so there are no facts to replay the decision with`,
+      undefined,
+      fit(`${shown}: the archived entity set for this decision is not in the bundle`),
+    );
     return false;
   }
   if (entities === null || !Array.isArray(entities)) {
-    step.fail(`${where}: ${entitiesFile} is not a Cedar entity array`);
+    step.fail(
+      `${where}: ${entitiesFile} is not a Cedar entity array`,
+      undefined,
+      fit(`${shown}: the archived entity set is not a Cedar entity array`),
+    );
     return false;
   }
 
@@ -182,6 +260,8 @@ async function replay(
   if (mapping !== undefined && mapping !== MAPPING_VERSION) {
     step.notProven(
       `${where}: the decision was reached under AuthZEN mapping version ${mapping} and this build carries ${MAPPING_VERSION}, so the replay is not the same mapping`,
+      undefined,
+      fit(`${shown}: recorded under AuthZEN mapping ${mapping}, this build carries ${MAPPING_VERSION}`),
     );
     return false;
   }
@@ -192,6 +272,10 @@ async function replay(
     if (store.hash !== text(receipt.attributes['entities.hash'])) {
       step.fail(
         `${where}: ${entitiesFile} hashes to ${store.hash} and the evaluation names ${String(receipt.attributes['entities.hash'])}`,
+        undefined,
+        fit(
+          `${shown}: the archived entity set hashes to ${handle(store.hash)}, the receipt names ${handle(String(receipt.attributes['entities.hash']))}`,
+        ),
       );
       return false;
     }
@@ -201,13 +285,21 @@ async function replay(
       round: count(receipt.attributes.round) ?? 0,
     });
   } catch (cause) {
-    step.fail(`${where}: the replay did not reach a decision: ${messageOf(cause)}`);
+    step.fail(
+      `${where}: the replay did not reach a decision: ${messageOf(cause)}`,
+      undefined,
+      fit(`${shown}: the replay did not reach a decision — ${messageOf(cause)}`),
+    );
     return false;
   }
 
   if (decision.exchangeHash !== exchangeHash) {
     step.fail(
       `${where}: ${requestFile} hashes to ${decision.exchangeHash} and the evaluation was recorded for ${exchangeHash}`,
+      undefined,
+      fit(
+        `${shown}: the archived request hashes to ${handle(decision.exchangeHash)}, recorded for ${handle(exchangeHash)}`,
+      ),
     );
     return false;
   }
@@ -215,7 +307,11 @@ async function replay(
   const recorded = text(receipt.attributes['cedar.decision']);
   const replayed = decision.decision === 'permit' ? 'allow' : 'deny';
   if (recorded !== replayed) {
-    step.fail(`${where}: the receipt records ${String(recorded)} and the replay answers ${replayed}`);
+    step.fail(
+      `${where}: the receipt records ${String(recorded)} and the replay answers ${replayed}`,
+      undefined,
+      fit(`${shown}: the receipt records ${String(recorded)} and the replay answers ${replayed}`),
+    );
     return false;
   }
 
@@ -224,6 +320,8 @@ async function replay(
   if (recordedPolicies.join('|') !== replayedPolicies.join('|')) {
     step.fail(
       `${where}: the receipt names ${recordedPolicies.join(', ') || '<none>'} as determining and the replay names ${replayedPolicies.join(', ') || '<none>'}`,
+      undefined,
+      fit(`${shown}: the receipt and the replay name different determining policies`),
     );
     return false;
   }

@@ -1,6 +1,7 @@
 import { isOnShareGrid, messageHash } from '@cohort-agent/egress';
 import type { CohortResult, SchemaName } from '@cohort-agent/schemas';
 import { SCHEMA_NAMES, sharedValidator } from '@cohort-agent/schemas';
+import { type DisplayNames, fit, handle } from '../brief.js';
 import { BUNDLE, type Bundle } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { count, type Receipt, text } from '../spans.js';
@@ -8,6 +9,8 @@ import { count, type Receipt, text } from '../spans.js';
 export interface MessageCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   receipts: readonly Receipt[];
 }
 
@@ -30,12 +33,17 @@ export function checkMessages(params: MessageCheckParams): void {
 
   for (const span of spans) {
     const where = `${span.node} ${text(span.attributes['message.schema']) ?? '<no schema>'}`;
+    const shown = `${params.names.ofNode(span.node)} ${text(span.attributes['message.schema']) ?? '<no schema>'}`;
     const decision = text(span.attributes['egress.decision']);
     const hash = text(span.attributes['message.hash']) ?? '';
 
     if (decision === 'reject') {
       if (hash.length > 0) {
-        step.fail(`${where}: the gateway rejected the message and the receipt names a stored hash ${hash}`);
+        step.fail(
+          `${where}: the gateway rejected the message and the receipt names a stored hash ${hash}`,
+          undefined,
+          fit(`${shown}: rejected, and the receipt names a stored message ${handle(hash)}`),
+        );
       } else {
         step.pass(
           `${where}: rejected by ${text(span.attributes['egress.rule']) ?? 'the gateway'} — ${text(span.attributes['egress.reason']) ?? 'no reason recorded'}`,
@@ -45,43 +53,77 @@ export function checkMessages(params: MessageCheckParams): void {
     }
 
     if (hash.length === 0) {
-      step.fail(`${where}: the gateway allowed the message and the receipt names no hash`);
+      step.fail(
+        `${where}: the gateway allowed the message and the receipt names no hash`,
+        undefined,
+        fit(`${shown}: allowed, and the receipt names no stored message`),
+      );
       continue;
     }
     cited.add(hash);
 
     const stored = bundle.json<Record<string, unknown>>(BUNDLE.message(hash));
     if (stored === undefined) {
-      step.missing(`${where}: ${BUNDLE.message(hash)} is not in the bundle`);
+      step.missing(
+        `${where}: ${BUNDLE.message(hash)} is not in the bundle`,
+        undefined,
+        fit(`${shown}: message ${handle(hash)} is not in the bundle`),
+      );
       continue;
     }
     if (stored === null) {
-      step.fail(`${where}: ${BUNDLE.message(hash)} is not JSON`);
+      step.fail(
+        `${where}: ${BUNDLE.message(hash)} is not JSON`,
+        undefined,
+        fit(`${shown}: message ${handle(hash)} is not JSON`),
+      );
       continue;
     }
     if (messageHash(stored) !== hash) {
-      step.fail(`${where}: ${BUNDLE.message(hash)} hashes to ${messageHash(stored)}`);
+      step.fail(
+        `${where}: ${BUNDLE.message(hash)} hashes to ${messageHash(stored)}`,
+        undefined,
+        fit(`${shown}: message ${handle(hash)} hashes to ${handle(messageHash(stored))}`),
+      );
       continue;
     }
 
     const schema = text(span.attributes['message.schema']);
     if (schema === undefined || !(SCHEMA_NAMES as readonly string[]).includes(schema)) {
-      step.fail(`${where}: the receipt names schema ${String(schema)}, which this application does not advertise`);
+      step.fail(
+        `${where}: the receipt names schema ${String(schema)}, which this application does not advertise`,
+        undefined,
+        fit(`${shown}: the receipt names a schema this application does not advertise`),
+      );
       continue;
     }
     if (stored.messageType !== schema) {
-      step.fail(`${BUNDLE.message(hash)} declares ${String(stored.messageType)} and the receipt names ${schema}`);
+      step.fail(
+        `${BUNDLE.message(hash)} declares ${String(stored.messageType)} and the receipt names ${schema}`,
+        undefined,
+        fit(`${shown}: message ${handle(hash)} declares another schema than the receipt names`),
+      );
       continue;
     }
     const validation = sharedValidator().validate(schema as SchemaName, stored);
     if (!validation.valid) {
-      step.fail(`${BUNDLE.message(hash)} does not validate against ${schema}: ${validation.errors.join('; ')}`);
+      step.fail(
+        `${BUNDLE.message(hash)} does not validate against ${schema}: ${validation.errors.join('; ')}`,
+        undefined,
+        fit(`${shown}: message ${handle(hash)} does not validate against ${schema}`),
+      );
       continue;
     }
 
     const problems = schema === 'CohortResult' ? boundsOf(stored as unknown as CohortResult, span) : [];
     if (problems.length > 0) {
-      for (const problem of problems) step.fail(`${BUNDLE.message(hash)}: ${problem}`);
+      for (const problem of problems) {
+        step.fail(
+          `${BUNDLE.message(hash)}: ${problem}`,
+          undefined,
+          fit(`${shown}: message ${handle(hash)} — ${problem}`),
+        );
+      }
       continue;
     }
 
@@ -94,7 +136,11 @@ export function checkMessages(params: MessageCheckParams): void {
     if (!key.endsWith('.json')) continue;
     const hash = key.slice('messages/'.length, -'.json'.length);
     if (!cited.has(hash)) {
-      step.fail(`${key} is stored and no egress.message receipt names it`);
+      step.fail(
+        `${key} is stored and no egress.message receipt names it`,
+        undefined,
+        fit(`message ${handle(hash)} is stored and no egress.message receipt names it`),
+      );
     }
   }
 

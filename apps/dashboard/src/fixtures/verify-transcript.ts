@@ -52,10 +52,14 @@ export const verifyTranscript: VerifyLine[] = [
  * The failure frame is the one the demonstration is *about*: a sceptic is being shown that the
  * check can come out the other way. It is reviewed at recording size for the same reason the
  * verified one is.
+ *
+ * Its `×` line is in the camera vocabulary too since SUP-1289: the party is the display name its
+ * pack approved, and the span id is the same eight characters every other handle on a frame is cut
+ * to. `--verbose` carries `clinic: span 5349c6569a475bfe …` in full.
  */
 export const verifyFailedTranscript: VerifyLine[] = [
   { kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' },
-  { kind: 'fail', text: 'clinic: span 5349c6569a475bfe (handshake.outcome): signature verification failed' },
+  { kind: 'fail', text: 'Clinic: span 5349c656 (handshake.outcome): signature verification failed' },
   { kind: 'ok', text: 'Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, digest 45ef61b52212' },
   { kind: 'ok', text: 'Lab A  lab-a.conf-apps.superprotocol.dev   hardware-bound signer, digest 45ef61b52212' },
   { kind: 'ok', text: 'Lab B  lab-b.conf-apps.superprotocol.dev   hardware-bound signer, digest 45ef61b52212' },
