@@ -20,9 +20,16 @@ export const tokenSchema = z.string().regex(TOKEN_PATTERN, 'must be a lower-case
 
 /**
  * `sha256/<base64url>` — the framing the platform's evidence bundle uses for a
- * TLS fingerprint, and the one every hash in this repository is written in, so a
- * reader never has to guess the encoding and two components never compare two
- * spellings of the same digest (`sha256Of` in `@cohort-agent/peer-attestation`).
+ * TLS fingerprint, and the one every hash in a handshake or platform-evidence
+ * document is written in (`sha256Of` in `@cohort-agent/peer-attestation`).
+ *
+ * A2A messages and receipt attributes write the same 32 bytes as 64 lower-case
+ * hex instead (`common.schema.json#/$defs/sha256`), and both framings stay: the
+ * handshake proof the two sides compare is taken over documents in this one
+ * (Q15, architecture 5.1). The **one** conversion point is `admittedSessionOf`
+ * in `apps/node`, with `hexDigest`. A second converter is how two components
+ * start comparing two spellings of one digest and read the mismatch as
+ * tampering, so there is not one.
  */
 export const sha256Schema = z.string().regex(/^sha256\/[A-Za-z0-9_-]{43}$/, 'must be sha256/<base64url>');
 

@@ -137,6 +137,11 @@ export class BoundaryEngine {
         'exchange.hash': evaluation.exchangeHash,
         'policy.hash': evaluation.policyHash,
         'entities.hash': evaluation.entitiesHash,
+        // Which action was decided, because one exchange is decided more than once: `Exchange` at
+        // the handshake and `RunPsi` before a private set intersection runs on it (SUP-1274).
+        // Without it a reader of the bundle sees two evaluations of one exchange and no way to
+        // tell which crossing each permitted, and `verify` has no span to replay a run against.
+        'cedar.action': cedarRequest.action.id,
         'cedar.decision': answer.response.decision,
         'cedar.diagnostics': determiningPolicies,
         'cedar.engine_version': evaluation.engineVersion,

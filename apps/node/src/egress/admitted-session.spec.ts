@@ -65,7 +65,6 @@ const sessionOf = (overrides: Partial<HandshakeDecision> = {}) =>
     peerSpiffeId: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/45ef61b52212',
     cohortHandle: 'a'.repeat(32),
     policyHash: POLICY,
-    alsoAdmits: ['psi-cardinality'],
     now: NOW,
   });
 
@@ -117,11 +116,13 @@ describe('the session the gateway bounds against', () => {
     expect(() => sessionOf({ sessionId: undefined })).toThrow(/without a session id/);
   });
 
-  it('carries the proposed k and width, plus the output kinds the caller declared', () => {
+  it('carries the proposed k and width, and only the output kind the exchange proposed', () => {
     const session = sessionOf();
     expect(session.scope.minSampleSize).toBe(10);
     expect(session.scope.roundingWidth).toBe(20);
-    expect(session.scope.outputKinds).toEqual(['range', 'psi-cardinality']);
+    // `psi-cardinality` is not here and cannot be put here: a run is a Cedar decision on `RunPsi`
+    // and `PsiRunGate` is what widens a scope on an ALLOW (SUP-1274).
+    expect(session.scope.outputKinds).toEqual(['range']);
     // SUP-1247 issues the chain, but the decision carries the passport's facts and not its tokens,
     // so the chain is surfaced with the message that reads it (`LabRequest`, SUP-1248).
     expect(session.passportChain).toEqual([]);

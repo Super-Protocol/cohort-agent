@@ -19,6 +19,7 @@ import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { IdentifierSetProvider } from './identifier-set.provider.js';
 import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-round.js';
+import { PsiRunGate } from './psi-run.gate.js';
 
 /**
  * A PSI session between two admitted nodes (architecture 5.4, ADR-004).
@@ -38,9 +39,13 @@ import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-ro
  * so the setup message — the expensive step — is computed while the Clinic is still blinding its
  * own set rather than on the round trip.
  *
- * What this service does **not** do is decide to run: the criteria, the cohort handle and the
- * identifiers come from the local agent over MCP (SUP-1248). It is handed an admitted session and
- * a set of hashed identifiers, and it is the only thing in the node that touches the protocol.
+ * What this service does **not** do is choose what to run over: the criteria, the cohort handle and
+ * the identifiers come from the local agent over MCP (SUP-1248). It is handed an admitted session
+ * and a set of hashed identifiers, and it is the only thing in the node that touches the protocol.
+ *
+ * Whether a run may happen at all is `PsiRunGate`'s answer, not this service's: a session reaches
+ * the library only once this organization's own Cedar engine has permitted `RunPsi` on the
+ * admitted exchange, which is what put `psi-cardinality` into its scope (SUP-1274).
  */
 @Injectable()
 export class PsiSessionService implements OnModuleDestroy {
@@ -55,6 +60,7 @@ export class PsiSessionService implements OnModuleDestroy {
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(IdentifierSetProvider) private readonly identifiers: IdentifierSetProvider,
+    @Inject(PsiRunGate) private readonly runGate: PsiRunGate,
   ) {}
 
   /**
@@ -98,13 +104,25 @@ export class PsiSessionService implements OnModuleDestroy {
       peerSpiffeId: admitted.callerSpiffeId,
       cohortHandle: request.cohortHandle,
       policyHash: admitted.decision.policyHash ?? '',
-      alsoAdmits: ['psi-cardinality'],
     });
+
+    // The responder's own boundary decides the run before its half stands up, because standing it
+    // up is the step that reads this organization's whole identifier set into a PSI party. A
+    // DECLINED here is a privacy decision and is said as one; nothing is prepared and no receipt
+    // claims a run (SUP-1274).
+    const run = await this.runGate.admit({ session, side: 'responder' });
+    if (run.outcome === 'DECLINED') {
+      throw new PsiRunDeclinedError(run.reason);
+    }
+    if (run.outcome !== 'ADMITTED') {
+      throw new PsiSessionError('this node could not decide whether a PSI run is permitted', run.reason);
+    }
+
     // No `peerSetSize`: the Clinic's set size is not in a `LabRequest` — `PsiRound` carries no
     // sizes either (architecture 5.1) — so the guard is given this node's own size and nothing
     // invented. With `DataStructure::Raw` the setup message is the same whatever client size it was
     // asked for, so there is nothing to declare it for.
-    const facts = await this.prepareResponder({ session, identifiers: set.identifiers });
+    const facts = await this.prepareResponder({ session: run.session, identifiers: set.identifiers });
     this.#logger.log(`lab request for ${request.cohortHandle}: a responder is prepared`);
     return facts;
   }
@@ -120,6 +138,7 @@ export class PsiSessionService implements OnModuleDestroy {
     if (handle === undefined || handle === '') {
       throw new PsiSessionError('a responder cannot be prepared for a session with no cohort handle');
     }
+    requireAdmittedRun(args.session);
     // The check and the reservation are one synchronous step on purpose. Computing the setup
     // message is the slow part of a prepare, so a check that only looked at `#prepared` would let
     // a second prepare for the same handle start during the first one's await, finish last and
@@ -261,6 +280,7 @@ export class PsiSessionService implements OnModuleDestroy {
     if (handle === undefined || handle === '') {
       throw new PsiSessionError('a PSI session needs a cohort handle');
     }
+    requireAdmittedRun(args.session);
     const party = await createPsiClient({
       inputs: args.identifiers,
       ...(args.peerSetSize === undefined ? {} : { peerSetSize: args.peerSetSize }),
@@ -437,6 +457,34 @@ export class PsiSessionError extends Error {
     super(message);
     this.name = 'PsiSessionError';
     this.detail = detail;
+  }
+}
+
+/**
+ * The boundary declined the run itself, as opposed to refusing the message that asked for it.
+ *
+ * Its own class because the two travel differently: a binding refusal says only that this node has
+ * no matching session, while a DECLINED is a policy decision the asking organization is entitled to
+ * hear (`InternalController` answers it as `not-admitted`, architecture 2.5).
+ */
+export class PsiRunDeclinedError extends PsiSessionError {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'PsiRunDeclinedError';
+  }
+}
+
+/**
+ * A session the library may be opened on: one whose scope carries `psi-cardinality`.
+ *
+ * That kind is in a scope only because `PsiRunGate` put it there on a Cedar ALLOW for `RunPsi`
+ * (SUP-1274), so this is how the gate is made non-bypassable from inside the node rather than by
+ * discipline: a caller that skipped it reaches neither a PSI key nor a round, and the egress
+ * gateway would refuse the round anyway (`request-basis`).
+ */
+function requireAdmittedRun(session: AdmittedSession): void {
+  if (!session.scope.outputKinds.includes('psi-cardinality')) {
+    throw new PsiSessionError('no PSI run is admitted on this session');
   }
 }
 

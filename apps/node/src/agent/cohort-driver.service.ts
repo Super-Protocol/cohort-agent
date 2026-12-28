@@ -15,6 +15,7 @@ import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
 import { EgressService } from '../egress/egress.service.js';
 import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
+import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
@@ -63,6 +64,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(ClinicAgentService) private readonly clinic: ClinicAgentService,
     @Inject(PsiSessionService) private readonly psi: PsiSessionService,
+    @Inject(PsiRunGate) private readonly psiRunGate: PsiRunGate,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
@@ -349,12 +351,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    */
   #laboratoryProposal(inbound: AdmittedSession, assessment: CohortAssessment): ExchangeProposal {
     return {
-      // `range`, not `psi-cardinality`: the reference policies permit `aggregate` or `range` as an
-      // exchange's output kind, and Cedar's `RunPsi` action — the one that would admit a cardinality
-      // as a kind in its own right — is declared and permitted by no policy set yet (SUP-1274). So
-      // the exchange is the one the result is for, and `psi-cardinality` enters the *session* as
-      // `alsoAdmits` in `#intersectOver`, which is what the gateway reads before it passes a
-      // `PsiRound`.
+      // `range`, not `psi-cardinality`: an exchange's output kind is the kind of the *result*, and
+      // the reference policies permit `aggregate` or `range` for one. The kind of the run is a
+      // second decision over the same exchange — Cedar's `RunPsi`, taken by `PsiRunGate` in
+      // `#intersectOver` — and an ALLOW on it is what puts `psi-cardinality` into the session the
+      // gateway reads before it passes a `LabRequest` or a `PsiRound` (SUP-1274).
       outputKind: 'range',
       // The bounds the Clinic was itself held to. A laboratory leg that proposed a looser `k` than
       // the exchange it serves would be the Clinic asking for more room than it was given.
@@ -392,17 +393,26 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       return null;
     }
 
-    const session = admittedSessionOf({
+    const admitted = admittedSessionOf({
       decision,
       proposal,
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
       policyHash: decision.policyHash ?? '',
-      alsoAdmits: ['psi-cardinality'],
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
     });
+
+    // The Clinic's own boundary decides the run before the `LabRequest` leaves, because that
+    // message exists only to stand a responder up for it. A DECLINED is this organization refusing
+    // itself, so the laboratory is never contacted and the Clinic tries the next one.
+    const run = await this.psiRunGate.admit({ session: admitted, side: 'requester' });
+    if (run.outcome !== 'ADMITTED') {
+      this.#logger.warn(`${organization}: this node's boundary does not permit a PSI run: ${run.reason}`);
+      return null;
+    }
+    const session = run.session;
 
     const request = this.clinic.labRequestFor(assessment, {
       exchangeHash: session.exchangeHash,

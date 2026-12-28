@@ -20,4 +20,5 @@ export {
   repoRoot,
   rootPassportFor,
 } from './cohort.js';
+export { policySetWithout } from './policy-sets.js';
 export { RecordingReceipts } from './recording-receipts.js';

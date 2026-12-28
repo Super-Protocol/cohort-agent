@@ -9,8 +9,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
+import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { PREPARED_RESPONDER_LIMIT, type PsiSessionError, PsiSessionService } from '../psi/psi-session.service.js';
-import { CLINIC_PROPOSAL, Cohort, hostnameOf, type Peer, readCommittedPack } from '../testing/index.js';
+import {
+  CLINIC_PROPOSAL,
+  Cohort,
+  hostnameOf,
+  type Peer,
+  policySetWithout,
+  readCommittedPack,
+} from '../testing/index.js';
 
 /**
  * The stage-3 acceptance: two admitted nodes compute an intersection neither of them revealed,
@@ -53,8 +61,8 @@ describe('private set intersection between two admitted nodes', () => {
     });
     expect(decision.outcome).toBe('ADMITTED');
 
-    const clinicSession = sessionOf(cohort.peer('clinic'), decision, handle, args.peer);
-    const peerSession = sessionOf(cohort.peer(args.peer), decision, handle, 'clinic');
+    const clinicSession = await runnableSessionOf(cohort.peer('clinic'), decision, handle, args.peer, 'requester');
+    const peerSession = await runnableSessionOf(cohort.peer(args.peer), decision, handle, 'clinic', 'responder');
 
     await psiOf(cohort.peer(args.peer)).prepareResponder({
       session: peerSession,
@@ -109,6 +117,32 @@ describe('private set intersection between two admitted nodes', () => {
     // commit to. The server's attribute is present and empty rather than absent.
     expect(client.attributes['psi.result_hash']).toMatch(/^[a-f0-9]{64}$/);
     expect(server.attributes['psi.result_hash']).toBe('');
+  }, 60_000);
+
+  it('records the Cedar decision that permitted the run, on both sides', async () => {
+    await session({ peer: 'lab-a', clinic: { count: 30, offset: 0 }, laboratory: { count: 30, offset: 5 } });
+
+    // One exchange is decided more than once — `Exchange` at the handshake, `RunPsi` before the
+    // protocol runs on it — so the action is what tells the two evaluations apart in the bundle
+    // and what `verify` replays a run against (SUP-1274, ADR-006).
+    for (const organization of ['clinic', 'lab-a']) {
+      const evaluations = cohort.peer(organization).receipts.named(SPAN.handshakePolicyEvaluate);
+      const run = evaluations.filter((span) => span.attributes['cedar.action'] === 'RunPsi').at(-1);
+      expect(run?.attributes['cedar.decision']).toBe('allow');
+      expect(run?.attributes['cedar.diagnostics']).toEqual(['clinic-psi-run']);
+      expect(run?.attributes['policy.hash']).toBe(
+        cohort.peer(organization).node.get(BoundaryService).engine.policyHash,
+      );
+      // The handshake's own evaluation is still there and still names the other action.
+      expect(evaluations.some((span) => span.attributes['cedar.action'] === 'Exchange')).toBe(true);
+    }
+    expect(
+      cohort
+        .peer('clinic')
+        .receipts.named(SPAN.handshakePolicyEvaluate)
+        .filter((span) => span.attributes['cedar.action'] === 'RunPsi')
+        .at(-1)?.attributes.side,
+    ).toBe('requester');
   }, 60_000);
 
   it('sends both rounds through the egress gateway, each side its own', async () => {
@@ -166,6 +200,8 @@ describe('private set intersection between two admitted nodes', () => {
       proposal: { ...CLINIC_PROPOSAL },
     });
     expect(pharma.outcome).toBe('ADMITTED');
+    // A `CohortResult` needs the exchange's own output kind and no run, so this session is the
+    // handshake's and is not put to the run gate.
     const toPharma = sessionOf(cohort.peer('clinic'), pharma, clinicSession.cohortHandle ?? '', 'pharma');
 
     const sent = await psiOf(cohort.peer('clinic')).reportCohortResult({
@@ -226,7 +262,7 @@ describe('private set intersection between two admitted nodes', () => {
       proposal: { ...CLINIC_PROPOSAL },
     });
     const handle = randomBytes(16).toString('hex');
-    const clinicSession = sessionOf(cohort.peer('clinic'), decision, handle, 'lab-a');
+    const clinicSession = await runnableSessionOf(cohort.peer('clinic'), decision, handle, 'lab-a', 'requester');
     const answered = () =>
       cohort
         .peer('lab-a')
@@ -258,7 +294,7 @@ describe('private set intersection between two admitted nodes', () => {
       datasetId: 'clinic-records',
       proposal: { ...CLINIC_PROPOSAL },
     });
-    const peerSession = sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic');
+    const peerSession = await runnableSessionOf(cohort.peer('lab-a'), decision, handle, 'clinic', 'responder');
     await psiOf(cohort.peer('lab-a')).prepareResponder({
       session: peerSession,
       identifiers: identifierSet({ count: 20, offset: 0 }),
@@ -338,7 +374,7 @@ describe('private set intersection between two admitted nodes', () => {
       datasetId: 'clinic-records',
       proposal: { ...CLINIC_PROPOSAL },
     });
-    const peerSession = sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic');
+    const peerSession = await runnableSessionOf(cohort.peer('lab-a'), decision, handle, 'clinic', 'responder');
     const identifiers = identifierSet({ count: 20, offset: 0 });
     await psiOf(cohort.peer('lab-a')).prepareResponder({ session: peerSession, identifiers });
 
@@ -398,7 +434,7 @@ describe('private set intersection between two admitted nodes', () => {
         proposal: { ...CLINIC_PROPOSAL },
       });
       await psi.prepareResponder({
-        session: sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic'),
+        session: await runnableSessionOf(cohort.peer('lab-a'), decision, handle, 'clinic', 'responder'),
         identifiers: identifierSet({ count: 4, offset: index }),
       });
     }
@@ -406,36 +442,23 @@ describe('private set intersection between two admitted nodes', () => {
     // The oldest went when the limit was passed, and the newest is still there.
     const oldest = handles[0] ?? '';
     const newest = handles.at(-1) ?? '';
-    await expect(
-      psi.prepareResponder({
-        session: sessionOf(
+    const preparedFor = async (handle: string) =>
+      await psi.prepareResponder({
+        session: await runnableSessionOf(
           cohort.peer('lab-a'),
           await cohort.peer('clinic').handshake.initiate({
             peerOrganization: 'lab-a',
             datasetId: 'clinic-records',
             proposal: { ...CLINIC_PROPOSAL },
           }),
-          oldest,
+          handle,
           'clinic',
+          'responder',
         ),
         identifiers: identifierSet({ count: 4, offset: 0 }),
-      }),
-    ).resolves.toMatchObject({ protocol: 'ecdh-psi-p256' });
-    await expect(
-      psi.prepareResponder({
-        session: sessionOf(
-          cohort.peer('lab-a'),
-          await cohort.peer('clinic').handshake.initiate({
-            peerOrganization: 'lab-a',
-            datasetId: 'clinic-records',
-            proposal: { ...CLINIC_PROPOSAL },
-          }),
-          newest,
-          'clinic',
-        ),
-        identifiers: identifierSet({ count: 4, offset: 0 }),
-      }),
-    ).rejects.toThrow(/already prepared/);
+      });
+    await expect(preparedFor(oldest)).resolves.toMatchObject({ protocol: 'ecdh-psi-p256' });
+    await expect(preparedFor(newest)).rejects.toThrow(/already prepared/);
 
     for (const handle of [...handles, oldest]) psi.release(handle);
   }, 120_000);
@@ -447,7 +470,7 @@ describe('private set intersection between two admitted nodes', () => {
       datasetId: 'clinic-records',
       proposal: { ...CLINIC_PROPOSAL },
     });
-    const peerSession = sessionOf(cohort.peer('lab-a'), decision, handle, 'clinic');
+    const peerSession = await runnableSessionOf(cohort.peer('lab-a'), decision, handle, 'clinic', 'responder');
     const prepare = () =>
       psiOf(cohort.peer('lab-a')).prepareResponder({
         session: peerSession,
@@ -465,8 +488,101 @@ describe('private set intersection between two admitted nodes', () => {
   }, 60_000);
 });
 
+/**
+ * Running the protocol is a boundary crossing of its own, and therefore a decision of its own
+ * (SUP-1274). An organization whose officer approved aggregates and never approved an intersection
+ * admits the exchange and declines the run, and the two sides are symmetric: the client decides
+ * before round 1 leaves and the responder before it prepares its half.
+ *
+ * Both organizations here run the committed boundary with `clinic-psi-run` taken out and re-signed
+ * by the same officer key, so what is exercised is a real policy set that is one policy short —
+ * not a relaxed loader and not a hand-written boundary.
+ */
+describe('a boundary that admits the exchange and not the run', () => {
+  let narrowed: Cohort;
+
+  beforeAll(async () => {
+    const [clinic, labA] = await Promise.all([
+      policySetWithout({ organization: 'clinic', policyId: 'clinic-psi-run' }),
+      policySetWithout({ organization: 'lab-a', policyId: 'clinic-psi-run' }),
+    ]);
+    narrowed = await Cohort.start(['clinic', 'lab-a'], { policySets: { clinic, 'lab-a': labA } });
+  }, 120_000);
+
+  afterAll(async () => {
+    await narrowed?.stop();
+  });
+
+  it('declines the run, leaves the scope unwidened, and lets no round or receipt follow', async () => {
+    const clinic = narrowed.peer('clinic');
+    const decision = await clinic.handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+    // The question is still admitted: what this officer withheld is the intersection, not the
+    // exchange, and the two outcomes are reached by two evaluations of the same request.
+    expect(decision.outcome).toBe('ADMITTED');
+
+    const session = sessionOf(clinic, decision, randomBytes(16).toString('hex'), 'lab-a');
+    const run = await clinic.node.get(PsiRunGate).admit({ session, side: 'requester' });
+    expect(run.outcome).toBe('DECLINED');
+    if (run.outcome !== 'DECLINED') throw new Error('the run gate did not decline');
+    // Cedar's own words for a deny with an empty reason set, which is the line the dashboard shows.
+    expect(run.reason).toBe('No boundary policy permits the proposed exchange.');
+    expect(session.scope.outputKinds).toEqual(['range']);
+
+    // The refusal is on the record under the action it refused, so `verify` can replay why a run
+    // was not allowed and not only why an exchange was admitted (SUP-1250).
+    const evaluated = clinic.receipts.named(SPAN.handshakePolicyEvaluate).at(-1);
+    expect(evaluated?.attributes['cedar.action']).toBe('RunPsi');
+    expect(evaluated?.attributes['cedar.decision']).toBe('deny');
+
+    // And nothing ran. The declined session is the only one there is, so a caller that went on
+    // anyway reaches neither the library nor the network.
+    await expect(
+      psiOf(clinic).run({
+        hostname: hostnameOf('lab-a'),
+        session,
+        identifiers: identifierSet({ count: 20, offset: 0 }),
+      }),
+    ).rejects.toThrow(/no PSI run is admitted/);
+    expect(clinic.receipts.named(SPAN.psiRun)).toHaveLength(0);
+    expect(
+      clinic.receipts.named(SPAN.egressMessage).filter((span) => span.attributes['message.schema'] === 'PsiRound'),
+    ).toHaveLength(0);
+  }, 120_000);
+
+  it("stands no responder up for a run the laboratory's own boundary declined", async () => {
+    const laboratory = narrowed.peer('lab-a');
+    const decision = await narrowed.peer('clinic').handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+    expect(decision.outcome).toBe('ADMITTED');
+
+    const handle = randomBytes(16).toString('hex');
+    const session = sessionOf(laboratory, decision, handle, 'clinic');
+    const run = await laboratory.node.get(PsiRunGate).admit({ session, side: 'responder' });
+    expect(run.outcome).toBe('DECLINED');
+
+    // Preparing is what reads this organization's whole identifier set into a PSI party, so it is
+    // refused on a session no ALLOW widened — the gate is not bypassable from inside the node.
+    await expect(
+      psiOf(laboratory).prepareResponder({ session, identifiers: identifierSet({ count: 20, offset: 0 }) }),
+    ).rejects.toThrow(/no PSI run is admitted/);
+    expect(laboratory.receipts.named(SPAN.psiRun)).toHaveLength(0);
+  }, 120_000);
+});
+
 /** The egress gateway's view of what a handshake admitted, for one side of it. */
-function sessionOf(peer: Peer, decision: HandshakeDecision, cohortHandle: string, peerOrganization: string) {
+function sessionOf(
+  peer: Peer,
+  decision: HandshakeDecision,
+  cohortHandle: string,
+  peerOrganization: string,
+): AdmittedSession {
   const digest = readCommittedPack(peerOrganization).trust.boundary.evidenceDigest;
   return admittedSessionOf({
     decision,
@@ -474,10 +590,31 @@ function sessionOf(peer: Peer, decision: HandshakeDecision, cohortHandle: string
     peerSpiffeId: `spiffe://${hostnameOf(peerOrganization)}/cohort-agent/node/${digest.slice(0, 12)}`,
     cohortHandle,
     policyHash: peer.node.get(BoundaryService).engine.policyHash,
-    // A `PsiRound` needs `psi-cardinality` admitted; the exchange's own output kind is the kind of
-    // the result (see `admittedSessionOf`).
-    alsoAdmits: ['psi-cardinality'],
   }) satisfies AdmittedSession;
+}
+
+/**
+ * The same session after this node's boundary has admitted a PSI run on it.
+ *
+ * `psi-cardinality` is in a session's scope only because Cedar permitted `RunPsi` on the admitted
+ * exchange, so a suite that wants to run the protocol asks the gate for it exactly as the node
+ * does (SUP-1274). Each side asks its own: the Clinic as the PSI client, the laboratory as the
+ * server.
+ */
+async function runnableSessionOf(
+  peer: Peer,
+  decision: HandshakeDecision,
+  cohortHandle: string,
+  peerOrganization: string,
+  side: 'requester' | 'responder',
+): Promise<AdmittedSession> {
+  const run = await peer.node
+    .get(PsiRunGate)
+    .admit({ session: sessionOf(peer, decision, cohortHandle, peerOrganization), side });
+  if (run.outcome !== 'ADMITTED') {
+    throw new Error(`the boundary of ${peer.organization} did not admit a PSI run: ${run.reason}`);
+  }
+  return run.session;
 }
 
 function psiOf(peer: Peer): PsiSessionService {

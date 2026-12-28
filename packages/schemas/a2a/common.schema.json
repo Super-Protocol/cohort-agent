@@ -9,6 +9,7 @@
       "pattern": "^[a-z0-9][a-z0-9._:-]{0,63}$"
     },
     "sha256": {
+      "description": "A digest as a message writes one: 64 lower-case hex. Handshake and platform-evidence documents write the same 32 bytes as sha256/<base64url> (sha256Schema); both framings stay and admittedSessionOf is the one place a node converts, with hexDigest (architecture 5.1).",
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
     },

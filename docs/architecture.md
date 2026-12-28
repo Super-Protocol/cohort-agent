@@ -365,6 +365,19 @@ permit (
   resource.attributeClasses.containsAll(context.attributeClasses)
 };
 
+// Running the protocol is a crossing of its own, so it is a decision of its own (SUP-1274).
+@id("clinic-psi-run")
+permit (
+  principal,
+  action == Cohort::Action::"RunPsi",
+  resource == Cohort::Dataset::"clinic-records"
+) when {
+  context.outputKind == "psi-cardinality"
+} when {
+  context.minSampleSize >= 10 &&
+  resource.attributeClasses.containsAll(context.attributeClasses)
+};
+
 @id("clinic-no-raw-records")
 forbid (principal, action, resource) when { context.rawRecords };
 
@@ -425,6 +438,16 @@ The requester evaluates before sending ("would I accept my own proposal under my
 the responder evaluates on receipt. A responder may return at most one counter-proposal (only
 `minSampleSize` and `roundingWidth` may move, only upward); the requester evaluates it once.
 
+One exchange is decided more than once. `Exchange` is decided at the handshake; `RunPsi` is decided
+before a private set intersection runs on the admitted exchange, by both sides again — the client
+before round 1 leaves and the responder before it prepares its half (SUP-1274). The document is the
+admitted request with the action swapped for `run-psi` and `outputKind` for `psi-cardinality`, and
+nothing else moved, so the run is decided under the scope the exchange was decided under and
+`verify` can rebuild it from the bundle. An ALLOW is what puts `psi-cardinality` into the session
+scope the egress gateway reads before it passes a `LabRequest` or a `PsiRound`; a DECLINED leaves
+the exchange admitted, no round emitted and no `psi.run` receipt. Each evaluation writes
+`handshake.policy.evaluate` with `cedar.action`, which is what tells the two apart.
+
 Cedar itself is not fail-closed in the way a reader might assume: a principal absent from the
 entity store evaluates as an entity with no attributes, and these policies never dereference
 `principal.*`, so the request is **allowed** (measured, SUP-1240). `packages/boundary` therefore
@@ -480,7 +503,21 @@ names no advertised schema is dropped without being matched against any of them 
 | `CohortCriteria` | Pharma → Clinic | `criteria: [{ id: enum, op: enum, value: enum|range }]`, `attributeClasses`, `purpose` |
 | `LabRequest` | Clinic → Lab | `attributeClass` (one), `cohortHandle` (opaque id), PSI parameters, passport chain |
 | `PsiRound` | Clinic ↔ Lab | Protocol name, round number, opaque protocol bytes (base64), sizes **not** included |
-| `CohortResult` | Lab → Clinic → Pharma | `cohortSize: { kind: "range", low, high, width } | { kind: "suppressed", k }`, `dropoutFactor: { criterionId: enum, share: range }`, `provenance: { psiResultHash?, policyHash, receiptSpanIds }` |
+| `CohortResult` | Clinic → Pharma | `cohortSize: { kind: "range", low, high, width } | { kind: "suppressed", k }`, `dropoutFactor: { criterionId: enum, share: range }`, `provenance: { psiResultHash?, policyHash, receiptSpanIds }` |
+
+The requester of an exchange is the PSI client and therefore the side that learns the cardinality
+(SUP-1246), so the result travels **Clinic → Pharma** and not Lab → Clinic → Pharma: a laboratory
+answers a `LabRequest` by standing its responder half up and then answers one `PsiRound`, and
+learns no count to report (section 5.4). The Clinic's `CohortResult` is a message of its own, on a
+session the Clinic opens to Pharma, because the request it answers was acknowledged long before
+there was anything to say.
+
+A SHA-256 has two spellings on the two halves of the protocol and both stay (Q15). Handshake and
+platform-evidence documents write one as `sha256/<base64url>` (`sha256Schema`); A2A messages and
+receipt attributes write 64 lower-case hex (`common.schema.json#/$defs/sha256`). They are the same
+32 bytes in two framings, and `admittedSessionOf` is the **one** conversion point, with
+`hexDigest` — a second converter anywhere else is how two components start comparing two spellings
+of one digest and reading the mismatch as tampering.
 
 ### 5.2 Egress gateway rules
 
@@ -801,7 +838,7 @@ receipts/<session-id>/
   trust/<cloud>.root-quote.json     # pin-time quote verdict and the collateral used
   trust/<org>.approved-digests.json # the approved-digest list from the pack, officer-signed
   policies/<org>/…                  # policy set + policy-set.sig
-  requests/<exchangeHash>.json      # the canonical AuthZEN request, including pre-send and counter-proposal evaluations
+  requests/<exchangeHash>.json      # the canonical AuthZEN request: pre-send, counter-proposal and RunPsi evaluations
   entities/<org>/<exchangeHash>.json# the entity set that organization evaluated with
   handshake/<peer>.prove.jws        # every HandshakeProve
   messages/<hash>.json              # every A2A message that crossed a boundary

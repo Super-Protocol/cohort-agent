@@ -74,10 +74,10 @@ interface Challenge {
 export class OutboundHandshakeService {
   readonly #logger = new Logger(OutboundHandshakeService.name);
   /**
-   * The chain this node presented, by the **hex** spelling of the exchange hash — the spelling an
+   * What this node put to a peer, by the **hex** spelling of the exchange hash — the spelling an
    * A2A message names, so a caller asks with the one it has (`admitted-session.ts`).
    */
-  readonly #presented = new Map<string, PassportChain>();
+  readonly #presented = new Map<string, PresentedExchange>();
 
   // Every dependency is named explicitly rather than inferred from its type, the
   // same way the gate does it (SUP-1242): a container that resolves differently
@@ -248,21 +248,38 @@ export class OutboundHandshakeService {
    * to, which is the fail-closed direction.
    */
   presentedChain(exchangeHash: string): PassportChain | undefined {
-    return this.#presented.get(hexDigest(exchangeHash));
+    return this.#presented.get(hexDigest(exchangeHash))?.chain;
   }
 
   /**
-   * Keep a chain, bounded.
+   * The exchange request this node put to a peer, for the decision that comes after the handshake:
+   * a PSI run is a Cedar `RunPsi` on the exchange that was admitted, and the request is the
+   * document that evaluation is taken over (`PsiRunGate`, SUP-1274).
+   *
+   * Kept rather than rebuilt because three of its context fields are the passport scope this node
+   * held for the leg, which is the plan's to state and not the caller's (ADR-003 item 5): a
+   * requester that rebuilt the document from a proposal would be stating a scope again, and a
+   * second statement of a scope is a second thing that can be wrong.
+   *
+   * `undefined` for an exchange this node did not initiate, or one whose entry has been evicted,
+   * which makes the run undecidable rather than decidable against a document nobody agreed to.
+   */
+  presentedRequest(exchangeHash: string): ExchangeRequest | undefined {
+    return this.#presented.get(hexDigest(exchangeHash))?.request;
+  }
+
+  /**
+   * Keep what was presented for one round, bounded.
    *
    * A node runs a handful of exchanges at a time and presents one chain per handshake round, so
-   * the cap is simply what stops a long-lived process from holding chains it will never present
+   * the cap is simply what stops a long-lived process from holding entries it will never use
    * again. Insertion order is eviction order; a re-admission of the same exchange replaces its
    * entry rather than adding one.
    */
-  #remember(exchangeHash: string, chain: PassportChain): void {
+  #remember(exchangeHash: string, entry: PresentedExchange): void {
     const key = hexDigest(exchangeHash);
     this.#presented.delete(key);
-    this.#presented.set(key, chain);
+    this.#presented.set(key, entry);
     while (this.#presented.size > PRESENTED_CHAIN_LIMIT) {
       const oldest = this.#presented.keys().next();
       if (oldest.done === true) break;
@@ -290,11 +307,12 @@ export class OutboundHandshakeService {
         purpose: request.context.purpose,
       });
       passportChain = presented.chain;
-      // Kept because the caller needs it again: a `LabRequest` carries the chain the responder
-      // admitted (architecture 5.1), and the gateway compares it against the session's. It is not
-      // put on the decision — the decision is the *responder's* document and echoing a caller's own
-      // tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
-      this.#remember(hash, passportChain);
+      // Kept because the caller needs both again: a `LabRequest` carries the chain the responder
+      // admitted (architecture 5.1) and the gateway compares it against the session's, and a PSI
+      // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
+      // the decision — the decision is the *responder's* document and echoing a caller's own
+      // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
+      this.#remember(hash, { chain: passportChain, request });
     } catch (cause) {
       return this.errorFrom(cause, hash);
     }
@@ -489,6 +507,12 @@ export class OutboundHandshakeService {
   }
 }
 
+/** One round this node put to a peer: the scope it presented and the document it presented it for. */
+interface PresentedExchange {
+  readonly chain: PassportChain;
+  readonly request: ExchangeRequest;
+}
+
 /** What a counter-proposal moved, as the outcome receipt records it. */
 interface CounterMove {
   readonly field: string;
@@ -545,5 +569,5 @@ function transportReason(what: string, cause: unknown): string {
 
 const UNKNOWN_HASH = `sha256/${'A'.repeat(43)}`;
 
-/** How many presented chains one node keeps. Exchanges are few and short-lived. */
+/** How many presented exchanges one node keeps. Exchanges are few and short-lived. */
 const PRESENTED_CHAIN_LIMIT = 64;
