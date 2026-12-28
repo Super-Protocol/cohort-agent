@@ -22,11 +22,21 @@
  *   pnpm nx run @cohort-agent/peer-attestation:build   # this script signs with its jcs
  *   node tools/make-pack.mjs <spec.json>
  *
- * A spec may also carry `modelEndpoint` and `model` (the Confidential Router, with
- * its API key and sampling settings) and `study` (a path to the typed study brief
- * the sponsor asks). All three are organization-specific and therefore belong in
- * the pack and not in a chart value, which would be rendered into the manifest and
- * make every role attest to a different digest (ADR-007 item 6, SUP-1248).
+ * A spec may also carry `modelEndpoint` and `model` (the Confidential Router: its
+ * base path, the model name, the sampling settings and, under `model.apiKey`, the
+ * key) and `study` (a path to the typed study brief the sponsor asks). All three
+ * are organization-specific and therefore belong in the pack and not in a chart
+ * value, which would be rendered into the manifest and make every role attest to a
+ * different digest (ADR-007 item 6, SUP-1248).
+ *
+ * The key is the one thing a spec hands over that does **not** go under the
+ * officer's signature. It is written to the pack's unsigned `credentials` sibling,
+ * and `trust.model` is signed without it, because the signed trust section is
+ * archived verbatim into the session bundle and published with the recording:
+ * inside it the key would travel wherever the evidence travels, and `verify`
+ * re-checks the signature over the section, so nothing downstream could take it
+ * out (SUP-1296). A spec keeps the key beside the rest of the model because that
+ * is where a human writing one looks for it; the split happens here.
  *
  * The officer key it signs with is **not** committed and must not be: a
  * signature anybody can reproduce from this repository proves nothing
@@ -169,6 +179,15 @@ function main(argv) {
   // SUP-1248). `modelEndpoint` is what the Confidential Router is verified
   // against, `model` is what a request to it needs, and `study` is the typed
   // question a sponsor asks.
+  //
+  // `model.apiKey` is lifted out before `trust` is assembled: what the officer
+  // signs about the model is the endpoint, the name and the sampling settings —
+  // the reproducibility claim — and the key goes to the unsigned `credentials`
+  // sibling below (SUP-1296).
+  const { apiKey: modelApiKey, ...model } = spec.model ?? {};
+  if (spec.model !== undefined && (typeof modelApiKey !== 'string' || modelApiKey === '')) {
+    throw new Error('model.apiKey is required beside a model dependency: a node cannot call the Router without it');
+  }
   const trust = {
     version: '1',
     organization: spec.organization,
@@ -176,7 +195,7 @@ function main(argv) {
     peers: spec.peers,
     approvedDigests: spec.approvedDigests,
     ...(spec.modelEndpoint === undefined ? {} : { modelEndpoint: spec.modelEndpoint }),
-    ...(spec.model === undefined ? {} : { model: spec.model }),
+    ...(spec.model === undefined ? {} : { model }),
     ...(spec.study === undefined ? {} : { study: readStudy(spec, specPath) }),
     boundary: spec.boundary,
   };
@@ -188,6 +207,9 @@ function main(argv) {
     officer: { kid: key.kid, jwk: publicJwk },
     trust,
     trustSignature: compactJws(trust, key),
+    // Outside `trust` and outside the signature, but inside the same Secret: the
+    // key travels in the pack and nowhere else, as it always has (architecture 1).
+    ...(spec.model === undefined ? {} : { credentials: { modelApiKey } }),
     policies: Object.fromEntries(
       POLICY_FILES(directory).map((file) => [file, readFileSync(join(directory, file), 'utf8')]),
     ),
@@ -204,6 +226,8 @@ function main(argv) {
   process.stdout.write(`  policy files  ${Object.keys(pack.policies).join(', ')}\n`);
   process.stdout.write(`  dataset       ${spec.boundary.datasetId ?? '<none>'}\n`);
   process.stdout.write(`  model         ${trust.model === undefined ? '<none>' : trust.model.name}\n`);
+  // The key itself is never printed, here or anywhere: this says whether one was written.
+  process.stdout.write(`  router key    ${pack.credentials === undefined ? '<none>' : 'in credentials (unsigned)'}\n`);
   process.stdout.write(`  study         ${trust.study === undefined ? '<none>' : trust.study.studyId}\n`);
   return 0;
 }

@@ -26,7 +26,7 @@ import { LocalRecords } from './local-records.js';
  * COHORT_LIVE_ROUTER_HOST=api.router.superprotocol.com \
  * COHORT_LIVE_ROUTER_ROOT_PEM=~/.sp-vm/azure-clusters/azure-prod/ca.pem \
  * COHORT_LIVE_ROUTER_DIGEST=<the digest the pack approves> \
- * COHORT_LIVE_ROUTER_KEY=<the stand key, from the organization pack> \
+ * COHORT_LIVE_ROUTER_KEY=<the stand key, from the pack's `credentials.modelApiKey`> \
  * pnpm --filter @cohort-agent/node test -- --run src/agent/__tests__/live-router.spec.ts
  * ```
  *
@@ -42,8 +42,9 @@ const live = Boolean(host && rootPath && digest && apiKey);
 const MODEL: PackModel = {
   basePath: '/v1',
   name: process.env.COHORT_LIVE_ROUTER_MODEL ?? 'qwen/qwen3-coder-next',
-  apiKey: apiKey ?? '',
-  // The settings the recording is reproducible under (docs/local-agent.md).
+  // The settings the recording is reproducible under (docs/local-agent.md). The key is not here:
+  // it travels in the pack's unsigned `credentials` sibling and reaches the client through
+  // `NodeConfig.modelApiKey` (SUP-1296).
   sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 4096 },
 };
 
@@ -74,7 +75,7 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
   const verifier = new PeerVerifier({ trust, receipts });
   verifiers.push(verifier);
 
-  const config = clinicConfig({ trust, model: MODEL });
+  const config = clinicConfig({ trust, model: MODEL, modelApiKey: apiKey as string });
   return {
     receipts,
     agent: new ClinicAgentService(

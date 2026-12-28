@@ -79,9 +79,12 @@ describe('verify over a session the cohort produced', () => {
           model: {
             basePath: '/v1',
             name: 'deterministic/stand-in',
-            apiKey: 'test-key',
             sampling: { temperature: 0, topP: 1, seed: 1, maxOutputTokens: 512 },
           },
+          // The Router API key, in the pack's unsigned `credentials` sibling, exactly where a
+          // deployment carries it. The suite below checks that it reaches neither the published
+          // anchor nor the receipt bundle (SUP-1296).
+          apiKey: 'test-key',
         },
       },
       // One id for the whole run: a recorded session *is* one session, and `verify` refuses a span
@@ -149,9 +152,9 @@ describe('verify over a session the cohort produced', () => {
     const anchorDir = process.env.COHORT_VERIFY_ANCHOR_OUT ?? (await mkdtemp(join(tmpdir(), 'cohort-anchor-')));
     for (const peer of peers) {
       await mkdir(join(anchorDir, peer.organization), { recursive: true });
-      // An anchor pack, not the deployed pack: the Clinic's carries `trust.model`, and that section
-      // holds the Confidential Router API key. The anchor is published — in the recording's case
-      // into a public repository — so the credential comes out before it is written (SUP-1295).
+      // An anchor pack, not the deployed pack: the Clinic's carries `credentials`, which holds the
+      // Confidential Router API key. The anchor is published — in the recording's case into a
+      // public repository — so the credential comes out before it is written (SUP-1295, SUP-1296).
       await writeFile(
         join(anchorDir, peer.organization, 'pack.json'),
         `${JSON.stringify(anchorPackFrom(peer.packDocument), null, 2)}\n`,
@@ -364,23 +367,49 @@ describe('verify over a session the cohort produced', () => {
   });
 
   /**
-   * The anchor this run published, held to what a public repository may carry (SUP-1295).
+   * The anchor this run published, held to what a public repository may carry (SUP-1295, SUP-1296).
    *
-   * The Clinic's deployed pack carries `trust.model` — the Router endpoint's base path, model name,
-   * sampling settings and **API key** — because that is where the key travels and nowhere else
-   * (architecture 1). The anchor reads the organization, the officer key and the roots, so the
-   * section is not missed; what it would do is publish a live credential.
+   * The Clinic's deployed pack carries `credentials.modelApiKey` — the Router key, which travels in
+   * the organization pack and nowhere else (architecture 1). The anchor reads the organization, the
+   * officer key and the roots, so the section is not missed; what it would do is publish a live
+   * credential. `trust.model` stays: the base path, the model name and the sampling settings are
+   * the reproducibility claim, and they are published on purpose.
    */
   describe('the anchor it published', () => {
     it('carries no key material, from a deployed pack that does', async () => {
       // The stripping is load-bearing rather than decorative: this is the field it takes out.
-      expect(keyMaterialIn(cohort.peer('clinic').packDocument)?.path).toBe('trust.model');
+      expect(keyMaterialIn(cohort.peer('clinic').packDocument)?.path).toBe('credentials');
 
       for (const organization of ORGANIZATIONS) {
         const published: unknown = JSON.parse(
           await readFile(join(anchor.directory, organization, 'pack.json'), 'utf8'),
         );
         expect(keyMaterialIn(published), organization).toBeUndefined();
+      }
+    });
+
+    /**
+     * The hole SUP-1296 closed, asserted where it was: the **bundle**, not the anchor.
+     *
+     * `SessionBundleService.recordTrust` copies the signed trust section into
+     * `trust/<organization>.approved-digests.json` verbatim, and `verify` re-checks the officer's
+     * signature over those bytes — so a credential inside the signed section is one nothing
+     * downstream may strip. The Clinic is the organization that has a model dependency, so this is
+     * the file that carried the live Router key before the key moved out of `trust`.
+     */
+    it('archives a trust section with no credential in it, for the one node that has a key', async () => {
+      const archived: unknown = JSON.parse(
+        await readFile(join(bundleDir, 'trust', 'clinic.approved-digests.json'), 'utf8'),
+      );
+      expect(keyMaterialIn(archived)).toBeUndefined();
+      // It is the signed section and not an edited copy of it: the model dependency is still there,
+      // which is what proves the key was taken out at the source rather than filtered on the way in.
+      expect((archived as { trust: { model?: { name?: string } } }).trust.model?.name).toBe('deterministic/stand-in');
+
+      // And nothing else in the bundle carries one either.
+      for (const file of await jsonFilesIn(bundleDir)) {
+        const found = keyMaterialIn(JSON.parse(await readFile(file, 'utf8')));
+        expect(found?.path, `${file}: ${found?.what ?? ''}`).toBeUndefined();
       }
     });
 
@@ -401,7 +430,7 @@ describe('verify over a session the cohort produced', () => {
         'utf8',
       );
 
-      await expect(loadTrustAnchor(unstripped)).rejects.toThrow(/carries trust\.model/);
+      await expect(loadTrustAnchor(unstripped)).rejects.toThrow(/carries credentials/);
       await rm(unstripped, { recursive: true, force: true });
     });
   });
@@ -723,6 +752,17 @@ function stepsOffTheFrame(report: VerifyReport): StepId[] {
 /** The repository root, from `apps/verify/src/__tests__`. */
 function repoRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+}
+
+/** Every `.json` under a directory, recursively — the recordings gate walks `recordings/` the same way. */
+async function jsonFilesIn(directory: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...(await jsonFilesIn(path)));
+    else if (entry.name.endsWith('.json')) found.push(path);
+  }
+  return found.sort();
 }
 
 /** Reaches the gate of whichever peer serves a hostname, since `localhost` is not `clinic.…`. */

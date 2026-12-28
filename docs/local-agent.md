@@ -204,9 +204,14 @@ Everything else is unchanged: a root the pack did not pin is still untrusted, a
 digest it did not approve is still refused, and a stale bundle is still stale. A
 refusal happens **before a byte of a prompt leaves** (`router-model.spec.ts`).
 
-The endpoint, the model name, the API key and the sampling settings live in the
-organization pack's signed `trust.model` section and nowhere else — there is no
-listing parameter for the key (architecture 1, ADR-007 item 6).
+The endpoint, the model name and the sampling settings live in the organization
+pack's signed `trust.model` section. The **API key** is in the same pack and
+nowhere else — there is no listing parameter for it — but under
+`credentials.modelApiKey`, an unsigned sibling of `trust` rather than a field
+inside it: the signed section is archived verbatim into the session bundle and
+published with the recording, so a credential in there travels with the evidence
+and nothing downstream can take it out (architecture 1, ADR-007 item 6,
+SUP-1296).
 
 ## 5. Determinism: what the recording's claim rests on
 

@@ -137,7 +137,7 @@ export interface CohortOptions {
   /** Organization to the model its agent reasons with. */
   readonly models?: Readonly<Record<string, ModelPort>>;
   /** Organization to the Confidential Router its pack declares. */
-  readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel }>>;
+  readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel; apiKey: string }>>;
   /**
    * Organization to policy-set directory, where a suite needs a boundary the repository does not
    * commit (`policySetWithout`). The committed set of `policies/<org>` otherwise.
@@ -256,6 +256,7 @@ export class Cohort {
         signedReceipts: options.signedReceipts === true,
         sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
+        modelApiKey: endpoint?.apiKey ?? null,
         autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
       });
@@ -382,7 +383,7 @@ export function readCommittedPack(organization: string): OrganizationPack {
 async function loadRunTrust(
   pack: OrganizationPack,
   fakes: Map<string, FakePeer>,
-  endpoint?: { trust: PackModelEndpoint; model: PackModel },
+  endpoint?: { trust: PackModelEndpoint; model: PackModel; apiKey: string },
 ): Promise<{ store: TrustStore; document: unknown }> {
   const officer = JSON.parse(
     readFileSync(join(repoRoot, 'policies', pack.organization, 'officer-key.demo.json'), 'utf8'),
@@ -446,7 +447,16 @@ async function loadRunTrust(
         }),
   };
   const trustSignature = await signWithOfficer(trust, officer);
-  const document = { ...signed, trust, trustSignature };
+  // The Router key is an unsigned sibling of `trust`, as a deployed pack carries it: a credential
+  // under the officer's signature would be copied into the session bundle verbatim and could not be
+  // taken out again without breaking the signature `verify` re-checks (SUP-1296). The suites that
+  // assert on a published anchor depend on this being the real shape.
+  const document = {
+    ...signed,
+    trust,
+    trustSignature,
+    ...(endpoint === undefined ? {} : { credentials: { modelApiKey: endpoint.apiKey } }),
+  };
   return {
     store: await TrustStore.load(document, { expectedOfficerKid: String(officer.kid) }),
     document,
@@ -478,6 +488,7 @@ async function startNode(args: {
   studyBriefFile: string | null;
   policyDirectory: string;
   model: PackModel | null;
+  modelApiKey: string | null;
   autostartDriver: boolean;
   signedReceipts: boolean;
   sessionId: string;
@@ -497,6 +508,7 @@ async function startNode(args: {
     sessionId: args.sessionId,
     receiptsDirectory: args.receiptsDirectory,
     model: args.model,
+    modelApiKey: args.modelApiKey,
     recordsMcpUrl: args.recordsMcpUrl,
     datasetDirectory: args.datasetDirectory,
     study: null,

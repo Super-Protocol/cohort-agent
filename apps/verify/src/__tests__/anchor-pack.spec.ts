@@ -10,19 +10,23 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const policies = join(repoRoot, 'policies');
 
 /**
- * What an anchor pack may carry (SUP-1295).
+ * What an anchor pack may carry (SUP-1295, SUP-1296).
  *
  * A recording commits the deployed packs beside its bundle so a sceptic has the per-cloud roots
  * the committed templates cannot carry (`recordings/<date>/anchor/<organization>/pack.json`,
- * SUP-1252). A deployed pack with a model dependency carries `trust.model`, and that section holds
- * the Confidential Router API key — one per deployment, minted by a human, travelling in the pack
- * and nowhere else (architecture 1, ADR-004 item 6). The anchor reads three parts of a pack and
- * `trust.model` is not one of them, so a pack committed verbatim would publish a live credential
+ * SUP-1252). A deployed pack with a model dependency carries `credentials.modelApiKey` — the
+ * Confidential Router key, one per deployment, minted by a human, travelling in the pack and
+ * nowhere else (architecture 1, ADR-004 item 6). The anchor reads three parts of a pack and
+ * `credentials` is not one of them, so a pack committed verbatim would publish a live credential
  * that nothing in the tool would ever mention.
  *
  * Hence the refusal, by name: the loader stops a key from being read as an anchor, the recordings
  * gate stops one from landing by PR, and `anchorPackFrom` is the one transformation between a
  * deployed pack and a publishable one.
+ *
+ * `trust.model` is the other half of that decision and is **kept**. It carries the base path, the
+ * model name and the sampling settings, which are the reproducibility claim and are signed and
+ * published on purpose; the key is what left (SUP-1296).
  */
 describe('an anchor pack', () => {
   const temporary: string[] = [];
@@ -62,15 +66,9 @@ describe('an anchor pack', () => {
   });
 
   describe('what it refuses', () => {
-    it('names trust.model rather than reading past it', async () => {
+    it('names credentials rather than reading past it', async () => {
       const pack = await committedPack('clinic');
-      const trust = pack.trust as Record<string, unknown>;
-      trust.model = {
-        basePath: '/v1',
-        name: 'qwen/qwen3-coder-next',
-        apiKey: 'sk-a-live-router-key',
-        sampling: { temperature: 0, topP: 1, seed: 1, maxOutputTokens: 512 },
-      };
+      pack.credentials = { modelApiKey: 'sk-a-live-router-key' };
 
       const directory = await anchorOf('clinic', pack);
       await expect(loadTrustAnchor(directory)).rejects.toThrow(TrustAnchorError);
@@ -80,9 +78,8 @@ describe('an anchor pack', () => {
         () => '',
         (cause: unknown) => (cause as Error).message,
       );
-      expect(message).toContain('carries trust.model');
-      expect(message).toContain('Confidential Router API key');
-      expect(message).toContain('the deployed pack minus trust.model');
+      expect(message).toContain('carries credentials');
+      expect(message).toContain('the deployed pack minus credentials');
       expect(message).not.toContain('sk-a-live-router-key');
     });
 
@@ -110,16 +107,48 @@ describe('an anchor pack', () => {
     });
   });
 
-  describe('anchorPackFrom', () => {
-    it('is the deployed pack minus trust.model, and loads', async () => {
+  describe('the published trust.model', () => {
+    /**
+     * A model dependency with no key in it is publishable, and the anchor keeps it.
+     *
+     * That is the point of moving the key out (SUP-1296): the signed trust section is archived into
+     * the session bundle verbatim and `verify` re-checks the officer's signature over those bytes,
+     * so a published pack whose trust section had a field removed would no longer verify. The
+     * subtraction has to happen outside the signature or not at all.
+     */
+    it('is kept, because the sampling settings are the reproducibility claim', async () => {
       const deployed = await committedPack('clinic');
-      (deployed.trust as Record<string, unknown>).model = { basePath: '/v1', name: 'm', apiKey: 'k', sampling: {} };
+      (deployed.trust as Record<string, unknown>).model = {
+        basePath: '/v1',
+        name: 'qwen/qwen3-coder-next',
+        sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 2048 },
+      };
 
-      const published = anchorPackFrom(deployed) as { trust: Record<string, unknown>; trustSignature: string };
-      expect(published.trust.model).toBeUndefined();
-      // Everything else survives: the roots a recording is anchored to are the whole point, and the
-      // peers, approved digests and boundary are what the deployed pack said about itself.
-      for (const key of ['organization', 'roots', 'peers', 'approvedDigests', 'boundary']) {
+      expect(keyMaterialIn(deployed)).toBeUndefined();
+      const published = anchorPackFrom(deployed) as { trust: Record<string, unknown> };
+      expect(published.trust.model).toEqual((deployed.trust as Record<string, unknown>).model);
+
+      const anchor = await loadTrustAnchor(await anchorOf('clinic', published));
+      expect(anchor.organizations.get('clinic')?.officer.kid).toBe((deployed.officer as { kid: string }).kid);
+    });
+  });
+
+  describe('anchorPackFrom', () => {
+    it('is the deployed pack minus credentials, and loads', async () => {
+      const deployed = await committedPack('clinic');
+      (deployed.trust as Record<string, unknown>).model = { basePath: '/v1', name: 'm', sampling: {} };
+      deployed.credentials = { modelApiKey: 'k' };
+
+      const published = anchorPackFrom(deployed) as {
+        trust: Record<string, unknown>;
+        trustSignature: string;
+        credentials?: unknown;
+      };
+      expect(published.credentials).toBeUndefined();
+      // Everything else survives, `trust.model` included: the roots a recording is anchored to are
+      // the whole point, the peers, approved digests and boundary are what the deployed pack said
+      // about itself, and the trust section has to stay the bytes the officer signed.
+      for (const key of ['organization', 'roots', 'peers', 'approvedDigests', 'boundary', 'model']) {
         expect(published.trust[key], key).toBeDefined();
       }
       expect(published.trustSignature).toBe(deployed.trustSignature);
@@ -130,10 +159,10 @@ describe('an anchor pack', () => {
 
     it('leaves the pack it was given alone', async () => {
       const deployed = await committedPack('clinic');
-      (deployed.trust as Record<string, unknown>).model = { apiKey: 'k' };
+      deployed.credentials = { modelApiKey: 'k' };
 
       anchorPackFrom(deployed);
-      expect((deployed.trust as Record<string, unknown>).model).toBeDefined();
+      expect(deployed.credentials).toBeDefined();
     });
 
     it('refuses rather than returns a pack whose credential is somewhere else', async () => {
