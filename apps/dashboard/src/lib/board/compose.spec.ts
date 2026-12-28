@@ -349,6 +349,111 @@ describe('composing the board from node documents', () => {
     });
   });
 
+  /**
+   * The acts are ordered, not latched (SUP-1277).
+   *
+   * Each case is one role's own last state, and the point of all three is the same:
+   * a board is never left in an act the session has moved past, and never in one
+   * the panel it needs is not drawn in. Before this, a run in flight had no act of
+   * its own — so the exchange panel could only ever be reached with the answer
+   * already on screen, and only ever read `done` — and `result` belonged to the one
+   * organization that computes an answer, which left the sponsor watching the
+   * laboratories for the rest of the session.
+   */
+  describe('every role reaches its own last act', () => {
+    const psiRound = (at: string) => ({
+      direction: 'out' as const,
+      schema: 'PsiRound',
+      hash: `sha256/${'D'.repeat(43)}`,
+      summary: 'Round 1 of 2, blinded identifiers.',
+      at,
+    });
+
+    it('moves to the exchange act while a run is in flight, with the run on the board', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-a')],
+        handshakes: [handshake('lab-a')],
+        crossings: [psiRound('2026-12-27T14:03:20.000Z')],
+        psi: { status: 'running', protocol: 'ecdh-psi-p256', rounds: { completed: 1, total: 2 } },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      // The act the rounds cross in, with the exchange on the board in the state it
+      // is actually in: `running` is on screen here or nowhere.
+      expect(board.act).toBe('exchange');
+      expect(board.psi).toMatchObject({ status: 'running', round: 1, totalRounds: 2 });
+    });
+
+    it('reaches the result act from a result it was sent, not only from one it sent', () => {
+      // The sponsor's session: it asked, a laboratory leg it never saw produced an
+      // answer, and the answer came back on a session the Clinic opened.
+      const own = session({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        datasetId: null,
+        peerVerdicts: [verified('clinic')],
+        handshakes: [handshake('clinic')],
+        crossings: [
+          {
+            direction: 'out',
+            schema: 'CohortCriteria',
+            hash: `sha256/${'E'.repeat(43)}`,
+            summary: 'Three criteria, purpose: cohort feasibility.',
+            at: '2026-12-27T14:02:50.000Z',
+          },
+          {
+            direction: 'in',
+            schema: 'CohortResult',
+            hash: `sha256/${'F'.repeat(43)}`,
+            summary: 'Cohort size 20-40.',
+            at: '2026-12-27T14:03:40.000Z',
+          },
+        ],
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('result');
+      // And the perimeter is back on screen with the answer in it, which is what
+      // the act is for.
+      expect(board.perimeter?.crossing).toEqual([
+        expect.objectContaining({ direction: 'out', schema: 'CohortCriteria' }),
+        expect.objectContaining({ direction: 'in', schema: 'CohortResult' }),
+      ]);
+    });
+
+    it("leaves a laboratory's board in the exchange act, which is the whole of its session", () => {
+      // A laboratory is called rather than calling, so it has no handshake of its
+      // own, and the protocol gives the responder no cardinality and no result
+      // hash. Its last act is this one.
+      const own = session({
+        organization: 'lab-a',
+        displayName: 'Lab A',
+        role: 'laboratory',
+        datasetId: 'lab-a-assays',
+        peerVerdicts: [verified('clinic', { direction: 'inbound' })],
+        crossings: [psiRound('2026-12-27T14:03:25.000Z')],
+        psi: {
+          status: 'done',
+          protocol: 'ecdh-psi-p256',
+          side: 'server',
+          rounds: { completed: 2, total: 2 },
+          selfSizeBucket: '100-1000',
+        },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('exchange');
+      expect(board.psi).toMatchObject({ status: 'done', round: 2, selfSizeBucket: '100-1000' });
+      expect(board.psi?.resultHash).toBeUndefined();
+      expect(board.psi?.matches).toBeUndefined();
+    });
+  });
+
   describe('the header', () => {
     it('names one pinned digest per organization on the board, each with its cloud build', () => {
       const own = session({ ...clinicStatus, peerVerdicts: [verified('pharma')] });

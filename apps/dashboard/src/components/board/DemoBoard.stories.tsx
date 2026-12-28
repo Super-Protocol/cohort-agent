@@ -1,6 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { boardLabs, boardOrganizations, boardProof, boardQuestion, boardResult, FROZEN_NOW } from '@/fixtures/session';
-import { expectNoOverflow, narrowViewport } from '@/test/narrow';
+import { expect, within } from 'storybook/test';
+import { copy } from '@/copy/dashboard';
+import {
+  boardExchange,
+  boardLaboratory,
+  boardLabs,
+  boardOrganizations,
+  boardProof,
+  boardQuestion,
+  boardResult,
+  FROZEN_NOW,
+} from '@/fixtures/session';
+import { expectFitsTheStage, expectNoOverflow, narrowViewport } from '@/test/narrow';
 import { DemoBoard, DemoBoardUnavailable } from './DemoBoard';
 import { SceneFrame } from './SceneFrame';
 
@@ -8,18 +19,30 @@ import { SceneFrame } from './SceneFrame';
  * The storyboard, scene by scene, each inside a 1920×1080 frame — the size it will
  * be filmed at. The act is a field of the session state, not a slide index: the
  * board moves when the nodes move.
+ *
+ * Every scene asserts that it fits that frame. `SceneFrame` hides what does not,
+ * the way the camera does, so an overflowing scene is not something a reviewer
+ * notices — the first arrangement tried for the exchange panel fell 155px past the
+ * bottom and looked finished (SUP-1277).
  */
 const meta = {
   title: 'Board/DemoBoard',
   component: DemoBoard,
   parameters: {
     review: {
-      order: ['Scene1TwoOrganizations', 'Scene2TheQuestion', 'Scene3ThreeLabs', 'Scene4TheResult', 'Scene5TheProof'],
+      order: [
+        'Scene1TwoOrganizations',
+        'Scene2TheQuestion',
+        'Scene3ThreeLabs',
+        'Scene4TheExchange',
+        'Scene5TheResult',
+        'Scene6TheProof',
+      ],
     },
     docs: {
       description: {
         component:
-          'The whole filmed screen. One story per storyboard scene: 0:00 two organizations, 0:10 the question, 0:22 three labs, 0:55 the result, 1:10 the proof.',
+          'The whole filmed screen. One story per storyboard scene: 0:00 two organizations, 0:10 the question, 0:22 three labs, 0:45 the exchange, 0:55 the result, 1:10 the proof.',
       },
     },
   },
@@ -37,19 +60,59 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /** 0:00–0:10 — two organizations, two clouds, one pinned channel. */
-export const Scene1TwoOrganizations: Story = { args: { state: boardOrganizations } };
+export const Scene1TwoOrganizations: Story = { args: { state: boardOrganizations }, play: expectFitsTheStage };
 
 /** 0:10–0:22 — the question, answered inside the Clinic perimeter. */
-export const Scene2TheQuestion: Story = { args: { state: boardQuestion } };
+export const Scene2TheQuestion: Story = { args: { state: boardQuestion }, play: expectFitsTheStage };
 
 /** 0:22–0:55 — three labs, three outcomes. The scene the recording is built around. */
-export const Scene3ThreeLabs: Story = { args: { state: boardLabs } };
+export const Scene3ThreeLabs: Story = { args: { state: boardLabs }, play: expectFitsTheStage };
+
+/**
+ * 0:45–0:55 — the exchange, while it is running.
+ *
+ * The only scene a session can show `running` in: the rounds cross after the
+ * laboratory has been admitted and before the answer exists, so a panel drawn only
+ * beside the answer can state nothing but `done` (SUP-1277). The conclusion that
+ * asked for the run is still beside it; the result scene is this one with the
+ * answer added and the conclusion spent.
+ */
+export const Scene4TheExchange: Story = {
+  args: { state: boardExchange },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: copy.psi.title })).toBeInTheDocument();
+    await expect(canvas.getByText(copy.psi.running)).toBeVisible();
+    // The conclusion is on screen while the run it asked for is in flight.
+    await expect(canvas.getByText(copy.perimeter.conclusionLabel)).toBeVisible();
+    await expectFitsTheStage({ canvasElement });
+  },
+};
+
+/**
+ * A laboratory's own screen, which is not filmed and is served all the same.
+ *
+ * No handshake panel — it was called, it did not call — and a finished run with no
+ * cardinality and no result hash, because the protocol gives the responder none.
+ * This is the last act a laboratory reaches.
+ */
+export const LaboratoryDuringTheRun: Story = {
+  args: { state: boardLaboratory },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: copy.psi.title })).toBeInTheDocument();
+    await expect(canvas.getByRole('heading', { name: copy.perimeter.title })).toBeInTheDocument();
+    // Called rather than calling: there is no handshake panel on this screen.
+    await expect(canvas.queryByText(copy.handshake.subtitle)).toBeNull();
+    await expectFitsTheStage({ canvasElement });
+  },
+};
 
 /** 0:55–1:10 — narrowed passport, private set intersection, one typed message out. */
-export const Scene4TheResult: Story = { args: { state: boardResult } };
+export const Scene5TheResult: Story = { args: { state: boardResult }, play: expectFitsTheStage };
 
 /** 1:10–1:30 — verify over the session's receipts. */
-export const Scene5TheProof: Story = { args: { state: boardProof } };
+export const Scene6TheProof: Story = { args: { state: boardProof }, play: expectFitsTheStage };
 
 /**
  * A session that has started and in which nothing has been verified yet.

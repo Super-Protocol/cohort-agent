@@ -223,7 +223,7 @@ export interface SessionHeaderState {
 }
 
 /** Which act of the storyboard the board is in. Derived from session state, never set by hand. */
-export type BoardAct = 'organizations' | 'question' | 'labs' | 'result' | 'proof';
+export type BoardAct = 'organizations' | 'question' | 'labs' | 'exchange' | 'result' | 'proof';
 
 export interface BoardState {
   header: SessionHeaderState;

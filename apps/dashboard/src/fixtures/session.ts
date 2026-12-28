@@ -341,6 +341,53 @@ export const boardLabs: BoardState = {
   peers: [admittedPeer, declinedPeer, blockedPeer],
 };
 
+/**
+ * The exchange, while it is running.
+ *
+ * The one scene where `running` can be on screen: the rounds cross after the
+ * laboratory that admitted the Clinic has been admitted and before the answer
+ * exists, and the conclusion that asked for the run is still on screen beside it
+ * (SUP-1277).
+ */
+export const boardExchange: BoardState = {
+  header,
+  act: 'exchange',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+  perimeter: perimeterQuestion,
+  psi: psiRunning,
+  passport,
+};
+
+/**
+ * A laboratory's own board, which is not filmed and is served all the same.
+ *
+ * It was called rather than calling, so it has no handshake panel; the protocol
+ * gives the responder no cardinality and no result hash; and no answer is ever
+ * sent to it, so this is its last act. That is the other half of why the exchange
+ * cannot belong to the result scene alone.
+ */
+export const boardLaboratory: BoardState = {
+  header,
+  act: 'exchange',
+  organizations: [clinic],
+  peers: [],
+  perimeter: {
+    nodeName: 'Laboratory A',
+    nodeHostname: 'lab-a.conf-apps.superprotocol.dev',
+    inside: [{ kind: 'psi-round', label: 'PSI rounds exchanged', count: 2 }],
+    crossing: [
+      {
+        direction: 'out',
+        schema: 'PsiRound',
+        hash: '9d41c7e05b2a836f',
+        summary: 'Round 2 of 2, blinded assay identifiers.',
+      },
+    ],
+  },
+  psi: { status: 'done', protocol: 'ecdh-psi, cardinality only', round: 2, totalRounds: 2, selfSizeBucket: '1k–2k' },
+};
+
 export const boardResult: BoardState = {
   header,
   act: 'result',

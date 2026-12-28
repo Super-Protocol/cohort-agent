@@ -34,6 +34,13 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
      the boundary"; once the question is "what happened at the boundary", the
      organizations shrink to their evidence and then step out entirely. */
   const withOrganizations = act === 'question' || act === 'labs';
+  /* The exchange and the answer are the same arrangement, one panel apart: the run
+     is read beside the perimeter it happened inside, and the result card joins it
+     once there is a result. Rendered only in `result`, the exchange panel could
+     state nothing but `done` — the rounds cross before a result does — and a
+     laboratory, which runs the protocol and is sent no answer, drew no panel at
+     all (SUP-1277). */
+  const withExchange = act === 'exchange' || act === 'result';
 
   return (
     <IdentifierProvider>
@@ -85,19 +92,26 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
             </div>
           ) : null}
 
-          {act === 'result' ? (
+          {withExchange ? (
             /* Two columns, each read top to bottom: how the rights narrowed and what
                was matched on the left, what left the perimeter and what the requester
                got on the right. Stacked, the answer falls past the bottom of a 1080
-               frame, and the answer is the point of the scene. */
+               frame, and the answer is the point of the scene.
+
+               The exchange act is this scene without its last panel. The conclusion
+               stays on screen while the run is in flight — the run is what the
+               conclusion asked for — and is dropped once the answer is there, which
+               is where the design spends it. */
             <div className="grid min-w-0 flex-1 content-start gap-6 @5xl:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-6">
                 {state.passport ? <PassportScope state={state.passport} /> : null}
                 {state.psi ? <PsiExchange state={state.psi} /> : null}
               </div>
               <div className="flex min-w-0 flex-col gap-6">
-                {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={false} /> : null}
-                <CohortResultCard result={state.result} />
+                {state.perimeter ? (
+                  <PerimeterView state={state.perimeter} showConclusion={act === 'exchange'} />
+                ) : null}
+                {act === 'result' ? <CohortResultCard result={state.result} /> : null}
               </div>
             </div>
           ) : null}

@@ -22,3 +22,17 @@ export async function expectNoOverflow({ canvasElement }: { canvasElement: HTMLE
     expect(probe.scrollWidth).toBeLessThanOrEqual(probe.clientWidth);
   }
 }
+
+/**
+ * Nothing in the scene falls past the bottom of the filmed frame.
+ *
+ * `SceneFrame` is 1920×1080 and hides what does not fit, which is what the camera
+ * does too: a panel that overflows it is not a panel somebody notices in review,
+ * it is a panel that is cut off in the recording. Measured on the frame, because
+ * the frame is the video.
+ */
+export async function expectFitsTheStage({ canvasElement }: { canvasElement: HTMLElement }) {
+  const frame = canvasElement.querySelector<HTMLElement>('[data-testid="scene-frame"]');
+  expect(frame).not.toBeNull();
+  expect(frame?.scrollHeight ?? 0).toBeLessThanOrEqual(frame?.clientHeight ?? 0);
+}
