@@ -364,6 +364,24 @@ export const boardLabs: BoardState = {
   peers: [admittedPeer, declinedPeer, blockedPeer],
 };
 
+/**
+ * The exchange, while it is running.
+ *
+ * The one scene where `running` can be on screen: the rounds cross after the
+ * laboratory that admitted the Clinic has been admitted and before the answer
+ * exists, and the conclusion that asked for the run is still on screen beside it
+ * (SUP-1277).
+ */
+export const boardExchange: BoardState = {
+  header,
+  act: 'exchange',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+  perimeter: perimeterQuestion,
+  psi: psiRunning,
+  passport,
+};
+
 export const boardResult: BoardState = {
   header,
   act: 'result',
@@ -381,10 +399,13 @@ export const boardResult: BoardState = {
  * Its session never reaches the result act — it emits no `CohortResult`, because the answer is
  * the requester's to report onward — so the exchange panel sits in the act the node is actually
  * in. This is the storyboard's "the laboratory shows the same run with no result" (SUP-1284).
+ *
+ * That act is `exchange`, and it is this board's last: a run of its own is what a laboratory has,
+ * and nothing after it ever arrives (SUP-1277).
  */
 export const boardLaboratory: BoardState = {
   header,
-  act: 'question',
+  act: 'exchange',
   organizations: [clinic, labA],
   peers: [],
   perimeter: {

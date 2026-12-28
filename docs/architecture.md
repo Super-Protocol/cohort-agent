@@ -622,6 +622,16 @@ narrates them in. A failure against one peer does not stop the others either way
 reconsidered only if a cohort's pack ever names enough laboratories for the wall clock to matter;
 at five organizations it does not.
 
+**Every handshake, then the data leg.** The two are separate passes over the pack, in that order
+(SUP-1277). The board's act is derived from what the session has done, so a run started between one
+laboratory's outcome and the next one's moves the Clinic's screen off the three outcomes before two
+of them exist — section 9's scene, filmed by SUP-1252, would show one card and then an exchange.
+Deferring the leg costs nothing: it still goes to the first laboratory that is ADMITTED and
+completes a run, the chain each handshake presented is still held (`presentedChain` keeps 64), and
+an admitted session lives 15 minutes, which three handshakes do not come close to spending. The
+receipt order is the assertion — every laboratory's `handshake.outcome` precedes the first
+`PsiRound` that crossed.
+
 **One data leg, and one result.** The `LabRequest` and the two `PsiRound` messages go to the first
 laboratory that is ADMITTED *and* completes a run, and to no other. A second ADMITTED laboratory is
 handshaked, gets its outcome receipt, and is sent nothing: the cohort is the one thing in the run
