@@ -49,12 +49,21 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     const verdict = text(outcome.attributes.outcome) ?? '<no outcome>';
     const reason = text(outcome.attributes.reason);
     const stage = text(outcome.attributes.stage);
+    const spoken = `${params.names.ofNode(outcome.node)} -> ${params.names.ofHost(peer)}`;
     if (reason === undefined || reason.length === 0) {
-      step.fail(`${outcome.node} -> ${peer}: ${verdict} with no reason recorded`);
+      step.fail(
+        `${outcome.node} -> ${peer}: ${verdict} with no reason recorded`,
+        undefined,
+        fit(`${spoken}  ${verdict} — no reason recorded`),
+      );
       continue;
     }
     if (stage === undefined || stage.length === 0) {
-      step.fail(`${outcome.node} -> ${peer}: ${verdict} with no stage recorded`);
+      step.fail(
+        `${outcome.node} -> ${peer}: ${verdict} with no stage recorded`,
+        undefined,
+        fit(`${spoken}  ${verdict} — no stage recorded`),
+      );
       continue;
     }
     const pair = `${outcome.node} -> ${peer}`;
@@ -68,7 +77,7 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     // Among the rounds that ended the same way, the one that says so in the fewest words: the same
     // refusal is recorded once as the clause that refused it and once with the whole comparison
     // behind it, and a frame has room for the clause.
-    const spoken = rounds
+    const briefest = rounds
       .filter((round) => text(round.attributes.outcome) === verdict)
       .reduce((shortest, round) =>
         widthOf(text(round.attributes.reason) ?? '') < widthOf(text(shortest.attributes.reason) ?? '')
@@ -78,7 +87,7 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
 
     for (const round of rounds) {
       const line = `${round.node} -> ${text(round.attributes['peer.hostname']) ?? '<no peer>'}: ${text(round.attributes.outcome)} at ${text(round.attributes.stage)} — ${text(round.attributes.reason)}`;
-      if (round === spoken) {
+      if (round === briefest) {
         step.headline(line, undefined, cameraLine({ params, pair, pairWidth, verdict, round }));
       } else {
         step.pass(line);
@@ -116,6 +125,7 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
         `${line} — ${missing.map((peer) => peer.displayName).join(', ')} were not asked in this session`,
         undefined,
         false,
+        PEERS_NOT_ASKED,
       );
     }
   }
@@ -123,9 +133,14 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     step.notProven(
       `${plural(notAsked, 'approved peer')} of ${plural(organizations, 'organization')} were not asked in this session`,
       { notAsked, organizations },
+      undefined,
+      PEERS_NOT_ASKED,
     );
   }
 }
+
+/** The fold the per-organization lines name, and the one line that carries their count. */
+const PEERS_NOT_ASKED = 'peers-not-asked';
 
 /** `Clinic -> Lab B`, in the names the packs approved. */
 function pairWords(params: OutcomeCheckParams, pair: string): string {

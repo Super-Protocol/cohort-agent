@@ -6,7 +6,7 @@ import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
-import { CAMERA_COLUMNS, DisplayNames, evidenceLine, widthOf } from '../verify/brief.js';
+import { CAMERA_COLUMNS, DisplayNames, digestHandle, evidenceLine, handle, widthOf } from '../verify/brief.js';
 import { Bundle, isSafeBundleKey } from '../verify/bundle.js';
 import { linesOf, renderJson, renderText } from '../verify/render.js';
 import { EXIT_CODES, reportOf, STEP_IDS, StepRecorder } from '../verify/report.js';
@@ -228,6 +228,95 @@ describe('the verify report', () => {
       ).toBe(`× ${long}`);
     });
 
+    /**
+     * A failure in the camera vocabulary too (SUP-1289).
+     *
+     * SUP-1287 gave `headline` and `notProven` a second wording and left `fail` and `missing`
+     * printing the one they had, which is how `× clinic: span 5349c6569a475bfe …` reached a frame
+     * where every other line said `Clinic` and shortened a digest to twelve characters.
+     */
+    it('gives a failure and a missing part the same second wording, and keeps the first', () => {
+      const transcript = report((step) => {
+        step.fail(
+          'clinic: span 5349c6569a475bfe (handshake.outcome): signature verification failed',
+          undefined,
+          'Clinic: span 5349c656 (handshake.outcome): signature verification failed',
+        );
+        step.missing(
+          'clinic: evidence/clinic.bundle.json is not in the bundle',
+          undefined,
+          'Clinic: no archived Deployment Evidence of it travels in this bundle',
+        );
+      });
+
+      expect(linesOf(transcript).map((line) => line.text)).toEqual([
+        'NOT VERIFIED',
+        'Clinic: span 5349c656 (handshake.outcome): signature verification failed',
+        'Clinic: no archived Deployment Evidence of it travels in this bundle',
+        expect.stringContaining('offline re-check'),
+      ]);
+      // Every value in full, for the reader who is checking a bundle rather than watching a film.
+      expect(renderText(transcript, { verbose: true })).toContain('span 5349c6569a475bfe');
+      expect(transcript.failures).toHaveLength(1);
+      expect(transcript.missing).toHaveLength(1);
+    });
+
+    /**
+     * One sentence, said once.
+     *
+     * A swapped policy set refuses every decision of the organization it belongs to — eleven of them
+     * in the end-to-end bundle — and each is its own finding, with its own probe and its own exchange
+     * hash. On a frame they are one claim, and a failure is never folded into somebody else's
+     * sentence, so the repeated wording is what collapses rather than the findings.
+     */
+    it('says a repeated camera wording once and keeps every finding behind it', () => {
+      const transcript = report((step) => {
+        for (const probe of ['requester:0', 'requester:1', 'responder:0']) {
+          step.missing(
+            `clinic ${probe}: no archived policy set of clinic, so its decision cannot be replayed`,
+            undefined,
+            'Clinic: no archived policy set of it travels in the bundle',
+          );
+        }
+      });
+
+      expect(linesOf(transcript).map((line) => line.text)).toEqual([
+        'INCOMPLETE — 3 required parts missing',
+        'Clinic: no archived policy set of it travels in the bundle',
+        expect.stringContaining('offline re-check'),
+      ]);
+      // The count the headline reports, and the three probes, are both still there.
+      expect(transcript.missing).toHaveLength(3);
+      expect(linesOf(transcript, { verbose: true }).filter((line) => line.kind === 'fail')).toHaveLength(3);
+    });
+
+    /**
+     * What gives way when a hostile bundle has more to say than a frame holds (SUP-1289).
+     *
+     * Never a `×` and never a `!`: a reader of a NOT VERIFIED frame came for what is wrong and for
+     * what this run could not reach. The passes give way, from the end, and the frame says how many
+     * and where to read them — `SceneFrame` hides what does not fit without saying so, and a frame
+     * that quietly lost three lines to CSS is a frame nobody can check.
+     */
+    it('abridges the passes rather than the failures when the frame runs out', () => {
+      const transcript = report((step) => {
+        step.fail('something that did not hold');
+        step.notProven('a clause this run could not reach');
+        for (let index = 0; index < 30; index += 1) step.headline(`a fact the scene is about, number ${index}`);
+      });
+
+      const lines = linesOf(transcript);
+      expect(lines).toHaveLength(24);
+      expect(lines.map((line) => line.kind).filter((kind) => kind === 'fail')).toEqual(['fail']);
+      expect(lines.map((line) => line.kind).filter((kind) => kind === 'warn')).toEqual(['warn']);
+      expect(lines.at(-4)?.text).toBe('a fact the scene is about, number 18');
+      expect(lines.at(-3)).toEqual({ kind: 'dim', text: '11 passing checks not on this frame; --verbose prints them' });
+      // The verdict, the failure, the unreached clause and the closing summary all survive.
+      expect(lines.at(-2)?.text).toBe('a clause this run could not reach');
+      // `--verbose` prints all thirty-two findings and is not held to a frame at all.
+      expect(linesOf(transcript, { verbose: true })).toHaveLength(34);
+    });
+
     it('never breaks a machine value in half', () => {
       const digest = 'f'.repeat(120);
       const lines = renderText(
@@ -307,6 +396,22 @@ describe('the verify report', () => {
         'signer not hardware-bound',
       );
     });
+  });
+
+  /**
+   * The two lengths every machine value on a frame is printed at (SUP-1289).
+   *
+   * Eight characters for a span id, exchange hash, `jti`, PSI run or key id; twelve for a deployment
+   * digest. The `sha256/` a receipt prefixes a base64url value with comes off first: it is the same
+   * seven characters on every value, so keeping it would leave one character of the digest itself.
+   */
+  it('prints a handle at the length the frame agreed on, prefix and all', () => {
+    expect(handle('5349c6569a475bfe')).toBe('5349c656');
+    expect(digestHandle('45ef61b52212ab7c45ef61b52212ab7c45ef61b52212ab7c45ef61b52212ab7c')).toBe('45ef61b52212');
+    expect(handle('sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI')).toBe('W18uro1h');
+    expect(digestHandle('sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI')).toBe('W18uro1hdYfT');
+    // Shorter than the handle: printed as it is, with nothing appended to suggest there is more.
+    expect(handle('abc')).toBe('abc');
   });
 
   it('classifies every line for the dashboard terminal', () => {

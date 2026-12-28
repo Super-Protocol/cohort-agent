@@ -4,7 +4,7 @@ import {
   identityHashOf,
   verifyIdentityDocument,
 } from '@cohort-agent/peer-attestation';
-import type { DisplayNames } from '../brief.js';
+import { type DisplayNames, digestHandle, fit, handle, nothingRechecked } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -46,32 +46,78 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
   const documents = new Map<string, IdentityDocument>();
 
   for (const [node, hostname] of params.hosts) {
+    const name = params.names.ofNode(node);
     const key = BUNDLE.identity(node);
+
+    // What nothing of this node could be re-checked against, said before anything is read of its
+    // identity document.
+    //
+    // Step 2 folds its own "no evidence bundle, and none was required" line into this sentence, so
+    // the sentence has to be written whatever becomes of `identity.json` below: a node whose
+    // document is missing or does not verify used to fall out of `checkObservation` and take step
+    // 2's folded claim off the frame with it (SUP-1289).
+    const observers = observersOf(params, node, hostname);
+    const archived = params.evidence.verified.has(node);
+    if (!archived) {
+      step.notProven(
+        `${node}: no archived Deployment Evidence of it travels in this bundle, so the digest and the leaf its receipts name were not re-checked against a deployment`,
+        undefined,
+        nothingRecheckedLine(params, node, { archived, observed: observers.length > 0 }),
+        nothingRechecked(node),
+      );
+    }
+    if (observers.length === 0) {
+      step.notProven(
+        `${node}: no other node's receipts record having fetched ${hostname}'s identity document, so its key binding is not attested by observation here`,
+        undefined,
+        // Where the line above was printed it already says both absences; here it is the whole
+        // sentence, and the fold it names is the one that carries it either way.
+        archived ? nothingRecheckedLine(params, node, { archived, observed: false }) : false,
+        nothingRechecked(node),
+      );
+    }
+
     const raw = bundle.json<unknown>(key);
     if (raw === undefined) {
-      step.missing(`${node}: ${key} is not in the bundle`);
+      step.missing(
+        `${node}: ${key} is not in the bundle`,
+        undefined,
+        `${name}: its identity document is not in the bundle`,
+      );
       continue;
     }
     if (raw === null) {
-      step.fail(`${node}: ${key} is not JSON`);
+      step.fail(`${node}: ${key} is not JSON`, undefined, `${name}: its identity document is not JSON`);
       continue;
     }
 
     const checked = await verifyIdentityDocument({ raw });
     if (!checked.ok) {
-      step.fail(`${node}: ${key} does not verify (${checked.reason}): ${checked.detail}`);
+      step.fail(
+        `${node}: ${key} does not verify (${checked.reason}): ${checked.detail}`,
+        undefined,
+        fit(`${name}: its identity document does not verify — ${checked.reason}`),
+      );
       continue;
     }
     const document = checked.document;
 
     if (document.hostname !== hostname) {
-      step.fail(`${node}: ${key} names host ${document.hostname} where its receipts name ${hostname}`);
+      step.fail(
+        `${node}: ${key} names host ${document.hostname} where its receipts name ${hostname}`,
+        undefined,
+        fit(`${name}: its identity document names ${document.hostname}, its receipts name ${hostname}`),
+      );
       continue;
     }
     const attested = params.evidence.verified.get(node);
     if (attested !== undefined && hexDigest(document.evidenceDigest) !== attested.evidenceDigest) {
       step.fail(
         `${node}: ${key} names digest ${document.evidenceDigest} where the evidence attests to ${attested.evidenceDigest}`,
+        undefined,
+        fit(
+          `${name}: its document names digest ${digestHandle(document.evidenceDigest)}, the evidence attests ${digestHandle(attested.evidenceDigest)}`,
+        ),
       );
       continue;
     }
@@ -79,7 +125,7 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
     documents.set(node, document);
     step.pass(`${node}: identity.json signed by receipt key ${document.keys.receipt.kid}, naming ${document.hostname}`);
 
-    await checkObservation({ ...params, node, hostname, document, identityHash: checked.identityHash });
+    await checkObservation({ ...params, node, hostname, observers, document, identityHash: checked.identityHash });
   }
 
   if (params.hosts.size === 0) {
@@ -98,7 +144,8 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
  * of the frame is owed the conclusion rather than the two files it was derived from.
  */
 function nothingRecheckedLine(
-  args: IdentityCheckParams & { node: string },
+  args: IdentityCheckParams,
+  node: string,
   found: { archived: boolean; observed: boolean },
 ): string {
   const gaps = [
@@ -107,8 +154,18 @@ function nothingRecheckedLine(
   ];
   // Only a node no admitted session names was refused that early. Where the bundle *had* to carry
   // the evidence, step 2's `×` line is the sentence, and this one must not call it a refusal.
-  const refused = !found.archived && !found.observed && !args.evidence.required.has(args.node);
-  return `${args.names.ofNode(args.node)}: ${gaps.join(', ')}${refused ? ' — refused, nothing to re-check' : ''}`;
+  const refused = !found.archived && !found.observed && !args.evidence.required.has(node);
+  return `${args.names.ofNode(node)}: ${gaps.join(', ')}${refused ? ' — refused, nothing to re-check' : ''}`;
+}
+
+/** The *other* nodes whose signed receipts record having fetched this one's identity document. */
+function observersOf(args: IdentityCheckParams, node: string, hostname: string): readonly Receipt[] {
+  return args.receipts.filter(
+    (receipt) =>
+      receipt.node !== node &&
+      receipt.name === 'handshake.peer.identity' &&
+      text(receipt.attributes['peer.hostname']) === hostname,
+  );
 }
 
 /**
@@ -123,49 +180,32 @@ async function checkObservation(
   args: IdentityCheckParams & {
     node: string;
     hostname: string;
+    observers: readonly Receipt[];
     document: IdentityDocument;
     identityHash: string;
   },
 ): Promise<void> {
-  const { step, node, hostname, document, identityHash } = args;
+  const { step, node, hostname, document, identityHash, observers } = args;
+  const name = args.names.ofNode(node);
 
   let recomputed: string;
   try {
     recomputed = await identityHashOf(document);
   } catch (cause) {
-    step.fail(`${node}: the identity document does not canonicalise: ${messageOf(cause)}`);
+    step.fail(
+      `${node}: the identity document does not canonicalise: ${messageOf(cause)}`,
+      undefined,
+      fit(`${name}: its identity document does not canonicalise`),
+    );
     return;
   }
   if (recomputed !== identityHash) {
-    step.fail(`${node}: the identity hash is not stable over its own document`);
-    return;
-  }
-
-  const observers = args.receipts.filter(
-    (receipt) =>
-      receipt.node !== node &&
-      receipt.name === 'handshake.peer.identity' &&
-      text(receipt.attributes['peer.hostname']) === hostname,
-  );
-  const archived = args.evidence.verified.has(node);
-  if (observers.length === 0) {
-    step.notProven(
-      `${node}: no other node's receipts record having fetched ${hostname}'s identity document, so its key binding is not attested by observation here`,
+    step.fail(
+      `${node}: the identity hash is not stable over its own document`,
       undefined,
-      nothingRecheckedLine(args, { archived, observed: false }),
+      `${name}: its identity hash is not stable over its own document`,
     );
     return;
-  }
-
-  // Observed, and with no archived evidence to hold the observation to. Step 2 has said so about
-  // the evidence; this is the camera line that says what it means for this node, because on a frame
-  // the two absences are one sentence (SUP-1287).
-  if (!archived) {
-    step.notProven(
-      `${node}: no archived Deployment Evidence of it travels in this bundle, so the digest and the leaf its receipts name were not re-checked against a deployment`,
-      undefined,
-      nothingRecheckedLine(args, { archived, observed: true }),
-    );
   }
 
   for (const observer of observers) {
@@ -173,6 +213,10 @@ async function checkObservation(
     if (observedHash !== identityHash) {
       step.fail(
         `${node}: ${observer.node} observed identity ${String(observedHash)} on ${hostname} and the bundle carries ${identityHash}`,
+        undefined,
+        fit(
+          `${name}: ${args.names.ofNode(observer.node)} observed identity ${handle(String(observedHash))}, the bundle carries ${handle(identityHash)}`,
+        ),
       );
       continue;
     }
@@ -180,6 +224,10 @@ async function checkObservation(
     if (observedReceiptKid !== document.keys.receipt.kid) {
       step.fail(
         `${node}: ${observer.node} observed receipt key ${String(observedReceiptKid)} and the document lists ${document.keys.receipt.kid}`,
+        undefined,
+        fit(
+          `${name}: ${args.names.ofNode(observer.node)} observed receipt key ${handle(String(observedReceiptKid))}, the document lists ${handle(document.keys.receipt.kid)}`,
+        ),
       );
       continue;
     }
@@ -194,6 +242,8 @@ async function checkObservation(
     if (fingerprint === undefined) {
       step.notProven(
         `${node}: ${observer.node} recorded the identity document but no TLS leaf it was pinned to, so the host binding is attested without a fingerprint`,
+        undefined,
+        fit(`${name}: ${args.names.ofNode(observer.node)} recorded no TLS leaf for the document it fetched`),
       );
       continue;
     }
@@ -205,6 +255,10 @@ async function checkObservation(
     if (attested !== undefined && attested.tlsFingerprint !== fingerprint) {
       step.fail(
         `${node}: ${observer.node} pinned leaf ${fingerprint} on ${hostname} and the archived evidence binds to ${attested.tlsFingerprint}`,
+        undefined,
+        fit(
+          `${name}: ${args.names.ofNode(observer.node)} pinned leaf ${handle(fingerprint)}, the evidence binds to ${handle(attested.tlsFingerprint)}`,
+        ),
       );
       continue;
     }

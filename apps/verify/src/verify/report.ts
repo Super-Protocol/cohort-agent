@@ -69,6 +69,16 @@ export interface Finding {
    *   never folded into somebody else's sentence.
    */
   brief?: true | string | false;
+  /**
+   * The fold this finding takes part in, where one camera line stands for several findings.
+   *
+   * The same key on both sides of the fold: on a `brief: false` finding it names the camera line
+   * that carries its claim, and on the finding printing that line it names what it carries. Which
+   * makes the fold a thing the suite checks rather than a thing a comment asserts — the carrier of
+   * step 2's folded absence is written by step 3, and a bundle where step 3 never reached that node
+   * used to take the folded claim off the frame with it (SUP-1289).
+   */
+  fold?: string;
   /** Anything a machine would rather have than the line. */
   detail?: Readonly<Record<string, unknown>>;
 }
@@ -143,13 +153,32 @@ export class StepRecorder {
     this.findings.push({ status: 'ok', line, brief: brief ?? true, ...(detail ? { detail } : {}) });
   }
 
-  fail(line: string, detail?: Readonly<Record<string, unknown>>): void {
-    this.findings.push({ status: 'failed', line, ...(detail ? { detail } : {}) });
+  /**
+   * A check that ran and does not hold.
+   *
+   * `brief` is the camera wording, the same way `headline` takes one: the line keeps every value in
+   * full for `--verbose` and `--json`, and the frame gets the party's display name and 8-character
+   * handles (SUP-1289). What a failure may **not** do is fold — there is no `false` here, because a
+   * claim nobody printed is a claim this tool did not make, and the one kind of line that is never
+   * allowed to go missing is the kind that says something is wrong.
+   */
+  fail(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string): void {
+    this.findings.push({
+      status: 'failed',
+      line,
+      ...(brief === undefined ? {} : { brief }),
+      ...(detail ? { detail } : {}),
+    });
   }
 
-  /** A part the bundle has to carry and does not. The verdict cannot be VERIFIED. */
-  missing(line: string, detail?: Readonly<Record<string, unknown>>): void {
-    this.findings.push({ status: 'missing', line, ...(detail ? { detail } : {}) });
+  /** A part the bundle has to carry and does not. The verdict cannot be VERIFIED. `brief` as `fail`. */
+  missing(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string): void {
+    this.findings.push({
+      status: 'missing',
+      line,
+      ...(brief === undefined ? {} : { brief }),
+      ...(detail ? { detail } : {}),
+    });
   }
 
   /**
@@ -157,13 +186,15 @@ export class StepRecorder {
    *
    * `brief` is the camera wording, or `false` where another finding's camera line already carries
    * this reason — a family of roots that could not be re-checked prints its reason and its count
-   * once, not once per root.
+   * once, not once per root. `fold` names that line, from both sides, so the suite can check that
+   * the carrier is on the frame rather than trusting that it is (`Finding.fold`).
    */
-  notProven(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string | false): void {
+  notProven(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string | false, fold?: string): void {
     this.findings.push({
       status: 'not-proven',
       line,
       ...(brief === undefined ? {} : { brief }),
+      ...(fold === undefined ? {} : { fold }),
       ...(detail ? { detail } : {}),
     });
   }

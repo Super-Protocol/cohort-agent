@@ -1,5 +1,5 @@
 import type { CohortResult } from '@cohort-agent/schemas';
-import type { DisplayNames } from '../brief.js';
+import { type DisplayNames, fit, handle } from '../brief.js';
 import type { Bundle } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -37,6 +37,7 @@ export function checkPsi(params: PsiCheckParams): void {
   const bySpanId = new Map(runs.map((run) => [`${run.node}/${run.spanId}`, run]));
 
   for (const run of runs) {
+    const name = params.names.ofNode(run.node);
     const side = text(run.attributes['psi.side']);
     const hash = text(run.attributes['psi.result_hash']) ?? '';
     const sizeBucket = text(run.attributes['psi.input_size_self_bucket']);
@@ -45,6 +46,8 @@ export function checkPsi(params: PsiCheckParams): void {
       if (hash.length > 0) {
         step.fail(
           `${run.node}: the responder's psi.run records a result hash, so it learned a result it must not have`,
+          undefined,
+          fit(`${name}: the responder's PSI run records a result hash it must not have`),
         );
         continue;
       }
@@ -53,12 +56,18 @@ export function checkPsi(params: PsiCheckParams): void {
     }
 
     if (hash.length === 0) {
-      step.fail(`${run.node}: the client's psi.run records no result hash, so nothing commits to the run`);
+      step.fail(
+        `${run.node}: the client's psi.run records no result hash, so nothing commits to the run`,
+        undefined,
+        fit(`${name}: its PSI run records no result hash, so nothing commits to the run`),
+      );
       continue;
     }
     if (sizeBucket === undefined || /^\d+$/.test(sizeBucket)) {
       step.fail(
         `${run.node}: psi.input_size_self_bucket is ${String(sizeBucket)}; set sizes are published as buckets, never exactly (architecture 5.4)`,
+        undefined,
+        fit(`${name}: its PSI run publishes an exact set size, not a bucket`),
       );
       continue;
     }
@@ -66,7 +75,11 @@ export function checkPsi(params: PsiCheckParams): void {
     // The message that cites this run, found through the provenance it publishes.
     const citing = citingResults(bundle).filter((result) => result.provenance.receiptSpanIds.includes(run.spanId));
     if (citing.length === 0) {
-      step.notProven(`${run.node}: no stored CohortResult cites psi.run ${run.spanId}`);
+      step.notProven(
+        `${run.node}: no stored CohortResult cites psi.run ${run.spanId}`,
+        undefined,
+        fit(`${name}: no stored CohortResult cites PSI run ${handle(run.spanId)}`),
+      );
       continue;
     }
     let broken = false;
@@ -74,6 +87,8 @@ export function checkPsi(params: PsiCheckParams): void {
       if (result.provenance.psiResultHash !== hash) {
         step.fail(
           `${run.node}: psi.run ${run.spanId} records ${hash} and the CohortResult it is cited by carries ${String(result.provenance.psiResultHash)}`,
+          undefined,
+          fit(`${name}: PSI run ${handle(run.spanId)} and the CohortResult it is cited by name different results`),
         );
         broken = true;
       }
@@ -96,6 +111,8 @@ export function checkPsi(params: PsiCheckParams): void {
     if (!named) {
       step.missing(
         `a stored CohortResult carries psiResultHash ${result.provenance.psiResultHash} and cites no psi.run span in this bundle`,
+        undefined,
+        'a stored CohortResult cites no psi.run span in this bundle',
       );
     }
   }

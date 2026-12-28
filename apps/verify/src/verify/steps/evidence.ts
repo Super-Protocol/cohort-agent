@@ -9,7 +9,7 @@ import {
 } from '@super-protocol/swarm-attestation';
 import { verifyRootCertificate } from '../../pin-root/root-quote.js';
 import { sameKey, type TrustAnchor } from '../anchor.js';
-import { type DisplayNames, evidenceLine, plural } from '../brief.js';
+import { type DisplayNames, digestHandle, evidenceLine, fit, handle, nothingRechecked, plural } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
@@ -138,19 +138,31 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
 
   for (const organization of params.hosts.keys()) {
     if (!trusts.some((trust) => trust.organization === organization)) {
-      step.missing(`${organization}: ${BUNDLE.approvedDigests(organization)} is not in the bundle`);
+      step.missing(
+        `${organization}: ${BUNDLE.approvedDigests(organization)} is not in the bundle`,
+        undefined,
+        fit(`${params.names.ofNode(organization)}: its officer-signed trust section is not in the bundle`),
+      );
     }
   }
 
   for (const trust of trusts) {
     const published = anchor.organizations.get(trust.organization);
     if (published === undefined) {
-      step.fail(`${anchor.directory} publishes no organization "${trust.organization}"`);
+      step.fail(
+        `${anchor.directory} publishes no organization "${trust.organization}"`,
+        undefined,
+        fit(`${params.names.ofNode(trust.organization)}: the trust anchor publishes no organization of that name`),
+      );
       continue;
     }
     if (published.officer.kid !== trust.officer.kid || !sameKey(published.officer.jwk, trust.officer.jwk)) {
       step.fail(
         `trust section of ${trust.organization} is signed by ${trust.officer.kid}, a key ${anchor.directory} does not publish for it`,
+        undefined,
+        fit(
+          `${params.names.ofNode(trust.organization)}: its trust section is signed by a key the trust anchor does not publish`,
+        ),
       );
       continue;
     }
@@ -165,12 +177,20 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
         // recording closes it by committing the deployed packs, whose roots are pinned and frozen.
         step.missing(
           `${anchor.directory} pins no root for cloud ${root.cloud}, so ${trust.organization}'s root ${root.fingerprint} is anchored by its own officer signature alone`,
+          undefined,
+          fit(
+            `${params.names.ofNode(trust.organization)}: the trust anchor pins no root for cloud ${root.cloud}, only its officer did`,
+          ),
         );
         continue;
       }
       if (!anchored.includes(root.fingerprint)) {
         step.fail(
           `${trust.organization} pins root ${root.fingerprint} for cloud ${root.cloud}, which ${anchor.directory} does not publish`,
+          undefined,
+          fit(
+            `${params.names.ofNode(trust.organization)}: it pins root ${handle(root.fingerprint)} for ${root.cloud}, which the trust anchor does not`,
+          ),
         );
       }
     }
@@ -203,7 +223,11 @@ async function pinnedRoots(params: EvidenceCheckParams, gaps: QuoteGap[]): Promi
     try {
       fingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(pem).rawData));
     } catch (cause) {
-      step.fail(`${BUNDLE.root(rootName)} does not parse as a certificate: ${messageOf(cause)}`);
+      step.fail(
+        `${BUNDLE.root(rootName)} does not parse as a certificate: ${messageOf(cause)}`,
+        undefined,
+        fit(`root ${rootName} does not parse as a certificate`),
+      );
       continue;
     }
 
@@ -213,6 +237,8 @@ async function pinnedRoots(params: EvidenceCheckParams, gaps: QuoteGap[]): Promi
     if (pinnedBy.length === 0 || cloud === undefined) {
       step.fail(
         `${BUNDLE.root(rootName)} (${fingerprint}) is pinned by no officer-signed trust section in this bundle`,
+        undefined,
+        fit(`root ${rootName} ${handle(fingerprint)} is pinned by no officer-signed trust section here`),
       );
       continue;
     }
@@ -240,9 +266,15 @@ function foldQuoteGaps(step: StepRecorder, gaps: readonly QuoteGap[]): void {
   const counts = new Map<string, number>();
   for (const gap of gaps) counts.set(gap.camera, (counts.get(gap.camera) ?? 0) + 1);
   // Printed by both forms: the reason and the count are the whole of what this says, and
-  // `--verbose` has the per-root lines above it.
-  for (const [camera, roots] of counts) step.notProven(`${camera}, ${plural(roots, 'root')}`, { roots });
+  // `--verbose` has the per-root lines above it. The reason is also the fold key the per-root
+  // lines name, so the suite can check that this line reached the frame (SUP-1289).
+  for (const [camera, roots] of counts)
+    step.notProven(`${camera}, ${plural(roots, 'root')}`, { roots }, undefined, camera);
 }
+
+/** The two reasons a root quote goes unfinished, and the folds the per-root lines name. */
+const NO_TEE_EVIDENCE = 'Root quotes: no TEE evidence to re-check, the pin-time verdict stands';
+const COLLATERAL_GAP = 'Root TCB status, revocation and registry: not proven offline (--collateral)';
 
 /** The root's embedded TEE quote, re-checked as far as this run can, against the pin-time verdict. */
 async function checkRootQuote(args: {
@@ -262,9 +294,13 @@ async function checkRootQuote(args: {
   const quoteFile = BUNDLE.rootQuote(args.rootName);
   const recorded = bundle.json<Record<string, unknown>>(quoteFile);
   if (recorded === undefined) {
-    step.notProven(`${quoteFile} is not in the bundle, so the pin-time quote verdict is not here to compare with`);
+    step.notProven(
+      `${quoteFile} is not in the bundle, so the pin-time quote verdict is not here to compare with`,
+      undefined,
+      fit(`root ${cloud}: no pin-time quote verdict in the bundle to compare with`),
+    );
   } else if (recorded === null) {
-    step.fail(`${quoteFile} is not JSON`);
+    step.fail(`${quoteFile} is not JSON`, undefined, fit(`the pin-time quote verdict for root ${cloud} is not JSON`));
   }
 
   const verdict = await verifyRootCertificate(pem, { collateral: args.collateral });
@@ -273,10 +309,14 @@ async function checkRootQuote(args: {
     // bundle rather than a refuted claim, and the officer-signed pin-time verdict beside it is
     // still what admitted the root — so it is printed as not proven, with the reason.
     if (/no TEE evidence/.test(verdict.error)) {
-      args.gaps.push({ camera: 'Root quotes: no TEE evidence to re-check, the pin-time verdict stands' });
-      step.notProven(`root quote for ${cloud}: not re-checked — ${verdict.error}`, undefined, false);
+      args.gaps.push({ camera: NO_TEE_EVIDENCE });
+      step.notProven(`root quote for ${cloud}: not re-checked — ${verdict.error}`, undefined, false, NO_TEE_EVIDENCE);
     } else {
-      step.fail(`root quote for ${cloud}: ${verdict.error}`);
+      step.fail(
+        `root quote for ${cloud}: ${verdict.error}`,
+        undefined,
+        fit(`root quote for ${cloud} — ${verdict.error}`),
+      );
     }
     return;
   }
@@ -284,7 +324,11 @@ async function checkRootQuote(args: {
   const evaluated = Object.entries(verdict.checks).filter(([, value]) => value !== 'not-evaluated');
   const broken = evaluated.filter(([, value]) => value !== true).map(([clause]) => clause);
   if (broken.length > 0) {
-    step.fail(`root quote for ${cloud} (${verdict.kind}): ${broken.join(', ')} did not hold`);
+    step.fail(
+      `root quote for ${cloud} (${verdict.kind}): ${broken.join(', ')} did not hold`,
+      undefined,
+      fit(`root quote for ${cloud}: ${broken.join(', ')} did not hold`),
+    );
     return;
   }
   step.pass(`root quote for ${cloud} (${verdict.kind}): ${evaluated.map(([clause]) => clause).join(', ')} re-verified`);
@@ -293,11 +337,12 @@ async function checkRootQuote(args: {
     .filter(([, value]) => value === 'not-evaluated')
     .map(([clause]) => clause);
   if (unevaluated.length > 0) {
-    args.gaps.push({ camera: 'Root TCB status, revocation and registry: not proven offline (--collateral)' });
+    args.gaps.push({ camera: COLLATERAL_GAP });
     step.notProven(
       `root quote for ${cloud}: ${unevaluated.join(', ')} need Intel's collateral, the measurement registry and MAA (SUP-1268)`,
       { pinTimeVerdict: recorded ?? null },
       false,
+      COLLATERAL_GAP,
     );
   }
 }
@@ -325,15 +370,31 @@ async function checkNode(
     // On camera the absence is said once, by step 3, together with whether any peer observed this
     // node's key binding: both are the same fact about the same node — nothing of it was re-checked
     // here — and ADR-001's "refused, nothing to re-check" is one sentence, not two (SUP-1287).
-    if (required) step.missing(line);
-    else step.notProven(`${line} (no receipt records an admitted session with it)`, undefined, false);
+    if (required) {
+      step.missing(
+        line,
+        undefined,
+        fit(`${args.names.ofNode(node)}: no archived Deployment Evidence of it travels in this bundle`),
+      );
+    } else {
+      step.notProven(
+        `${line} (no receipt records an admitted session with it)`,
+        undefined,
+        false,
+        nothingRechecked(node),
+      );
+    }
     return;
   }
 
   try {
     JSON.parse(evidenceText);
   } catch (cause) {
-    step.fail(`${node}: ${bundleFile} is not JSON: ${messageOf(cause)}`);
+    step.fail(
+      `${node}: ${bundleFile} is not JSON: ${messageOf(cause)}`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its archived Deployment Evidence is not JSON`),
+    );
     return;
   }
 
@@ -341,13 +402,20 @@ async function checkNode(
   let observedTlsFingerprint: string | undefined;
   if (leafPem === undefined) {
     const line = `${node}: ${BUNDLE.evidenceTlsLeaf(node)} is not in the bundle, so the binding to an observed TLS leaf rests on what the producer asserted`;
-    if (required) step.missing(line);
-    else step.notProven(line);
+    const camera = fit(
+      `${args.names.ofNode(node)}: no archived TLS leaf, the binding rests on what the producer asserted`,
+    );
+    if (required) step.missing(line, undefined, camera);
+    else step.notProven(line, undefined, camera);
   } else {
     try {
       observedTlsFingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(leafPem).rawData));
     } catch (cause) {
-      step.fail(`${node}: ${BUNDLE.evidenceTlsLeaf(node)} does not parse: ${messageOf(cause)}`);
+      step.fail(
+        `${node}: ${BUNDLE.evidenceTlsLeaf(node)} does not parse: ${messageOf(cause)}`,
+        undefined,
+        fit(`${args.names.ofNode(node)}: its archived TLS leaf does not parse`),
+      );
       return;
     }
   }
@@ -370,35 +438,55 @@ async function checkNode(
       now: new Date(args.window.endedAt),
     });
   } catch (cause) {
-    step.fail(`${node}: the platform verifier threw: ${messageOf(cause)}`);
+    step.fail(
+      `${node}: the platform verifier threw: ${messageOf(cause)}`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: the platform verifier threw — ${messageOf(cause)}`),
+    );
     return;
   }
 
   if (!result.ok) {
-    step.fail(`${node}: evidence does not verify (${result.stage}): ${result.reason}`);
+    step.fail(
+      `${node}: evidence does not verify (${result.stage}): ${result.reason}`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its Deployment Evidence does not verify (${result.stage}) — ${result.reason}`),
+    );
     return;
   }
   if (result.kind !== 'DeploymentEvidence') {
-    step.fail(`${node}: ${hostname} publishes ${result.kind}, not deployment evidence`);
+    step.fail(
+      `${node}: ${hostname} publishes ${result.kind}, not deployment evidence`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: ${hostname} publishes ${result.kind}, not deployment evidence`),
+    );
     return;
   }
 
   const payload = result.payload as DeploymentEvidencePayload;
   const issuedAt = Date.parse(payload.issuedAt);
   if (Number.isNaN(issuedAt)) {
-    step.fail(`${node}: the evidence carries no readable issuedAt`);
+    step.fail(
+      `${node}: the evidence carries no readable issuedAt`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its evidence carries no readable issuedAt`),
+    );
   } else if (
     issuedAt < args.window.startedAt - SESSION_WINDOW_SLACK_MS ||
     issuedAt > args.window.endedAt + SESSION_WINDOW_SLACK_MS
   ) {
     step.fail(
       `${node}: the evidence was issued at ${payload.issuedAt}, outside the session window ${new Date(args.window.startedAt).toISOString()}..${new Date(args.window.endedAt).toISOString()}`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its evidence was issued outside the session window`),
     );
   }
 
   if (!result.signerBinding.hardwareBound) {
     step.fail(
       `${node}: evidence signer is ${encodeSignerBinding(result.signerBinding)}, not bound to measured hardware`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its evidence signer is not bound to measured hardware`),
     );
   }
 
@@ -407,13 +495,21 @@ async function checkNode(
   else args.chains.pinned += 1;
   const digest = hexDigest(payload.evidenceDigest);
   if (digest === '') {
-    step.fail(`${node}: evidence digest ${String(payload.evidenceDigest)} is neither hex nor sha256/<base64url>`);
+    step.fail(
+      `${node}: evidence digest ${String(payload.evidenceDigest)} is neither hex nor sha256/<base64url>`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: its evidence digest is neither hex nor sha256/<base64url>`),
+    );
     return;
   }
 
   const admitters = admittedBy(args.trusts, hostname);
   if (admitters.length === 0) {
-    step.notProven(`${node}: no trust section in this bundle lists ${hostname} as an approved peer`);
+    step.notProven(
+      `${node}: no trust section in this bundle lists ${hostname} as an approved peer`,
+      undefined,
+      fit(`${args.names.ofNode(node)}: no trust section in this bundle lists it as an approved peer`),
+    );
   }
   let approvedAnywhere = false;
   for (const trust of admitters) {
@@ -422,6 +518,10 @@ async function checkNode(
     if (matched !== undefined && entry.cloud !== matched.cloud) {
       step.fail(
         `${node}: ${trust.organization} approves ${hostname} on cloud ${entry.cloud} and the evidence chains to the root of ${matched.cloud}`,
+        undefined,
+        fit(
+          `${args.names.ofNode(node)}: approved on cloud ${entry.cloud} and chaining to the root of ${matched.cloud}`,
+        ),
       );
       continue;
     }
@@ -453,6 +553,10 @@ async function checkNode(
     } else {
       step.fail(
         `${node}: ${trust.organization} approves ${approved.length === 0 ? 'no digest' : approved.join(', ')} for ${hostname} on cloud build ${entry.cloudBuild}, and the evidence attests to ${digest}`,
+        undefined,
+        fit(
+          `${args.names.ofNode(node)}: evidence ${digestHandle(digest)} is not a digest ${args.names.ofNode(trust.organization)} approves for it`,
+        ),
       );
     }
   }

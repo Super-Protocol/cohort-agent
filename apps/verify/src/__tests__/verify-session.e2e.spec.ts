@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { CAMERA_COLUMNS, CAMERA_LINES, widthOf } from '../verify/brief.js';
 import { assembleBundle } from '../verify/fetch.js';
-import { renderText, linesOf as transcriptOf } from '../verify/render.js';
+import { cameraTextOf, renderText, linesOf as transcriptOf } from '../verify/render.js';
 import type { StepId, VerifyReport } from '../verify/report.js';
 import { verifyBundle } from '../verify/verify.js';
 
@@ -195,6 +195,16 @@ describe('verify over a session the cohort produced', () => {
       expect(transcriptOf(report)[0]).toEqual({ kind: 'headline', tone: 'ok', text: 'VERIFIED' });
     });
 
+    it('wraps nothing, so a line of the transcript is a line of the frame', () => {
+      // What makes the line count a budget worth asserting: a wording built to the width is one
+      // line on the frame, and the transcript the dashboard mounts has the same number of them.
+      expect(camera()).toHaveLength(transcriptOf(report).length);
+    });
+
+    it('keeps the carrier of every folded claim on the frame', () => {
+      expect(foldedClaimsCarried(report)).toEqual([]);
+    });
+
     it('states the root pinning once rather than on every node', () => {
       const pinning = camera().filter((line) => line.includes('pinned by their officers'));
       expect(pinning).toHaveLength(1);
@@ -359,7 +369,7 @@ describe('verify over a session the cohort produced', () => {
   }, 60_000);
 
   /**
-   * The four edited bundles of the issue's acceptance criterion.
+   * The edited bundles: the four of SUP-1250's acceptance criterion, and one more for the fold.
    *
    * Each is a copy of the verified bundle with one thing changed, and each produces its own failure
    * line: a tampered receipt is not reported as a broken manifest, and a widened token is not
@@ -367,19 +377,15 @@ describe('verify over a session the cohort produced', () => {
    * catching a careless edit at step 1 would prove nothing about the signatures underneath it.
    */
   describe('a bundle that has been edited', () => {
-    const edited = async (edit: (dir: string) => Promise<void>): Promise<VerifyReport> => {
-      const copy = await mkdtemp(join(tmpdir(), 'cohort-verify-edited-'));
-      await cp(bundleDir, copy, { recursive: true });
-      await edit(copy);
-      await rehash(copy);
-      const edited = await verifyBundle(copy, { anchor });
-      // The edit must not be what step 1 notices, or the rest of the claim is untested.
-      expect(edited.steps.find((step) => step.id === 'manifest')?.status, renderText(edited)).toBe('ok');
-      return edited;
-    };
-
-    it('reports a tampered receipt as a signature that does not verify', async () => {
-      const result = await edited(async (dir) => {
+    /**
+     * The edits, each applied to its own copy of the verified bundle.
+     *
+     * Built once in `beforeAll` rather than inside the case that reads them, because every one of
+     * these frames is filmed: the tamper scene of the storyboard is a `×` frame, and the budget
+     * below is asserted over all of them rather than over the VERIFIED bundle alone (SUP-1289).
+     */
+    const EDITS = {
+      'a tampered receipt': async (dir: string) => {
         const path = join(dir, 'spans', 'clinic.otlp.json');
         const spans = JSON.parse(await readFile(path, 'utf8')) as unknown;
         const outcome = findAttributeValue(spans, 'cohort.outcome');
@@ -387,7 +393,125 @@ describe('verify over a session the cohort produced', () => {
         // A value the session never wrote, so the edit cannot accidentally be a no-op.
         (outcome as { stringValue: string }).stringValue = 'ADMITTED-BY-EDIT';
         await writeFile(path, `${JSON.stringify(spans, null, 2)}\n`, 'utf8');
+      },
+      'a swapped policy set': async (dir: string) => {
+        // Lab C's set is the demonstration's permissive one; putting it where the Clinic's was is
+        // the swap the storyboard warns about, and it moves the meaning hash.
+        await rm(join(dir, 'policies', 'clinic'), { recursive: true, force: true });
+        await cp(join(dir, 'policies', 'lab-c'), join(dir, 'policies', 'clinic'), { recursive: true });
+      },
+      'a widened token': async (dir: string) => {
+        const names = (await readdir(join(dir, 'tokens'))).filter((name) => name.endsWith('.jwt')).sort();
+        expect(names.length).toBeGreaterThan(0);
+        const path = join(dir, 'tokens', names[0] as string);
+        await writeFile(path, `${widenScope((await readFile(path, 'utf8')).trim())}\n`, 'utf8');
+      },
+      'a mismatched digest': async (dir: string) => {
+        const path = join(dir, 'identity', 'lab-a.json');
+        const document = JSON.parse(await readFile(path, 'utf8')) as { evidenceDigest: string };
+        document.evidenceDigest = 'a'.repeat(64);
+        await writeFile(path, `${JSON.stringify(document)}\n`, 'utf8');
+      },
+      // Lab C is the node step 2 folds: nothing admitted it, so nothing archived its evidence, and
+      // step 3 is where that sentence is printed. Taking its identity document away is the bundle
+      // that used to carry the fold's claim off the frame (SUP-1289, point 3).
+      'a stripped identity document': async (dir: string) => {
+        await rm(join(dir, 'identity', 'lab-c.json'));
+      },
+    } satisfies Record<string, (dir: string) => Promise<void>>;
+
+    type Edit = keyof typeof EDITS;
+
+    const reports = new Map<Edit, VerifyReport>();
+    const edited = (name: Edit): VerifyReport => reports.get(name) as VerifyReport;
+
+    beforeAll(async () => {
+      for (const [name, edit] of Object.entries(EDITS) as Array<[Edit, (dir: string) => Promise<void>]>) {
+        const copy = await mkdtemp(join(tmpdir(), 'cohort-verify-edited-'));
+        await cp(bundleDir, copy, { recursive: true });
+        await edit(copy);
+        await rehash(copy);
+        const result = await verifyBundle(copy, { anchor });
+        // The edit must not be what step 1 notices, or the rest of the claim is untested.
+        expect(result.steps.find((step) => step.id === 'manifest')?.status, renderText(result)).toBe('ok');
+        reports.set(name, result);
+      }
+    }, 120_000);
+
+    /**
+     * The same frame budget, over the bundles that actually have `×` lines on them (SUP-1289).
+     *
+     * SUP-1287 measured the budget over the VERIFIED bundle, which has no failure on it at all — so
+     * the one frame the storyboard's tamper scene is filmed off was the one frame nothing held to
+     * 24 lines. These four are the frames a reader of a broken bundle gets, and the swapped policy
+     * set is why the measurement was worth taking: eleven refused decisions used to print as twelve
+     * `×` lines and spill the transcript to 36.
+     */
+    describe.each(Object.keys(EDITS) as Edit[])('%s, in the frame the tamper scene is filmed in', (name) => {
+      const frame = () => renderText(edited(name), { columns: CAMERA_COLUMNS }).trimEnd().split('\n');
+
+      it('fits 24 lines of 100 characters', () => {
+        const lines = frame();
+        const transcript = lines.join('\n');
+        expect(lines.length, transcript).toBeLessThanOrEqual(CAMERA_LINES);
+        for (const line of lines) expect(widthOf(line), line).toBeLessThanOrEqual(CAMERA_COLUMNS);
       });
+
+      it('wraps nothing, so a line of the transcript is a line of the frame', () => {
+        // The 100-character rule was already held by `wrap()`, which is why nothing enforced the
+        // line count: a line over the width quietly became two, and two of those put the frame
+        // over. A camera wording is built to the width instead, so the two counts agree.
+        expect(frame()).toHaveLength(transcriptOf(edited(name)).length);
+      });
+
+      it('names every party the way the packs do, and every machine value short', () => {
+        const checks = frame().filter((line) => /^[×!]/.test(line));
+        expect(checks.length).toBeGreaterThan(0);
+        for (const line of checks) {
+          // No 20-character run of hex: no span id, digest, key id or exchange hash in full.
+          expect(line, line).not.toMatch(/[0-9a-f]{20,}/);
+          // And no node called by its bundle name where its pack approved a display name for it.
+          for (const organization of ORGANIZATIONS) expect(line, line).not.toContain(`${organization}:`);
+        }
+        // Every full value is still one flag away.
+        expect(renderText(edited(name), { verbose: true })).toMatch(/[0-9a-f]{20,}/);
+      });
+
+      /**
+       * Every folded claim has the line that carries it on the frame.
+       *
+       * `brief: false` says "another finding's camera line says this" — and until SUP-1289 nothing
+       * checked that the other finding existed. Step 2 folds a node's absent evidence bundle into
+       * step 3's sentence about that node; on a bundle where step 3 never reached the node, the
+       * claim left the frame with it. Both sides now name the same `fold`, and this is where that
+       * is cashed in.
+       */
+      it('keeps the carrier of every folded claim on the frame', () => {
+        expect(foldedClaimsCarried(edited(name))).toEqual([]);
+      });
+
+      /**
+       * What the frame gives up when it runs out, said rather than hidden.
+       *
+       * The passes are abridged and counted; a `×` and a `!` line are not abridged at all. This is
+       * the half of that the budget could otherwise be met by cheating on — a transcript that fit
+       * because it stopped printing failures would pass every assertion above it.
+       */
+      it('drops no failure and no unreached clause to fit', () => {
+        const transcript = frame().join('\n');
+        const claims = edited(name)
+          .steps.flatMap((step) => step.findings)
+          .filter((finding) => finding.status !== 'ok')
+          .map((finding) => cameraTextOf(finding))
+          .filter((text): text is string => text !== undefined);
+
+        expect(claims).not.toEqual([]);
+        for (const claim of claims) expect(transcript, claim).toContain(claim);
+      });
+    });
+
+    it('reports a tampered receipt as a signature that does not verify', async () => {
+      const result = edited('a tampered receipt');
 
       expect(result.verdict).toBe('FAILED');
       expect(result.failures.join('\n')).toMatch(/clinic: span [0-9a-f]+ \(handshake\.outcome\)/);
@@ -402,13 +526,8 @@ describe('verify over a session the cohort produced', () => {
       if (out !== undefined) await writeFile(out, `${JSON.stringify(lines, null, 2)}\n`, 'utf8');
     });
 
-    it('reports a swapped policy set as one that does not answer to the hash the receipt names', async () => {
-      const result = await edited(async (dir) => {
-        // Lab C's set is the demonstration's permissive one; putting it where the Clinic's was is
-        // the swap the storyboard warns about, and it moves the meaning hash.
-        await rm(join(dir, 'policies', 'clinic'), { recursive: true, force: true });
-        await cp(join(dir, 'policies', 'lab-c'), join(dir, 'policies', 'clinic'), { recursive: true });
-      });
+    it('reports a swapped policy set as one that does not answer to the hash the receipt names', () => {
+      const result = edited('a swapped policy set');
 
       expect(result.verdict).toBe('FAILED');
       expect(result.failures.join('\n')).toMatch(
@@ -416,26 +535,36 @@ describe('verify over a session the cohort produced', () => {
       );
     });
 
-    it('reports a widened token as a passport refusal, not as a boundary decision', async () => {
-      const result = await edited(async (dir) => {
-        const names = (await readdir(join(dir, 'tokens'))).filter((name) => name.endsWith('.jwt')).sort();
-        expect(names.length).toBeGreaterThan(0);
-        const path = join(dir, 'tokens', names[0] as string);
-        await writeFile(path, `${widenScope((await readFile(path, 'utf8')).trim())}\n`, 'utf8');
-      });
+    it('reports a widened token as a passport refusal, not as a boundary decision', () => {
+      const result = edited('a widened token');
 
       expect(result.verdict).toBe('FAILED');
       expect(result.failures.join('\n')).toMatch(/passport\.(signature|scope-widened|malformed|key-mismatch)/);
       expect(result.failures.join('\n')).not.toMatch(/DECLINED/);
     });
 
-    it('reports a mismatched digest where the digest is compared, not later', async () => {
-      const result = await edited(async (dir) => {
-        const path = join(dir, 'identity', 'lab-a.json');
-        const document = JSON.parse(await readFile(path, 'utf8')) as { evidenceDigest: string };
-        document.evidenceDigest = 'a'.repeat(64);
-        await writeFile(path, `${JSON.stringify(document)}\n`, 'utf8');
-      });
+    /**
+     * The fold of step 2 into step 3, on a bundle where step 3 has nothing to read.
+     *
+     * Step 2 does not print "Lab C brought no evidence bundle" — it folds that into step 3's one
+     * sentence about Lab C, because the absent evidence and the absent observation are one fact
+     * (SUP-1287). Step 3 used to write that sentence only after `identity.json` verified, so a
+     * bundle with no `identity/lab-c.json` printed neither half: step 2 was silent by design and
+     * step 3 never got there. The carrier is now written for every node nothing was re-checked of,
+     * whatever becomes of its document.
+     */
+    it('still says what was re-checked of a node whose identity document is gone', () => {
+      const result = edited('a stripped identity document');
+      const frame = renderText(result, { columns: CAMERA_COLUMNS });
+
+      expect(frame).toContain('Lab C: its identity document is not in the bundle');
+      expect(frame).toContain('Lab C: no archived evidence, no observed key binding');
+      // And the claim step 2 folded is still a claim the report makes in full.
+      expect(result.notProven.join('\n')).toContain('lab-c: evidence/lab-c.bundle.json is not in the bundle');
+    });
+
+    it('reports a mismatched digest where the digest is compared, not later', () => {
+      const result = edited('a mismatched digest');
 
       expect(result.verdict).toBe('FAILED');
       expect(result.failures.join('\n')).toMatch(
@@ -444,6 +573,36 @@ describe('verify over a session the cohort produced', () => {
     });
   });
 });
+
+/**
+ * The folded claims whose carrier is **not** on the frame, which must be none of them.
+ *
+ * `brief: false` says "another finding's camera line says this", and until SUP-1289 nothing checked
+ * that the other finding existed. Step 2 folds a node's absent evidence bundle into step 3's one
+ * sentence about that node; on a bundle where step 3 never reached the node, the claim left the
+ * frame with it. Both sides now name the same `Finding.fold`, and this is where that is cashed in
+ * — a fold with no key, a key no printed finding declares, and a carrier the default form does not
+ * print are all the same defect, so they come back as one list.
+ */
+function foldedClaimsCarried(report: VerifyReport): string[] {
+  const findings = report.steps.flatMap((step) => step.findings);
+  const onTheFrame = new Set(transcriptOf(report).map((line) => line.text));
+  const folded = findings.filter((finding) => finding.brief === false);
+  expect(folded.length, 'the bundle folds at least one claim').toBeGreaterThan(0);
+
+  return folded
+    .filter((claim) => {
+      if (typeof claim.fold !== 'string') return true;
+      return !findings.some(
+        (carrier) =>
+          carrier !== claim &&
+          carrier.fold === claim.fold &&
+          (cameraTextOf(carrier) ?? '') !== '' &&
+          onTheFrame.has(cameraTextOf(carrier) as string),
+      );
+    })
+    .map((claim) => claim.line);
+}
 
 /** The repository root, from `apps/verify/src/__tests__`. */
 function repoRoot(): string {

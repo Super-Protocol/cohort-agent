@@ -2,6 +2,7 @@ import { narrowingViolations, verifyPassportChain } from '@cohort-agent/passport
 import { type IdentityDocument, importPublicKey as importIdentityKey, svidOf } from '@cohort-agent/peer-attestation';
 import { type PassportClaims, passportClaimsSchema } from '@cohort-agent/schemas';
 import { compactVerify, decodeJwt, decodeProtectedHeader } from 'jose';
+import { type DisplayNames, fit, handle } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -9,6 +10,8 @@ import { type Receipt, text } from '../spans.js';
 export interface PassportCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   receipts: readonly Receipt[];
   documents: ReadonlyMap<string, IdentityDocument>;
   window: { startedAt: number; endedAt: number };
@@ -80,7 +83,11 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
   const walked = new Set(chains.flat().map((link) => link.jti));
   for (const token of tokens) {
     if (!walked.has(token.jti)) {
-      step.fail(`${BUNDLE.token(token.jti)} is part of no chain that ends anywhere; its links name each other`);
+      step.fail(
+        `${BUNDLE.token(token.jti)} is part of no chain that ends anywhere; its links name each other`,
+        undefined,
+        fit(`passport ${handle(token.jti)} is part of no chain that ends anywhere`),
+      );
     }
   }
 }
@@ -96,14 +103,18 @@ function readTokens(params: PassportCheckParams): ArchivedToken[] {
   for (const jti of bundle.tokenJtis) {
     const token = bundle.text(BUNDLE.token(jti))?.trim();
     if (token === undefined || token.length === 0) {
-      step.fail(`${BUNDLE.token(jti)} is empty`);
+      step.fail(`${BUNDLE.token(jti)} is empty`, undefined, `passport ${handle(jti)} is empty`);
       continue;
     }
     let claims: unknown;
     try {
       claims = decodeJwt(token);
     } catch (cause) {
-      step.fail(`${BUNDLE.token(jti)} is not a JWT: ${messageOf(cause)}`);
+      step.fail(
+        `${BUNDLE.token(jti)} is not a JWT: ${messageOf(cause)}`,
+        undefined,
+        fit(`passport ${handle(jti)} is not a JWT`),
+      );
       continue;
     }
     const parsed = passportClaimsSchema.safeParse(claims);
@@ -112,11 +123,17 @@ function readTokens(params: PassportCheckParams): ArchivedToken[] {
         `${BUNDLE.token(jti)} does not match the published passport claims: ${parsed.error.issues
           .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
           .join('; ')}`,
+        undefined,
+        fit(`passport ${handle(jti)} does not match the published passport claims`),
       );
       continue;
     }
     if (parsed.data.jti !== jti) {
-      step.fail(`${BUNDLE.token(jti)} carries jti ${parsed.data.jti}`);
+      step.fail(
+        `${BUNDLE.token(jti)} carries jti ${parsed.data.jti}`,
+        undefined,
+        `passport ${handle(jti)} carries another jti`,
+      );
       continue;
     }
     tokens.push({ jti, token, claims: parsed.data });
@@ -171,9 +188,10 @@ async function readProofs(
   for (const key of bundle.under('handshake')) {
     if (!key.endsWith('.prove.jws')) continue;
     const peer = key.slice('handshake/'.length, -'.prove.jws'.length);
+    const who = params.names.ofHost(peer);
     const jws = bundle.text(key)?.trim();
     if (jws === undefined || jws.length === 0) {
-      step.fail(`${key} is empty`);
+      step.fail(`${key} is empty`, undefined, fit(`${who}: its stored HandshakeProve is empty`));
       continue;
     }
 
@@ -181,13 +199,21 @@ async function readProofs(
     try {
       kid = decodeProtectedHeader(jws).kid;
     } catch (cause) {
-      step.fail(`${key} is not a compact JWS: ${messageOf(cause)}`);
+      step.fail(
+        `${key} is not a compact JWS: ${messageOf(cause)}`,
+        undefined,
+        fit(`${who}: its stored HandshakeProve is not a compact JWS`),
+      );
       continue;
     }
 
     const document = [...params.documents.values()].find((candidate) => candidate.keys.identity.kid === kid);
     if (document === undefined) {
-      step.fail(`${key} is signed by ${String(kid)}, which no verified identity document in this bundle lists`);
+      step.fail(
+        `${key} is signed by ${String(kid)}, which no verified identity document in this bundle lists`,
+        undefined,
+        fit(`${who}: its HandshakeProve is signed by a key no verified document here lists`),
+      );
       continue;
     }
 
@@ -197,16 +223,28 @@ async function readProofs(
       const verified = await compactVerify(jws, identityKey, { algorithms: ['ES256'] });
       binding = JSON.parse(new TextDecoder().decode(verified.payload)) as typeof binding;
     } catch (cause) {
-      step.fail(`${key} does not verify with ${document.hostname}'s identity key: ${messageOf(cause)}`);
+      step.fail(
+        `${key} does not verify with ${document.hostname}'s identity key: ${messageOf(cause)}`,
+        undefined,
+        fit(`${who}: its HandshakeProve does not verify with its own identity key`),
+      );
       continue;
     }
 
     if (binding.callerHost !== document.hostname) {
-      step.fail(`${key} is signed by ${document.hostname} and names caller ${String(binding.callerHost)}`);
+      step.fail(
+        `${key} is signed by ${document.hostname} and names caller ${String(binding.callerHost)}`,
+        undefined,
+        fit(`${who}: its HandshakeProve names another caller than the host that signed it`),
+      );
       continue;
     }
     if (typeof binding.exchangeHash !== 'string' || typeof binding.calleeHost !== 'string') {
-      step.fail(`${key} does not cover a handshake binding`);
+      step.fail(
+        `${key} does not cover a handshake binding`,
+        undefined,
+        fit(`${who}: its HandshakeProve does not cover a handshake binding`),
+      );
       continue;
     }
 
@@ -233,15 +271,24 @@ async function checkChain(
   const { step, chain } = args;
   const leaf = chain[chain.length - 1] as ArchivedToken;
   const where = `task ${leaf.claims.task.id} (${chain.map((link) => link.jti).join(' -> ')})`;
+  // The task, and nothing about which links it was assembled from: a frame has the task handle to
+  // tell one chain from another, and `--verbose` has the chain itself.
+  const shown = `task ${handle(leaf.claims.task.id)}`;
 
   if (chain[0]?.claims.task.depth !== 0) {
     const first = chain[0];
-    step.missing(
+    const cycle =
       first !== undefined &&
-        first.claims.task.parentJti !== undefined &&
-        byJtiOf(chain).has(first.claims.task.parentJti)
+      first.claims.task.parentJti !== undefined &&
+      byJtiOf(chain).has(first.claims.task.parentJti);
+    step.missing(
+      cycle
         ? `${where}: the links name each other in a cycle, so there is no chain to walk back`
         : `${where}: the chain's root is not in the bundle, so narrowing cannot be checked back to the originating request`,
+      undefined,
+      cycle
+        ? fit(`${shown}: the links name each other in a cycle, so there is no chain to walk back`)
+        : fit(`${shown}: the chain's root is not in the bundle, so narrowing cannot be checked back`),
     );
     return undefined;
   }
@@ -260,6 +307,10 @@ async function checkChain(
       sameKey
         ? `${where}: the key the leaf is bound to signed a proof in this bundle, but none for exchange ${leaf.claims.exchange.hash}`
         : `${where}: no stored HandshakeProve is signed by ${leaf.claims.cnf.jkt}, the key the leaf is bound to`,
+      undefined,
+      sameKey
+        ? fit(`${shown}: no stored HandshakeProve for exchange ${handle(leaf.claims.exchange.hash)}`)
+        : fit(`${shown}: no stored HandshakeProve signed by the key the leaf is bound to`),
     );
   }
 
@@ -288,7 +339,11 @@ async function checkChain(
   });
 
   if (!verdict.ok) {
-    step.fail(`${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`);
+    step.fail(
+      `${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`,
+      undefined,
+      fit(`${shown}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`),
+    );
     return undefined;
   }
 
@@ -299,7 +354,11 @@ async function checkChain(
     const parent = (chain[index - 1] as ArchivedToken).claims.scope;
     const child = (chain[index] as ArchivedToken).claims.scope;
     if (narrowingViolations(parent, child).length > 0) {
-      step.fail(`${where}: link ${index} widens the scope it was delegated`);
+      step.fail(
+        `${where}: link ${index} widens the scope it was delegated`,
+        undefined,
+        fit(`${shown}: link ${index} widens the scope it was delegated`),
+      );
       return undefined;
     }
     moves.push(`k≥${child.kMin} width≥${child.roundingWidthMin}`);
@@ -307,7 +366,11 @@ async function checkChain(
 
   const audience = [...args.documents.entries()].find(([, document]) => svidOf(document) === leaf.claims.aud);
   if (audience === undefined) {
-    step.notProven(`${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`);
+    step.notProven(
+      `${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`,
+      undefined,
+      fit(`${shown}: the leaf is addressed to a node this bundle does not publish`),
+    );
   }
 
   step.pass(
@@ -323,7 +386,11 @@ async function checkChain(
         text(receipt.attributes['token.jti']) === link.jti,
     );
     if (named.length === 0) {
-      step.notProven(`${where}: no passport.issue or passport.verify receipt names link ${link.jti}`);
+      step.notProven(
+        `${where}: no passport.issue or passport.verify receipt names link ${link.jti}`,
+        undefined,
+        fit(`${shown}: no passport receipt names link ${handle(link.jti)}`),
+      );
     }
   }
 

@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { CAMERA_COLUMNS, plural, widthOf } from './brief.js';
+import { CAMERA_COLUMNS, CAMERA_LINES, plural, widthOf } from './brief.js';
 import type { Finding, StepStatus, VerifyReport } from './report.js';
 
 /**
@@ -71,12 +71,25 @@ export interface RenderOptions {
  */
 export function linesOf(report: VerifyReport, options: RenderOptions = {}): VerifyLine[] {
   const body: VerifyLine[] = [];
+  const said = new Set<string>();
 
   for (const step of report.steps) {
     for (const finding of step.findings) {
-      const text = options.verbose === true ? finding.line : briefTextOf(finding);
+      const text = options.verbose === true ? finding.line : cameraTextOf(finding);
       if (text === undefined) continue;
-      body.push({ kind: KIND[finding.status], text });
+      const kind = KIND[finding.status];
+      // The same sentence, said once.
+      //
+      // A camera wording is the claim and not the finding: eleven decisions of one organization
+      // that could not be replayed because its policy set does not load are eleven findings and one
+      // sentence, and eleven copies of that sentence is a frame saying nothing eleven times. Only
+      // the default form does this — `--verbose` and `--json` carry every finding, with the span,
+      // the probe and the file name that tell them apart (SUP-1289).
+      if (options.verbose !== true) {
+        if (said.has(`${kind}\u0000${text}`)) continue;
+        said.add(`${kind}\u0000${text}`);
+      }
+      body.push({ kind, text });
     }
   }
 
@@ -97,7 +110,44 @@ export function linesOf(report: VerifyReport, options: RenderOptions = {}): Veri
  */
 function grouped(body: readonly VerifyLine[]): VerifyLine[] {
   const of = (...kinds: Array<VerifyLine['kind']>) => body.filter((line) => kinds.includes(line.kind));
-  return [...of('fail'), ...of('ok'), ...of('warn', 'headline', 'dim')];
+  const failures = of('fail');
+  const holds = of('ok');
+  const unproven = of('warn', 'headline', 'dim');
+  return [...failures, ...abridged(holds, failures.length + unproven.length), ...unproven];
+}
+
+/**
+ * The passes a frame has room for, and a counted line in place of the rest.
+ *
+ * A VERIFIED bundle fits: SUP-1287 measured it, and the wordings are built to the budget. A hostile
+ * one need not — a swapped policy set refuses eleven decisions, and an identity document that does
+ * not verify takes a node's spans and two passport audiences with it. Something then has to give,
+ * and what gives is **never** a `×` or a `!` line: a reader of a NOT VERIFIED frame came for what is
+ * wrong and for what this run could not reach, and a transcript that abbreviated those away to keep
+ * a pass on screen would be the one failure mode this tool exists to rule out.
+ *
+ * So the passes give way, from the end, and the frame says how many and where to read them. The
+ * count is the honest part: `SceneFrame` hides what does not fit without saying so, and a frame
+ * that quietly lost three lines to CSS is a frame nobody can check (Design Engineer, SUP-1289).
+ *
+ * A bundle whose failures alone outrun the frame is left to overflow: at that point the default
+ * form is the wrong form for it, and dropping a failure to fit would be worse than a long
+ * transcript.
+ */
+function abridged(holds: readonly VerifyLine[], others: number): VerifyLine[] {
+  // The verdict and the closing summary, which are not findings and are never dropped.
+  const room = CAMERA_LINES - 2 - others;
+  // `Math.max` because a frame the failures have already filled has no room to give: there is then
+  // nothing to abridge, and "0 passing checks not on this frame" is not a line anybody needs.
+  if (holds.length <= Math.max(room, 0)) return [...holds];
+  const kept = holds.slice(0, Math.max(room - 1, 0));
+  return [
+    ...kept,
+    {
+      kind: 'dim',
+      text: `${plural(holds.length - kept.length, 'passing check')} not on this frame; --verbose prints them`,
+    },
+  ];
 }
 
 /**
@@ -105,10 +155,13 @@ function grouped(body: readonly VerifyLine[]): VerifyLine[] {
  *
  * A pass is a detail unless a step marked it as one of the scene's facts; everything else is
  * printed, in the step's camera wording where it wrote one. `brief: false` is the one case a
- * claim is not printed here, and only because another finding's camera line carries it (the
- * `Finding.brief` doc says which).
+ * claim is not printed here, and only because another finding's camera line carries it — the one
+ * that declares the same `Finding.fold`.
+ *
+ * Exported because the suite asks the same question the renderer does: for every folded claim, is
+ * the line that carries it on the frame (SUP-1289)?
  */
-function briefTextOf(finding: Finding): string | undefined {
+export function cameraTextOf(finding: Finding): string | undefined {
   if (finding.brief === false) return undefined;
   if (typeof finding.brief === 'string') return finding.brief;
   if (finding.brief === true) return finding.line;

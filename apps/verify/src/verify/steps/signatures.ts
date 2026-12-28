@@ -1,5 +1,6 @@
 import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
 import { importPublicKey, jcs, verifyDetached } from '@cohort-agent/receipts';
+import { type DisplayNames, digestHandle, fit, handle, plural } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { nodeFactsOf, type Receipt, signaturesOf } from '../spans.js';
@@ -10,6 +11,8 @@ const encoder = new TextEncoder();
 export interface SignatureCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   /** Receipts grouped by the node that wrote them. */
   byNode: ReadonlyMap<string, readonly Receipt[]>;
   documents: ReadonlyMap<string, IdentityDocument>;
@@ -39,9 +42,14 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
   const whole = { nodes: [] as string[], spans: 0 };
 
   for (const [node, receipts] of params.byNode) {
+    const name = params.names.ofNode(node);
     const signatures = signaturesOf(bundle, node);
     if (signatures === undefined) {
-      step.missing(`${node}: ${BUNDLE.signatures(node)} is not in the bundle, so no span of it is checkable`);
+      step.missing(
+        `${node}: ${BUNDLE.signatures(node)} is not in the bundle, so no span of it is checkable`,
+        undefined,
+        fit(`${name}: its signatures file is not in the bundle, so no span of it is checkable`),
+      );
       continue;
     }
 
@@ -49,6 +57,8 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
     if (document === undefined) {
       step.missing(
         `${node}: no verified identity document, so there is no receipt key to check ${receipts.length} span(s) with`,
+        undefined,
+        fit(`${name}: no verified identity document, so ${plural(receipts.length, 'span')} cannot be checked`),
       );
       continue;
     }
@@ -57,7 +67,11 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
     try {
       receiptKey = await importPublicKey(document.keys.receipt.jwk);
     } catch (cause) {
-      step.fail(`${node}: the receipt key in identity.json is unusable: ${messageOf(cause)}`);
+      step.fail(
+        `${node}: the receipt key in identity.json is unusable: ${messageOf(cause)}`,
+        undefined,
+        fit(`${name}: the receipt key its identity document publishes is unusable`),
+      );
       continue;
     }
 
@@ -66,7 +80,11 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
     for (const receipt of receipts) {
       const jws = signatures.get(receipt.spanId);
       if (jws === undefined) {
-        step.fail(`${node}: span ${receipt.spanId || '<no span id>'} (${receipt.name}) has no signature`);
+        step.fail(
+          `${node}: span ${receipt.spanId || '<no span id>'} (${receipt.name}) has no signature`,
+          undefined,
+          fit(`${name}: span ${handle(receipt.spanId) || '<no span id>'} (${receipt.name}) has no signature`),
+        );
         broken += 1;
         continue;
       }
@@ -74,18 +92,30 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
       try {
         verified = await verifyDetached(jws, encoder.encode(jcs(receipt.payload)), receiptKey);
       } catch (cause) {
-        step.fail(`${node}: span ${receipt.spanId} (${receipt.name}) could not be checked: ${messageOf(cause)}`);
+        step.fail(
+          `${node}: span ${receipt.spanId} (${receipt.name}) could not be checked: ${messageOf(cause)}`,
+          undefined,
+          fit(`${name}: span ${handle(receipt.spanId)} (${receipt.name}) could not be checked`),
+        );
         broken += 1;
         continue;
       }
       if (!verified.ok) {
-        step.fail(`${node}: span ${receipt.spanId} (${receipt.name}): ${verified.reason}`);
+        step.fail(
+          `${node}: span ${receipt.spanId} (${receipt.name}): ${verified.reason}`,
+          undefined,
+          fit(`${name}: span ${handle(receipt.spanId)} (${receipt.name}): ${verified.reason}`),
+        );
         broken += 1;
         continue;
       }
       if (verified.kid !== document.keys.receipt.kid) {
         step.fail(
           `${node}: span ${receipt.spanId} (${receipt.name}) was signed by ${String(verified.kid)}, a key identity.json does not list`,
+          undefined,
+          fit(
+            `${name}: span ${handle(receipt.spanId)} (${receipt.name}) was signed by a key its document does not list`,
+          ),
         );
         broken += 1;
         continue;
@@ -95,11 +125,15 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
 
     const orphans = [...signatures.keys()].filter((spanId) => !receipts.some((receipt) => receipt.spanId === spanId));
     for (const spanId of orphans) {
-      step.fail(`${node}: a signature covers span ${spanId}, which is not in ${BUNDLE.spans(node)}`);
+      step.fail(
+        `${node}: a signature covers span ${spanId}, which is not in ${BUNDLE.spans(node)}`,
+        undefined,
+        fit(`${name}: a signature covers span ${handle(spanId)}, which its spans file does not carry`),
+      );
       broken += 1;
     }
 
-    broken += bindingFindings({ step, node, receipts, document, sessionId: params.sessionId });
+    broken += bindingFindings({ step, node, name, receipts, document, sessionId: params.sessionId });
 
     if (broken === 0) {
       // What the binding rests on, said exactly. The chain is span → receipt key → `identity.json`
@@ -146,11 +180,13 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
 function bindingFindings(args: {
   step: StepRecorder;
   node: string;
+  /** The node, as the frame calls it. */
+  name: string;
   receipts: readonly Receipt[];
   document: IdentityDocument;
   sessionId: string;
 }): number {
-  const { step, node, receipts, document } = args;
+  const { step, node, name, receipts, document } = args;
   const expectedDigest = hexDigest(document.evidenceDigest);
   let broken = 0;
 
@@ -159,6 +195,10 @@ function bindingFindings(args: {
     if (hexDigest(facts.evidenceDigest ?? '') !== expectedDigest) {
       step.fail(
         `${node}: span ${receipt.spanId} (${receipt.name}) names evidence ${String(facts.evidenceDigest)} where identity.json names ${document.evidenceDigest}`,
+        undefined,
+        fit(
+          `${name}: span ${handle(receipt.spanId)} names evidence ${digestHandle(String(facts.evidenceDigest))}, its document names ${digestHandle(document.evidenceDigest)}`,
+        ),
       );
       broken += 1;
       break;
@@ -166,6 +206,8 @@ function bindingFindings(args: {
     if (facts.evidenceHost !== document.hostname) {
       step.fail(
         `${node}: span ${receipt.spanId} (${receipt.name}) names host ${String(facts.evidenceHost)} where identity.json names ${document.hostname}`,
+        undefined,
+        fit(`${name}: span ${handle(receipt.spanId)} names another host than its identity document does`),
       );
       broken += 1;
       break;
@@ -173,6 +215,8 @@ function bindingFindings(args: {
     if (facts.sessionId !== args.sessionId) {
       step.fail(
         `${node}: span ${receipt.spanId} (${receipt.name}) belongs to session ${String(facts.sessionId)}, not to ${args.sessionId}`,
+        undefined,
+        fit(`${name}: span ${handle(receipt.spanId)} belongs to another session`),
       );
       broken += 1;
       break;

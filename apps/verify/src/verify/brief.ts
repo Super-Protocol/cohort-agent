@@ -32,6 +32,23 @@ export function short(value: string, characters: number): string {
   return value.slice(0, characters);
 }
 
+/**
+ * A span id, exchange hash, `jti`, PSI run, key id or TLS fingerprint, as the default form prints it.
+ *
+ * Written once rather than in the two dozen places a failure names one (SUP-1289): the length these
+ * agree on is what lets a reader of the frame see that two lines are about the same span. The
+ * `sha256/` a receipt prefixes a base64url digest with is dropped first — it is the same seven
+ * characters on every value, so keeping it would leave one character of the digest itself.
+ */
+export function handle(value: string): string {
+  return short(value.replace(/^sha256\//, ''), HANDLE_CHARS);
+}
+
+/** A deployment digest, as the default form prints it. Longer than a handle, by the same rule. */
+export function digestHandle(value: string): string {
+  return short(value.replace(/^sha256\//, ''), DIGEST_CHARS);
+}
+
 /** How wide a line is on screen, in characters rather than in UTF-16 units. */
 export function widthOf(text: string): number {
   return [...text].length;
@@ -119,6 +136,19 @@ export function refusalWords(reason: string): string {
   // is a policy id a reader greps the repository for.
   const words = stripped.includes(' ') ? stripped : stripped.replace(/[._-]/g, ' ');
   return /^[A-Z][a-z]/.test(words) ? `${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
+}
+
+/**
+ * The fold a node's "nothing of it was re-checked" claim belongs to.
+ *
+ * Two steps write into it: step 2 folds its "no evidence bundle, and none was required" line away,
+ * and step 3 is where the sentence is actually printed, because on a frame the absent evidence and
+ * the absent observation are one fact about one node (SUP-1287). Naming the fold is what keeps the
+ * fold honest — step 3 has to emit the carrier for every node it is true of, whatever became of
+ * that node's identity document, and the suite checks that it did (SUP-1289).
+ */
+export function nothingRechecked(node: string): string {
+  return `nothing-rechecked:${node}`;
 }
 
 /** `6 roots`, `1 root`: a count on camera is read aloud, and `root(s)` is not a word. */
