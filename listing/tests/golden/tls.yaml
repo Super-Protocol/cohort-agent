@@ -5,7 +5,7 @@ kind: Secret
 metadata:
   name: cohort-cohort-agent-pack
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -25,7 +25,7 @@ kind: Secret
 metadata:
   name: cohort-cohort-agent-policies
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -44,7 +44,7 @@ kind: ConfigMap
 metadata:
   name: cohort-cohort-agent-public
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -63,7 +63,7 @@ kind: Service
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -85,7 +85,7 @@ kind: Deployment
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -104,7 +104,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: cohort-agent-0.1.0
+        helm.sh/chart: cohort-agent-0.1.1
         app.kubernetes.io/name: cohort-agent
         app.kubernetes.io/instance: cohort
         app.kubernetes.io/version: "0.1.0"
@@ -294,7 +294,7 @@ kind: Ingress
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.0
+    helm.sh/chart: cohort-agent-0.1.1
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
