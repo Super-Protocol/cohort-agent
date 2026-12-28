@@ -1,0 +1,200 @@
+[
+  {
+    "uid": {
+      "type": "Cohort::Agent",
+      "id": "spiffe://cohort-rec-clinic.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35"
+    },
+    "attrs": {
+      "role": "clinic",
+      "deploymentDigest": "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "clinic"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Agent",
+      "id": "spiffe://cohort-rec-lab-a.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35"
+    },
+    "attrs": {
+      "role": "laboratory",
+      "deploymentDigest": "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "lab-a"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Agent",
+      "id": "spiffe://cohort-rec-lab-b.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35"
+    },
+    "attrs": {
+      "role": "laboratory",
+      "deploymentDigest": "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "lab-b"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Agent",
+      "id": "spiffe://cohort-rec-lab-c.conf-apps.superprotocol.dev/cohort-agent/node/a07a53b0a166"
+    },
+    "attrs": {
+      "role": "laboratory",
+      "deploymentDigest": "a07a53b0a1669ff5ecb9bd9bac48cef602d436c15f2ab156d24a43a5f721061e"
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "lab-c"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Agent",
+      "id": "spiffe://cohort-rec-pharma.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35"
+    },
+    "attrs": {
+      "role": "sponsor",
+      "deploymentDigest": "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "pharma"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::AttributeClass",
+      "id": "age.band"
+    },
+    "attrs": {
+      "sensitivity": "low"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::AttributeClass",
+      "id": "biomarker.x.presence"
+    },
+    "attrs": {
+      "sensitivity": "clinical"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::AttributeClass",
+      "id": "dx.c50"
+    },
+    "attrs": {
+      "sensitivity": "clinical"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::Dataset",
+      "id": "clinic-records"
+    },
+    "attrs": {
+      "attributeClasses": [
+        "age.band",
+        "biomarker.x.presence",
+        "dx.c50"
+      ],
+      "synthetic": true
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "clinic"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Dataset",
+      "id": "lab-c-assays"
+    },
+    "attrs": {
+      "attributeClasses": [
+        "lab-c.assay.result"
+      ],
+      "synthetic": true
+    },
+    "parents": [
+      {
+        "type": "Cohort::Organization",
+        "id": "lab-c"
+      }
+    ]
+  },
+  {
+    "uid": {
+      "type": "Cohort::Organization",
+      "id": "clinic"
+    },
+    "attrs": {
+      "trustDomain": "cohort-rec-clinic.conf-apps.superprotocol.dev"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::Organization",
+      "id": "lab-a"
+    },
+    "attrs": {
+      "trustDomain": "cohort-rec-lab-a.conf-apps.superprotocol.dev"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::Organization",
+      "id": "lab-b"
+    },
+    "attrs": {
+      "trustDomain": "cohort-rec-lab-b.conf-apps.superprotocol.dev"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::Organization",
+      "id": "lab-c"
+    },
+    "attrs": {
+      "trustDomain": "cohort-rec-lab-c.conf-apps.superprotocol.dev"
+    },
+    "parents": []
+  },
+  {
+    "uid": {
+      "type": "Cohort::Organization",
+      "id": "pharma"
+    },
+    "attrs": {
+      "trustDomain": "cohort-rec-pharma.conf-apps.superprotocol.dev"
+    },
+    "parents": []
+  }
+]
