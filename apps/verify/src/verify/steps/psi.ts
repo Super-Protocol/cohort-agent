@@ -1,4 +1,5 @@
 import type { CohortResult } from '@cohort-agent/schemas';
+import type { DisplayNames } from '../brief.js';
 import type { Bundle } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -6,6 +7,8 @@ import { type Receipt, text } from '../spans.js';
 export interface PsiCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   receipts: readonly Receipt[];
 }
 
@@ -78,6 +81,8 @@ export function checkPsi(params: PsiCheckParams): void {
     if (!broken) {
       step.headline(
         `${run.node}: ${text(run.attributes['psi.protocol']) ?? 'psi'} run ${run.spanId}, result hash matches the CohortResult provenance, own set ${sizeBucket}`,
+        undefined,
+        `${params.names.ofNode(run.node)}  PSI result hash matches the CohortResult provenance`,
       );
     }
   }

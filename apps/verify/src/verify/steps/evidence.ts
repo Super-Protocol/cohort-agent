@@ -9,6 +9,7 @@ import {
 } from '@super-protocol/swarm-attestation';
 import { verifyRootCertificate } from '../../pin-root/root-quote.js';
 import { sameKey, type TrustAnchor } from '../anchor.js';
+import { type DisplayNames, evidenceLine, plural } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
@@ -19,6 +20,8 @@ const SESSION_WINDOW_SLACK_MS = 5 * 60_000;
 export interface EvidenceCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   trusts: readonly LoadedTrust[];
   /** The officer keys and pinned roots this bundle is held to, from outside it. */
   anchor: TrustAnchor;
@@ -48,6 +51,14 @@ export interface VerifiedNode {
 export interface EvidenceOutcome {
   /** Nodes whose evidence verified, by node name, with what it attests to. */
   verified: Map<string, VerifiedNode>;
+  /**
+   * The nodes an admitted session makes an evidence bundle required for.
+   *
+   * Carried out of the step so that a later one can tell the two absences apart: a node refused
+   * before anything was archived is "refused, nothing to re-check", and a node that took part in an
+   * admitted session and brought no evidence is a bundle with a part left out.
+   */
+  required: ReadonlySet<string>;
   /** The roots the anchor pins and the bundle carries. Step 9 uses this very list. */
   roots: readonly TrustedRoot[];
 }
@@ -78,20 +89,39 @@ export async function checkEvidence(params: EvidenceCheckParams): Promise<Eviden
 
   anchorTrustSections(params);
 
-  const roots = await pinnedRoots(params);
+  const gaps: QuoteGap[] = [];
+  const roots = await pinnedRoots(params, gaps);
+  foldQuoteGaps(step, gaps);
   if (roots.length === 0 && params.hosts.size > 0) {
     step.missing('the bundle pins no cloud root, so no evidence bundle can be checked against one');
   }
 
+  const chains = { pinned: 0, unpinned: 0 };
   for (const [node, hostname] of params.hosts) {
-    await checkNode({ ...params, node, hostname, roots, verified });
+    await checkNode({ ...params, node, hostname, roots, verified, chains });
+  }
+
+  // The clause the per-node lines no longer repeat: a root is pinned per cloud, four nodes of two
+  // clouds said it four times, and the camera has better uses for those characters. Said once, over
+  // the nodes it is true of — "every" only when no node's evidence chained anywhere else.
+  if (roots.length > 0 && chains.pinned > 0) {
+    step.headline(
+      chains.unpinned === 0
+        ? `${plural(roots.length, 'cloud root')} pinned by their officers, every node's evidence chains to one`
+        : `${plural(roots.length, 'cloud root')} pinned by their officers, ${chains.pinned} of ${chains.pinned + chains.unpinned} nodes' evidence chaining to one`,
+      { pinned: chains.pinned, unpinned: chains.unpinned },
+    );
   }
 
   if (params.hosts.size === 0) {
     step.missing('the bundle names no node whose evidence could be checked');
   }
 
-  return { verified, roots: roots.map((root) => ({ name: root.name, pem: root.pem })) };
+  return {
+    verified,
+    required: params.requiredNodes,
+    roots: roots.map((root) => ({ name: root.name, pem: root.pem })),
+  };
 }
 
 /**
@@ -161,7 +191,7 @@ interface PinnedRootPem extends TrustedRoot {
  * would otherwise be a root a reader supplies to themselves, and "verified against the root that
  * came with the bundle" is the one sentence this tool must not be able to say.
  */
-async function pinnedRoots(params: EvidenceCheckParams): Promise<PinnedRootPem[]> {
+async function pinnedRoots(params: EvidenceCheckParams, gaps: QuoteGap[]): Promise<PinnedRootPem[]> {
   const { bundle, step, trusts } = params;
   const roots: PinnedRootPem[] = [];
 
@@ -189,10 +219,29 @@ async function pinnedRoots(params: EvidenceCheckParams): Promise<PinnedRootPem[]
 
     roots.push({ cloud, name: rootName, pem, fingerprint });
     step.pass(`root for ${cloud} ${fingerprint} pinned by ${pinnedBy.map((trust) => trust.organization).join(', ')}`);
-    await checkRootQuote({ ...params, rootName, cloud, pem, pinnedBy });
+    await checkRootQuote({ ...params, rootName, cloud, pem, pinnedBy, gaps });
   }
 
   return roots;
+}
+
+/**
+ * A clause of a root quote this run did not reach, as the default form groups them.
+ *
+ * One line per *reason*, not one per root: six roots of the same two clouds carry the same gap for
+ * the same reason, and six lines saying so is six lines the closing scene does not have. The reason
+ * and the count stay on screen; which root, and the OID, are in `--verbose` (SUP-1287).
+ */
+interface QuoteGap {
+  camera: string;
+}
+
+function foldQuoteGaps(step: StepRecorder, gaps: readonly QuoteGap[]): void {
+  const counts = new Map<string, number>();
+  for (const gap of gaps) counts.set(gap.camera, (counts.get(gap.camera) ?? 0) + 1);
+  // Printed by both forms: the reason and the count are the whole of what this says, and
+  // `--verbose` has the per-root lines above it.
+  for (const [camera, roots] of counts) step.notProven(`${camera}, ${plural(roots, 'root')}`, { roots });
 }
 
 /** The root's embedded TEE quote, re-checked as far as this run can, against the pin-time verdict. */
@@ -204,6 +253,7 @@ async function checkRootQuote(args: {
   cloud: string;
   pem: string;
   pinnedBy: readonly LoadedTrust[];
+  gaps: QuoteGap[];
 }): Promise<void> {
   const { bundle, step, pem } = args;
   // The file's own name, not the cloud's: a cloud may have several roots during a rotation, and
@@ -223,7 +273,8 @@ async function checkRootQuote(args: {
     // bundle rather than a refuted claim, and the officer-signed pin-time verdict beside it is
     // still what admitted the root — so it is printed as not proven, with the reason.
     if (/no TEE evidence/.test(verdict.error)) {
-      step.notProven(`root quote for ${cloud}: not re-checked — ${verdict.error}`);
+      args.gaps.push({ camera: 'Root quotes: no TEE evidence to re-check, the pin-time verdict stands' });
+      step.notProven(`root quote for ${cloud}: not re-checked — ${verdict.error}`, undefined, false);
     } else {
       step.fail(`root quote for ${cloud}: ${verdict.error}`);
     }
@@ -242,9 +293,11 @@ async function checkRootQuote(args: {
     .filter(([, value]) => value === 'not-evaluated')
     .map(([clause]) => clause);
   if (unevaluated.length > 0) {
+    args.gaps.push({ camera: 'Root TCB status, revocation and registry: not proven offline (--collateral)' });
     step.notProven(
       `root quote for ${cloud}: ${unevaluated.join(', ')} need Intel's collateral, the measurement registry and MAA (SUP-1268)`,
       { pinTimeVerdict: recorded ?? null },
+      false,
     );
   }
 }
@@ -255,6 +308,8 @@ async function checkNode(
     hostname: string;
     roots: readonly PinnedRootPem[];
     verified: EvidenceOutcome['verified'];
+    /** Counted for the one line that states the root pinning for the run. */
+    chains: { pinned: number; unpinned: number };
   },
 ): Promise<void> {
   const { bundle, step, node, hostname, roots } = args;
@@ -266,8 +321,12 @@ async function checkNode(
     const line = `${node}: ${bundleFile} is not in the bundle, so its Deployment Evidence cannot be re-checked`;
     // Required for a node that took part in an admitted session; legitimately absent for one that
     // was refused before there was anything to archive, which is the storyboard's Lab C.
+    //
+    // On camera the absence is said once, by step 3, together with whether any peer observed this
+    // node's key binding: both are the same fact about the same node — nothing of it was re-checked
+    // here — and ADR-001's "refused, nothing to re-check" is one sentence, not two (SUP-1287).
     if (required) step.missing(line);
-    else step.notProven(`${line} (no receipt records an admitted session with it)`);
+    else step.notProven(`${line} (no receipt records an admitted session with it)`, undefined, false);
     return;
   }
 
@@ -344,6 +403,8 @@ async function checkNode(
   }
 
   const matched = roots.find((root) => root.fingerprint === result.matchedRoot.fingerprint);
+  if (matched === undefined) args.chains.unpinned += 1;
+  else args.chains.pinned += 1;
   const digest = hexDigest(payload.evidenceDigest);
   if (digest === '') {
     step.fail(`${node}: evidence digest ${String(payload.evidenceDigest)} is neither hex nor sha256/<base64url>`);
@@ -371,8 +432,23 @@ async function checkNode(
       // Every organization that admitted this node is its own statement and all of them are
       // checked; the closing scene is about the node, and four ways of saying so would bury the
       // rest of the transcript.
+      //
+      // What the camera line keeps is the three facts a sceptic came for — the signer is bound to
+      // measured hardware, the chain ends in a root an officer pinned, and the digest is the one
+      // approved — against the node and the host they are true of. Which organizations approved it,
+      // for which cloud build, and the other 52 characters of the digest are in `--verbose`.
       if (approvedAnywhere) step.pass(line);
-      else step.headline(line);
+      else {
+        step.headline(
+          line,
+          undefined,
+          evidenceLine({
+            address: args.names.address(node),
+            hardwareBound: result.signerBinding.hardwareBound,
+            digest,
+          }),
+        );
+      }
       approvedAnywhere = true;
     } else {
       step.fail(

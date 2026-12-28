@@ -1,3 +1,5 @@
+import { basename } from 'node:path';
+import { CAMERA_COLUMNS, plural, widthOf } from './brief.js';
 import type { Finding, StepStatus, VerifyReport } from './report.js';
 
 /**
@@ -11,6 +13,16 @@ import type { Finding, StepStatus, VerifyReport } from './report.js';
 export interface VerifyLine {
   kind: 'headline' | 'ok' | 'warn' | 'fail' | 'dim';
   text: string;
+  /**
+   * The verdict's colour, said rather than inferred.
+   *
+   * A verdict is **not** a check: it carries the headline's weight, no mark, and a tone of its own,
+   * because NOT VERIFIED set in body type under a `×` line is a frame with no headline on it at all
+   * (Design Engineer, review of PR #35). `!` and `×` stay the three marks of the three check
+   * statuses; this is the fourth channel, and a component reads it instead of deciding a colour
+   * from the text of a line.
+   */
+  tone?: 'ok' | 'warn' | 'fail';
 }
 
 const MARK: Record<VerifyLine['kind'], string> = {
@@ -38,6 +50,15 @@ const KIND: Record<StepStatus, VerifyLine['kind']> = {
 export interface RenderOptions {
   /** Print every check rather than the scene's digest. */
   verbose?: boolean;
+  /**
+   * The terminal the default form is wrapped to, defaulting to this process's.
+   *
+   * Capped at the frame's 100 columns and used when there is no terminal to ask — a transcript
+   * piped into a file or into a recording is the one the camera gets, not a 400-column paragraph.
+   * `--verbose` is never wrapped: its lines carry full digests and keys, and a reader who asked
+   * for them is copying them out.
+   */
+  columns?: number;
 }
 
 /**
@@ -49,49 +70,128 @@ export interface RenderOptions {
  * and "against the roots this repository publishes" are both claims the scene makes.
  */
 export function linesOf(report: VerifyReport, options: RenderOptions = {}): VerifyLine[] {
-  const lines: VerifyLine[] = [headlineOf(report)];
+  const body: VerifyLine[] = [];
 
   for (const step of report.steps) {
     for (const finding of step.findings) {
-      if (!options.verbose && !keepInBrief(finding)) continue;
-      lines.push({ kind: KIND[finding.status], text: finding.line });
+      const text = options.verbose === true ? finding.line : briefTextOf(finding);
+      if (text === undefined) continue;
+      body.push({ kind: KIND[finding.status], text });
     }
   }
 
-  const spans = report.steps
-    .find((step) => step.id === 'signatures')
-    ?.findings.filter((finding) => finding.status === 'ok').length;
-  lines.push({
-    kind: 'dim',
-    text: `${report.participants.length || spans || 0} node(s), ${report.mode} re-check against ${report.trustAnchor}, ${(report.elapsedMs / 1000).toFixed(1)} s`,
-  });
-
-  return lines;
+  return [
+    headlineOf(report),
+    ...(options.verbose === true ? body : grouped(body)),
+    { kind: 'dim', text: summaryOf(report, options) },
+  ];
 }
 
-function keepInBrief(finding: Finding): boolean {
-  return finding.status !== 'ok' || finding.brief === true;
+/**
+ * The default form's three blocks: what is wrong, what holds, what was not reached.
+ *
+ * `--verbose` is a transcript and runs in the order the ten steps ran. The default form is a frame
+ * somebody reads from across a room, and a reader of a frame asks three questions in that order —
+ * so the `×` lines come first whatever step found them, the `✓` lines follow in the steps' order,
+ * and the `!` lines close, where "what this run could not reach" belongs (SUP-1287).
+ */
+function grouped(body: readonly VerifyLine[]): VerifyLine[] {
+  const of = (...kinds: Array<VerifyLine['kind']>) => body.filter((line) => kinds.includes(line.kind));
+  return [...of('fail'), ...of('ok'), ...of('warn', 'headline', 'dim')];
+}
+
+/**
+ * What the default form prints for one finding, or nothing.
+ *
+ * A pass is a detail unless a step marked it as one of the scene's facts; everything else is
+ * printed, in the step's camera wording where it wrote one. `brief: false` is the one case a
+ * claim is not printed here, and only because another finding's camera line carries it (the
+ * `Finding.brief` doc says which).
+ */
+function briefTextOf(finding: Finding): string | undefined {
+  if (finding.brief === false) return undefined;
+  if (typeof finding.brief === 'string') return finding.brief;
+  if (finding.brief === true) return finding.line;
+  return finding.status === 'ok' ? undefined : finding.line;
+}
+
+/**
+ * The cost and the anchor: "about a second" and "against the roots this repository publishes" are
+ * both claims the closing scene makes, and the only way to read them is off this line.
+ *
+ * The anchor is named rather than pathed in the default form — `policies/` is what a reader can
+ * clone, and the absolute path it had on the machine that ran `verify` is noise on a frame.
+ * `--verbose` and `--json` keep the path.
+ */
+function summaryOf(report: VerifyReport, options: RenderOptions): string {
+  const nodes = report.participants.length;
+  const anchor = options.verbose === true ? report.trustAnchor : `${basename(report.trustAnchor)}/`;
+  return `${nodes} ${nodes === 1 ? 'node' : 'nodes'}, ${report.spans} spans, ${report.mode} re-check against ${anchor}, ${(report.elapsedMs / 1000).toFixed(1)} s`;
 }
 
 /**
  * The verdict, as the one word read from across a room.
  *
- * `INCOMPLETE` is amber rather than red because nothing here is wrong: what the bundle carries
- * holds, and what it needs is not all there. It is still a nonzero exit.
+ * All three are headlines and none of them carries a mark: a reader who cannot see the colour reads
+ * the word, and the word is the verdict. `INCOMPLETE` is amber rather than red because nothing here
+ * is wrong — what the bundle carries holds, and what it needs is not all there. It is still a
+ * nonzero exit.
  */
 function headlineOf(report: VerifyReport): VerifyLine {
-  if (report.verdict === 'VERIFIED') return { kind: 'headline', text: 'VERIFIED' };
+  if (report.verdict === 'VERIFIED') return { kind: 'headline', tone: 'ok', text: 'VERIFIED' };
   if (report.verdict === 'INCOMPLETE') {
-    return { kind: 'warn', text: `INCOMPLETE — ${report.missing.length} required part(s) missing` };
+    return {
+      kind: 'headline',
+      tone: 'warn',
+      text: `INCOMPLETE — ${plural(report.missing.length, 'required part')} missing`,
+    };
   }
-  return { kind: 'fail', text: 'NOT VERIFIED' };
+  return { kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' };
 }
 
-/** The same transcript as text, one line per entry, with the mark the dashboard draws. */
+/**
+ * The same transcript as text, one line per entry, with the mark the dashboard draws.
+ *
+ * The default form is wrapped to the frame's 100 columns with a two-space hanging indent, so the
+ * mark keeps its column on a line that needed two. A word longer than the terminal — a digest a
+ * reader is about to copy — is left to overflow rather than broken in half.
+ */
 export function renderText(report: VerifyReport, options: RenderOptions = {}): string {
+  const columns = options.verbose === true ? undefined : columnsOf(options);
   return `${linesOf(report, options)
-    .map((line) => `${MARK[line.kind]}${line.text}`)
+    .flatMap((line) => wrap(MARK[line.kind], line.text, columns))
     .join('\n')}\n`;
+}
+
+function columnsOf(options: RenderOptions): number {
+  const asked = options.columns ?? process.stdout.columns;
+  return asked === undefined || !Number.isFinite(asked) || asked <= 0
+    ? CAMERA_COLUMNS
+    : Math.min(asked, CAMERA_COLUMNS);
+}
+
+function wrap(mark: string, text: string, columns: number | undefined): string[] {
+  const line = `${mark}${text}`;
+  if (columns === undefined || widthOf(line) <= columns) return [line];
+  // Two spaces, which is the width of every mark: a wrapped line reads as the one above it
+  // continued, and the column the marks are in stays a column.
+  const indent = '  ';
+  const wrapped: string[] = [];
+  let current = '';
+  for (const word of text.split(' ')) {
+    if (current.length === 0) {
+      current = (wrapped.length === 0 ? mark : indent) + word;
+      continue;
+    }
+    if (widthOf(current) + 1 + widthOf(word) <= columns) {
+      current = `${current} ${word}`;
+      continue;
+    }
+    wrapped.push(current);
+    current = indent + word;
+  }
+  wrapped.push(current);
+  return wrapped;
 }
 
 /**

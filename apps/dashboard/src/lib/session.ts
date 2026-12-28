@@ -221,9 +221,19 @@ export interface CohortResultState {
 
 export type VerifyLineKind = 'ok' | 'warn' | 'fail' | 'dim' | 'headline';
 
+/**
+ * The colour of a line, said by the CLI rather than inferred here.
+ *
+ * Only the verdict needs it: a verdict is not a check, so it carries no mark and its three forms —
+ * VERIFIED, INCOMPLETE, NOT VERIFIED — differ by tone alone. Every other line gets its colour from
+ * its mark, which is the channel a grayscale frame keeps.
+ */
+export type VerifyLineTone = 'ok' | 'warn' | 'fail';
+
 export interface VerifyLine {
   kind: VerifyLineKind;
   text: string;
+  tone?: VerifyLineTone;
 }
 
 export interface SessionHeaderState {

@@ -1,14 +1,27 @@
 import { copy } from '@/copy/dashboard';
 import { cn } from '@/lib/cn';
-import type { VerifyLine } from '@/lib/session';
+import type { VerifyLine, VerifyLineTone } from '@/lib/session';
 
 const LINE_TONE: Record<VerifyLine['kind'], string> = {
-  /* The verdict is the frame: one word, read from across a room. */
-  headline: 'text-terminal-ok text-3xl font-semibold tracking-wide',
+  /* The verdict is the frame: one word, read from across a room — whichever word it is. */
+  headline: 'text-3xl font-semibold tracking-wide',
   ok: 'text-terminal-foreground',
   warn: 'text-terminal-warn',
   fail: 'text-terminal-fail',
   dim: 'text-terminal-dim',
+};
+
+/**
+ * The verdict's colour, read off the line and never decided from its text.
+ *
+ * All three verdicts are headlines and none of them carries a mark, so NOT VERIFIED is as much a
+ * headline as VERIFIED — the failure frame is the one the demo is about, and it is not body type
+ * under a `×` line.
+ */
+const VERDICT_TONE: Record<VerifyLineTone, string> = {
+  ok: 'text-terminal-ok',
+  warn: 'text-terminal-warn',
+  fail: 'text-terminal-fail',
 };
 
 const LINE_MARK: Record<VerifyLine['kind'], string> = {
@@ -88,8 +101,13 @@ export function VerifyTerminal({ status, lines, bundlePath, className }: VerifyT
             <li
               key={key}
               className={cn(
-                'animate-reveal-step font-mono text-base leading-relaxed break-words',
+                // `pre-wrap`, because the CLI pads its names and verdicts into columns and a
+                // browser's `normal` collapses them: the ADMITTED / DECLINED / BLOCKED column of
+                // the pair lines is computed on the other side of the process boundary, and this is
+                // the surface that gets filmed. `break-words` still carries an unbroken digest.
+                'animate-reveal-step font-mono text-base leading-relaxed break-words whitespace-pre-wrap',
                 LINE_TONE[line.kind],
+                line.tone === undefined ? undefined : VERDICT_TONE[line.tone],
               )}
               style={{ '--reveal-delay': `${index * 45}ms` } as React.CSSProperties}
             >

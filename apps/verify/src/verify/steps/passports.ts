@@ -56,8 +56,22 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
   const proofs = await readProofs(params);
 
   const chains = chainsOf(tokens);
+  const depths: number[] = [];
   for (const chain of chains) {
-    await checkChain({ ...params, chain, proofs });
+    const depth = await checkChain({ ...params, chain, proofs });
+    if (depth !== undefined) depths.push(depth);
+  }
+
+  // The one sentence the closing scene needs out of this step: not which task delegated to whom,
+  // which is what `--verbose` is for, but that no link anywhere widened what it was handed. The
+  // deepest chain is on the line because "narrows at every link" is only interesting if some
+  // chain had more than one.
+  if (depths.length > 0) {
+    step.headline(
+      `${depths.length} passport chain(s) verified and narrowing at every link, deepest depth ${Math.max(...depths)}`,
+      undefined,
+      `Passport chains narrow at every link, deepest depth ${Math.max(...depths)}`,
+    );
   }
 
   // A ring of links has no leaf — every one of them is somebody's parent — so it yields no chain
@@ -209,12 +223,13 @@ async function readProofs(
   return proofs;
 }
 
+/** The leaf's delegation depth when the chain verified and narrowed, and nothing otherwise. */
 async function checkChain(
   args: PassportCheckParams & {
     chain: readonly ArchivedToken[];
     proofs: ReadonlyMap<string, { kid: string; callerHost: string; exchangeHash: string }>;
   },
-): Promise<void> {
+): Promise<number | undefined> {
   const { step, chain } = args;
   const leaf = chain[chain.length - 1] as ArchivedToken;
   const where = `task ${leaf.claims.task.id} (${chain.map((link) => link.jti).join(' -> ')})`;
@@ -228,7 +243,7 @@ async function checkChain(
         ? `${where}: the links name each other in a cycle, so there is no chain to walk back`
         : `${where}: the chain's root is not in the bundle, so narrowing cannot be checked back to the originating request`,
     );
-    return;
+    return undefined;
   }
 
   // The holder is the key the leaf is bound to, and it must be the key that signed the stored
@@ -274,7 +289,7 @@ async function checkChain(
 
   if (!verdict.ok) {
     step.fail(`${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`);
-    return;
+    return undefined;
   }
 
   // `verifyPassportChain` already refuses a widened link; saying which bound moved is what makes
@@ -285,7 +300,7 @@ async function checkChain(
     const child = (chain[index] as ArchivedToken).claims.scope;
     if (narrowingViolations(parent, child).length > 0) {
       step.fail(`${where}: link ${index} widens the scope it was delegated`);
-      return;
+      return undefined;
     }
     moves.push(`k≥${child.kMin} width≥${child.roundingWidthMin}`);
   }
@@ -295,7 +310,7 @@ async function checkChain(
     step.notProven(`${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`);
   }
 
-  step.headline(
+  step.pass(
     `${where}: ${chain.length} link(s), depth ${leaf.claims.task.depth}, scope k≥${leaf.claims.scope.kMin}..${leaf.claims.scope.kMax} width≥${leaf.claims.scope.roundingWidthMin}, monotone${moves.length > 0 ? ` (${moves.join(' -> ')})` : ''}`,
   );
 
@@ -311,4 +326,6 @@ async function checkChain(
       step.notProven(`${where}: no passport.issue or passport.verify receipt names link ${link.jti}`);
     }
   }
+
+  return leaf.claims.task.depth;
 }

@@ -65,6 +65,8 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
   if (reproduced > 0) {
     step.headline(
       `Cedar decisions replayed: ${reproduced} of ${evaluations.length} reproduced from the archived requests and entity sets`,
+      undefined,
+      `Cedar policies replayed, ${reproduced} of ${evaluations.length} decisions reproduced`,
     );
   }
 

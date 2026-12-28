@@ -1,4 +1,5 @@
 import type { TrustAnchor } from './anchor.js';
+import { DisplayNames } from './brief.js';
 import { Bundle } from './bundle.js';
 import { reportOf, type StepId, StepRecorder, type VerifyReport } from './report.js';
 import { nodeFactsOf, type Receipt, receiptsOf, text } from './spans.js';
@@ -95,9 +96,13 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
     else if (!('absent' in load)) recorder('evidence').fail(`trust section of ${load.organization}: ${load.reason}`);
   }
 
+  // One name per party on screen, from the officer-signed packs rather than from this tool.
+  const names = new DisplayNames(trusts, hosts);
+
   const evidence = await checkEvidence({
     bundle,
     step: recorder('evidence'),
+    names,
     trusts,
     anchor,
     hosts,
@@ -109,6 +114,7 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
   const { documents } = await checkIdentity({
     bundle,
     step: recorder('identity'),
+    names,
     hosts,
     receipts,
     evidence,
@@ -126,9 +132,9 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
   await checkCedar({ bundle, step: recorder('cedar'), receipts, trusts });
   await checkPassports({ bundle, step: recorder('passports'), receipts, documents, window });
   checkMessages({ bundle, step: recorder('messages'), receipts });
-  checkPsi({ bundle, step: recorder('psi'), receipts });
+  checkPsi({ bundle, step: recorder('psi'), names, receipts });
   await checkModel({ bundle, step: recorder('model'), receipts, trusts, evidence, window });
-  checkOutcomes({ step: recorder('laboratories'), receipts, trusts, hosts });
+  checkOutcomes({ step: recorder('laboratories'), names, receipts, trusts, hosts });
 
   return reportOf({
     bundleDir,
@@ -136,6 +142,7 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
     participants: bundle.participants,
     startedAt: new Date(window.startedAt).toISOString(),
     endedAt: new Date(window.endedAt).toISOString(),
+    spans: receipts.length,
     mode: collateral ? 'online' : 'offline',
     trustAnchor: anchor.directory,
     steps: STEPS.map((step) => recorder(step.id).result()),
