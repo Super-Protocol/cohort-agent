@@ -43,7 +43,13 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    lockfile is the trusted base at that point — verified against the registry by `pnpm fetch` in
    the stage above and by CI's own `pnpm install` — so the check is skipped there, not weakened. `linux/amd64` only, buildx
    `provenance=false` and `sbom=false` set explicitly so the pushed object is a single image
-   manifest whose digest is what the listing declares and the cloud resolves. On `v*` tags push
+   manifest whose digest is what the listing declares and the cloud resolves. That digest is
+   attested after the push by `actions/attest-build-provenance` with `push-to-registry: true`
+   (SUP-1305), because the catalog's Verify pins job traces every first-party digest to a SLSA
+   provenance attestation. The attestation is a referrer of the manifest, like the SBOM, so the
+   digest the job summary prints does not move and the two buildx flags stay off; the build then
+   reads it back from the registry with `gh attestation verify --bundle-from-oci`, so a push whose
+   attestation did not land fails the build that pushed it. On `v*` tags push
    `ghcr.io/super-protocol/cohort-agent/<app>:<tag>`; on `main` push `:main-<sha>` for the stand.
    SBOM with `syft` in SPDX JSON, attached with `oras attach --artifact-type
    application/spdx+json`, checked with `oras discover`, and uploaded as a release asset. Every
