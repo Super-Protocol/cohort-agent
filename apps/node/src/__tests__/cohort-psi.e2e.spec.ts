@@ -11,6 +11,7 @@ import {
 } from '../agent/__tests__/local-records.js';
 import { ClinicAgentService } from '../agent/clinic-agent.service.js';
 import type { CohortAssessment } from '../agent/contracts.js';
+import { SessionViewService } from '../session/session-view.service.js';
 import { Cohort, type Peer } from '../testing/cohort.js';
 
 /**
@@ -112,6 +113,24 @@ describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', ()
     expect(verdict?.verdict).toBe('feasible');
     expect(LAB_A_SHARED_WITH_CLINIC).toBeGreaterThanOrEqual(20);
     expect(LAB_A_SHARED_WITH_CLINIC).toBeLessThan(40);
+  });
+
+  it('serves the sponsor its own session document, with the bucketed range on it', () => {
+    // The sponsor has nothing inside its perimeter — it reads no notes, calls no model and runs no
+    // round — and it does hold the verdict it reached. That pair made `nodeSessionSchema` refuse
+    // the document and `GET /internal/session` answer 500, which the board rendered as
+    // `Node unreachable` (SUP-1283); it only happens once a laboratory has completed a run, which
+    // is why it arrived with this issue's own merge rather than with the schema's.
+    const document = pharma.node.get(SessionViewService).session();
+    expect(document.perimeter?.inside).toEqual([]);
+    // 31 shared identifiers with k = 10 and width = 20, as the gateway bucketed it. This is the
+    // number no public document carries and the node's own screen may: `psi.run` records its hash
+    // and the result that crossed carries the bucket (architecture 5.4).
+    expect(document.perimeter?.feasibility).toMatchObject({
+      studyId: 'sp-demo-01',
+      verdict: 'feasible',
+      cohortSize: { low: 20, high: 40, width: 20 },
+    });
   });
 
   it('keeps no cohort identifiers once the run is over', () => {
