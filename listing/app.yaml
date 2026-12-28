@@ -27,7 +27,7 @@ metadata:
     by its privacy officer, and nothing in this form is a question about any of it. The node
     refuses to start on a pack signed by somebody else or edited after signing; there is no
     degraded mode.
-  version: "0.1.1"
+  version: "0.1.2"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -282,9 +282,8 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # This version is the measurement, and declares nothing.
-  #
-  # Two deployments of exactly this render, on 2026-12-28:
+  # Measured, not derived — two real deployments of 0.1.1, which renders exactly
+  # what this version renders, on 2026-12-28:
   #
   #   Clinic        `cohort-rec-a`, deployment 79ab3441-66b0-416d-84f5-27fb92f89ac3
   #   Laboratory A  `cohort-rec-b`, deployment cc7cdcdd-f70c-4858-a163-da09a6c7ef5e
@@ -292,24 +291,28 @@ evidence:
   # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
   # officer keys, two signed packs and two policy sets — and the published
   # snapshots are **byte-identical**: 9 resources, 9,929 bytes,
-  # `sha256(snapshot) = 7b69b70f2bd7cc733afba6ac0b34d49100b2b17538fe52f2c3269ad4b16d37fd`
-  # on both. Read from the cloud (`GET …/deployments/<id>/evidence`), not from the
-  # marketplace's pre-apply render, which answered `7a74542091b592ed…` for the
-  # same two (SUP-1269).
+  # `sha256(snapshot)` equal to the number below on both. Read from the cloud
+  # (`GET …/deployments/<id>/evidence`), not from the marketplace's pre-apply
+  # render, which answered `7a74542091b592ed…` for both — a different number,
+  # and the reason this comment names its source (SUP-1269).
   #
-  # The number is declared on the **next** version, whose render is identical, and
-  # that is a rule rather than a preference: a digest can only have been measured
-  # on a version that already existed, so the catalog refuses one declared on a
-  # version whose `components` moved under it — a number measured before the pins
-  # are final is a published claim about software the version does not ship
-  # (SUP-996). This version moves the pins; its successor carries the number.
+  # **What this number proves, beyond two deployments agreeing.** Everything that
+  # makes a deployment one organization rather than another is in the signed pack
+  # and the policy set, and both of those are Secrets, whose data the snapshot
+  # does not carry. The two above really were different in all of it — different
+  # role (`clinic` against `laboratory`), different dataset, different peers,
+  # different approved digests, different officer — and the digest did not move.
+  # That is the property `exclude` below claims for the hostname, witnessed for
+  # the whole of the pack rather than argued.
   #
-  # **What the measurement proves, beyond two deployments agreeing.** Everything
-  # that makes a deployment one organization rather than another is in the signed
-  # pack and the policy set, and both are Secrets, whose data the snapshot does
-  # not carry. The two above really were different in all of it — different role
-  # (`clinic` against `laboratory`), different dataset, different peers, different
-  # approved digests, different officer — and the digest did not move.
+  # What it costs to keep true: any change to the chart, to a pinned image, or to
+  # what the values render re-measures this. Two deployments, which is why the
+  # field is not added speculatively. It is declared on 0.1.2 rather than on the
+  # 0.1.1 that was measured because the marketplace leaves an already-published
+  # version alone, so a number added in place would never reach it (SUP-108); the
+  # render is identical, so 0.1.1's measurement is 0.1.2's digest — same chart
+  # 0.1.1, same four image digests, same values.
+  expectedDigest: "7b69b70f2bd7cc733afba6ac0b34d49100b2b17538fe52f2c3269ad4b16d37fd"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
