@@ -6,7 +6,16 @@ import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
-import { CAMERA_COLUMNS, DisplayNames, digestHandle, evidenceLine, handle, widthOf } from '../verify/brief.js';
+import {
+  CAMERA_COLUMNS,
+  DisplayNames,
+  digestHandle,
+  evidenceLine,
+  exchangesLine,
+  handle,
+  nodesLine,
+  widthOf,
+} from '../verify/brief.js';
 import { Bundle, isSafeBundleKey } from '../verify/bundle.js';
 import { linesOf, renderJson, renderText } from '../verify/render.js';
 import { EXIT_CODES, reportOf, STEP_IDS, StepRecorder } from '../verify/report.js';
@@ -519,6 +528,58 @@ describe('the verify report', () => {
       // What it never does is drop the binding itself, or say the wrong thing about it.
       expect(evidenceLine({ address: 'Clinic clinic.test', hardwareBound: false, digest: 'a'.repeat(64) })).toContain(
         'signer not hardware-bound',
+      );
+    });
+  });
+
+  /**
+   * The two lines an enumeration folds to, as strings (SUP-1290).
+   *
+   * `abridged()` is tested through a frame, which pins the fold *order* and leaves the wordings
+   * themselves only as whatever the end-to-end bundle happens to produce. These are the lines
+   * standing in for four nodes and seven exchanges on a frame where none of them is printed, so
+   * what they say when a bundle disagrees with itself — a signer that is not hardware-bound, a
+   * second approved digest, a verdict outside the canonical three — is the honest work they do, and
+   * no bundle in the suite produces any of it (CTO, review of PR #38).
+   */
+  describe('the lines an enumeration folds to', () => {
+    const DIGEST = '45ef61b52212'.padEnd(64, 'a');
+    const bound = (count: number, digest = DIGEST) =>
+      Array.from({ length: count }, () => ({ hardwareBound: true, digest }));
+
+    it('states four hardware-bound signers of one digest as the set they are', () => {
+      expect(nodesLine(bound(4))).toBe('4 nodes, hardware-bound signers, one digest 45ef61b52212');
+    });
+
+    it('does not round a signer that is not hardware-bound up into the set', () => {
+      expect(nodesLine([...bound(3), { hardwareBound: false, digest: DIGEST }])).toBe(
+        '4 nodes, 3 of 4 signers hardware-bound, one digest 45ef61b52212',
+      );
+    });
+
+    it('counts the digests rather than naming one, where the nodes do not share one', () => {
+      // No handle, because two handles on one line would be a second enumeration inside the fold —
+      // and `one digest` would be the claim the bundle just refuted.
+      expect(nodesLine([...bound(3), { hardwareBound: true, digest: 'b'.repeat(64) }])).toBe(
+        '4 nodes, hardware-bound signers, 2 approved digests',
+      );
+    });
+
+    it('counts the verdicts out in the canonical order, whatever order they arrived in', () => {
+      const shuffled = ['BLOCKED', 'ADMITTED', 'DECLINED', 'ADMITTED', 'ADMITTED', 'DECLINED', 'ADMITTED'];
+      expect(exchangesLine(shuffled)).toBe('7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED');
+    });
+
+    it('does not list a verdict no exchange ended on', () => {
+      // `0 BLOCKED` on a frame reads as a column heading rather than as a count.
+      expect(exchangesLine(['ADMITTED', 'ADMITTED'])).toBe('2 exchanges replayed: 2 ADMITTED');
+    });
+
+    it('appends a verdict outside the canonical three rather than dropping it', () => {
+      // A receipt whose `outcome` this tool does not recognise is exactly what a reader of a hostile
+      // bundle has to be told about, so it is counted after the three and never silently absorbed.
+      expect(exchangesLine(['ADMITTED', '<no outcome>', 'ADMITTED'])).toBe(
+        '3 exchanges replayed: 2 ADMITTED, 1 <no outcome>',
       );
     });
   });
