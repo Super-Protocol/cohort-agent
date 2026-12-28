@@ -15,7 +15,7 @@ import { FakePeer } from '@cohort-agent/peer-attestation/testing';
 import { hashTree, MANIFEST_FILE } from '@cohort-agent/receipts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
+import { anchorPackFrom, keyMaterialIn, loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { CAMERA_COLUMNS, CAMERA_LINES, widthOf } from '../verify/brief.js';
 import { assembleBundle } from '../verify/fetch.js';
 import { cameraTextOf, renderText, linesOf as transcriptOf } from '../verify/render.js';
@@ -149,9 +149,12 @@ describe('verify over a session the cohort produced', () => {
     const anchorDir = process.env.COHORT_VERIFY_ANCHOR_OUT ?? (await mkdtemp(join(tmpdir(), 'cohort-anchor-')));
     for (const peer of peers) {
       await mkdir(join(anchorDir, peer.organization), { recursive: true });
+      // An anchor pack, not the deployed pack: the Clinic's carries `trust.model`, and that section
+      // holds the Confidential Router API key. The anchor is published — in the recording's case
+      // into a public repository — so the credential comes out before it is written (SUP-1295).
       await writeFile(
         join(anchorDir, peer.organization, 'pack.json'),
-        `${JSON.stringify(peer.packDocument, null, 2)}\n`,
+        `${JSON.stringify(anchorPackFrom(peer.packDocument), null, 2)}\n`,
         'utf8',
       );
     }
@@ -358,6 +361,49 @@ describe('verify over a session the cohort produced', () => {
     expect(outcomes.find((line) => line.startsWith('clinic -> lab-b.'))).toContain('DECLINED');
     expect(outcomes.find((line) => line.startsWith('clinic -> lab-c.'))).toContain('BLOCKED');
     for (const line of outcomes) expect(line).toMatch(/ — .+$/);
+  });
+
+  /**
+   * The anchor this run published, held to what a public repository may carry (SUP-1295).
+   *
+   * The Clinic's deployed pack carries `trust.model` — the Router endpoint's base path, model name,
+   * sampling settings and **API key** — because that is where the key travels and nowhere else
+   * (architecture 1). The anchor reads the organization, the officer key and the roots, so the
+   * section is not missed; what it would do is publish a live credential.
+   */
+  describe('the anchor it published', () => {
+    it('carries no key material, from a deployed pack that does', async () => {
+      // The stripping is load-bearing rather than decorative: this is the field it takes out.
+      expect(keyMaterialIn(cohort.peer('clinic').packDocument)?.path).toBe('trust.model');
+
+      for (const organization of ORGANIZATIONS) {
+        const published: unknown = JSON.parse(
+          await readFile(join(anchor.directory, organization, 'pack.json'), 'utf8'),
+        );
+        expect(keyMaterialIn(published), organization).toBeUndefined();
+      }
+    });
+
+    it('is still an anchor: every organization, its officer key and its roots', () => {
+      expect([...anchor.organizations.keys()].sort()).toEqual([...ORGANIZATIONS].sort());
+      for (const organization of ORGANIZATIONS) {
+        expect(anchor.organizations.get(organization)?.officer.kid, organization).toBeTruthy();
+      }
+      expect(report.verdict).toBe('VERIFIED');
+    });
+
+    it('refuses to load once a pack is put back as deployed', async () => {
+      const unstripped = await mkdtemp(join(tmpdir(), 'cohort-anchor-leak-'));
+      await mkdir(join(unstripped, 'clinic'), { recursive: true });
+      await writeFile(
+        join(unstripped, 'clinic', 'pack.json'),
+        JSON.stringify(cohort.peer('clinic').packDocument),
+        'utf8',
+      );
+
+      await expect(loadTrustAnchor(unstripped)).rejects.toThrow(/carries trust\.model/);
+      await rm(unstripped, { recursive: true, force: true });
+    });
   });
 
   it('is refused by an anchor that published other roots', async () => {
