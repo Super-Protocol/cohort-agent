@@ -19,8 +19,28 @@ allowBuilds:
   # code generator. Its postinstall downloads a protoc plugin binary from a GitHub release
   # (post-install.js), which is remote code in an install step and would fail the image's
   # `--network=none` build anyway. Nothing in this workspace generates protobuf code, so the
-  # plugin binary is never needed.
+  # plugin binary is never needed. The `overrides` below now keep the package out of the tree
+  # altogether; this line stays as the second lock on the same door, because an override is
+  # one line away from being deleted and this one is about running code, not about size.
   protoc-gen-js: false
+
+# @openmined/psi.js 2.0.6 declares four code generators as *runtime* dependencies — the two protoc
+# plugins, the TypeScript generator and google-protobuf, which only those generators use. The
+# published Node build requires nothing but `crypto`, `fs` and `url`: the protocol is a WebAssembly
+# module and no protobuf code is generated at run time, here or in the library. Left in the tree
+# they add ~38 MB to the node image (protoc-gen-ts alone ships 36 MB of prebuilt plugins) and four
+# entries to its SBOM that ADR-007 asks someone to justify — one of them a build tool that
+# downloads a binary over the network (SUP-1275).
+#
+# Resolving an override to `-` is pnpm's own way of removing a transitive dependency: no fork, no
+# `pnpm patch`, the library's files byte-identical to what the registry served. Narrowed to the one
+# parent so that a package which genuinely needs a protobuf runtime still gets one. What keeps this
+# honest is `.github/scripts/psi-in-image.mjs`, which plays a real session inside the built image.
+overrides:
+  '@openmined/psi.js>google-protobuf': '-'
+  '@openmined/psi.js>protoc-gen-js': '-'
+  '@openmined/psi.js>protoc-gen-ts': '-'
+  '@openmined/psi.js>ts-protoc-gen': '-'
 
 # pnpm holds back packages published within its minimum release age. These are the
 # ones admitted anyway, pinned to the exact version that was reviewed: the two
