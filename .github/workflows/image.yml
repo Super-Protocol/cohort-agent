@@ -2,7 +2,18 @@ name: Images
 
 on:
   push:
-    branches: [main]
+    # `demo/lab-c-patch` is the Lab C demonstration version (ADR-007 item 7): the
+    # trunk with one line changed in `packages/egress/src/rules/k-threshold.ts`,
+    # so that the storyboard's BLOCKED scene refuses a real application rather
+    # than a mock. It publishes under its own `:labc-<sha>` tag and can never
+    # publish `:main-<sha>`, so nothing that pulls the trunk's tag can reach it.
+    #
+    # Its unit tests fail, by design — `test/k-threshold.test.ts` is what makes
+    # the patch impossible to land by accident (ADR-004) — so this workflow
+    # builds a branch whose `ci.yml` is red. That is the artefact: a version of
+    # the application with a privacy control switched off, built the same way as
+    # the honest one so the only difference on screen is the diff.
+    branches: [main, demo/lab-c-patch]
     tags: ['v*']
   workflow_dispatch:
 
@@ -62,7 +73,9 @@ jobs:
     # draft could not be created publishes nothing.
     if: >-
       always()
-      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      && (github.ref == 'refs/heads/main'
+          || github.ref == 'refs/heads/demo/lab-c-patch'
+          || startsWith(github.ref, 'refs/tags/v'))
       && (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -88,6 +101,10 @@ jobs:
           image="${image,,}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tags=${image}:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/heads/demo/lab-c-patch ]]; then
+            # Its own namespace, so the demonstration version is never what
+            # something pulling the trunk resolves to.
+            echo "tags=${image}:labc-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
           else
             echo "tags=${image}:main-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
           fi
