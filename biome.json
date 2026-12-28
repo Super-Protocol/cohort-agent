@@ -8,7 +8,6 @@
       "!**/node_modules",
       "!**/coverage",
       "!spikes",
-      "!packages/vendor",
       "!**/*.cedar",
       "!**/*.cedarschema",
       "!policies",

@@ -15,7 +15,7 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
 ## Decision
 
 1. **Layout**: `apps/{node,gate,records-mcp,dashboard,verify}`,
-   `packages/{peer-attestation,boundary,egress,passport,receipts,psi,schemas,vendor/swarm-attestation}`,
+   `packages/{peer-attestation,boundary,egress,passport,receipts,psi,schemas}`,
    `policies/{pharma,clinic,lab-a,lab-b,lab-c}`, `data/synthetic/`,
    `listing/{app.yaml,chart,versions/labc}`, `docs/{architecture.md,adr/}`, `.github/workflows/`.
    One Helm chart, `cohort-agent`, one listing component.
@@ -31,9 +31,9 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    English only. Release tags `v<semver>`.
 3. **CI** (`ci.yml`): Biome lint, `tsc --noEmit`, vitest for every package, JSON Schema tests
    against fixtures, Cedar policy tests (the storyboard decisions as golden tests), `verify` over
-   the committed fixture bundle. Required for merge. `vendor-check.yml` compares the vendored
-   verifier with upstream at the recorded commit and **skips with a visible notice** when no token
-   to read the INTERNAL upstream is present (fork PRs never get secrets).
+   the committed fixture bundle. Required for merge. (`vendor-check.yml`, which compared the
+   vendored verifier with upstream at the recorded commit, was removed with the copy itself when
+   the verifier became an npm dependency — SUP-1271.)
 4. **Images** (`image.yml`): `docker buildx` per app, base images pinned by digest, `pnpm fetch`
    from the lockfile in its own stage, the build stage with `--network=none` (the only network at
    build time is the npm registry and the base-image registry). The two offline `pnpm` steps pass

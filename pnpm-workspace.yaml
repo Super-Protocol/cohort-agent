@@ -1,7 +1,6 @@
 packages:
   - apps/*
   - packages/*
-  - packages/vendor/*
 
 # The PSI spike (SUP-1239) under spikes/ is a throwaway workspace with its own
 # lockfile; it is kept for the record and must not join this workspace.
@@ -43,11 +42,16 @@ overrides:
   '@openmined/psi.js>ts-protoc-gen': '-'
 
 # pnpm holds back packages published within its minimum release age. These are the
-# ones admitted anyway, pinned to the exact version that was reviewed: the two
-# self-hosted Geist fonts and the Radix tooltip with its transitive primitives,
-# all pulled in by apps/dashboard (SUP-1245). Adding a line here is a decision to
-# trust a new publish, so it stays a visible list rather than a dropped setting.
+# ones admitted anyway, pinned to the exact version that was reviewed: the platform's
+# evidence verifier, the two self-hosted Geist fonts and the Radix tooltip with its
+# transitive primitives (the last two pulled in by apps/dashboard, SUP-1245). Adding a
+# line here is a decision to trust a new publish, so it stays a visible list rather
+# than a dropped setting.
 minimumReleaseAgeExclude:
+  # The platform's evidence verifier, published from swarm-cloud on 2026-12-28 (SUP-1259) and
+  # consumed here the same day (SUP-1271): the repository cannot go public naming a vendored
+  # copy of it, and this version is the one whose tarball was read before it was installed.
+  - '@super-protocol/swarm-attestation@0.1.0'
   - '@fontsource-variable/geist-mono@6.0.1'
   - '@fontsource-variable/geist@6.0.1'
   - '@radix-ui/react-arrow@1.1.23'

@@ -18,8 +18,7 @@
 
 ```
 apps/        node, gate, records-mcp, dashboard, verify
-packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas,
-             vendor/swarm-attestation
+packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas
 policies/    one signed Cedar policy set per organization
 data/        synthetic notes and candidate tables, marked as synthetic
 listing/     the marketplace listing, the Helm chart, the Lab C version
@@ -79,7 +78,7 @@ Stage 2 is three issues over one workspace, and the boundaries matter:
 
 | Area | Issue |
 |---|---|
-| `packages/peer-attestation`, `apps/gate`, `apps/verify/pin-root`, the vendored verifier | SUP-1242 |
+| `packages/peer-attestation`, `apps/gate`, `apps/verify/pin-root` | SUP-1242 |
 | `packages/egress`, `packages/receipts`, the A2A message schemas in `packages/schemas/a2a` | SUP-1244 |
 | `packages/boundary`, `apps/node`, the handshake and boundary documents in `packages/schemas`, `policies/` | SUP-1243 |
 
