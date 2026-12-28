@@ -315,6 +315,44 @@ describe('the session documents the dashboard reads', () => {
     expect(sponsor.success).toBe(true);
   });
 
+  it('keeps the result that crossed inside the perimeter, on both sides of the exchange', () => {
+    // The bucket the gateway produced, recorded by the side that released it and by the side that
+    // received it: one field, because both hold the same bytes (SUP-1284). It is a statement
+    // between the two organizations that agreed the exchange, so the document that carries it is
+    // the one served on localhost and never the status page.
+    const cohortResult = {
+      direction: 'out' as const,
+      cohortSize: { kind: 'range' as const, low: 20, high: 40, width: 20 },
+      dropoutFactor: [
+        { criterionId: 'biomarker.x.presence', share: { kind: 'range' as const, low: 0.3, high: 0.4, width: 0.1 } },
+      ],
+      provenance: { policyHash: 'd'.repeat(64), psiResultHash: 'e'.repeat(64), receiptSpanIds: ['4c1a7e9300000001'] },
+    };
+
+    expect(nodeSessionSchema.safeParse({ ...base, psi, perimeter: { inside: [], cohortResult } }).success).toBe(true);
+    expect(
+      nodeSessionSchema.safeParse({
+        ...base,
+        perimeter: { inside: [], cohortResult: { ...cohortResult, direction: 'in' } },
+      }).success,
+    ).toBe(true);
+    expect(publicNodeStatusSchema.safeParse({ ...base, perimeter: { inside: [], cohortResult } }).success).toBe(false);
+  });
+
+  it('refuses a result that carries an exact count instead of a bucket', () => {
+    // The gateway's two outputs are a range of the admitted width and a suppression marker below
+    // the admitted `k`. There is no third shape, so a document cannot describe one.
+    const exact = {
+      direction: 'out' as const,
+      cohortSize: { kind: 'count', n: 31 },
+      dropoutFactor: [],
+      provenance: { policyHash: 'd'.repeat(64), receiptSpanIds: ['4c1a7e9300000001'] },
+    };
+    expect(nodeSessionSchema.safeParse({ ...base, perimeter: { inside: [], cohortResult: exact } }).success).toBe(
+      false,
+    );
+  });
+
   it('keeps it inside the perimeter, where the node serves it to its own screen', () => {
     const session = nodeSessionSchema.safeParse({
       ...base,

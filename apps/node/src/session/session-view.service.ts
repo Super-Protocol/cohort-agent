@@ -3,6 +3,7 @@ import { PSI_PROTOCOL, PSI_ROUNDS } from '@cohort-agent/psi';
 import {
   type AgentAssessmentView,
   type CedarRuleView,
+  type CohortResultView,
   type FeasibilityVerdictView,
   type HandshakeView,
   type NodeIdentityView,
@@ -231,6 +232,32 @@ export class SessionViewService {
     return assessment === undefined ? undefined : assessmentViewOf(assessment);
   }
 
+  /**
+   * The cohort result of this session, as it crossed (SUP-1284).
+   *
+   * The bucket the gateway produced, on the side that released it and on the side that received
+   * it. Copied out of the message and not recomputed: the exact count is bounded once, by the
+   * gateway, and this is a view of what that produced.
+   */
+  #cohortResult(): CohortResultView | undefined {
+    const crossed = this.agent.latestCohortResult();
+    if (crossed === null) return undefined;
+    const { result } = crossed;
+    return {
+      direction: crossed.direction,
+      cohortSize: { ...result.cohortSize },
+      dropoutFactor: result.dropoutFactor.map((entry) => ({
+        criterionId: entry.criterionId,
+        share: { ...entry.share },
+      })),
+      provenance: {
+        policyHash: result.provenance.policyHash,
+        ...optional('psiResultHash', result.provenance.psiResultHash),
+        receiptSpanIds: [...result.provenance.receiptSpanIds],
+      },
+    };
+  }
+
   #feasibility(): FeasibilityVerdictView | undefined {
     const verdict = this.agent.verdicts.at(-1);
     if (verdict === undefined) return undefined;
@@ -284,10 +311,17 @@ export class SessionViewService {
       .map(([kind, count]) => ({ kind, label: INSIDE_LABEL[kind], count }));
     const assessment = this.#assessment();
     const feasibility = this.#feasibility();
+    const cohortResult = this.#cohortResult();
     const conclusion = this.agent.latestConclusionLine();
     const calls = this.projection.modelCalls;
     const matches = this.projection.psiMatches;
-    if (inside.length === 0 && conclusion === null && matches === null && feasibility === undefined) {
+    if (
+      inside.length === 0 &&
+      conclusion === null &&
+      matches === null &&
+      feasibility === undefined &&
+      cohortResult === undefined
+    ) {
       return undefined;
     }
     return {
@@ -295,6 +329,8 @@ export class SessionViewService {
       ...optional('agentConclusion', conclusion),
       ...optional('assessment', assessment),
       ...optional('feasibility', feasibility),
+      // The answer the session produced, as the gateway let it out or as it arrived.
+      ...optional('cohortResult', cohortResult),
       // The cardinality the intersection returned, which no receipt carries.
       ...optional('psiMatches', matches),
       // The model endpoint is reached over a verified confidential channel, and

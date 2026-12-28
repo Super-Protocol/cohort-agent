@@ -158,6 +158,25 @@ permit (
   resource.attributeClasses.containsAll(context.attributeClasses)
 };
 
+// Running the protocol is a boundary crossing of its own, so it is a policy
+// decision of its own (SUP-1274). \`psi-cardinality\` enters a session's scope
+// only on an ALLOW here, on both sides: the client before round 1 leaves and
+// the responder before it prepares its half. Without this policy the exchange
+// is admitted and the run is not, which is DECLINED with no round emitted.
+
+@id("clinic-psi-run")
+@summary("Run a private set intersection over the agreed attribute classes when the sample is at least ${org.floor} people, and learn nothing from it but a count.")
+permit (
+  principal,
+  action == Cohort::Action::"RunPsi",
+  resource == Cohort::Dataset::"${DATASET.id}"
+) when {
+  context.outputKind == "psi-cardinality"
+} when {
+  context.minSampleSize >= ${org.floor} &&
+  resource.attributeClasses.containsAll(context.attributeClasses)
+};
+
 @id("clinic-no-raw-records")
 @summary("Never release a raw record.")
 forbid (principal, action, resource) when { context.rawRecords };

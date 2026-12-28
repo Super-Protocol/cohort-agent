@@ -9,6 +9,7 @@ import {
   boardProof,
   boardQuestion,
   boardResult,
+  boardResultRequester,
   FROZEN_NOW,
 } from '@/fixtures/session';
 import { expectFitsTheStage, expectNoOverflow, narrowViewport } from '@/test/narrow';
@@ -36,7 +37,9 @@ const meta = {
         'Scene3ThreeLabs',
         'Scene4TheExchange',
         'Scene5TheResult',
+        'Scene5TheResultAsReceived',
         'Scene6TheProof',
+        'LaboratoryAfterItsRun',
       ],
     },
     docs: {
@@ -89,14 +92,20 @@ export const Scene4TheExchange: Story = {
   },
 };
 
+/** 0:55–1:10 — narrowed passport, private set intersection, one typed message out. */
+export const Scene5TheResult: Story = { args: { state: boardResult }, play: expectFitsTheStage };
+
+/** 1:10–1:30 — verify over the session's receipts. */
+export const Scene6TheProof: Story = { args: { state: boardProof }, play: expectFitsTheStage };
+
 /**
- * A laboratory's own screen once its run is over, which is not filmed and is served
- * all the same.
+ * 0:45 from the laboratory's side: the same run, and no result.
  *
- * No handshake panel — it was called, it did not call — and a finished run with no
- * cardinality and no result hash, because the protocol gives the responder none.
- * This is the last act a laboratory reaches: no answer is ever sent to it, so it
- * holds this screen for the rest of the session.
+ * It emits no `CohortResult` — the answer is the requester's to report onward — so its session
+ * never reaches the result act and the exchange panel belongs to the act it is in. Two completed
+ * rounds, its own size bucket, and visibly no count and no result hash (SUP-1284). That act is
+ * `exchange`, and this screen is the last one a laboratory holds: it was called rather than
+ * calling, so there is no handshake panel, and nothing arrives after the run (SUP-1277).
  */
 export const LaboratoryAfterItsRun: Story = {
   args: { state: boardLaboratory },
@@ -104,17 +113,19 @@ export const LaboratoryAfterItsRun: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: copy.psi.title })).toBeInTheDocument();
     await expect(canvas.getByRole('heading', { name: copy.perimeter.title })).toBeInTheDocument();
-    // Called rather than calling: there is no handshake panel on this screen.
     await expect(canvas.queryByText(copy.handshake.subtitle)).toBeNull();
     await expectFitsTheStage({ canvasElement });
   },
 };
 
-/** 0:55–1:10 — narrowed passport, private set intersection, one typed message out. */
-export const Scene5TheResult: Story = { args: { state: boardResult }, play: expectFitsTheStage };
-
-/** 1:10–1:30 — verify over the session's receipts. */
-export const Scene6TheProof: Story = { args: { state: boardProof }, play: expectFitsTheStage };
+/**
+ * 0:55 from the requester's side: the answer, and nothing beside it.
+ *
+ * The sponsor holds no passport of its own and ran no intersection, so the cohort size takes the
+ * frame. This is the one board the whole arc is addressed to, and before SUP-1284 it read
+ * `No result yet.`
+ */
+export const Scene5TheResultAsReceived: Story = { args: { state: boardResultRequester }, play: expectFitsTheStage };
 
 /**
  * A session that has started and in which nothing has been verified yet.

@@ -39,8 +39,15 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
      once there is a result. Rendered only in `result`, the exchange panel could
      state nothing but `done` — the rounds cross before a result does — and a
      laboratory, which runs the protocol and is sent no answer, drew no panel at
-     all (SUP-1277). */
+     all (SUP-1277, SUP-1284: the same defect from both ends). The act carries the
+     panel rather than the laboratories column, because stacked under three
+     laboratory cards the exchange falls past the bottom of the 1080 frame
+     (`expectFitsTheStage`). */
   const withExchange = act === 'exchange' || act === 'result';
+  /* Whether anything stands beside the answer. A sponsor holds no passport of its own and runs no
+     intersection, so its result act has one column and the answer takes the frame rather than
+     sitting next to an empty one (SUP-1284). */
+  const asidePanels = state.passport !== undefined || state.psi !== undefined;
 
   return (
     <IdentifierProvider>
@@ -102,11 +109,13 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
                stays on screen while the run is in flight — the run is what the
                conclusion asked for — and is dropped once the answer is there, which
                is where the design spends it. */
-            <div className="grid min-w-0 flex-1 content-start gap-6 @5xl:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-6">
-                {state.passport ? <PassportScope state={state.passport} /> : null}
-                {state.psi ? <PsiExchange state={state.psi} /> : null}
-              </div>
+            <div className={cn('grid min-w-0 flex-1 content-start gap-6', asidePanels && '@5xl:grid-cols-2')}>
+              {asidePanels ? (
+                <div className="flex min-w-0 flex-col gap-6">
+                  {state.passport ? <PassportScope state={state.passport} /> : null}
+                  {state.psi ? <PsiExchange state={state.psi} /> : null}
+                </div>
+              ) : null}
               <div className="flex min-w-0 flex-col gap-6">
                 {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={act === 'exchange'} /> : null}
                 {act === 'result' ? <CohortResultCard result={state.result} /> : null}

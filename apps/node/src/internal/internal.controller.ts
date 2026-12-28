@@ -32,7 +32,7 @@ import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { PsiSessionService } from '../psi/psi-session.service.js';
+import { PsiRunDeclinedError, PsiSessionService } from '../psi/psi-session.service.js';
 import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
 
 /**
@@ -308,7 +308,14 @@ export class InternalController {
       return { accepted: true, exchangeHash: request.exchangeHash, schema: 'LabRequest' };
     } catch (cause) {
       this.#logger.warn(`a LabRequest was refused: ${messageOf(cause)}`);
-      return refuse(request.exchangeHash, 'not-accepted-by-this-role');
+      // A boundary that declined the run is a privacy decision and not a statement about this
+      // organization's role, so the two do not get the same answer (SUP-1274). `not-admitted` is
+      // the one this node already uses for "no agreement of mine covers this", which is what a
+      // declined `RunPsi` leaves the caller with.
+      return refuse(
+        request.exchangeHash,
+        cause instanceof PsiRunDeclinedError ? 'not-admitted' : 'not-accepted-by-this-role',
+      );
     }
   }
 
@@ -343,6 +350,9 @@ export class InternalController {
     }
     try {
       this.agentSessions.recordVerdict(this.pharma.consume(result));
+      // The message as it arrived, beside the verdict read off it: already bounded by the sender's
+      // gateway, and the one place the cohort size reaches the requester's own screen (SUP-1284).
+      this.agentSessions.recordCohortResult('in', result);
       return { accepted: true, exchangeHash: result.exchangeHash, schema: 'CohortResult' };
     } catch (cause) {
       this.#logger.error(`the result for ${result.exchangeHash} could not be read: ${messageOf(cause)}`);

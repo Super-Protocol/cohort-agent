@@ -274,6 +274,57 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
     });
   });
 
+  it('serves the Clinic the answer it released and the count it is allowed to hold', () => {
+    // The two things the filmed board shows at the end of the arc, from the node that produced
+    // them (SUP-1284). Neither is in the public document: the bucket is a statement between the
+    // two organizations that agreed the exchange, and the count is what the gateway bounded.
+    const document = clinic.node.get(SessionViewService).session();
+
+    expect(document.perimeter?.cohortResult).toMatchObject({
+      direction: 'out',
+      // 31 with k = 10 and width = 20, copied out of the message the gateway produced. The node
+      // does not round it: a second place that bounded it could disagree with the receipt.
+      cohortSize: { kind: 'range', low: 20, high: 40, width: 20 },
+    });
+    expect(document.perimeter?.cohortResult?.provenance.psiResultHash).toBe(
+      clinic.receipts.named(SPAN.psiRun).at(-1)?.attributes['psi.result_hash'],
+    );
+    // The cardinality the intersection returned, which `psi.run` records the hash of and no status
+    // page carries. The panel said `Not started` over two completed rounds because nothing wrote it.
+    expect(document.perimeter?.psiMatches).toBe(LAB_A_SHARED_WITH_CLINIC);
+    expect(clinic.node.get(SessionViewService).publicStatus()).not.toHaveProperty('perimeter');
+  });
+
+  it('serves the requester the same bucket, from the message it received', () => {
+    const document = pharma.node.get(SessionViewService).session();
+
+    expect(document.perimeter?.cohortResult).toMatchObject({
+      direction: 'in',
+      cohortSize: { kind: 'range', low: 20, high: 40, width: 20 },
+    });
+  });
+
+  it('leaves the laboratory with an exchange to show and no result to show', () => {
+    // Its own half of the run reaches its own screen — protocol, library, both rounds, its own
+    // size bucket — and the result does not, because the protocol gave it none.
+    const document = labA.node.get(SessionViewService).session();
+
+    expect(document.psi).toMatchObject({
+      status: 'done',
+      side: 'server',
+      protocol: 'ecdh-psi-p256',
+      libraryVersion: '2.0.6',
+      rounds: { completed: 2, total: 2 },
+      selfSizeBucket: '101-1000',
+    });
+    // `psi.result_hash` is present and empty on the span — the bundle tells a reader this side
+    // holds no result rather than leaving a key out — and an empty hash is no hash, so the
+    // document omits it and the panel renders the absence.
+    expect(document.psi?.resultHash).toBeUndefined();
+    expect(document.perimeter?.psiMatches).toBeUndefined();
+    expect(document.perimeter?.cohortResult).toBeUndefined();
+  });
+
   it('keeps no cohort identifiers once the run is over', () => {
     // They are derived from the Clinic's own record references — the one thing in this run that
     // names patients — and only the PSI party ever needed them. Forgotten whatever the outcome

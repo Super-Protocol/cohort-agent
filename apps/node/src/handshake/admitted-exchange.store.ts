@@ -31,6 +31,16 @@ export interface AdmittedExchange {
   /** The proposal that was admitted: `k`, the width and the attribute classes come from it. */
   readonly proposal: ExchangeProposal;
   /**
+   * The request this node's engine permitted, whole.
+   *
+   * The proposal above is the seven fields a session is built from; the request is also the three
+   * passport fields the chain granted, and it is the document a later Cedar decision on the same
+   * exchange is taken over — a PSI run is `RunPsi` on this request (`PsiRunGate`, SUP-1274). A
+   * responder that rebuilt it from the proposal would have to state a passport scope again, and
+   * the scope is the chain's to state.
+   */
+  readonly request: ExchangeRequest;
+  /**
    * The gate session this exchange has been used on, once one has.
    *
    * The gate issues a session id *after* the node's decision, so it is not knowable when the
@@ -96,6 +106,7 @@ export class AdmittedExchangeStore {
         freeText: context.freeText,
         purpose: context.purpose,
       },
+      request: args.request,
       decision: args.decision,
       admittedAt: args.now ?? Date.now(),
     };

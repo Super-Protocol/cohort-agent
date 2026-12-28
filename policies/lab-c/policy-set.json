@@ -1,15 +1,15 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "organization": "lab-c",
   "author": "Cohort Agent reference policies",
   "approvedBy": "lab-c privacy officer (demonstration)",
-  "approvedAt": "2026-12-27T00:00:00.000Z",
+  "approvedAt": "2026-12-28T00:00:00.000Z",
   "cedarLangVersion": "4.7",
   "mappingVersion": 1,
   "files": [
     {
       "path": "boundary.cedar",
-      "sha256": "sha256/OtZKc4IwdIfr2DQUnWq0jbkXXF86S-RFbE4ZH-CizbQ"
+      "sha256": "sha256/BrN6qCUeyPgWPdNGGiZ1WqfSSg_vk4yYT8u8jWQgeoc"
     },
     {
       "path": "entities.json",
@@ -20,5 +20,5 @@
       "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
     }
   ],
-  "meaningHash": "sha256/865X3shR2lsqiIwvGXEGDvb06fA4fkM0IiTn7lvUJRw"
+  "meaningHash": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
 }
