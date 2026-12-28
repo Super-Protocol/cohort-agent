@@ -56,28 +56,32 @@ Measured on 2026-12-28, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.1.5 | `4419bae1f1ca01ce3c9921fb591cf01d8ec756c30056213c021a07f088c02181` |
-| `cohort-agent` 0.1.5-labc.1 | `1fd2fd87eb080496c5714d341c183aaf8c63ce0b3acc0161b158595c19c76f36` |
+| `cohort-agent` 0.1.6 | `6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5` |
+| `cohort-agent` 0.1.6-labc.1 | `a07a53b0a1669ff5ecb9bd9bac48cef602d436c15f2ab156d24a43a5f721061e` |
 
-Pinned to `main` at `3c4eeef` (Images run 52334608905) and, for the Lab C
-version, to `demo/lab-c-patch` at `043216e` (run 52336058796) — the same trunk
+Pinned to `main` at `9494f8d` (Images run 52345056342) and, for the Lab C
+version, to `demo/lab-c-patch` at `5f48138` (run 52346758899) — the same trunk
 plus the one line.
 
 Earlier numbers and what they describe: 0.1.2 measured `7b69b70f…` and
 `abc21bdb…` on the images built from `3cd989d`, which SUP-1271 moved; 0.1.3
 measured `4e1ac523…` and `944883bf…` over a render that set no session; 0.1.4
-measured `8721cd64…` and `c9a2619…` on 0.1.3's images, which SUP-1294 and
-SUP-1296 then moved. **0.1.5 renders byte for byte what 0.1.4 renders apart from
-four image references** — same chart, same values, the same nine resources and
-the same 9,976 bytes — and is a different number because those four references
-are in the render. Two of them moved for a reason in the source and two were
-rebuilt from source that did not change (`listing/app.yaml`, the pin comment).
+measured `8721cd64…` and `c9a2619…` on 0.1.3's images; 0.1.5 measured
+`4419bae1…` and `1fd2fd87…` on the images built from `3c4eeef`, whose node
+archives nothing from a Secret-mounted policy set. **0.1.6 renders byte for byte
+what 0.1.5 renders apart from four image references** — same chart, same values,
+the same nine resources and the same 9,976 bytes — and is a different number
+because those four references are in the render. One of them moved for a reason
+in the source and three were rebuilt from source that did not change
+(`listing/app.yaml`, the pin comment, which says how that was checked).
 
-**0.1.4 cannot be recorded from**, which is why 0.1.5 exists at all: its node
-image reads the Confidential Router's API key out of the officer-signed
-`trust.model`, so `recordTrust` copies the key into the receipt bundle every node
-publishes, and the recordings gate refuses a take recorded from it (SUP-1295,
-SUP-1296). SUP-108 forbids changing a published version in place, so the fix is a
+**0.1.5 cannot be verified from**, which is why 0.1.6 exists at all: its node
+archives nothing from its policy set, because `recordPolicySet` filtered the
+directory listing on `Dirent.isFile()` and the chart mounts the set from a
+Secret, whose entries are symlinks into `..data/`. Every node of SUP-1297's
+five-host session published an empty policy archive, so not one Cedar decision
+of any node could be replayed and the report stopped at INCOMPLETE (SUP-1298).
+SUP-108 forbids changing a published version in place, so the fix is a
 version.
 
 The honest number comes from **three** deployments — a Pharma on `cohort-rec-a`,
@@ -88,7 +92,7 @@ resources, 9,976 bytes. The demonstration version's comes from two, and the whol
 difference between its snapshot and the honest one is **four lines** — the four
 image references, and nothing else.
 
-**Give the measurement Clinic a real Router endpoint.** 0.1.5's measurement is
+**Give the measurement Clinic a real Router endpoint.** 0.1.5's measurement was
 the first that did, in `credentials` beside the signed `trust.model`, and it is
 what makes the five deployments a *session* rather than five nodes that greeted
 each other: the Clinic reasons, asks the laboratories, and the bundle then
@@ -101,19 +105,37 @@ listing (SUP-1293's measurement, `publish/logs/` on SUP-1297). It costs one
 the Clinic's pack only, and neither is in the render, so neither moves the
 number.
 
-**What the session reaches today is INCOMPLETE, and for one reason only.** With
-the Router leg in place, `cohort-agent verify --from <the five hostnames>`
-assembles `s-cohort` from five hosts, verifies 298 span signatures, chains every
-node's evidence to a pinned root, replays six exchanges and matches the PSI
-result hash to the `CohortResult` provenance — and still reports INCOMPLETE,
-because **no node publishes its policy set**. `SessionBundleService.recordPolicySet`
-copies the set with `readdir(dir, { withFileTypes: true })` and `file.isFile()`,
-and the chart mounts the set from a Secret, whose entries are symlinks into
-`..data/`: `isFile()` is false for every one of them, so the loop copies nothing
-and the archive is silently empty. The node itself is unaffected — it reads each
-file by name through the symlink — and all 13 missing parts of the report are
-that one cause. Fixing it is a node image change, so it re-pins and re-measures
-this listing; it is not a listing defect and is tracked outside this directory.
+**The session reaches VERIFIED.** With the Router leg in place and the node
+SUP-1298 fixed, `cohort-agent verify --from <the five hostnames> --trust
+<the five published packs>` assembles `s-cohort` from five hosts and reports
+**VERIFIED**: 303 span signatures verify and are bound to each node's digest,
+every node's evidence chains to a root its officer pinned, all five policy sets
+are archived and signature-checked, **8 of 8 Cedar decisions are replayed** from
+the archived requests and entity sets, three passport chains narrow at every
+link, the PSI result hash matches the `CohortResult` provenance, six exchanges
+replay — four ADMITTED and the two laboratories on the demonstration version
+refused — and the Clinic's 121 calls to the Confidential Router name an endpoint
+whose own evidence is re-checked against the `azure-prod` root. 0.1.5's run
+stopped at `INCOMPLETE — 13 required parts missing`, all of them the empty
+policy archive; that is the whole of what this version changed.
+
+Four of the report's lines are `!` rather than `×` and stay that way by design:
+the three pinned roots' TCB status, revocation and registry clauses need Intel's
+collateral and the measurement registry (`--collateral`, SUP-1268); the
+Confidential Router's signer is not hardware-bound and the requirement is waived
+for it alone; the two refused laboratories publish no archived evidence, because
+nothing admitted them; and 14 approved peers of four organizations were never
+asked, because this session is one arc rather than a full mesh.
+
+**Which anchor `verify` is given decides what it can say, and only the published
+packs are an anchor.** Run with the default — this repository's `policies/` — the
+same assembly answers `INCOMPLETE — 11 required parts missing`, and every one of
+the eleven reads *"the trust anchor pins no root for cloud …, only its officer
+did"*. That is a true statement about the committed demonstration packs, which
+pin no root for a recording cloud: a bundle carries the key its own trust section
+is signed with, so without the officers' own published packs the strongest thing
+`verify` could say is that one party agrees with itself. The anchor to give it is
+each organization's published `pack.json` minus `credentials`.
 
 Four things that are worth knowing before anybody measures this again.
 
@@ -129,7 +151,7 @@ Four things that are worth knowing before anybody measures this again.
   added in place never reaches a marketplace that already holds that version
   (SUP-108). The version that is measured therefore cannot be the version that
   declares the number. 0.1.2 paid for that with a patch bump, which left two
-  public versions for one pin set; 0.1.3, 0.1.4 and 0.1.5 measure under `<version>-rc.1`
+  public versions for one pin set; 0.1.3 onward measure under `<version>-rc.1`
   and `<version>-labc.0` instead — stand-only labels, generated from these definitions at
   seed time with `metadata.version` rewritten and `expectedDigest` dropped, never
   committed. The render is what the digest is a property of, and a version label
@@ -236,11 +258,16 @@ therefore here rather than in the ADR:
   **Re-cut it whenever the trunk's images move, before measuring either version.**
   The two listing versions have to differ in the one line and in nothing else, or
   the refusal on screen is a refusal of some other difference. SUP-1292 re-cut it
-  onto `5574899c` and SUP-1297 onto `3c4eeef`, both with `git merge`, which is
-  conflict-free as long as the trunk does not touch `k-threshold.ts`, and `git
-  diff origin/main --stat` naming that one file is the check that it worked. The
-  honest version pins `main` at the same commit the branch was cut from, so the
-  two image sets are built from one tree plus one line.
+  onto `5574899c`, SUP-1297 onto `3c4eeef` and SUP-1300 onto `9494f8d`, all with
+  `git merge`, which is conflict-free as long as the trunk does not touch
+  `k-threshold.ts`, and `git diff origin/main --stat` naming that one file is the
+  check that it worked. The honest version pins `main` at the same commit the
+  branch was cut from, so the two image sets are built from one tree plus one
+  line — and on 0.1.6 that was checked in the images themselves, not only in git:
+  of the layers whose blob digest differs between the two versions, unpacked and
+  compared entry by entry, `node` differs in `@cohort-agent/egress`'s
+  `k-threshold.ts` and its compiled output, `gate` and `records-mcp` differ in
+  two pnpm bookkeeping timestamps, and `dashboard` in the Next.js `BUILD_ID`.
 - **How its images are built.** `image.yml` publishes that branch under
   `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
   reach it, and `:main-<sha>` is unreachable from any branch but `main`. Its
