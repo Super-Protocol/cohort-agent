@@ -29,11 +29,13 @@ breaks a listing in the one way the evidence exists to prevent:
    one line changed, refused for the line — stops being true, and the scene
    becomes a demonstration of two different applications being different.
 
-The render here uses release name `cohort-agent`, because that is the name the
-marketplace gives a component's Helm release when no prefix is configured
-(`libs/marketplace-spec/src/render/deployment.ts`, `releaseNameFor`). Object
-names come from it, and `evidence.exclude` matches on object names — so a check
-that rendered under any other release name would compare the wrong strings.
+The render here uses release name `cohort-agent-cohort-agent`, because that is
+the name the marketplace gives this component's Helm release: `<app
+name>-<component name>`. Object names come from it, and `evidence.exclude`
+matches on object names, so a check rendered under any other release name
+compares the wrong strings — which is exactly what happened before a real
+deployment was measured, and is the reason this value is taken from a published
+snapshot rather than from the renderer's no-prefix fallback.
 """
 
 from __future__ import annotations
@@ -52,9 +54,16 @@ DEFINITION = ROOT / "listing" / "app.yaml"
 LABC = ROOT / "listing" / "versions" / "labc" / "app.yaml"
 PACK = ROOT / "listing" / "tests" / "cases" / "pack-clinic.json"
 
-# The release name the marketplace uses, and therefore the prefix of every
-# object name `evidence.exclude` refers to.
-RELEASE = "cohort-agent"
+# The release name the marketplace uses, and therefore the prefix of every object
+# name `evidence.exclude` refers to. `<app name>-<component name>`, which for this
+# listing is `cohort-agent-cohort-agent`.
+#
+# Read off a published Deployment Evidence snapshot (SUP-1251, `cohort-rec-a`,
+# `app.kubernetes.io/instance: cohort-agent-cohort-agent`), not inferred from the
+# renderer: `releaseNameFor` in `libs/marketplace-spec` falls back to the bare
+# component name when no prefix is configured, and reading only that is how the
+# first version of this file came to check exclusion names that matched nothing.
+RELEASE = "cohort-agent-cohort-agent"
 
 # What the Lab C version is allowed to say differently (ADR-007 item 7).
 LABC_MAY_DIFFER = {
