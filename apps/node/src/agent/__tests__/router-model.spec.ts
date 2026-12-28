@@ -18,9 +18,15 @@ const CLOUD_BUILD = 'build395';
 const MODEL: PackModel = {
   basePath: '/v1',
   name: 'qwen/qwen3-coder-next',
-  apiKey: 'router-key-for-this-deployment',
   sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 2048 },
 };
+
+/**
+ * The Router API key, from the pack's unsigned `credentials` sibling and not from `trust.model`
+ * (SUP-1296). The client reads it through `NodeConfig.modelApiKey`, which is where
+ * `loadNodeConfig` puts `credentials.modelApiKey`.
+ */
+const API_KEY = 'router-key-for-this-deployment';
 
 interface Stand {
   readonly endpoint: FakePeer;
@@ -54,6 +60,8 @@ async function stand(
     pinRootForCloud?: string;
     completion?: unknown;
     status?: number;
+    /** `null` for a pack that declares a model dependency and carries no key beside it. */
+    apiKey?: string | null;
   } = {},
 ): Promise<Stand> {
   const requests: Stand['requests'] = [];
@@ -96,7 +104,11 @@ async function stand(
     endpoint,
     receipts,
     requests,
-    client: new RouterModelClient(clinicConfig({ trust, model: MODEL }), verifier, new RecordingBundle().asService),
+    client: new RouterModelClient(
+      clinicConfig({ trust, model: MODEL, modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey }),
+      verifier,
+      new RecordingBundle().asService,
+    ),
   };
 }
 
@@ -141,7 +153,7 @@ describe('the Confidential Router as a model dependency', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.path).toBe('/v1/chat/completions');
     // The key lives in the organization pack and nowhere else (architecture 1).
-    expect(requests[0]?.authorization).toBe(`Bearer ${MODEL.apiKey}`);
+    expect(requests[0]?.authorization).toBe(`Bearer ${API_KEY}`);
   });
 
   /**
@@ -226,6 +238,21 @@ describe('the Router is not called when it cannot be verified', () => {
     );
     await expect(withoutModel.endpoint()).rejects.toThrow(/declares no model dependency/);
     expect(await client.endpoint()).toBeDefined();
+  });
+
+  /**
+   * The key is read from the pack's unsigned `credentials` sibling, so a pack can in principle
+   * declare a model dependency and carry no key. `organizationPackSchema` refuses that pack and a
+   * node refuses to start on it; this client is handed a `NodeConfig` by hand in the suites, so it
+   * says so itself, in its own words rather than as an endpoint that could not be reached — the
+   * header is built inside the `fetch` whose failure is reported that way, so the key has to be read
+   * before it (SUP-1296). Verifying the endpoint needs no credential and still works.
+   */
+  it('refuses a completion when the pack declares a model dependency with no key beside it', async () => {
+    const { client, requests } = await stand({ apiKey: null });
+    expect(await client.endpoint()).toBeDefined();
+    await expect(client.complete({ system: 's', user: 'u' })).rejects.toThrow(/no Router API key/);
+    expect(requests).toEqual([]);
   });
 
   it('reports a non-2xx from the endpoint without quoting its body', async () => {

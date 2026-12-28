@@ -31,6 +31,11 @@ const USAGE = `usage:
                 pinned roots are held to. Defaults to this repository's policies/. A bundle
                 carries the key its own trust section is signed with, so without an anchor the
                 strongest thing verify could say is that one party agrees with itself.
+                An anchor pack is the deployed pack minus credentials: the anchor reads the
+                organization, officer.kid, officer.jwk and trust.roots, while credentials holds
+                the Confidential Router API key. An anchor is published — a recording commits
+                its packs under recordings/<date>/anchor/ — so verify refuses a pack that still
+                carries that field, or any other credential, and names it.
   --json        the whole report, every check of every step, for a machine.
   --verbose     print every check rather than the digest the closing scene shows.
   --collateral  reach Intel's collateral, the measurement registry and Microsoft Azure

@@ -73,6 +73,10 @@ export class RouterModelClient implements ModelPort {
 
   async complete(request: { system: string; user: string }): Promise<ModelCompletion> {
     const model = this.#model();
+    // Both pack reads up front, and the credential before anything is opened: reading it inside the
+    // request below would surface a missing key as "the endpoint could not be reached", which is the
+    // one diagnosis nobody could act on.
+    const apiKey = this.#apiKey();
     const facts = await this.endpoint();
 
     // A channel is discarded when its leaf changes or when it is closed, and
@@ -122,7 +126,7 @@ export class RouterModelClient implements ModelPort {
         headers: {
           'content-type': 'application/json',
           accept: 'application/json',
-          authorization: `Bearer ${model.apiKey}`,
+          authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify(body),
       });
@@ -147,6 +151,26 @@ export class RouterModelClient implements ModelPort {
       throw new ModelUnavailableError('this organization pack declares no model dependency');
     }
     return model;
+  }
+
+  /**
+   * The Router API key, from the pack's unsigned `credentials` sibling rather than from `model`.
+   *
+   * Two reads rather than one because the key is not part of what the officer signed: it is a
+   * credential, and a credential inside the signed trust section is copied into the published
+   * session bundle verbatim (SUP-1296). Asked for by `complete`, which sends it, and not by
+   * `endpoint`, which verifies the endpoint without sending anything a credential belongs in.
+   *
+   * The pack schema requires the key exactly when `trust.model` is present, so a deployment cannot
+   * reach this with one and not the other; the check is here for the suites, which build a
+   * `NodeConfig` by hand.
+   */
+  #apiKey(): string {
+    const apiKey = this.config.modelApiKey;
+    if (apiKey === null) {
+      throw new ModelUnavailableError('this deployment carries no Router API key beside its model dependency');
+    }
+    return apiKey;
   }
 }
 

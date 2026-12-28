@@ -47,6 +47,12 @@ decide everything it does:
   policy set. An organization nobody has verified yet has no card.
 - **Absence renders as absence.** No section is defaulted, nothing is remembered between reads,
   and a stream that drops takes the board with it.
+- **And the absence is a state the screen leaves.** `src/lib/board/stream.ts` reopens the stream
+  until the node answers, within a second and then at most five. `EventSource` does that itself
+  for a dropped connection but not for a refused one — a non-200 status closes it for good — and
+  a hostname between `unpublish` and a ready Pod serves exactly that status, which is how a board
+  open across its node's restart used to sit on "Node unreachable" with the node serving behind it
+  (SUP-1294).
 
 ```bash
 COHORT_NODE_URL=http://127.0.0.1:8081            # this Pod's node

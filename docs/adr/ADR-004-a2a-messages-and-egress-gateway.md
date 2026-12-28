@@ -56,6 +56,17 @@ the agent needs rich access to notes and a model. The two worlds must not share 
    organization pack only, with the base path, the model name and the sampling settings, in the
    signed `trust.model` section.
 
+   **Amended by SUP-1296 (2026-12-28):** the key alone leaves that section. `trust.model` keeps the
+   base path, the model name and the sampling settings — the reproducibility claim, which is what
+   the officer's signature is for — and the key moves to `credentials.modelApiKey`, an unsigned
+   top-level sibling of `trust` in the same pack Secret. The reason is ADR-006 decision 5: a node
+   archives the signed trust section into its session bundle **verbatim**
+   (`trust/<organization>.approved-digests.json`) and `verify` re-checks the officer's signature
+   over those bytes, so a credential inside the section travels with every published receipt bundle
+   and nothing downstream may strip it. "In the pack and nowhere else" is unchanged; "under the
+   officer's signature" is what no longer holds for the key, and it was buying nothing — a key
+   swapped by whoever can write that Secret is a compromise of the Secret itself.
+
    SUP-1248 added one thing this decision did not anticipate: the endpoint serves **no identity
    document**. `identity.json` is this application's document and the Router does not run this
    application, so `verifyModelEndpoint` answers with a `VerifiedEndpoint` that carries no
