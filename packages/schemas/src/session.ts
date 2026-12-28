@@ -337,17 +337,26 @@ export const feasibilityVerdictViewSchema = z
 /** What the local agent did inside the perimeter, from this node's own spans. */
 export const perimeterViewSchema = z
   .object({
-    inside: z
-      .array(
-        z
-          .object({
-            kind: z.enum(['note', 'model-call', 'candidate-table', 'psi-round']),
-            label: z.string().min(1),
-            count: z.int().min(0),
-          })
-          .strict(),
-      )
-      .min(1),
+    /**
+     * What stayed inside this node's perimeter, by kind.
+     *
+     * May be **empty**, and that is a state the storyboard depends on rather than a degenerate
+     * one: the sponsor reads no notes, calls no model and runs no round of the protocol, so
+     * nothing of the data is ever inside its frame — while it still holds the verdict it reached
+     * about the result that came back. Requiring an item here made a sponsor that had received a
+     * `CohortResult` fail to compose its own session document at all, which the dashboard showed
+     * as `Node unreachable` (SUP-1283). The screen renders absence as absence; the document has
+     * to be able to say it.
+     */
+    inside: z.array(
+      z
+        .object({
+          kind: z.enum(['note', 'model-call', 'candidate-table', 'psi-round']),
+          label: z.string().min(1),
+          count: z.int().min(0),
+        })
+        .strict(),
+    ),
     /**
      * The agent's own conclusion, in its own words.
      *

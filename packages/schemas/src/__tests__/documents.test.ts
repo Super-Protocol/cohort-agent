@@ -295,6 +295,26 @@ describe('the session documents the dashboard reads', () => {
     );
   });
 
+  it('lets a sponsor hold a verdict with nothing inside its perimeter', () => {
+    // The sponsor reads no notes, calls no model and runs no round, so nothing of the data is
+    // ever inside its frame — and it still holds the verdict it reached about the result that came
+    // back. Requiring an item here stopped such a node composing its session document at all, which
+    // its dashboard showed as `Node unreachable` (SUP-1283).
+    const sponsor = nodeSessionSchema.safeParse({
+      ...base,
+      perimeter: {
+        inside: [],
+        feasibility: {
+          studyId: 'sp-demo-01',
+          verdict: 'feasible',
+          cohortSize: { low: 20, high: 40, width: 20 },
+          dropout: [{ criterionId: 'dx.primary', low: 0.3, high: 0.35 }],
+        },
+      },
+    });
+    expect(sponsor.success).toBe(true);
+  });
+
   it('keeps it inside the perimeter, where the node serves it to its own screen', () => {
     const session = nodeSessionSchema.safeParse({
       ...base,

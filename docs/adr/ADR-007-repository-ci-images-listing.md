@@ -46,7 +46,13 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    manifest whose digest is what the listing declares and the cloud resolves. On `v*` tags push
    `ghcr.io/super-protocol/cohort-agent/<app>:<tag>`; on `main` push `:main-<sha>` for the stand.
    SBOM with `syft` in SPDX JSON, attached with `oras attach --artifact-type
-   application/spdx+json`, checked with `oras discover`, and uploaded as a release asset. The job
+   application/spdx+json`, checked with `oras discover`, and uploaded as a release asset. Every
+   runtime dependency in that SBOM is one the image uses: `@openmined/psi.js` declares four code
+   generators as runtime dependencies and `pnpm.overrides` removes them from the tree
+   (`pnpm-workspace.yaml`, SUP-1275). Because the PSI module is instantiated on the first session
+   and not at import, no other check would notice a prune that went too far, so `ci.yml` plays a
+   real two-round session inside the built `node` image and reads back the image's own package
+   list (`.github/scripts/psi-in-image.mjs`). The job
    summary prints the digest table that the listing copies. Packages become public together with
    the repository (SUP-1260); until then stand deployments use a temporary pull secret outside the
    listing.
