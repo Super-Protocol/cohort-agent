@@ -501,7 +501,12 @@ async function startNode(args: {
     datasetDirectory: args.datasetDirectory,
     study: null,
     studyBriefFile: args.studyBriefFile,
-    driver: { autostart: args.autostartDriver, readinessIntervalMs: 25, readinessTimeoutMs: 1_500 },
+    driver: {
+      autostart: args.autostartDriver,
+      readinessIntervalMs: 25,
+      readinessTimeoutMs: 1_500,
+      exchangeTimeoutMs: 1_500,
+    },
     attributeClasses: attributeClassesOf(
       // The entity store of the set this node actually loads, not of the committed one: a suite
       // that points an organization at another policy set points it at that set's entities too.

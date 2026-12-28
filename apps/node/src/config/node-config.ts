@@ -107,6 +107,15 @@ export interface NodeConfig {
  * and not the ten minutes a two-node stand needed. The cost of the wait is one HTTPS GET per host
  * per interval, and a Pod is ready on `/healthz` throughout.
  *
+ * `exchangeTimeoutMs` is the same window for a handshake made **mid-arc** — the laboratory leg and
+ * the one a cohort result travels back over — and it is shorter on purpose. By then every
+ * deployment of the arc has been handshaked at least once, so what is being waited out is a
+ * transient inside the cluster and not a human publishing a space: on `cohort-dev` a `pin.transport`
+ * refusal mid-run cleared in minutes while the same endpoint answered 200 from outside throughout
+ * (SUP-1285). Short also because something is waiting on this one — the next laboratory of the pack,
+ * and a sponsor's screen that shows nothing until the result arrives — where the opening act keeps
+ * nobody waiting but itself.
+ *
  * `autostart: false` is for the suites, which drive the act by hand so they can assert on its
  * outcome.
  */
@@ -114,6 +123,7 @@ export interface DriverConfig {
   readonly autostart: boolean;
   readonly readinessIntervalMs: number;
   readonly readinessTimeoutMs: number;
+  readonly exchangeTimeoutMs: number;
 }
 
 export const NODE_CONFIG = Symbol('NODE_CONFIG');
@@ -165,6 +175,11 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
       autostart: env.COHORT_DRIVER_AUTOSTART !== 'false',
       readinessIntervalMs: integer(env.COHORT_DRIVER_INTERVAL_MS, 5_000, 'COHORT_DRIVER_INTERVAL_MS'),
       readinessTimeoutMs: integer(env.COHORT_DRIVER_TIMEOUT_MS, 30 * 60_000, 'COHORT_DRIVER_TIMEOUT_MS'),
+      exchangeTimeoutMs: integer(
+        env.COHORT_DRIVER_EXCHANGE_TIMEOUT_MS,
+        2 * 60_000,
+        'COHORT_DRIVER_EXCHANGE_TIMEOUT_MS',
+      ),
     },
     attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
     peers: pack.trust.peers,

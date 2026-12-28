@@ -53,6 +53,25 @@ carries is what the probe last saw on each host it is waiting for — a 403 or a
 identity path is an auth proxy in front of a document the chart excludes from one, and it does not
 resolve itself.
 
+**Every** handshake a node makes is asked again on those terms, not only the opening act's. The two
+made mid-arc — a laboratory leg, and the session a `CohortResult` travels back over — used to take
+the first refusal as final, and on `cohort-dev` that cost two takes in one half-hour window: the
+Clinic reached a conclusion, the sponsor's gate refused the result's own handshake at
+`attestation.tls-pin` because *its* verifier could not read the Clinic's evidence, and the Clinic
+sat on `psi: done` with nothing to show for ten minutes and then fifteen (SUP-1285). The endpoint in
+the message was the Clinic's own and answered 200 from outside the cluster throughout — the
+environment's answer exactly, and what `ENVIRONMENT_REASONS` is for. The only thing that moved it
+was restarting the sponsor so a fresh `CohortCriteria` arrived, which is the opening act's retry
+standing in for the one the arc did not have.
+
+The mid-arc window is `COHORT_DRIVER_EXCHANGE_TIMEOUT_MS`, two minutes by default rather than the
+opening act's half hour: by then every deployment of the arc has been handshaked at least once, so
+what is being waited out is a transient inside the cluster and not a human publishing a space — and
+something *is* waiting on this one, which is the next laboratory of the pack and a sponsor's screen
+that shows nothing until the result arrives. For the same reason a laboratory handshaked after one
+has already answered gets a single attempt: its outcome is a receipt the storyboard wants and
+nothing downstream waits on it, so holding it open would only delay a result that is already owed.
+
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
 note, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
@@ -358,6 +377,7 @@ environment carries is where things are:
 | `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it: `http://127.0.0.1:8082/mcp`, the same everywhere. |
 | `COHORT_STUDY_BRIEF` | `node` | A study brief from a file, overriding the pack's. Development and the suites. |
 | `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. The timeout bounds the readiness probe **and** the handshake retries — one window per peer, half an hour by default — and nothing re-arms the act past it, so a recording that publishes its spaces over a longer stretch than that raises it. |
+| `COHORT_DRIVER_EXCHANGE_TIMEOUT_MS` | `node` | The same window for a handshake made mid-arc — the laboratory leg and the session a `CohortResult` travels back over — at the same interval. Two minutes by default: every deployment of the arc has been handshaked once by then, so this waits out a transient inside the cluster rather than a human publishing a space, and a laboratory of the pack and a sponsor's screen are both waiting on it (SUP-1285). |
 
 The **study brief is in the signed pack** (`trust.study`), like the dataset pointer and everything
 else organization-specific: a chart value naming it would be rendered into the manifest and every
