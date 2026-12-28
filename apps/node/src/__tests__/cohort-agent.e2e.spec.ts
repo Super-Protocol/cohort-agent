@@ -191,7 +191,7 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
   /**
    * Item 3: an exchange hash names a proposal, not a peer. Without the binding any admitted peer
    * could send criteria for an exchange this node's Cedar engine never permitted and drive 120
-   * reads and thirteen model calls on it — the egress rules would still refuse the result, but by
+   * reads and a model call on each of them — the egress rules would still refuse the result, but by
    * then the reading and the model calls have happened.
    */
   describe('criteria are bound to what the Clinic admitted', () => {

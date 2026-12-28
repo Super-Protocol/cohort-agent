@@ -102,7 +102,7 @@ export class RouterModelClient implements ModelPort {
 
     // A completion that never left is a `ModelUnavailableError` like any other, and for the same
     // reason the caller needs: `ClinicAgentService` asks once more for an endpoint it could not
-    // reach, and a batch of notes lost to a dropped connection is ten notes out of the cohort
+    // reach, and a note lost to a dropped connection is a note out of the cohort
     // reading as a wrong count rather than as the outage it was (SUP-1278). This channel retries
     // only GET and HEAD, so a POST that fails in transit arrives here as undici's own `TypeError`
     // and nothing else would wrap it.

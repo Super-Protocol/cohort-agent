@@ -85,7 +85,6 @@ function plan(user: string): string {
     narrowingTerms: Object.fromEntries(
       criterionIds.map((criterionId) => [criterionId, narrowingTerms[criterionId] ?? [criterionId]]),
     ),
-    batchSize: 10,
   })}\n`;
 }
 
@@ -120,7 +119,7 @@ function extract(user: string): string {
   // The line the extraction prompt states the permitted ids on. Reading the authoritative line
   // rather than a heading means this stand-in answers with ids the agent asked for, which is what
   // the conformance check now requires of a real model too (SUP-1278).
-  const attributeClasses = (/^attributeClassesPresent entries must be exactly one of: (.*)$/m.exec(user)?.[1] ?? '')
+  const attributeClasses = (/^attributeClassesPresent must have exactly these keys: (.*)$/m.exec(user)?.[1] ?? '')
     .split(',')
     .map((id) => id.trim())
     .filter((id) => id !== '');
@@ -135,12 +134,18 @@ function extract(user: string): string {
       { criterionId: 'therapy.line', value: firstMatch(THERAPY_LINES, text) },
     ];
 
-    const present: string[] = [];
-    // Only what the note actually reports. `biomarker.x.presence` is in no branch
-    // here because it is in no note: the corpus never mentions it, and that is the
-    // fact the Clinic's agent is meant to discover.
-    if (attributeClasses.includes('dx.c50') && firstMatch(DIAGNOSIS_CODES, text) === 'c50') present.push('dx.c50');
-    if (attributeClasses.includes('age.band') && ageOf(text) !== null) present.push('age.band');
+    // One key per requested class, always: a list of ids is a list the model composes, and against
+    // the live Router that produced ids of its own making and then the request's own list read
+    // back almost verbatim (SUP-1280). `biomarker.x.presence` is true in no branch here because it
+    // is in no note — the corpus never mentions it, and that is the fact the Clinic's agent is
+    // meant to discover.
+    const present = Object.fromEntries(
+      attributeClasses.map((attributeClass) => [
+        attributeClass,
+        (attributeClass === 'dx.c50' && firstMatch(DIAGNOSIS_CODES, text) === 'c50') ||
+          (attributeClass === 'age.band' && ageOf(text) !== null),
+      ]),
+    );
 
     return { noteId, values, attributeClassesPresent: present };
   });

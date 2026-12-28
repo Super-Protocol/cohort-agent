@@ -81,9 +81,12 @@ export function createRecordsServer(dataset: Dataset | null, version = '0.0.0'):
     {
       title: 'List candidate notes',
       description:
-        'The notes that mention at least one of the given terms, with the terms each matched and the size of the whole corpus. The narrowing step before any note is read; `noteCount` is what coverage is reported against.',
+        'The notes that mention at least one of the given terms, with the terms each matched and the size of the whole corpus. The narrowing step before any note is read; `noteCount` is what coverage is reported against. An empty term list narrows by nothing and answers with every note, for a caller that has nothing to narrow by.',
       inputSchema: {
-        terms: z.array(z.string().min(1)).min(1).max(32).describe('Substrings any candidate must mention.'),
+        terms: z
+          .array(z.string().min(1))
+          .max(32)
+          .describe('Substrings any candidate must mention. Empty narrows by nothing: every note.'),
         limit: z
           .int()
           .min(1)
