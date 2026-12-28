@@ -17,7 +17,7 @@ it.
 | `hostname` | The host this node answers on. Its Deployment Evidence is published there, every handshake proof is bound to it, and it is the node's SPIFFE trust domain. Nothing here guesses it. |
 | `organizationPack` | The signed organization pack, as a JSON string. Sensitive. |
 | `images.*.digest` | One digest per image. The listing declares them and the marketplace rewrites the spec to them. |
-| `imagePullSecret.dockerconfigjson` or `.name` | Only until the GHCR packages go public with the repository (SUP-1260, ADR-007 item 4). |
+| `imagePullSecret.dockerconfigjson` or `.name` | Optional. The GHCR packages are public and pull anonymously, so a deployment needs no pull secret; these values remain for a private mirror (SUP-1260, ADR-007 item 4). |
 | `dashboard.*` | The demo dashboard, off by default. See below. |
 
 ## The pack is the whole of the organization
