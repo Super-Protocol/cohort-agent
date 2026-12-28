@@ -10,8 +10,10 @@ import { SceneFrame } from './SceneFrame';
  *
  * What these stories check is the one piece the scene stories cannot: that the
  * screen's three states follow the stream and nothing else. Nothing yet, the node
- * unreachable, or a board the node sent — and, the case the recording depends on,
- * that a stream which drops does **not** leave the last board on screen.
+ * unreachable, or a board the node sent — and the two cases the recording depends
+ * on: a stream which drops does **not** leave the last board on screen, and
+ * "unreachable" is a state the screen leaves on its own once the node answers
+ * again (SUP-1294).
  *
  * The stream is a stub `EventSource` the story drives, so the test is of this
  * component and not of the network. What it carries is a fixture board, the same
@@ -53,7 +55,9 @@ const meta = {
   title: 'Board/LiveBoard',
   component: LiveBoard,
   parameters: {
-    review: { order: ['WaitingForTheNode', 'NodeUnreachable', 'StateFromTheNode', 'StreamDropped'] },
+    review: {
+      order: ['WaitingForTheNode', 'NodeUnreachable', 'StateFromTheNode', 'StreamDropped', 'StreamRecovers'],
+    },
     docs: {
       description: {
         component:
@@ -113,5 +117,34 @@ export const StreamDropped: Story = {
     stream?.fail();
     await waitFor(() => expect(canvas.getByText(copy.common.unreachable)).toBeVisible());
     await expect(canvas.queryByText(copy.handshake.subtitle)).toBeNull();
+  },
+};
+
+/**
+ * The node comes back, and so does the board.
+ *
+ * The defect SUP-1294 was filed for: a board open across its node's restart read
+ * "Node unreachable" for the whole arc while `GET /api/board` on the same
+ * hostname served a full board, because the browser had closed the stream for
+ * good rather than reconnecting. The subscription opens the next one itself, so
+ * the screen recovers the way a reload recovered it.
+ *
+ * The wait is generous because a real timer is running: the first retry is a
+ * second away (`BOARD_RETRY_DELAYS_MS`), and the schedule itself is checked
+ * exactly in `src/lib/board/stream.spec.ts`.
+ */
+export const StreamRecovers: Story = {
+  play: async ({ canvas }) => {
+    const dropped = ScriptedEventSource.last;
+    dropped?.send({ board: boardLabs });
+    await waitFor(() => expect(canvas.getByText(copy.handshake.subtitle)).toBeVisible());
+
+    dropped?.fail();
+    await waitFor(() => expect(canvas.getByText(copy.common.unreachable)).toBeVisible());
+    await expect(dropped?.closed).toBe(true);
+
+    await waitFor(() => expect(ScriptedEventSource.last).not.toBe(dropped), { timeout: 5_000 });
+    ScriptedEventSource.last?.send({ board: boardLabs });
+    await waitFor(() => expect(canvas.getByText(copy.handshake.subtitle)).toBeVisible());
   },
 };
