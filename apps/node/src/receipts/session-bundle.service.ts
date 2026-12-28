@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PolicySet } from '@cohort-agent/boundary';
 import {
@@ -111,14 +111,33 @@ export class SessionBundleService {
    * Copied rather than referenced: `verify` re-loads it through the same loader the node refuses
    * to start without, which reads the manifest, the schema, every `.cedar` file and
    * `entities.json` from one directory (architecture 4.5).
+   *
+   * Every entry is resolved with `stat`, which follows a symbolic link, because in a deployment
+   * the set is a Kubernetes Secret volume and a Secret volume is a directory of symlinks into
+   * `..data/<timestamp>/`. A `Dirent` reports the entry's own type, so `isFile()` was false for
+   * every file of a mounted set and the archive came out silently empty (SUP-1298). The
+   * `..`-prefixed entries Kubernetes lays the volume out with are the mechanism, not the set, and
+   * the files they hold are already reached through the links beside them.
+   *
+   * The set is flat by contract, so this lists one directory and does not walk.
    */
   async recordPolicySet(set: PolicySet): Promise<void> {
     await this.#attempt('the policy set', async () => {
       const target = join('policies', set.organization);
-      for (const file of await readdir(set.directory, { withFileTypes: true })) {
-        if (!file.isFile()) continue;
-        await this.#put(join(target, file.name), await readFile(join(set.directory, file.name)));
+      let copied = 0;
+      for (const name of await readdir(set.directory)) {
+        if (name.startsWith('..')) continue;
+        const path = join(set.directory, name);
+        if (!(await stat(path)).isFile()) continue;
+        await this.#put(join(target, name), await readFile(path));
+        copied += 1;
       }
+      // A policy set is never empty: the manifest alone is one file, and the node would not have
+      // started without the schema and a `.cedar` beside it. Nothing copied therefore means this
+      // did not read the set, and that has to be the failure `#attempt` logs — a bundle with a
+      // silent hole in it leaves `verify` naming one missing part per decision and no cause for
+      // any of them, which is how this survived every measurement from 0.1.2 to 0.1.5.
+      if (copied === 0) throw new Error(`no file to copy from ${set.directory}`);
     });
   }
 
