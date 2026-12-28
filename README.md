@@ -59,6 +59,62 @@ pnpm lint && pnpm typecheck && pnpm build && pnpm test
 
 `CONTRIBUTING.md` has the conventions, the branch and review rules and the image build.
 
+## The SBOM, and how to check a claim with it
+
+Every image the `Images` workflow pushes carries a software bill of materials:
+`syft` in SPDX JSON, attached to the image with
+`oras attach --artifact-type application/spdx+json`, and uploaded as an asset of
+the release the tag drafts. The workflow fails if `oras discover` cannot find it
+again, so an image without its SBOM is not a state this repository publishes.
+
+The SBOM is a **referrer** of the image rather than a layer of it: it has a
+manifest and a digest of its own, and the image's digest — the one the listing
+declares and the evidence names — is unchanged by attaching it. So reading it is
+two steps, and pulling the image's own digest is not one of them.
+
+```bash
+repo=ghcr.io/super-protocol/cohort-agent/node
+image=sha256:<the digest the listing declares>
+
+# 1. What is attached to that image.
+oras discover "$repo@$image" --format tree
+
+# 2. The SBOM's own digest, then the SBOM.
+sbom=$(oras discover "$repo@$image" \
+         --artifact-type application/spdx+json --format json \
+       | jq -r '.referrers[0].digest')
+oras pull "$repo@$sbom" -o .        # writes sbom-<app>.spdx.json
+
+# Or, off the release, with no registry access at all:
+gh release download v<semver> -p 'sbom-*.spdx.json'
+```
+
+The point of it is one question: **the video names four standards — are they
+the libraries in the image, or is this a slide?** The SBOM answers it by name
+and version. Where to look:
+
+| Claim | Entry in the SBOM | What it is |
+|---|---|---|
+| "The boundary is Cedar" | `@cedar-policy/cedar-wasm` | AWS's own Cedar engine, compiled to WebAssembly and evaluated in-process. Not a rule engine that resembles Cedar (ADR-003). |
+| "The overlap is a private set intersection" | `@openmined/psi.js` | OpenMined's PSI, chosen over APSI and private-join-and-compute on measured numbers (ADR-002, SUP-1239). |
+| "Every decision is an OpenTelemetry receipt" | `@opentelemetry/sdk-trace-base`, `@opentelemetry/api` | The OTel SDK itself; a receipt is a span this repository signs, not a log line shaped like one (ADR-006). |
+| "Identity is SPIFFE, and the token chain is WIMSE-shaped" | `jose` | The SVIDs and task tokens are JWTs signed and verified with `jose`; the SPIFFE IDs and the narrowing are this repository's `packages/passport` (ADR-005). There is no SPIFFE runtime in the image — the node *is* the issuer for its own trust domain, which is its hostname. |
+
+Two things that look like discrepancies and are not:
+
+- **A package appears several times, at different versions.** pnpm gives each
+  dependent the version it asked for, and `syft` reports what is on disk, so
+  `@opentelemetry/core` legitimately shows up more than once. Read it as "this
+  version is present", not as "this is the version used".
+- **`@cohort-agent/*` entries have version `0.0.0`.** The workspace packages are
+  never published, so they carry no version; which revision they are is the
+  image's own `:main-<sha>` tag, and the digest beneath it.
+
+What the SBOM cannot tell you is that the image a *deployment* runs is this
+image. That is the Deployment Evidence's job: it names the digest, and the
+digest is what the listing declares and what a peer's gate compares against the
+list its privacy officer approved.
+
 ## Try the three outcomes
 
 ```bash

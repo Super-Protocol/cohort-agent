@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -23,15 +25,30 @@ jobs:
       # The chart tests the marketplace catalog runs on a mirror PR, run here
       # first, so a listing error cannot have its debut in somebody else's
       # repository (ADR-007 item 5). `listing/tests/run.sh` is the local stand-in
-      # for `charts/tests/run.sh`; SUP-1251 adds the `app.yaml` half.
+      # for `charts/tests/run.sh`, and the step below is the stand-in for
+      # `apps/tests/run.sh`.
       - name: Chart tests
         run: listing/tests/run.sh
 
-      # The other half of ADR-007 item 5 is not written yet, and this job must
-      # not pass vacuously over it: the moment a file appears under listing/ that
-      # neither the chart tests nor its own check covers, this fails and names
-      # the issue that has to wire the catalog's app tests in. A green check that
-      # checked nothing is the one thing CONTRIBUTING.md forbids.
+      # The other half of ADR-007 item 5: the definitions, held to the catalog's
+      # own suite rather than to a copy of it — schemas at the specification
+      # revision the catalog pins, the marketplace's expression grammar, base
+      # keys against this chart, no placeholder digests — plus the invariants
+      # only this repository can check (`listing/tests/definitions.py`).
+      #
+      # `fetch-depth: 0` above is for the version-bump check inside it: it
+      # compares each definition against the pull request's base, and a shallow
+      # checkout has no base to compare against.
+      - name: Listing definitions
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
+        run: listing/tests/app.sh
+
+      # No file under listing/ may be covered by nothing. The chart tests cover
+      # the chart, `app.sh` covers the definitions; anything else that appears
+      # here fails this job by name rather than passing because no check looked
+      # at it. A green check that checked nothing is the one thing
+      # CONTRIBUTING.md forbids.
       - name: Fail if listing/ holds anything no test checks
         run: |
           set -euo pipefail
@@ -39,12 +56,14 @@ jobs:
             ! -name 'README.md' \
             ! -path 'listing/chart/*' \
             ! -path 'listing/tests/*' \
+            ! -path 'listing/app.yaml' \
+            ! -path 'listing/versions/labc/app.yaml' \
             -print | sort)
           if [[ -n "${unchecked}" ]]; then
             echo '::group::unchecked listing files'
             echo "${unchecked}"
             echo '::endgroup::'
-            echo "::error title=Listing check::listing/ holds files no test checks; wire the catalog's apps/tests/run.sh in SUP-1251 before adding them"
+            echo "::error title=Listing check::listing/ holds files no test checks; cover them in listing/tests before adding them"
             exit 1
           fi
-          echo "::notice title=Listing check::listing/ holds the chart, its tests and the READMEs; the app.yaml tests are wired up in SUP-1251"
+          echo "::notice title=Listing check::listing/ holds the chart, the two definitions, their tests and the READMEs"
