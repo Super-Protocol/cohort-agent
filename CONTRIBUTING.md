@@ -70,7 +70,9 @@ docker buildx build -f apps/gate/Dockerfile --provenance=false --sbom=false -t c
 `--provenance=false --sbom=false` are not cosmetic: with the defaults the push is
 an index with attestation manifests, and the digest the build prints is then not
 the digest a listing declares and a cloud resolves (ADR-007 item 4). CI sets
-them for every push.
+them for every push, and attests the pushed manifest separately with
+`actions/attest-build-provenance` — a referrer of that manifest, so the digest
+stays the one the build printed.
 
 ## Who owns what
 
