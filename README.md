@@ -4,7 +4,7 @@ A reference application for cross-organization AI-agent collaboration on Super
 Swarm. Each organization deploys its own node into its own confidential cloud.
 Two nodes that have never met attest each other, agree a boundary their privacy
 officers signed, and exchange a typed result — or refuse, by name and by reason,
-before a record is read.
+before a single record reaches the peer.
 
 Apache-2.0. See [`LICENSE`](LICENSE).
 

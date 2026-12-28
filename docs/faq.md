@@ -208,7 +208,7 @@ that one endpoint and for nothing else, there is no switch that waives it for a
 peer, and `verify` prints `Model endpoint signer: not hardware-bound` rather
 than hiding it.
 
-Raw notes never leave the organization's perimeter except to that endpoint.
+Raw notes leave the organization's perimeter for one destination only: that endpoint.
 
 ## Is the data real?
 
