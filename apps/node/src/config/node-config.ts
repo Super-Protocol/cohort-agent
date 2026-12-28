@@ -35,6 +35,16 @@ export interface NodeConfig {
   readonly peers: readonly PackPeer[];
   readonly organization: string;
   readonly officer: OrganizationPack['officer'];
+  /**
+   * The pack document exactly as this deployment read it, signature and all.
+   *
+   * Kept rather than the path it came from, because what the session bundle archives has to be
+   * the bytes this node actually trusted (ADR-006 decision 5). `verify` loads the archived trust
+   * section through `TrustStore.load`, the very loader this node refused to start without, so
+   * anything re-derived from the parsed value would be a second document with a first document's
+   * signature on it.
+   */
+  readonly packDocument: unknown;
   /** This node's evidence hostname, which is also its SPIFFE trust domain. */
   readonly hostname: string;
   readonly instance: string;
@@ -160,6 +170,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
+    packDocument: raw,
     hostname: required(env, 'COHORT_HOSTNAME'),
     instance: env.COHORT_INSTANCE ?? 'i-01',
     policyDirectory: required(env, 'COHORT_POLICY_DIR'),

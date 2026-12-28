@@ -1,0 +1,64 @@
+SUP-1250: verify, and a bundle that can leave the Pod
+
+The last scene of the video is a terminal, `verify` over a receipt bundle, and
+`VERIFIED` in about a second. This is that command and the two things it needed
+before it could have an input at all.
+
+**The ten steps of ADR-006 decision 6**, one printed line each, failing closed,
+in `apps/verify/src/verify`: the manifest against the directory; every node's
+archived Deployment Evidence against the pinned roots, the stored TLS leaf, the
+session window, the hardware-bound signer requirement and the approved digests;
+each `identity.json` against its own receipt key and against another node's
+signed observation of it; every span signature over `{resource, scope, span}`;
+every Cedar decision replayed with cedar-wasm from the archived request and
+entity set against the policy set whose meaning hash the receipt names; every
+passport chain and its narrowing, against the key that signed the stored
+`HandshakeProve` for that exchange; every message against its schema and against
+the `k` and width the handshake admitted; the PSI result hash against the
+`CohortResult` provenance; the model endpoint and its printed waiver; and the
+outcome of every peer the packs approve, with its reason.
+
+**A verdict is about checks that ran.** `ok`, `failed` and `not proven` are three
+answers, and only the middle one makes the verdict FAILED. An offline run over a
+complete bundle is VERIFIED with a "not proven" section naming what it could not
+reach — the roots' TCB status, revocation lists, the measurement registry and MAA
+need a network the attestation library has not handed back since SUP-1268, and
+the Router's signer is not hardware-bound (ADR-001 item 6). Both are printed,
+never counted as passes and never silent. Exit codes: 0, 1, and 2 for a command
+that could not run.
+
+**Nothing is taken from the bundle on trust.** The roots come from each
+organization's officer-signed trust section, which travels in the bundle and is
+loaded through `TrustStore.load`, the loader a node refuses to start without; a
+root PEM no signed section pins is refused rather than used. The evidence is
+replayed from what the session archived, never re-fetched: a second observation
+of a host that may change between the two is the gap peer attestation closes, and
+after the deployments are gone there is nothing to fetch.
+
+**Each node now writes its own part** (`SessionBundleService`): the trust section
+and its roots, `identity.json`, the policy set, every attested peer's evidence
+bundle and pinned leaf, the canonical AuthZEN request and the entity set it was
+evaluated with — including each probe of the counter-proposal search, which
+ADR-003 item 4 makes a real evaluation with a receipt of its own — the handshake
+proofs and the passports. Archived before a decision, so a DECLINED exchange is
+as replayable as an admitted one, and in canonical JSON, because a request is
+archived by both sides and an identity document by every peer that fetched it.
+
+**And the bundle leaves the Pod through the gate**, per the CTO decision on
+SUP-1269: a published space's tenant credential reads no files, so without this
+`verify` has no input on a real deployment. The gate serves each node's part
+unauthenticated under `/.well-known/cohort-agent/receipts/<session-id>/`,
+relaying the node's bytes unchanged, and `verify --from <hostnames>` assembles
+them — the QR code points at hostnames. The store stays an `emptyDir`.
+
+Checked against the thing itself: five real nodes in one process with the
+production receipt transport produce a session, each publishes its part through
+its own gate, `verify` assembles the five over HTTP and verifies them, and the
+same bundle comes out VERIFIED in 0.5 s inside the published image with
+`--network=none`. Four edited copies of that bundle — a tampered span, Lab C's
+policy set in the Clinic's place, a widened passport, a rewritten digest — each
+fail on their own line, with the manifest re-hashed over every edit so that step
+1 is not what notices.
+
+One recorded session is one session id; the chart's `sessionId` is set once for
+the whole recording, or the parts cannot be merged.

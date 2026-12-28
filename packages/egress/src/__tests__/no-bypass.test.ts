@@ -56,6 +56,8 @@ describe('the egress gateway has no bypass', () => {
         'createEgressGateway',
         'draftSchemaFor',
         'evaluateEgress',
+        // A pure predicate, for `verify`'s own re-check of a share bucket (SUP-1250).
+        'isOnShareGrid',
         'messageHash',
         'remainingBudget',
         'toSets',

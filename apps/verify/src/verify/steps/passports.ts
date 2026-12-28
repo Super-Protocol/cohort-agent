@@ -1,0 +1,280 @@
+import { narrowingViolations, verifyPassportChain } from '@cohort-agent/passport';
+import { type IdentityDocument, importPublicKey as importIdentityKey, svidOf } from '@cohort-agent/peer-attestation';
+import { type PassportClaims, passportClaimsSchema } from '@cohort-agent/schemas';
+import { compactVerify, decodeJwt, decodeProtectedHeader } from 'jose';
+import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
+import type { StepRecorder } from '../report.js';
+import { type Receipt, text } from '../spans.js';
+
+export interface PassportCheckParams {
+  bundle: Bundle;
+  step: StepRecorder;
+  receipts: readonly Receipt[];
+  documents: ReadonlyMap<string, IdentityDocument>;
+  window: { startedAt: number; endedAt: number };
+}
+
+interface ArchivedToken {
+  jti: string;
+  token: string;
+  claims: PassportClaims;
+}
+
+/**
+ * Step 6 — every passport chain verifies and narrows monotonically, and the leaf is held by the
+ * key that proved the handshake.
+ *
+ * `verifyPassportChain` is the node's own rule, run again: each link's signature against the
+ * identity key of the issuer **the verifier resolved for itself** — here, out of the bundle's
+ * verified `identity.json` documents rather than from anything the token names — then the claims,
+ * then the adjacency rules, then the narrowing table.
+ *
+ * The chain is checked before the engine, as ADR-005 fixes the order: a token whose scope was
+ * widened mid-chain is a forgery regardless of what any policy would have said about the request
+ * it carried, and reporting it as a boundary decision would put the wrong word on screen.
+ *
+ * The clock is the session's, not the reader's. Every passport in a recorded session has expired
+ * by the time anybody verifies it; the question the step answers is whether it was valid while
+ * the session ran.
+ */
+export async function checkPassports(params: PassportCheckParams): Promise<void> {
+  const { step } = params;
+
+  const tokens = readTokens(params);
+  if (tokens.length === 0) {
+    step.absent('the bundle carries no passport, so there is no chain to walk');
+    return;
+  }
+
+  const proofs = await readProofs(params);
+
+  for (const chain of chainsOf(tokens)) {
+    await checkChain({ ...params, chain, proofs });
+  }
+}
+
+function readTokens(params: PassportCheckParams): ArchivedToken[] {
+  const { bundle, step } = params;
+  const tokens: ArchivedToken[] = [];
+  for (const jti of bundle.tokenJtis) {
+    const token = bundle.text(BUNDLE.token(jti))?.trim();
+    if (token === undefined || token.length === 0) {
+      step.fail(`${BUNDLE.token(jti)} is empty`);
+      continue;
+    }
+    let claims: unknown;
+    try {
+      claims = decodeJwt(token);
+    } catch (cause) {
+      step.fail(`${BUNDLE.token(jti)} is not a JWT: ${messageOf(cause)}`);
+      continue;
+    }
+    const parsed = passportClaimsSchema.safeParse(claims);
+    if (!parsed.success) {
+      step.fail(
+        `${BUNDLE.token(jti)} does not match the published passport claims: ${parsed.error.issues
+          .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+          .join('; ')}`,
+      );
+      continue;
+    }
+    if (parsed.data.jti !== jti) {
+      step.fail(`${BUNDLE.token(jti)} carries jti ${parsed.data.jti}`);
+      continue;
+    }
+    tokens.push({ jti, token, claims: parsed.data });
+  }
+  return tokens;
+}
+
+/**
+ * Chains, assembled from the links the bundle carries.
+ *
+ * A bundle holds every passport of a session, so the chains have to be rebuilt: one per leaf — a
+ * link nothing else names as its parent — walked back through `task.parentJti` to a root. A link
+ * whose parent is not in the bundle is reported rather than dropped: the chain cannot be checked
+ * without it, and an unverifiable chain presented as "no chain" would read as a session that
+ * delegated nothing.
+ */
+function chainsOf(tokens: readonly ArchivedToken[]): ArchivedToken[][] {
+  const byJti = new Map(tokens.map((token) => [token.jti, token]));
+  const parents = new Set(
+    tokens.map((token) => token.claims.task.parentJti).filter((jti): jti is string => jti !== undefined),
+  );
+
+  const chains: ArchivedToken[][] = [];
+  for (const leaf of tokens) {
+    if (parents.has(leaf.jti)) continue;
+    const chain: ArchivedToken[] = [leaf];
+    let current = leaf;
+    while (current.claims.task.parentJti !== undefined) {
+      const parent = byJti.get(current.claims.task.parentJti);
+      if (parent === undefined) break;
+      chain.unshift(parent);
+      current = parent;
+    }
+    chains.push(chain);
+  }
+  return chains;
+}
+
+/** Every `handshake/<peer>.prove.jws`, verified against the identity key of the peer it names. */
+async function readProofs(
+  params: PassportCheckParams,
+): Promise<Map<string, { kid: string; callerHost: string; exchangeHash: string }>> {
+  const { bundle, step } = params;
+  const proofs = new Map<string, { kid: string; callerHost: string; exchangeHash: string }>();
+
+  for (const key of bundle.under('handshake')) {
+    if (!key.endsWith('.prove.jws')) continue;
+    const peer = key.slice('handshake/'.length, -'.prove.jws'.length);
+    const jws = bundle.text(key)?.trim();
+    if (jws === undefined || jws.length === 0) {
+      step.fail(`${key} is empty`);
+      continue;
+    }
+
+    let kid: string | undefined;
+    try {
+      kid = decodeProtectedHeader(jws).kid;
+    } catch (cause) {
+      step.fail(`${key} is not a compact JWS: ${messageOf(cause)}`);
+      continue;
+    }
+
+    const document = [...params.documents.values()].find((candidate) => candidate.keys.identity.kid === kid);
+    if (document === undefined) {
+      step.fail(`${key} is signed by ${String(kid)}, which no verified identity document in this bundle lists`);
+      continue;
+    }
+
+    let binding: { nonce?: unknown; calleeHost?: unknown; callerHost?: unknown; exchangeHash?: unknown };
+    try {
+      const identityKey = await importIdentityKey(document.keys.identity.jwk, document.keys.identity.kid);
+      const verified = await compactVerify(jws, identityKey, { algorithms: ['ES256'] });
+      binding = JSON.parse(new TextDecoder().decode(verified.payload)) as typeof binding;
+    } catch (cause) {
+      step.fail(`${key} does not verify with ${document.hostname}'s identity key: ${messageOf(cause)}`);
+      continue;
+    }
+
+    if (binding.callerHost !== document.hostname) {
+      step.fail(`${key} is signed by ${document.hostname} and names caller ${String(binding.callerHost)}`);
+      continue;
+    }
+    if (typeof binding.exchangeHash !== 'string' || typeof binding.calleeHost !== 'string') {
+      step.fail(`${key} does not cover a handshake binding`);
+      continue;
+    }
+
+    proofs.set(peer, {
+      kid: document.keys.identity.kid,
+      callerHost: document.hostname,
+      exchangeHash: binding.exchangeHash,
+    });
+    step.pass(
+      `${peer}: HandshakeProve signed by ${document.hostname} with identity key ${document.keys.identity.kid}, bound to ${binding.exchangeHash} and callee ${binding.calleeHost}`,
+    );
+  }
+
+  return proofs;
+}
+
+async function checkChain(
+  args: PassportCheckParams & {
+    chain: readonly ArchivedToken[];
+    proofs: ReadonlyMap<string, { kid: string; callerHost: string; exchangeHash: string }>;
+  },
+): Promise<void> {
+  const { step, chain } = args;
+  const leaf = chain[chain.length - 1] as ArchivedToken;
+  const where = `task ${leaf.claims.task.id} (${chain.map((link) => link.jti).join(' -> ')})`;
+
+  if (chain[0]?.claims.task.depth !== 0) {
+    step.absent(
+      `${where}: the chain's root is not in the bundle, so narrowing cannot be checked back to the originating request`,
+    );
+    return;
+  }
+
+  // The holder is the key the leaf is bound to, and it must be the key that signed the stored
+  // HandshakeProve **for this exchange**: a passport is only worth anything in the hands of the
+  // workload it names, for the request it names. One workload proves itself once per round of
+  // every handshake it opens, so the key alone does not identify a proof — a chain matched on the
+  // key would be matched against whichever leg happened to be filed first.
+  const proof = [...args.proofs.values()].find(
+    (candidate) => candidate.kid === leaf.claims.cnf.jkt && candidate.exchangeHash === leaf.claims.exchange.hash,
+  );
+  if (proof === undefined) {
+    const sameKey = [...args.proofs.values()].some((candidate) => candidate.kid === leaf.claims.cnf.jkt);
+    step.absent(
+      sameKey
+        ? `${where}: the key the leaf is bound to signed a proof in this bundle, but none for exchange ${leaf.claims.exchange.hash}`
+        : `${where}: no stored HandshakeProve is signed by ${leaf.claims.cnf.jkt}, the key the leaf is bound to`,
+    );
+  }
+
+  const verdict = await verifyPassportChain({
+    chain: chain.map((link) => link.token),
+    audience: leaf.claims.aud,
+    exchangeHash: leaf.claims.exchange.hash,
+    holderKid: proof?.kid ?? leaf.claims.cnf.jkt,
+    resolveIssuer: async (svid) => {
+      const document = [...args.documents.values()].find((candidate) => svidOf(candidate) === svid);
+      if (document === undefined) {
+        return { ok: false, detail: `no verified identity document in this bundle publishes ${svid}` };
+      }
+      return {
+        ok: true,
+        issuer: {
+          svid,
+          jwk: document.keys.identity.jwk,
+          kid: document.keys.identity.kid,
+          source: 'attested-peer',
+        },
+      };
+    },
+    // While the session ran, not while the bundle is read.
+    now: new Date(args.window.endedAt),
+  });
+
+  if (!verdict.ok) {
+    step.fail(`${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`);
+    return;
+  }
+
+  // `verifyPassportChain` already refuses a widened link; saying which bound moved is what makes
+  // the line a diagnosis rather than a verdict, so the table is read once more for the print.
+  const moves: string[] = [];
+  for (let index = 1; index < chain.length; index += 1) {
+    const parent = (chain[index - 1] as ArchivedToken).claims.scope;
+    const child = (chain[index] as ArchivedToken).claims.scope;
+    if (narrowingViolations(parent, child).length > 0) {
+      step.fail(`${where}: link ${index} widens the scope it was delegated`);
+      return;
+    }
+    moves.push(`k≥${child.kMin} width≥${child.roundingWidthMin}`);
+  }
+
+  const audience = [...args.documents.entries()].find(([, document]) => svidOf(document) === leaf.claims.aud);
+  if (audience === undefined) {
+    step.absent(`${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`);
+  }
+
+  step.headline(
+    `${where}: ${chain.length} link(s), depth ${leaf.claims.task.depth}, scope k≥${leaf.claims.scope.kMin}..${leaf.claims.scope.kMax} width≥${leaf.claims.scope.roundingWidthMin}, monotone${moves.length > 0 ? ` (${moves.join(' -> ')})` : ''}`,
+  );
+
+  // The receipts both sides wrote about this chain must name it, or the spans describe a
+  // delegation the bundle does not carry.
+  for (const link of chain) {
+    const named = args.receipts.filter(
+      (receipt) =>
+        (receipt.name === 'passport.issue' || receipt.name === 'passport.verify') &&
+        text(receipt.attributes['token.jti']) === link.jti,
+    );
+    if (named.length === 0) {
+      step.absent(`${where}: no passport.issue or passport.verify receipt names link ${link.jti}`);
+    }
+  }
+}

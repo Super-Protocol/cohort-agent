@@ -8,15 +8,33 @@
  * only code allowed to depend on the BUSL-1.1 attestation packages (ADR-002, SUP-1260).
  */
 import { pinRoot } from './pin-root/pin-root.js';
+import { verifyCommand } from './verify-command.js';
 
 const USAGE = `usage:
   cohort-agent policy pin-root <cloud-hostname> [--cloud <name>] [--operator <id>] [--out <file>] [--offline]
-  cohort-agent verify <bundle-directory>
+  cohort-agent verify <bundle-directory> [--json] [--verbose] [--collateral]
+  cohort-agent verify --from <host,host,...> [--session <id>] [--out <dir>] [--json] [--verbose]
 
+  pin-root
   --offline  dry run: check the quote's integrity and its binding to the root's key without
              reaching Intel's collateral, Super Protocol's measurement registry or Microsoft
              Azure Attestation. Those clauses are reported as not evaluated, which means the
              root is never pinned — a pin needs every clause.
+
+  verify
+  --from        assemble the bundle from the nodes that published it, one part per hostname,
+                before checking it. Each node serves its own part unauthenticated under
+                /.well-known/cohort-agent/receipts/<session-id>/.
+  --session     which session to assemble; without it each host is asked what it publishes.
+  --out         where an assembled bundle is written (default: a temporary directory).
+  --json        the whole report, every check of every step, for a machine.
+  --verbose     print every check rather than the digest the closing scene shows.
+  --collateral  reach Intel's collateral, the measurement registry and Microsoft Azure
+                Attestation for the pinned roots' embedded quotes. Off by default: a recorded
+                session is checked after its deployments are gone, and the clauses that need
+                those services are printed as not proven rather than skipped in silence.
+
+  Exit code: 0 VERIFIED, 1 FAILED, 2 the command could not be run.
 `;
 
 async function main(argv: string[]): Promise<number> {
@@ -31,8 +49,10 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (first === 'verify') {
-    process.stderr.write('cohort-agent: bundle verification is implemented in SUP-1250\n');
-    return 1;
+    return verifyCommand(rest, {
+      out: (text) => process.stdout.write(text),
+      err: (text) => process.stderr.write(text),
+    });
   }
 
   process.stderr.write(`cohort-agent: unknown command "${first}"\n${USAGE}`);

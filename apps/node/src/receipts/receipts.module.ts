@@ -3,21 +3,10 @@ import { Global, Module } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionProjection } from '../session/session-projection.service.js';
-import { type NodeReceipts, RECEIPTS } from './receipts.port.js';
+import { type NodeReceipts, RECEIPT_RECORDER, RECEIPT_SINK, RECEIPTS } from './receipts.port.js';
+import { SessionBundleService } from './session-bundle.service.js';
 import { TappedReceipts } from './tapped-receipts.js';
 import { TracerReceipts } from './tracer-receipts.js';
-
-export const RECEIPT_RECORDER = Symbol('RECEIPT_RECORDER');
-
-/**
- * The transport the receipts are written to.
- *
- * Separate from {@link RECEIPTS} so that a suite can replace the transport — the
- * signing recorder writes files and holds a key — without replacing the tap that
- * feeds the session projection. Overriding `RECEIPTS` itself would leave the
- * dashboard's state empty in exactly the tests that drive the protocol.
- */
-export const RECEIPT_SINK = Symbol('RECEIPT_SINK');
 
 /**
  * The receipts of this session: the standard OpenTelemetry tracer, the signing
@@ -35,6 +24,7 @@ export const RECEIPT_SINK = Symbol('RECEIPT_SINK');
 @Module({
   providers: [
     SessionProjection,
+    SessionBundleService,
     {
       provide: RECEIPT_RECORDER,
       inject: [NODE_CONFIG],
@@ -63,6 +53,6 @@ export const RECEIPT_SINK = Symbol('RECEIPT_SINK');
         new TappedReceipts(sink, projection),
     },
   ],
-  exports: [RECEIPTS, RECEIPT_SINK, RECEIPT_RECORDER, SessionProjection],
+  exports: [RECEIPTS, RECEIPT_SINK, RECEIPT_RECORDER, SessionProjection, SessionBundleService],
 })
 export class ReceiptsModule {}

@@ -4,6 +4,7 @@ import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
 
 /**
  * The node's own boundary, loaded once at start-up (architecture 4.5).
@@ -21,6 +22,7 @@ export class BoundaryService implements OnModuleInit {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -28,6 +30,10 @@ export class BoundaryService implements OnModuleInit {
     const unverified = await loadPolicySet({ organization, directory: policyDirectory });
     const policySet = await verifyPolicySet(unverified, officer);
     this.#engine = new BoundaryEngine(policySet, await loadEntityStore(policyDirectory));
+    // The set a replay has to be run against, copied into the bundle as the officer signed it
+    // (ADR-006 step 5). A reference to a mounted directory would be a reference to a Secret that
+    // no longer exists by the time anybody verifies.
+    await this.bundle.recordPolicySet(policySet);
 
     this.receipts.emit({
       name: SPAN.policyLoaded,

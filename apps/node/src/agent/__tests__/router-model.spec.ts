@@ -6,6 +6,7 @@ import { buildPack, FakePeer, HARDWARE_BOUND, TOKEN_SIGNER } from '@cohort-agent
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ModelUnavailableError } from '../model/model.port.js';
 import { RouterModelClient } from '../model/router-model.client.js';
@@ -95,7 +96,7 @@ async function stand(
     endpoint,
     receipts,
     requests,
-    client: new RouterModelClient(clinicConfig({ trust, model: MODEL }), verifier),
+    client: new RouterModelClient(clinicConfig({ trust, model: MODEL }), verifier, new RecordingBundle().asService),
   };
 }
 
@@ -207,7 +208,11 @@ describe('the Router is not called when it cannot be verified', () => {
     const { pack, officer } = await buildPack({ organization: 'clinic', roots: [], peers: [], approvedDigests: [] });
     const trust = await TrustStore.load(pack, { expectedOfficerKid: officer.kid });
     const receipts = new RecordingReceipts();
-    const client = new RouterModelClient(clinicConfig({ trust, model: MODEL }), new PeerVerifier({ trust, receipts }));
+    const client = new RouterModelClient(
+      clinicConfig({ trust, model: MODEL }),
+      new PeerVerifier({ trust, receipts }),
+      new RecordingBundle().asService,
+    );
     await expect(client.endpoint()).rejects.toThrow(/declares no model endpoint/);
   });
 
@@ -217,6 +222,7 @@ describe('the Router is not called when it cannot be verified', () => {
       clinicConfig({ model: null }),
       // The verifier is irrelevant here: the refusal happens before it is asked.
       new PeerVerifier({ trust: clinicConfig().trust }),
+      new RecordingBundle().asService,
     );
     await expect(withoutModel.endpoint()).rejects.toThrow(/declares no model dependency/);
     expect(await client.endpoint()).toBeDefined();

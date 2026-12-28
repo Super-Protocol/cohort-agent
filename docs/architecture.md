@@ -279,7 +279,7 @@ node refuses to start with an unsigned pack. There is no code path that adds a r
 | Hardware-bound signer floor | On 2026-12-27 `verifyHostname` reports `signerBinding.hardwareBound: false` (chain length 2, leaf `CN=Super Swarm Evidence Subroot CA Level 1`, no challenge extension) for `azure-test.swarm.superprotocol.dev`, `analyst-stand.conf-apps.superprotocol.dev`, `azure-prod.swarm.superprotocol.dev` and `api.router.superprotocol.com`; `true` (`sev-snp`, `quote`, chain length 3, leaf `CN=evidence-signer.swarm.local`) for `qwen-92c2c889.swarm.superprotocol.dev` and `release.swarm.superprotocol.dev` (`tdx`). Both of those are cloud hostnames serving `ControlPlaneEvidence`: **no application deployment has been observed hardware-bound yet**, and the `tdx-azure` challenge has not been seen live on any of our clouds. azure-test runs sp-vm `477.0.0` and API `build395` (develop `50bb45a2`, 2026-11-12), below the floor of sp-vm `build-488-release` and API `develop` `6d36444` (`keys-and-certificates.md`, "Minimum node image"). **Updated 2026-12-27 (SUP-1242 against SUP-1262's `cohort-dev`, sp-vm `build-523-release`):** two statements in this row are now out of date. `tdx-azure` **has** been seen live, and it has been seen on **tenant** hostnames: `cohort-dev-s3.conf-apps.superprotocol.dev` and `cohort-dev-s3-console.conf-apps.superprotocol.dev` both serve `DeploymentEvidence` whose signer reports `{challengeType: 'tdx-azure', kind: 'quote', hardwareBound: true, teeEvidenceEmbedded: true}` and pass `requireHardwareBoundSigner: true` with observed channel binding against `cohort-dev`'s root (`sha256/GFgwpLXZNCso9j7MnELufsraMtgbiJBWGFTjdoJA3Q8`). Both attest to the same digest `1eb69841c355d2e493c6a5f0b2a3bda010547f7bd76ec464a05e2e8775f5538e`, as one listing version in one cloud should. So an application deployment **has** now been observed hardware-bound. | **Yes.** With `requireHardwareBoundSigner: true` every handshake on today's azure-test is BLOCKED. | SUP-1258 (DevOps, stage 3): two fresh recording clouds from `build-523-release` with the API at or after `6d36444`, same API build in both; check `hardwareBound: true` on the control plane **and on one tenant hostname** before deploying anything. The spend is Denis's decision and is posted there. azure-test stays as it is. |
 | Node-local attestation API not implemented | No handler for `/v1/attestation/request` in `apps/swarm-node/src` | No. Identity-by-publication (2.4) is sufficient for the storyboard's claims. | Platform roadmap (SUP-637). When it lands, `identity.json` gains a `NodeRequestEnvelope` over the client key and `verify` gains a quote-level binding. |
 | Nothing outside a Pod can start a handshake | Measured on `cohort-dev`, 2026-12-27 (SUP-1269). A cluster space's tenant credential carries `get list watch` and no `pods/exec` or `pods/portforward` while the space is published, and an unpublished space's hostname is not routable from inside the cluster, so a peer cannot read its evidence. The two states do not overlap: a handshake needs both deployments published, and then neither `/internal/handshake/initiate` nor any other in-Pod surface is reachable. Observed end to end — with the Clinic unpublished and Lab A published, the Clinic verified Lab A (strict, hardware-bound, digest approved, identity verified), evaluated its own boundary, sent the hello, and Lab A's gate refused it because the Clinic's own hostname was not routable. | **Yes.** Something has to begin the first act, and the recording cannot exec into a node. | SUP-1248's local agent is the answer by design: the node decides to act. Until it exists, a deployed node pair can be attested and cannot shake hands. Needs a CTO decision on which it is — the local agent, or a trigger the officer signs into the pack. |
-| A deployed node's receipt bundle cannot be read from outside its Pod | The receipt store is written under `COHORT_RECEIPTS_DIR`, an `emptyDir` in the chart (SUP-1269), and the tenant credential of a published space grants `pods/log` and nothing that can read a file. | **Yes**, for the line "re-check the receipts yourself": `verify` has no input on a real deployment today. | SUP-1250. A bundle has to leave the Pod by a path the node controls — served by the gate to an attested peer, or written to a storage the deployment declares — and that is a decision of the same kind as the trigger above. |
+| A deployed node's receipt bundle cannot be read from outside its Pod | The receipt store is written under `COHORT_RECEIPTS_DIR`, an `emptyDir` in the chart (SUP-1269), and the tenant credential of a published space grants `pods/log` and nothing that can read a file. | **Closed in SUP-1250.** | The node publishes its own part and the gate serves it unauthenticated at `/.well-known/cohort-agent/receipts/<session-id>/`; `verify --from <hostnames>` assembles the parts (section 7.1a). No declared storage: the store stays an `emptyDir`, because a dependency and a credential for no claim the video makes is a cost with no return. |
 | `@swarm-cloud/swarm-attestation` is `private: true`, not published; swarm-cloud is an INTERNAL repository with license "Other" | `libs/swarm-attestation/package.json`; repository metadata | Yes, to build at all. | Decided 2026-12-27 (SUP-1260): the verifier library is released under Apache-2.0 as `@super-protocol/swarm-attestation`. SUP-1259 (DevOps, stage 2, in progress): publish with OIDC trusted publishing, copied from `build-swarm-cli.yml`. Interim: vendored copy with recorded commit (ADR-002). |
 | Confidential Router signer is not hardware-bound | `api.router.superprotocol.com` runs on `azure-prod`, frozen production on `build395` | Handled by design, not by a roll: the Router is a model dependency with the hardware-bound requirement waived (section 5.3). | None for the video. A production roll of azure-prod is not requested for a demo. |
 | Cluster-scoped RBAC is not attested | `deployment-evidence.md`, "It is not proof that nobody anywhere can enter the pods" | No; stated in the threat model (section 9). | None. |
@@ -853,6 +853,57 @@ entity set, walks the passport chain against the stored handshake proofs, re-has
 against `egress.message` spans and prints the storyboard's lines. It runs in about a second with
 collateral cached (Cedar replay is milliseconds; the root quote check is what needs collateral).
 Anything it cannot prove it prints as "not proven", never as silence.
+
+Four names in that layout are more specific than the sketch above, each for a reason a merge
+found (SUP-1250):
+
+- `requests/<hash>.json` and `entities/<org>/<hash>.json` use the **hex** spelling of the exchange
+  hash. The canonical framing is `sha256/<base64url>`, which carries a `/`, and a file name cannot.
+- `trust/<cloud>-<fingerprint12>.root.pem` carries the root's fingerprint as well as its cloud,
+  because a pack may pin several roots for one cloud — it has to, during a root rotation — and two
+  parts of one merged bundle that both wrote `trust/<cloud>.root.pem` with different certificates
+  would be a merge with no answer. `verify` reads the name as opaque and takes the cloud from the
+  officer-signed entry that pins the fingerprint.
+- `handshake/<peer>-<jws12>.prove.jws` likewise, because one peer proves itself once per round and
+  a counter-proposal is a second round.
+- `trust/<org>.approved-digests.json` is the pack's whole **signed trust section**, officer key
+  included, and not a bare list: `verify` loads it through `TrustStore.load`, the loader a node
+  refuses to start without, so the bundle is held to the deployment's own standard — signature,
+  root fingerprints and pin-time quote verdicts included.
+
+Every JSON file a node writes into the bundle is in its RFC 8785 canonical form, because several
+parts of one merged bundle may carry the same document: a request is archived by both sides of a
+handshake, and an identity document by its own node and by every peer that fetched it. Two writers
+that agreed on the document and not on its key order would be a merge conflict over nothing.
+
+One recorded session is one session id. `sessionId` in the chart's values is set once for the whole
+recording; without it each deployment uses `s-<organization>`, which is right for a single-node
+stand and unmergeable for a recording.
+
+### 7.1a How the bundle leaves the Pod
+
+On a real deployment the receipt store is an `emptyDir` and a published cluster space's tenant
+credential grants `pods/log` and nothing that reads a file, so `verify` has no input at all unless
+each node publishes its own part. ADR-006's consequence line already settles that this is
+publishable — the bundle carries hashes, ranges and public documents, and the one number a Clinic
+session must not publish is not in a receipt by construction (decision 4). So (CTO decision on
+SUP-1269):
+
+- the gate serves the bundle unauthenticated under
+  `/.well-known/cohort-agent/receipts/<session-id>/`, read-only, excluded from any auth proxy like
+  the other `/.well-known/` paths, relaying `node`'s bytes unchanged — the node is the only
+  component that holds the receipt key, and a gate that re-serialised a file would be a gate that
+  could change one;
+- `node` serves it on localhost at `/internal/receipts/`, and serves only a path its own manifest
+  names, regenerated from the append-only journal on each read;
+- `verify --from <hostnames>` fetches each part, checks every file against the hash in the manifest
+  it travelled with, and merges them, so the QR-code promise is "point at the five hostnames";
+- there is no declared storage. A dependency and a credential for no claim the video makes; the
+  store stays an `emptyDir`.
+
+Nothing about that transport is load-bearing. Every file is covered by a manifest, every span by a
+signature, and `verify` re-checks both — a host that serves a tampered part produces a bundle that
+fails step 1, which is what step 1 is for.
 
 ### 7.2 What a node says about its own session
 

@@ -23,6 +23,7 @@ import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { type PassportPlan, PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
 
 export interface InitiateArgs {
   /** The organization to talk to; the pack says where it is and what to expect. */
@@ -89,6 +90,7 @@ export class OutboundHandshakeService {
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PassportService) private readonly passports: PassportService,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   async initiate(args: InitiateArgs): Promise<HandshakeDecision> {
@@ -131,6 +133,11 @@ export class OutboundHandshakeService {
       );
     }
 
+    // What the verification actually saw, archived for the bundle: the evidence bundle as it was
+    // fetched on the pinned channel, the leaf it was pinned to, and the document served on it
+    // (ADR-006 decision 5). A second fetch at export time would be a second observation.
+    await this.bundle.recordPeer(verdict.peer);
+
     const channel = this.verifier.channelFor(hostname);
     if (channel === null) {
       return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash, hostname);
@@ -152,6 +159,12 @@ export class OutboundHandshakeService {
     } catch (cause) {
       return this.errorFrom(cause, hash, hostname);
     }
+    await this.bundle.recordExchange({
+      exchangeHash: hash,
+      request,
+      entities: this.boundary.engine.entityStore.entities,
+    });
+
     if (requesterEvaluation.decision === 'deny') {
       return this.finish(
         {
@@ -210,6 +223,13 @@ export class OutboundHandshakeService {
     } catch (cause) {
       return this.errorFrom(cause, raisedHash, leg.hostname);
     }
+
+    await this.bundle.recordExchange({
+      exchangeHash: raisedHash,
+      request: raised,
+      entities: this.boundary.engine.entityStore.entities,
+      counterProposal,
+    });
 
     if (evaluation.decision === 'deny') {
       return {
@@ -307,6 +327,7 @@ export class OutboundHandshakeService {
         purpose: request.context.purpose,
       });
       passportChain = presented.chain;
+      await this.bundle.recordPassports(passportChain);
       // Kept because the caller needs both again: a `LabRequest` carries the chain the responder
       // admitted (architecture 5.1) and the gateway compares it against the session's, and a PSI
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
@@ -351,6 +372,7 @@ export class OutboundHandshakeService {
         callerHost: this.config.hostname,
         exchangeHash: hash,
       });
+      await this.bundle.recordProof(hostname, jws);
       proved = await this.post(channel, hostname, '/a2a/handshake/prove', {
         nonce: challenge.nonce,
         jws,

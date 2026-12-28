@@ -109,3 +109,20 @@ over the span object alone would not cover Resource attributes; and
 - `pin-root` must cache the collateral into the pack, or the last scene has a network wait.
 - The recorded session bundle is publishable: it contains hashes, ranges and public documents only.
 - A fixture bundle lives in the repository and `verify` runs over it in CI (ADR-007).
+- Implemented in SUP-1250, with four points the implementation had to settle (architecture 7.1
+  carries the detail):
+  - **A verdict is about checks that ran.** `verify` separates `ok`, `failed` and `not proven`, and
+    answers FAILED only for the middle one. An offline run over a complete bundle is VERIFIED with a
+    "not proven" section naming the clauses that need Intel's collateral, the measurement registry
+    and MAA — which is the state the storyboard's last scene is in, and saying VERIFIED there is not
+    a claim about those clauses because they are printed. Exit codes: 0 VERIFIED, 1 FAILED, 2 the
+    command could not run.
+  - **The bundle leaves the Pod through the gate** at
+    `/.well-known/cohort-agent/receipts/<session-id>/`, unauthenticated, and `verify --from` points
+    at hostnames (CTO decision on SUP-1269; architecture 7.1a).
+  - **A root in `trust/` is used only if an officer-signed trust section in the same bundle pins its
+    fingerprint.** Otherwise "verified against the root that came with the bundle" would be a
+    sentence this tool could say.
+  - **Each probe of the counter-proposal search carries its own archived request.** ADR-003 item 4
+    makes every probe a real evaluation with its own receipt and its own exchange hash, so a bundle
+    without them has spans `verify` cannot replay.

@@ -90,6 +90,86 @@ predict a language model's prose; the planning, the tool loop, the counting and 
 the real code, and `apps/node/src/agent/__tests__/live-router.spec.ts` runs the same agent
 against the live Confidential Router when it is given an endpoint and a key.
 
+## Verify it yourself
+
+Everything a session claims is in a receipt bundle, and the bundle checks out without us. Each
+node publishes its own part, unauthenticated, at
+`https://<hostname>/.well-known/cohort-agent/receipts/<session-id>/`, so a sceptic needs the five
+hostnames and nothing else — no account, no key, no access to any cloud.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+
+# Assemble the five parts of a live session and check them.
+node apps/verify/dist/cli.js verify --from \
+  pharma.conf-apps.superprotocol.dev,clinic.conf-apps.superprotocol.dev,\
+lab-a.conf-apps.superprotocol.dev,lab-b.conf-apps.superprotocol.dev,lab-c.conf-apps.superprotocol.dev
+
+# Or check a bundle somebody handed you, offline, after the deployments are gone.
+node apps/verify/dist/cli.js verify recordings/<date>/<session-id>
+```
+
+```
+VERIFIED
+✓ manifest covers 106 file(s) of session s-cohort-20261231
+✓ clinic (clinic.conf-apps.superprotocol.dev): evidence 45ef61b52212… approved by pharma for cloud
+  build build-523-release, signer quote/tdx-azure/hardware-bound
+✓ clinic: 282 span signature(s) verify with receipt key uFcrAWSSbeRg…, bound to evidence
+  45ef61b52212… on clinic.conf-apps.superprotocol.dev
+✓ Cedar decisions replayed: 12 of 12 reproduced from the archived requests and entity sets
+✓ task cc5b337c1ee15183: 2 link(s), depth 1, scope k≥10..20 width≥20, monotone
+✓ clinic: ecdh-psi-p256 run 3cd5d2f6037c3e51, result hash matches the CohortResult provenance
+✓ clinic -> lab-a.conf-apps.superprotocol.dev: ADMITTED at boundary.admitted — Permitted by
+  clinic-aggregates.
+✓ clinic -> lab-b.conf-apps.superprotocol.dev: DECLINED at boundary.responder — No boundary policy
+  permits the proposed exchange.
+✓ clinic -> lab-c.conf-apps.superprotocol.dev: BLOCKED at attestation.digest — digest.not-approved
+! model endpoint signer: not-hardware-bound — the hardware-bound requirement is waived for the
+  Confidential Router only
+  5 node(s), offline re-check, 0.9 s
+```
+
+`--verbose` prints every one of the hundreds of individual checks instead of the digest above;
+`--json` prints the whole report, every finding of every step, plus the same lines classified for
+a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `2` the command could not run.
+
+Three things about that output are the point.
+
+**A `!` line is not a pass.** `verify` separates a check that ran and holds (`✓`) from one that
+ran and did **not** hold (`×`) from one it could not run at all (`!`). The verdict is FAILED only
+for the middle one. Anything the bundle does not carry, and any clause this run could not reach,
+is printed — never left as silence. Two of them are expected offline today: the pinned roots'
+embedded TEE quotes re-verify for integrity and key binding without the network, but the TCB
+status, the revocation lists, Super Protocol's measurement registry and Microsoft Azure
+Attestation do not (`--collateral` turns those on; they are a dependency of the attestation
+library, SUP-1268). And the Confidential Router's evidence signer is not bound to measured
+hardware; that waiver is printed, not hidden (ADR-001 item 6).
+
+**Nothing is taken from the bundle on trust.** The roots are the ones each organization's privacy
+officer signed into its pack, which travels in the bundle with that signature; the approved digest
+list is theirs too. A root certificate in a bundle that no officer-signed trust section pins is
+refused rather than used — "verified against the root that came with the bundle" is the one
+sentence this tool must not be able to say.
+
+**Nothing goes to the network.** The evidence is replayed from what the session archived, not
+re-fetched: a second observation of a host that is allowed to change between the two is the gap
+peer attestation exists to close, and after the deployments are gone there is nothing to fetch
+anyway.
+
+What it checks, in order, is ADR-006 decision 6: the manifest against the directory; every node's
+Deployment Evidence against the pinned roots, the stored TLS leaf and the approved digests; each
+`identity.json` against its own receipt key and against another node's signed observation of it;
+every span signature over `{resource, scope, span}`; every Cedar decision, replayed with
+cedar-wasm from the archived request and entity set against the policy set whose meaning hash the
+receipt names; every passport chain and its narrowing; every message that crossed a boundary,
+against its schema and against the `k` and width the handshake admitted; the PSI result hash
+against the `CohortResult` provenance; the model endpoint; and the outcome of every peer the packs
+approve, with its reason.
+
+One recorded session is one session id: set `sessionId` in the chart's values once for the whole
+recording, or the parts cannot be merged.
+
 ## Documents
 
 - `docs/architecture.md` — the architecture design document.
@@ -104,6 +184,7 @@ egress gateway and signed receipts (SUP-1244), the Cedar boundary engine and the
 private set intersection between admitted nodes (SUP-1246, `packages/psi`), the first-cut Helm
 chart (SUP-1269), the demo dashboard on live node state (SUP-1249), where a node publishes a
 public status its gate serves and a session document its own screen reads, and the synthetic
-corpus, the MCP server and the local agent over it (SUP-1248). The `verify` CLI over a receipt
-bundle and the marketplace listing are the rest of stages 3 and 4; each directory carries a README
-naming the issue that fills it.
+corpus, the MCP server and the local agent over it (SUP-1248), and the `verify` CLI over a receipt
+bundle with each node publishing its own part of it (SUP-1250). The recorded session, the pitch cut
+and the marketplace listing are the rest of stage 4; each directory carries a README naming the
+issue that fills it.

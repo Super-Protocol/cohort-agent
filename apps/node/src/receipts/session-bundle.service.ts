@@ -1,0 +1,283 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { PolicySet } from '@cohort-agent/boundary';
+import {
+  hexDigest,
+  type IdentityDocument,
+  type OrganizationPackTrustSection,
+  type PinnedRoot,
+  type VerifiedEndpoint,
+  type VerifiedPeer,
+} from '@cohort-agent/peer-attestation';
+import {
+  AppendOnlyViolation,
+  type ExportResult,
+  exportBundle,
+  jcs,
+  type ReceiptRecorder,
+} from '@cohort-agent/receipts';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { RECEIPT_RECORDER } from './receipts.port.js';
+
+/**
+ * This node's part of the session bundle, beside its signed spans (ADR-006 decision 5).
+ *
+ * The spans and their signatures come out of the receipt store; everything else a reader needs to
+ * re-check them has to be put there by the code that held it at the time — the evidence bundle as
+ * it was fetched over the pinned channel, the TLS leaf that channel was pinned to, the identity
+ * document the peer served, the officer-signed trust section, the policy set, the canonical
+ * AuthZEN request, the entity set it was evaluated with, the handshake proofs and the passports.
+ *
+ * Two rules, both from the store's own append-only discipline:
+ *
+ * - **Nothing is written twice with different bytes.** Re-putting identical bytes is a no-op, so
+ *   a retried step is idempotent. Where one path could legitimately carry two different documents
+ *   — a peer that proved itself twice — the name carries a digest of the document rather than
+ *   letting the second overwrite the first.
+ * - **A failure to archive is logged, never thrown.** The bundle is evidence about a session; a
+ *   session must not fail because its evidence could not be filed. What the bundle then lacks
+ *   `verify` prints as "not proven", which is exactly the right outcome and is visible.
+ */
+@Injectable()
+export class SessionBundleService {
+  readonly #logger = new Logger(SessionBundleService.name);
+  #exported: Promise<ExportResult> | null = null;
+  #exportedAt = 0;
+
+  constructor(
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
+    @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
+  ) {}
+
+  get bundleDir(): string {
+    return this.recorder.store.bundleDir;
+  }
+
+  /** The organization pack's trust section, exactly as the officer signed it. */
+  async recordTrust(): Promise<void> {
+    await this.#attempt('the organization pack', async () => {
+      const raw = this.config.packDocument as OrganizationPackTrustSection;
+      // Only the signed trust section and the key that signed it: the boundary half of a pack
+      // carries a study brief and a dataset pointer, which are this organization's business.
+      const section: OrganizationPackTrustSection = {
+        version: '1',
+        organization: raw.organization,
+        officer: raw.officer,
+        trust: raw.trust,
+        trustSignature: raw.trustSignature,
+      };
+      await this.#putJson(join('trust', `${this.config.organization}.approved-digests.json`), section);
+      for (const root of raw.trust.roots ?? []) {
+        await this.#putRoot(root);
+      }
+    });
+  }
+
+  /**
+   * One pinned root, named by its cloud **and** its fingerprint.
+   *
+   * Not by the cloud alone: a pack may pin several roots for one cloud — it has to, during a root
+   * rotation — and two parts of one merged bundle that both wrote `trust/<cloud>.root.pem` with
+   * different certificates would be a merge with no answer. `verify` reads the name as opaque and
+   * takes the cloud from the officer-signed entry that pins the fingerprint.
+   */
+  async #putRoot(root: PinnedRoot): Promise<void> {
+    const name = `${root.cloud}-${hexDigest(root.fingerprint).slice(0, 12)}`;
+    await this.#put(join('trust', `${name}.root.pem`), root.pem);
+    await this.#putJson(join('trust', `${name}.root-quote.json`), {
+      cloud: root.cloud,
+      name: root.name,
+      fingerprint: root.fingerprint,
+      pinnedBy: root.pinnedBy,
+      pinnedAt: root.pinnedAt,
+      quoteVerdict: root.quoteVerdict,
+    });
+  }
+
+  /** This node's own `identity.json`, as the gate publishes it. */
+  async recordIdentity(document: IdentityDocument): Promise<void> {
+    await this.#attempt('the identity document', () =>
+      this.#putJson(join('identity', `${this.config.organization}.json`), document),
+    );
+  }
+
+  /**
+   * The policy set this node loaded, file by file, with the officer's signature.
+   *
+   * Copied rather than referenced: `verify` re-loads it through the same loader the node refuses
+   * to start without, which reads the manifest, the schema, every `.cedar` file and
+   * `entities.json` from one directory (architecture 4.5).
+   */
+  async recordPolicySet(set: PolicySet): Promise<void> {
+    await this.#attempt('the policy set', async () => {
+      const target = join('policies', set.organization);
+      for (const file of await readdir(set.directory, { withFileTypes: true })) {
+        if (!file.isFile()) continue;
+        await this.#put(join(target, file.name), await readFile(join(set.directory, file.name)));
+      }
+    });
+  }
+
+  /** A peer this node attested outbound: its evidence, the leaf it was pinned to, its document. */
+  async recordPeer(peer: VerifiedPeer): Promise<void> {
+    const name = this.#nameOf(peer.hostname);
+    await this.#attempt(`the evidence of ${peer.hostname}`, async () => {
+      await this.#put(join('evidence', `${name}.bundle.json`), peer.evidenceBundleJson);
+      await this.#put(join('evidence', `${name}.tls-leaf.pem`), peer.tlsLeafPem);
+      await this.#putJson(join('identity', `${name}.json`), peer.identity);
+    });
+  }
+
+  /**
+   * A peer this node served, as the gate attested it.
+   *
+   * The gate holds the pinned channel for an inbound caller, so the node archives what the gate
+   * forwarded: the caller's identity document. The evidence bundle and the leaf stay with the
+   * gate's own half of the session, and `verify` says so rather than implying it checked them.
+   */
+  async recordCallerIdentity(hostname: string, identity: unknown): Promise<void> {
+    const name = this.#nameOf(hostname);
+    await this.#attempt(`the identity document of ${hostname}`, () =>
+      this.#putJson(join('identity', `${name}.json`), identity),
+    );
+  }
+
+  /** The model endpoint, keyed by its hostname: it is not a peer organization (ADR-001 item 6). */
+  async recordModelEndpoint(endpoint: VerifiedEndpoint): Promise<void> {
+    await this.#attempt(`the evidence of ${endpoint.hostname}`, async () => {
+      await this.#put(join('evidence', `${endpoint.hostname}.bundle.json`), endpoint.evidenceBundleJson);
+      await this.#put(join('evidence', `${endpoint.hostname}.tls-leaf.pem`), endpoint.tlsLeafPem);
+    });
+  }
+
+  /**
+   * The canonical AuthZEN request and the entity set it was evaluated with.
+   *
+   * Keyed by the **hex** spelling of the exchange hash, because the canonical `sha256/<base64url>`
+   * framing carries a `/` and a file name cannot. The same spelling the presented-chain cache uses.
+   */
+  async recordExchange(args: {
+    exchangeHash: string;
+    request: unknown;
+    /** The Cedar entity set, as the engine holds it. Typed loosely so this module needs no engine. */
+    entities: readonly unknown[];
+    counterProposal?: unknown;
+  }): Promise<void> {
+    const hex = hexDigest(args.exchangeHash);
+    if (hex === '') return;
+    await this.#attempt(`the exchange request ${hex}`, async () => {
+      await this.#putJson(join('requests', `${hex}.json`), {
+        exchangeHash: args.exchangeHash,
+        request: args.request,
+        ...(args.counterProposal === undefined ? {} : { counterProposal: args.counterProposal }),
+      });
+      await this.#putJson(join('entities', this.config.organization, `${hex}.json`), args.entities);
+    });
+  }
+
+  /**
+   * A `HandshakeProve`, named after the peer it concerns and a digest of the proof itself.
+   *
+   * The digest is in the name because one peer may prove itself more than once in a session — a
+   * counter-proposal is a second round with a second nonce — and a bundle that kept only the first
+   * would be a bundle whose receipts name a proof it does not carry.
+   */
+  async recordProof(hostname: string, jws: string): Promise<void> {
+    const name = this.#nameOf(hostname);
+    await this.#attempt(`the handshake proof of ${hostname}`, async () => {
+      const digest = createHash('sha256').update(jws, 'utf8').digest('hex').slice(0, 12);
+      await this.#put(join('handshake', `${name}-${digest}.prove.jws`), `${jws}\n`);
+    });
+  }
+
+  /** Every passport of a chain, by its `jti`. */
+  async recordPassports(chain: readonly string[]): Promise<void> {
+    for (const token of chain) {
+      const jti = jtiOf(token);
+      if (jti === undefined) continue;
+      await this.#attempt(`passport ${jti}`, () => this.#put(join('tokens', `${jti}.jwt`), `${token}\n`));
+    }
+  }
+
+  /**
+   * Regenerate the spans file, the signature file and the manifest, and answer where they are.
+   *
+   * Called before the bundle is served, so a reader always gets a manifest that covers the
+   * directory as it is now; throttled, because the hash tree is recomputed each time and a
+   * dashboard polling the gate must not turn into a hashing loop.
+   */
+  async export(): Promise<ExportResult> {
+    const now = Date.now();
+    if (this.#exported !== null && now - this.#exportedAt < EXPORT_THROTTLE_MS) {
+      return this.#exported;
+    }
+    this.#exportedAt = now;
+    this.#exported = (async () => {
+      await this.recorder.flush();
+      return exportBundle(this.recorder.store, { participants: [this.config.organization] });
+    })();
+    return this.#exported;
+  }
+
+  /** The bundle names a peer by the organization the signed pack gives it, never by a guess. */
+  #nameOf(hostname: string): string {
+    return this.config.peers.find((peer) => peer.hostname === hostname)?.organization ?? hostname;
+  }
+
+  /**
+   * A JSON file of the bundle, in its RFC 8785 canonical form.
+   *
+   * Canonical rather than pretty-printed because several parts of one merged bundle may carry the
+   * same document: a request is archived by both sides of a handshake, and an identity document by
+   * its own node and by every peer that fetched it. Two writers that agreed on the document and
+   * not on its key order would be a merge conflict over nothing. It is also the form a signature
+   * covers, so canonicalising loses nothing.
+   */
+  async #putJson(relativePath: string, value: unknown): Promise<void> {
+    await this.#put(relativePath, `${jcs(value)}\n`);
+  }
+
+  async #put(relativePath: string, contents: string | Uint8Array): Promise<void> {
+    try {
+      await this.recorder.store.putArtifact(relativePath, contents);
+    } catch (cause) {
+      if (cause instanceof AppendOnlyViolation) {
+        // Two different documents for one path. The first stands: a bundle is append-only, and
+        // overwriting evidence to make a later write succeed is the one thing it must not do.
+        this.#logger.warn(`${relativePath} is already in the bundle with other bytes; keeping the first`);
+        return;
+      }
+      throw cause;
+    }
+  }
+
+  async #attempt(what: string, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (cause) {
+      this.#logger.warn(`${what} could not be archived in the session bundle: ${messageOf(cause)}`);
+    }
+  }
+}
+
+/** How often the bundle is re-exported while it is being served. */
+const EXPORT_THROTTLE_MS = 2_000;
+
+/** The `jti` of a passport, read from its payload without verifying it: this only names a file. */
+function jtiOf(token: string): string | undefined {
+  const payload = token.split('.')[1];
+  if (payload === undefined) return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { jti?: unknown };
+    return typeof claims.jti === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(claims.jti) ? claims.jti : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
