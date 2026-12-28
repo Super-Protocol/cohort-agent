@@ -1,0 +1,34 @@
+// The Cohort namespace (architecture 4.1, ADR-003 item 1).
+//
+// Entities are slow-changing facts an organization holds about itself and about
+// its approved peers; they come from the organization pack and never from a
+// peer. The exchange request is the request *context*, not an entity: it is per
+// handshake, it is hashed, and it is stored in the session bundle rather than in
+// either engine's entity store.
+//
+// Every organization's policy set carries a byte-identical copy of this file, so
+// the privacy officer signs the schema their policies were written against.
+
+namespace Cohort {
+  entity Organization = { trustDomain: String };
+  entity Agent in [Organization] = { role: String, deploymentDigest: String };
+  entity AttributeClass = { sensitivity: String };
+  entity Dataset in [Organization] = { attributeClasses: Set<String>, synthetic: Bool };
+
+  type ExchangeContext = {
+    outputKind: String,          // "aggregate" | "range" | "psi-cardinality"
+    minSampleSize: Long,         // k the requester proposes to suppress below
+    roundingWidth: Long,         // bucket width for ranges
+    attributeClasses: Set<String>,
+    rawRecords: Bool,            // always false from the egress gateway; here so a forbid can name it
+    freeText: Bool,              // same
+    purpose: String,             // closed enum, e.g. "cohort-feasibility"
+    passportDepth: Long,         // 0 for Pharma -> Clinic, 1 for Clinic -> Lab
+    passportKMin: Long,          // floor delegated in the passport scope
+    passportKMax: Long           // utility ceiling delegated in the passport scope
+  };
+
+  action Exchange appliesTo { principal: [Agent], resource: [Dataset], context: ExchangeContext };
+  action RunPsi   appliesTo { principal: [Agent], resource: [Dataset], context: ExchangeContext };
+  action Delegate appliesTo { principal: [Agent], resource: [Agent],   context: ExchangeContext };
+}
