@@ -23,7 +23,11 @@ breaks a listing in the one way the evidence exists to prevent:
    two different parties, and nothing but this makes them agree. A digest shown
    beside the wrong exclusion set answers the only question worth asking about it
    wrongly (marketplace skill, trap 8).
-4. **The Lab C version.** ADR-007 item 7 allows it to differ from the honest
+4. **The session.** A node that is not told which session it is in files its
+   receipts under one of its own, and `verify --from` can then merge only the
+   host it resolved the id from. Nothing but the rendered Pod says whether this
+   listing version sets it (SUP-1293).
+5. **The Lab C version.** ADR-007 item 7 allows it to differ from the honest
    version in its version, its title, its description and its image digests. If
    it ever differs in anything else, the storyboard's claim — same application,
    one line changed, refused for the line — stops being true, and the scene
@@ -156,6 +160,26 @@ def rendered_images(documents: list[dict]) -> set[str]:
     return found
 
 
+def container_env(documents: list[dict], container: str) -> dict[str, str]:
+    """The literal environment of one container of the rendered Pod.
+
+    Entries that come from a ConfigMap or a Secret are left out: this is for
+    reading what the *spec* carries, which is also what the evidence digest is
+    taken over.
+    """
+    for document in documents:
+        spec = ((document.get("spec") or {}).get("template") or {}).get("spec") or {}
+        for found in spec.get("containers") or []:
+            if found["name"] != container:
+                continue
+            return {
+                entry["name"]: entry["value"]
+                for entry in found.get("env") or []
+                if "value" in entry
+            }
+    raise SystemExit(f"the listing's values render no container named {container}")
+
+
 def annotated_exclusions(documents: list[dict]) -> list[dict]:
     entries = []
     for document in documents:
@@ -234,6 +258,36 @@ def main() -> int:
             ok(f"{name}: organizationPack is sealed and kept out of the snapshot")
         else:
             bad(f"{name}: organizationPack is not sensitive — the officer's pack would travel in clear")
+
+    print()
+    print("\033[1mthe session a receipt bundle is merged by\033[0m")
+    # `verify --from <hostnames>` resolves the session from the first host it is
+    # given and then asks every other host for a manifest under that same id
+    # (`apps/verify/src/verify/fetch.ts`). Unset, the node files its receipts
+    # under `s-<organization>`, so each organization publishes a session of its
+    # own, the other hosts answer 404 and the merged bundle is one node — which
+    # can never carry the Deployment Evidence or the policy set of anybody else,
+    # because each of those travels in its own node's part (SUP-1293). Both
+    # versions have to name the same session, Lab C included: the bundle that
+    # shows it refused is missing the refused node otherwise.
+    sessions: dict[str, str] = {}
+    for name, document in (("app.yaml", definition), ("versions/labc", labc)):
+        value = container_env(render(document), "node").get("COHORT_SESSION_ID", "")
+        sessions[name] = value
+        if value:
+            ok(f"{name}: the node renders COHORT_SESSION_ID={value}")
+        else:
+            bad(
+                f"{name}: sessionId is unset, so this deployment files its receipts under "
+                "s-<organization> and no two organizations can be merged into one bundle"
+            )
+    if all(sessions.values()) and len(set(sessions.values())) == 1:
+        ok("both versions publish their part of the same session")
+    elif all(sessions.values()):
+        bad(
+            "the two versions name different sessions "
+            f"({sessions['app.yaml']} and {sessions['versions/labc']}), so a bundle cannot hold both"
+        )
 
     print()
     print("\033[1mthe Lab C version differs only where ADR-007 item 7 allows\033[0m")

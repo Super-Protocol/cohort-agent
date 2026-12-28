@@ -27,7 +27,7 @@ metadata:
     by its privacy officer, and nothing in this form is a question about any of it. The node
     refuses to start on a pack signed by somebody else or edited after signing; there is no
     degraded mode.
-  version: "0.1.3"
+  version: "0.1.4"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -223,6 +223,29 @@ components:
         base:
           hostname: "{{ params.hostname }}"
           organizationPack: "{{ params.organizationPack }}"
+          # The session every node of one cohort files its receipts under, and the
+          # key `verify --from <hostnames>` merges their parts by (ADR-006 item 5).
+          #
+          # It has to be one string for every deployment that takes part, and the
+          # listing version is the only place that can say so: the node falls back
+          # to `s-<organization>` when nothing sets it
+          # (`apps/node/src/config/node-config.ts`), which gives five organizations
+          # five sessions, and `verify` resolves the id from the first host it is
+          # given and then reads `…/receipts/<that id>/manifest.json` from the
+          # rest — four 404s and a bundle of one node, whose own Deployment
+          # Evidence and policy set travel in the parts that did not arrive. That
+          # is measured, not predicted (SUP-1293).
+          #
+          # It cannot be a parameter for the same reason `dashboard.enabled` is
+          # not one: it is rendered into the Pod spec, so a deployment that
+          # carries a different answer attests to a different digest, and one
+          # listing version would stop meaning one measured number (ADR-007 item
+          # 6). A constant is also what makes the merge possible between
+          # organizations that share no channel to agree a value on — including
+          # the Lab C version, which must serve its part of the same session or
+          # the bundle that proves it was refused is missing the node that was
+          # refused.
+          sessionId: s-cohort
           dashboard:
             # Fixed, never a parameter. The board is a container in the Pod and a
             # second host in the Ingress, so a deployment that serves one renders
@@ -243,6 +266,13 @@ components:
               - "{{ params.boardPeerStatusUrls }}"
             boardOrder:
               - "{{ params.boardOrder }}"
+            # 250 ms rather than the chart's 1000 ms. The state the exchange scene
+            # is about — the PSI panel reading `Running` — was on screen for 913 ms
+            # on the recording clouds and was missed entirely by the run before it,
+            # so at the default poll it is a coin flip (SUP-1252's dry run). This
+            # is in the Pod spec too, so it is the same kind of decision as
+            # `sessionId` above and belongs in the same measured version.
+            pollIntervalMs: 250
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
@@ -290,16 +320,16 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured, not derived — three real deployments of `0.1.3-rc.1`, which renders
+  # Measured, not derived — three real deployments of `0.1.4-rc.1`, which renders
   # exactly what this version renders, on 2026-12-28:
   #
-  #   Pharma        `cohort-rec-a`, deployment 0ebb6f49-c9df-4afc-b74b-ea28a3089003
-  #   Clinic        `cohort-rec-a`, deployment a13717fe-aecf-46ea-92f8-d6f68e7a5509
-  #   Laboratory A  `cohort-rec-b`, deployment b6050daf-603c-4338-8421-a9be601c96a6
+  #   Pharma        `cohort-rec-a`, deployment 610de1d4-6ac4-48fa-b8bf-b3ac71450d39
+  #   Clinic        `cohort-rec-b`, deployment b5db408e-be32-407f-8bc8-e564235c3d38
+  #   Laboratory A  `cohort-rec-b`, deployment 85902a78-8d1d-4b6f-b9e8-490db9b4bafc
   #
   # Three organizations, two clouds, three namespaces, three pairs of hostnames,
   # three officer keys, three signed packs and three policy sets — and the
-  # published snapshots are **byte-identical**: 9 resources, 9,929 bytes, and the
+  # published snapshots are **byte-identical**: 9 resources, 9,976 bytes, and the
   # same number on all three. Read from the cloud
   # (`GET …/deployments/<id>/evidence`), not from the marketplace's pre-apply
   # render, which is a different number and the reason this comment names its
@@ -312,15 +342,21 @@ evidence:
   # makes a deployment one organization rather than another is in Secrets, whose
   # data the snapshot does not carry.
   #
+  # 0.1.3 measured `4e1ac523…` over 9,929 bytes of the same nine resources. The
+  # 47 bytes between them are this version's whole change: `COHORT_SESSION_ID` in
+  # the node's environment and `COHORT_BOARD_POLL_MS` at 250 in the board's. Both
+  # images and chart are 0.1.3's, unmoved — which is why this number had to be
+  # measured again anyway, and is the clearest statement of why neither value
+  # could be a deployment parameter (SUP-1293).
+  #
   # What it costs to keep true: any change to the chart, to a pinned image, or to
-  # what the values render re-measures this. It is declared on 0.1.3 rather than
-  # on the `0.1.3-rc.1` that was measured because the marketplace leaves an
+  # what the values render re-measures this. It is declared on 0.1.4 rather than
+  # on the `0.1.4-rc.1` that was measured because the marketplace leaves an
   # already-published version alone, so a number added in place would never reach
   # it (SUP-108) — and a prerelease label rather than a patch bump because the
-  # recorded session and the public catalog have to ship ONE version, which is
-  # the whole of SUP-1292. The render is identical: same chart 0.1.1, same four
-  # image digests, same values.
-  expectedDigest: "4e1ac523646e303596d105c13aa9b008333069337090a9184f8bcd10bd0906fd"
+  # recorded session and the public catalog have to ship ONE version. The render
+  # is identical: same chart 0.1.1, same four image digests, same values.
+  expectedDigest: "8721cd649e9528a6ca75be75cd10e564022f838e611f23d35ac06bc68166a447"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
