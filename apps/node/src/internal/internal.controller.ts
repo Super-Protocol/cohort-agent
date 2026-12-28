@@ -350,6 +350,9 @@ export class InternalController {
     }
     try {
       this.agentSessions.recordVerdict(this.pharma.consume(result));
+      // The message as it arrived, beside the verdict read off it: already bounded by the sender's
+      // gateway, and the one place the cohort size reaches the requester's own screen (SUP-1284).
+      this.agentSessions.recordCohortResult('in', result);
       return { accepted: true, exchangeHash: result.exchangeHash, schema: 'CohortResult' };
     } catch (cause) {
       this.#logger.error(`the result for ${result.exchangeHash} could not be read: ${messageOf(cause)}`);

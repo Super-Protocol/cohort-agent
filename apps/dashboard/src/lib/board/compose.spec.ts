@@ -1,3 +1,4 @@
+import type { CohortResultView } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -21,6 +22,21 @@ import { composeBoard } from './compose';
  * here is a screen that would have claimed something no node said.
  */
 describe('composing the board from node documents', () => {
+  /**
+   * The `CohortResult` the gateway produced for the live run of SUP-1246: 31 shared identifiers,
+   * `k` 10, width 20. Both sides of the exchange hold these same bytes.
+   */
+  const releasedResult: CohortResultView = {
+    direction: 'out',
+    cohortSize: { kind: 'range', low: 20, high: 40, width: 20 },
+    dropoutFactor: [{ criterionId: 'biomarker.x.presence', share: { kind: 'range', low: 0.3, high: 0.4, width: 0.1 } }],
+    provenance: {
+      policyHash: 'd'.repeat(64),
+      psiResultHash: 'e'.repeat(64),
+      receiptSpanIds: ['4c1a7e9300000001', '4c1a7e9300000002'],
+    },
+  };
+
   const clinicStatus: StatusOptions = {
     organization: 'clinic',
     displayName: 'Clinic',
@@ -375,6 +391,51 @@ describe('composing the board from node documents', () => {
       });
 
       expect(withPerimeter.psi?.matches).toBe(42);
+      // The library that ran it and the half this node took: what makes an empty result on the
+      // other side readable as the protocol rather than as a run that never started (SUP-1284).
+      expect(withPerimeter.psi).toMatchObject({ libraryVersion: '@openmined/psi.js@2.0.6', side: 'client' });
+    });
+
+    it("draws a laboratory's exchange, which emits no result of its own", () => {
+      // The server half: two rounds crossed, its own bucket on the receipt, and no result hash,
+      // because the protocol gives that side nothing to hash. Its act is the one its session is
+      // in — it sends no `CohortResult` — and the panel has to be drawn there (SUP-1284).
+      const board = composeBoard({
+        own: session({
+          organization: 'lab-a',
+          displayName: 'Lab A',
+          role: 'laboratory',
+          datasetId: 'lab-a-assays',
+          psi: {
+            status: 'done',
+            protocol: 'ecdh-psi-p256',
+            libraryVersion: '@openmined/psi.js@2.0.6',
+            side: 'server',
+            rounds: { completed: 2, total: 2 },
+            selfSizeBucket: '101-1000',
+          },
+          crossings: [
+            {
+              direction: 'out',
+              schema: 'PsiRound',
+              hash: 'b'.repeat(64),
+              k: 10,
+              width: 20,
+              summary: 'PsiRound',
+              at: '2026-12-27T14:03:30.000Z',
+            },
+          ],
+        }),
+        peers: [],
+      });
+
+      expect(board.act).toBe('question');
+      expect(board.psi).toMatchObject({ status: 'done', side: 'server', round: 2, totalRounds: 2 });
+      expect(board.psi?.matches).toBeUndefined();
+      expect(board.psi?.resultHash).toBeUndefined();
+      // No result crossed this boundary, so the board has none — it does not borrow the
+      // requester's.
+      expect(board.result).toBeUndefined();
     });
 
     it('moves to the result act when a result has crossed outbound', () => {
@@ -399,6 +460,111 @@ describe('composing the board from node documents', () => {
 
       expect(board.act).toBe('result');
       expect(board.perimeter?.crossing[0]).toMatchObject({ direction: 'out', k: 10, width: 20 });
+    });
+
+    it('puts the cohort size on the board of the side that released it', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-a')],
+        handshakes: [handshake('lab-a')],
+        perimeter: {
+          inside: [{ kind: 'note', label: 'Clinical notes read', count: 120 }],
+          // The exact count is inside the perimeter and stays there; what the board shows is the
+          // message the gateway produced from it.
+          assessment: {
+            datasetId: 'clinic-records',
+            decision: 'needs-lab',
+            notesConsidered: 120,
+            notesRead: 120,
+            notesRefused: 0,
+            truncated: false,
+            matchingCount: 31,
+            missingAttributeClasses: ['biomarker.x.presence'],
+            labRequest: { attributeClass: 'biomarker.x.presence' },
+          },
+          cohortResult: releasedResult,
+        },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('result');
+      // 31 with k = 10 and width = 20, as the gateway bucketed it. Nothing here recomputed it from
+      // `matchingCount`, which is the one number no screen may band a second time.
+      expect(board.result).toEqual({
+        cohortSize: { kind: 'range', low: 20, high: 40, width: 20 },
+        dropoutFactor: { criterionId: 'biomarker.x.presence', share: { low: 0.3, high: 0.4 } },
+        provenance: {
+          policyHash: 'd'.repeat(64),
+          psiResultHash: 'e'.repeat(64),
+          receiptSpanIds: ['4c1a7e9300000001', '4c1a7e9300000002'],
+        },
+      });
+    });
+
+    it('puts it on the requester’s board too, which emits no result of its own', () => {
+      // The sponsor asked and the answer came back. It sends no `CohortResult`, so a board read
+      // from the outbound crossing alone left the one screen the arc is addressed to in an earlier
+      // act with `No result yet.` on it (SUP-1284).
+      const own = session({
+        organization: 'pharma',
+        displayName: 'Pharma',
+        role: 'sponsor',
+        datasetId: null,
+        peerVerdicts: [verified('clinic')],
+        handshakes: [handshake('clinic')],
+        perimeter: {
+          inside: [],
+          feasibility: {
+            studyId: 'sp-demo-01',
+            verdict: 'feasible',
+            cohortSize: { low: 20, high: 40, width: 20 },
+            dropout: [{ criterionId: 'biomarker.x.presence', low: 0.3, high: 0.4 }],
+          },
+          cohortResult: { ...releasedResult, direction: 'in' },
+        },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.act).toBe('result');
+      expect(board.result?.cohortSize).toEqual({ kind: 'range', low: 20, high: 40, width: 20 });
+    });
+
+    it('names the criterion that removed the most as the main dropout factor', () => {
+      // The message lists the factors in the order the agent evaluated its criteria, so the first
+      // one is whichever the study brief happened to name first. The card calls one of them
+      // "main", and the main one is the one that removed the largest share.
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-a')],
+        perimeter: {
+          inside: [],
+          cohortResult: {
+            ...releasedResult,
+            dropoutFactor: [
+              { criterionId: 'age.band', share: { kind: 'range', low: 0.1, high: 0.2, width: 0.1 } },
+              { criterionId: 'biomarker.x.presence', share: { kind: 'range', low: 0.5, high: 0.6, width: 0.1 } },
+              { criterionId: 'dx.c50', share: { kind: 'range', low: 0.3, high: 0.4, width: 0.1 } },
+            ],
+          },
+        },
+      });
+
+      expect(composeBoard({ own, peers: [] }).result?.dropoutFactor?.criterionId).toBe('biomarker.x.presence');
+    });
+
+    it('has no result, and no result act, before one has crossed', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-a')],
+        perimeter: { inside: [{ kind: 'note', label: 'Clinical notes read', count: 120 }] },
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.result).toBeUndefined();
+      expect(board.act).toBe('question');
     });
   });
 

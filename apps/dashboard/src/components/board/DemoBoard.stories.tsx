@@ -1,5 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { boardLabs, boardOrganizations, boardProof, boardQuestion, boardResult, FROZEN_NOW } from '@/fixtures/session';
+import {
+  boardLaboratory,
+  boardLabs,
+  boardOrganizations,
+  boardProof,
+  boardQuestion,
+  boardResult,
+  boardResultRequester,
+  FROZEN_NOW,
+} from '@/fixtures/session';
 import { expectNoOverflow, narrowViewport } from '@/test/narrow';
 import { DemoBoard, DemoBoardUnavailable } from './DemoBoard';
 import { SceneFrame } from './SceneFrame';
@@ -50,6 +59,24 @@ export const Scene4TheResult: Story = { args: { state: boardResult } };
 
 /** 1:10–1:30 — verify over the session's receipts. */
 export const Scene5TheProof: Story = { args: { state: boardProof } };
+
+/**
+ * 0:55 from the laboratory's side: the same run, and no result.
+ *
+ * It emits no `CohortResult` — the answer is the requester's to report onward — so its session
+ * never reaches the result act and the exchange panel belongs to the act it is in. Two completed
+ * rounds, its own size bucket, and visibly no count and no result hash (SUP-1284).
+ */
+export const Scene3LaboratorySide: Story = { args: { state: boardLaboratory } };
+
+/**
+ * 0:55 from the requester's side: the answer, and nothing beside it.
+ *
+ * The sponsor holds no passport of its own and ran no intersection, so the cohort size takes the
+ * frame. This is the one board the whole arc is addressed to, and before SUP-1284 it read
+ * `No result yet.`
+ */
+export const Scene4TheResultAsReceived: Story = { args: { state: boardResultRequester } };
 
 /**
  * A session that has started and in which nothing has been verified yet.

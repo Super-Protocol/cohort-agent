@@ -92,6 +92,19 @@ export function formatCohortSize(
     : `suppressed (below k=${size.k})`;
 }
 
+/**
+ * A share that left a perimeter, as a percentage range: `30–40%`.
+ *
+ * The message carries the share as a fraction of 1, bucketed by the egress gateway to the
+ * admitted share width. Rounded to whole percentage points for the screen, which is a narrower
+ * claim than the bucket it came from and never a wider one — `0.30000000000000004` is what a
+ * fraction arithmetic produces and not a number any gateway decided.
+ */
+export function formatShareRange(share: { low: number; high: number }): string {
+  const percent = (value: number) => Math.round(value * 100);
+  return `${percent(share.low)}–${percent(share.high)}%`;
+}
+
 /** Elapsed seconds as the header's UTC-anchored stopwatch: `00:42`, `01:30`, `1:02:03`. */
 export function formatElapsed(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
