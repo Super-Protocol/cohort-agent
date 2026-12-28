@@ -22,7 +22,7 @@
     "@peculiar/x509": "1.14.3",
     "@super-protocol/attestation-common": "0.3.1",
     "@super-protocol/attestation-wasm": "0.3.0",
-    "@super-protocol/swarm-attestation": "workspace:*",
+    "@super-protocol/swarm-attestation": "0.1.0",
     "jose": "^6.1.3"
   },
   "devDependencies": {

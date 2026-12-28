@@ -8,18 +8,12 @@ import {
   type DeploymentEvidencePayload,
   sha256Fingerprint,
 } from '@super-protocol/swarm-attestation';
-import {
-  buildBundle,
-  buildPki,
-  buildSiblingLeaf,
-  type Pki,
-  type SignerChallengeFixture,
-} from '@super-protocol/swarm-attestation/fixtures';
 import { hexDigest } from '../hash.js';
 import { buildIdentityDocument } from '../identity.js';
 import { generateNodeKeys, type NodeKeys } from '../keys.js';
 import type { IdentityDocument } from '../types.js';
 import type { CryptoKey } from '../webcrypto.js';
+import { buildBundle, buildPki, buildSiblingLeaf, type Pki, type SignerChallengeFixture } from './evidence-fixtures.js';
 
 /** A hardware-bound evidence signer — the only kind a Cohort Agent peer may present. */
 export const HARDWARE_BOUND: SignerChallengeFixture = { type: 'tdx', teeEvidence: true };
@@ -51,8 +45,8 @@ export interface FakePeerOptions {
  * `payload.certFingerprint`. Rotating the TLS leaf therefore changes nothing about the signer,
  * which is exactly the situation a pinned channel exists to notice.
  *
- * The bundles come from the platform verifier's own fixtures, so a change in what the platform
- * produces breaks these tests instead of leaving them agreeing with a stale copy.
+ * The bundles come from this package's own evidence fixtures (`evidence-fixtures.ts`), which
+ * build a cloud PKI and sign a bundle the published verifier accepts.
  */
 export class FakePeer {
   readonly hostname: string;
@@ -98,11 +92,10 @@ export class FakePeer {
     const suffix = Math.random().toString(36).slice(2, 8);
     const [evidencePki, tlsPki] = await Promise.all([
       buildPki(hostname, {
-        algo: 'rsa',
         rootName: options.rootName ?? `cohort-test-cloud-root-${suffix}`,
         signerChallenge: options.signerChallenge === undefined ? HARDWARE_BOUND : options.signerChallenge,
       }),
-      buildPki(hostname, { algo: 'rsa', rootName: `cohort-test-tls-root-${suffix}` }),
+      buildPki(hostname, { rootName: `cohort-test-tls-root-${suffix}` }),
     ]);
 
     const bundle = await buildEvidence({
@@ -282,7 +275,7 @@ async function buildEvidence(args: {
     hostname: args.hostname,
     pki: args.evidencePki,
     payloadOverride: (payload) => ({
-      ...(payload as DeploymentEvidencePayload),
+      ...payload,
       certFingerprint: tlsFingerprint,
       ...(args.issuedAt ? { issuedAt: args.issuedAt.toISOString() } : {}),
       ...(args.evidenceDigest ? { evidenceDigest: args.evidenceDigest } : {}),

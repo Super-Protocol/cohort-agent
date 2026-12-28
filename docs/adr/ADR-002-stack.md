@@ -17,8 +17,8 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
 - **Tooling**: pnpm workspaces, Nx, Biome, vitest — the swarm-cloud conventions, including the
   pre-commit checks in the team workflow.
 - **Libraries** (pinned at design time; the lockfile is authoritative):
-  `@swarm-cloud/swarm-attestation` (vendored from swarm-cloud `6a10571e` until published as
-  `@super-protocol/swarm-attestation`, SUP-1259 — the `@swarm-cloud` npm scope is not ours);
+  `@super-protocol/swarm-attestation` `0.1.0` from npm (vendored from swarm-cloud `6a10571e`
+  until the package was published on 2026-12-28, SUP-1259/SUP-1271);
   `undici` `Agent` for the pinned channel;
   `@super-protocol/attestation-wasm` 0.3.0 and `attestation-common` 0.3.1 for the root quote
   (corrected from 0.1.1 in SUP-1242: 0.1.1 predates the SEV-SNP glue and the Azure MAA options the
@@ -29,13 +29,14 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
   `@opentelemetry/sdk-node` 0.303; `@a2a-js/sdk` 1.3; `@modelcontextprotocol/sdk` 1.32.
 - **Model**: the Confidential Router's OpenAI-compatible `/v1` (production model
   `qwen/qwen3-coder-next`), reached through the same pinned-channel check as any peer.
-- **Vendoring rule**: `packages/vendor/swarm-attestation` carries `VENDOR_SOURCE.json`
-  `{repo, commit, path}` and a CI job that fails when the copy differs from upstream at that
-  commit, and skips with a visible notice when no token to read the INTERNAL upstream is
-  available (fork PRs). It is replaced by the npm dependency the day the package is published,
-  in one PR. The verifier library is released under Apache-2.0 as
-  `@super-protocol/swarm-attestation` (SUP-1260, 2026-12-27; publishing is SUP-1259); the
-  vendored copy is acceptable until that package is on npm.
+- **Vendoring rule** (retired 2026-12-28, SUP-1271): `packages/vendor/swarm-attestation`
+  carried `VENDOR_SOURCE.json` `{repo, commit, path}` and a CI job that failed when the copy
+  differed from upstream at that commit, and skipped with a visible notice when no token to read
+  the INTERNAL upstream was available (fork PRs). It was to be replaced by the npm dependency the
+  day the package was published, in one PR, and it was: `@super-protocol/swarm-attestation@0.1.0`
+  reached npm on 2026-12-28 under Apache-2.0 (SUP-1260, SUP-1259) and the copy, its
+  `VENDOR_SOURCE.json` and `vendor-check.yml` were deleted the same day. Nothing in this
+  repository vendors anything now; a copy would need a new decision.
 
 ## Alternatives considered
 
@@ -66,4 +67,14 @@ maintains swarm-cloud. The library is `private: true` and not published anywhere
 - The PSI package must be swappable without touching `node` — the WebAssembly binding ships;
   a native binding is the follow-up SUP-1239 left open; it exposes one interface (`PsiParty`)
   and nothing from the library leaks out.
+- The verifier is consumed from npm as `@super-protocol/swarm-attestation@0.1.0` (exact version
+  and integrity in `pnpm-lock.yaml`, and `0.1.0` in every image SBOM). It is Apache-2.0, it is
+  built from the same verifier source the copy carried, and the version this repository runs is
+  now a number a reader can resolve on npm rather than a commit in an INTERNAL repository.
+- The published tarball ships `dist/` and `src/` and excludes the library's tests, so the
+  upstream test fixtures the vendored copy re-exported are no longer available. The builders a
+  fake peer needs live in `packages/peer-attestation/src/testing/evidence-fixtures.ts` as this
+  repository's own test support, and the verifier's own 121 tests are upstream's to run
+  (SUP-1271). A change in what the platform's producer publishes is caught by
+  `live-cloud.spec.ts` against a real cloud, not by those builders.
 - Every runtime dependency appears in the image SBOM by exact version (ADR-007).
