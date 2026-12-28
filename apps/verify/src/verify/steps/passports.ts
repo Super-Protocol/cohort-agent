@@ -42,7 +42,14 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
 
   const tokens = readTokens(params);
   if (tokens.length === 0) {
-    step.absent('the bundle carries no passport, so there is no chain to walk');
+    // A receipt that names a passport the bundle does not carry is a missing part; a session that
+    // issued none at all is a session, not a defect.
+    const named = params.receipts.some(
+      (receipt) => receipt.name === 'passport.issue' || receipt.name === 'passport.verify',
+    );
+    const line = 'the bundle carries no passport, so there is no chain to walk';
+    if (named) step.missing(`${line}, and its receipts name one`);
+    else step.notProven(line);
     return;
   }
 
@@ -214,7 +221,7 @@ async function checkChain(
 
   if (chain[0]?.claims.task.depth !== 0) {
     const first = chain[0];
-    step.absent(
+    step.missing(
       first !== undefined &&
         first.claims.task.parentJti !== undefined &&
         byJtiOf(chain).has(first.claims.task.parentJti)
@@ -234,7 +241,7 @@ async function checkChain(
   );
   if (proof === undefined) {
     const sameKey = [...args.proofs.values()].some((candidate) => candidate.kid === leaf.claims.cnf.jkt);
-    step.absent(
+    step.missing(
       sameKey
         ? `${where}: the key the leaf is bound to signed a proof in this bundle, but none for exchange ${leaf.claims.exchange.hash}`
         : `${where}: no stored HandshakeProve is signed by ${leaf.claims.cnf.jkt}, the key the leaf is bound to`,
@@ -285,7 +292,7 @@ async function checkChain(
 
   const audience = [...args.documents.entries()].find(([, document]) => svidOf(document) === leaf.claims.aud);
   if (audience === undefined) {
-    step.absent(`${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`);
+    step.notProven(`${where}: the leaf is addressed to ${leaf.claims.aud}, which no node in this bundle publishes`);
   }
 
   step.headline(
@@ -301,7 +308,7 @@ async function checkChain(
         text(receipt.attributes['token.jti']) === link.jti,
     );
     if (named.length === 0) {
-      step.absent(`${where}: no passport.issue or passport.verify receipt names link ${link.jti}`);
+      step.notProven(`${where}: no passport.issue or passport.verify receipt names link ${link.jti}`);
     }
   }
 }

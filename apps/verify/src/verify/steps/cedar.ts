@@ -54,7 +54,7 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
 
   const evaluations = params.receipts.filter((receipt) => receipt.name === 'handshake.policy.evaluate');
   if (evaluations.length === 0) {
-    step.absent('the bundle carries no handshake.policy.evaluate span, so there is no decision to replay');
+    step.missing('the bundle carries no handshake.policy.evaluate span, so there is no decision to replay');
     return;
   }
 
@@ -73,7 +73,7 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
     const hash = text(loaded.attributes['policy.hash']);
     const set = sets.get(loaded.node);
     if (set === undefined) {
-      step.absent(`${loaded.node}: policy.loaded names ${String(hash)} and no policy set of it travels in the bundle`);
+      step.missing(`${loaded.node}: policy.loaded names ${String(hash)} and no policy set of it travels in the bundle`);
       continue;
     }
     if (set.hash !== hash) {
@@ -104,7 +104,7 @@ async function loadPolicySets(params: CedarCheckParams): Promise<Map<string, Pol
 
     const trust = params.trusts.find((candidate) => candidate.organization === organization);
     if (trust === undefined) {
-      step.absent(
+      step.missing(
         `${organization}: a policy set travels in the bundle and no officer-signed trust section names the key that signed it`,
       );
       continue;
@@ -145,7 +145,7 @@ async function replay(
 
   const set = args.sets.get(organization);
   if (set === undefined) {
-    step.absent(`${where}: no archived policy set of ${organization}, so its decision cannot be replayed`);
+    step.missing(`${where}: no archived policy set of ${organization}, so its decision cannot be replayed`);
     return false;
   }
   const policyHash = text(receipt.attributes['policy.hash']);
@@ -157,7 +157,7 @@ async function replay(
   const requestFile = BUNDLE.request(hex);
   const archived = args.bundle.json<ArchivedRequest>(requestFile);
   if (archived === undefined) {
-    step.absent(`${where}: ${requestFile} is not in the bundle, so there is no request to replay`);
+    step.missing(`${where}: ${requestFile} is not in the bundle, so there is no request to replay`);
     return false;
   }
   if (archived === null || archived.request === undefined) {
@@ -168,7 +168,7 @@ async function replay(
   const entitiesFile = BUNDLE.entities(organization, hex);
   const entities = args.bundle.json<Entities>(entitiesFile);
   if (entities === undefined) {
-    step.absent(`${where}: ${entitiesFile} is not in the bundle, so there are no facts to replay the decision with`);
+    step.missing(`${where}: ${entitiesFile} is not in the bundle, so there are no facts to replay the decision with`);
     return false;
   }
   if (entities === null || !Array.isArray(entities)) {
@@ -178,7 +178,7 @@ async function replay(
 
   const mapping = count(receipt.attributes['cedar.mapping_version']);
   if (mapping !== undefined && mapping !== MAPPING_VERSION) {
-    step.absent(
+    step.notProven(
       `${where}: the decision was reached under AuthZEN mapping version ${mapping} and this build carries ${MAPPING_VERSION}, so the replay is not the same mapping`,
     );
     return false;

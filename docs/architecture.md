@@ -852,7 +852,31 @@ signature, replays Cedar for every `handshake.policy.evaluate` span from the sto
 entity set, walks the passport chain against the stored handshake proofs, re-hashes messages
 against `egress.message` spans and prints the storyboard's lines. It runs in about a second with
 collateral cached (Cedar replay is milliseconds; the root quote check is what needs collateral).
-Anything it cannot prove it prints as "not proven", never as silence.
+Anything it cannot prove it prints, never as silence — and it prints the two kinds apart, because
+they are different accusations:
+
+- **`not proven`** (`!`) is a clause no bundle could carry: the root quotes' TCB status, the
+  revocation lists, Super Protocol's measurement registry and Microsoft Azure Attestation, which
+  `--collateral` turns on (SUP-1268), and the Confidential Router's signer binding, which is the one
+  waiver the design grants and prints (ADR-001 item 6). It does not move the verdict.
+- **`missing`** (`×`) is a part the bundle had to bring and did not: a participant with no spans
+  file, an organization with no signed trust section, an `identity.json` or a signatures file that
+  is not there, an evidence bundle or TLS leaf for a node that took part in an **admitted** session,
+  a policy set or an archived request or entity set for a `handshake.policy.evaluate` span, or the
+  document behind any receipt that names one. It makes the verdict **INCOMPLETE** (exit 3) — not
+  VERIFIED, because the evidence for the surrounding claims was left out, and not FAILED, because
+  nothing here was refuted. A node refused at the digest step, Lab C in the storyboard, is without
+  archived evidence by the rule and not by an exception for its name.
+
+The verdicts are **VERIFIED** (exit 0), **INCOMPLETE** (3) and **FAILED** (1); exit 2 is a command
+that could not run, which is never a statement about a bundle.
+
+The officer signature over a trust section is not an anchor on its own — the officer's public key
+travels with the thing it signs — so `verify` takes `--trust <dir>`, a directory of published
+`<organization>/pack.json`, defaulting to this repository's `policies/` and carried in the `verify`
+image. Every organization's officer key id and JWK must be the published ones and every root its
+trust section pins must be published for the same cloud; the session window is taken from the
+signed span timestamps, and the manifest's declared window has to contain them.
 
 Four names in that layout are more specific than the sketch above, each for a reason a merge
 found (SUP-1250):

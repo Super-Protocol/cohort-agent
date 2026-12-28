@@ -8,6 +8,7 @@ import {
   verifyHostname,
 } from '@super-protocol/swarm-attestation';
 import { verifyRootCertificate } from '../../pin-root/root-quote.js';
+import { sameKey, type TrustAnchor } from '../anchor.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
@@ -19,16 +20,36 @@ export interface EvidenceCheckParams {
   bundle: Bundle;
   step: StepRecorder;
   trusts: readonly LoadedTrust[];
+  /** The officer keys and pinned roots this bundle is held to, from outside it. */
+  anchor: TrustAnchor;
   /** The nodes to check, and the hostname each one's part names. */
   hosts: ReadonlyMap<string, string>;
+  /**
+   * The nodes whose evidence bundle the session's own receipts make **required**: a node that took
+   * part in an admitted session. A peer that was BLOCKED before any evidence could be archived —
+   * Lab C in the storyboard — is legitimately not among them, and that is the rule rather than a
+   * special case for a name.
+   */
+  requiredNodes: ReadonlySet<string>;
   /** `false` keeps the TCB, revocation, registry and MAA clauses unevaluated (ADR-006, SUP-1268). */
   collateral: boolean;
   window: { startedAt: number; endedAt: number };
 }
 
+export interface VerifiedNode {
+  hostname: string;
+  evidenceDigest: string;
+  cloud: string;
+  rootFingerprint: string;
+  /** `sha256/<base64url>` of the TLS leaf the evidence binds to — what step 3 compares against. */
+  tlsFingerprint: string;
+}
+
 export interface EvidenceOutcome {
   /** Nodes whose evidence verified, by node name, with what it attests to. */
-  verified: Map<string, { hostname: string; evidenceDigest: string; cloud: string; rootFingerprint: string }>;
+  verified: Map<string, VerifiedNode>;
+  /** The roots the anchor pins and the bundle carries. Step 9 uses this very list. */
+  roots: readonly TrustedRoot[];
 }
 
 /**
@@ -52,12 +73,14 @@ export interface EvidenceOutcome {
  * signed, rather than quietly counted as a pass.
  */
 export async function checkEvidence(params: EvidenceCheckParams): Promise<EvidenceOutcome> {
-  const { step, trusts } = params;
+  const { step } = params;
   const verified: EvidenceOutcome['verified'] = new Map();
 
+  anchorTrustSections(params);
+
   const roots = await pinnedRoots(params);
-  if (roots.length === 0) {
-    step.absent('the bundle pins no cloud root, so no evidence bundle can be checked against one');
+  if (roots.length === 0 && params.hosts.size > 0) {
+    step.missing('the bundle pins no cloud root, so no evidence bundle can be checked against one');
   }
 
   for (const [node, hostname] of params.hosts) {
@@ -65,16 +88,63 @@ export async function checkEvidence(params: EvidenceCheckParams): Promise<Eviden
   }
 
   if (params.hosts.size === 0) {
-    step.absent('the bundle names no node whose evidence could be checked');
+    step.missing('the bundle names no node whose evidence could be checked');
   }
 
-  // `trusts` is loaded by the caller so steps 5 and 9 share it; the findings about it belong here,
-  // because an unsigned pack is a statement about what the evidence was checked against.
-  if (trusts.length === 0) {
-    step.absent('no organization trust section travels in this bundle, so nothing names an approved digest');
+  return { verified, roots: roots.map((root) => ({ name: root.name, pem: root.pem })) };
+}
+
+/**
+ * Every organization's trust section against what the repository publishes about it.
+ *
+ * This is the step that makes the officer signature mean something. `TrustStore.load` has already
+ * checked that the section verifies under the key it carries; here the question is whether that key
+ * is the one the public repository names, and whether the roots the officer pinned are the roots
+ * the repository published. Without it a bundle is self-anchored: one party's pack, officer key,
+ * root and evidence agree with each other and with nothing else.
+ */
+function anchorTrustSections(params: EvidenceCheckParams): void {
+  const { step, trusts, anchor } = params;
+
+  for (const organization of params.hosts.keys()) {
+    if (!trusts.some((trust) => trust.organization === organization)) {
+      step.missing(`${organization}: ${BUNDLE.approvedDigests(organization)} is not in the bundle`);
+    }
   }
 
-  return { verified };
+  for (const trust of trusts) {
+    const published = anchor.organizations.get(trust.organization);
+    if (published === undefined) {
+      step.fail(`${anchor.directory} publishes no organization "${trust.organization}"`);
+      continue;
+    }
+    if (published.officer.kid !== trust.officer.kid || !sameKey(published.officer.jwk, trust.officer.jwk)) {
+      step.fail(
+        `trust section of ${trust.organization} is signed by ${trust.officer.kid}, a key ${anchor.directory} does not publish for it`,
+      );
+      continue;
+    }
+    step.pass(
+      `trust section of ${trust.organization} signed by officer ${trust.officer.kid}, published in ${anchor.directory}`,
+    );
+
+    for (const root of trust.roots) {
+      const anchored = published.rootFingerprints.get(root.cloud) ?? [];
+      if (anchored.length === 0) {
+        // Not a refuted claim: the anchor simply has nothing to say about this cloud yet. A
+        // recording closes it by committing the deployed packs, whose roots are pinned and frozen.
+        step.missing(
+          `${anchor.directory} pins no root for cloud ${root.cloud}, so ${trust.organization}'s root ${root.fingerprint} is anchored by its own officer signature alone`,
+        );
+        continue;
+      }
+      if (!anchored.includes(root.fingerprint)) {
+        step.fail(
+          `${trust.organization} pins root ${root.fingerprint} for cloud ${root.cloud}, which ${anchor.directory} does not publish`,
+        );
+      }
+    }
+  }
 }
 
 interface PinnedRootPem extends TrustedRoot {
@@ -142,7 +212,7 @@ async function checkRootQuote(args: {
   const quoteFile = BUNDLE.rootQuote(args.rootName);
   const recorded = bundle.json<Record<string, unknown>>(quoteFile);
   if (recorded === undefined) {
-    step.absent(`${quoteFile} is not in the bundle, so the pin-time quote verdict is not here to compare with`);
+    step.notProven(`${quoteFile} is not in the bundle, so the pin-time quote verdict is not here to compare with`);
   } else if (recorded === null) {
     step.fail(`${quoteFile} is not JSON`);
   }
@@ -153,7 +223,7 @@ async function checkRootQuote(args: {
     // bundle rather than a refuted claim, and the officer-signed pin-time verdict beside it is
     // still what admitted the root — so it is printed as not proven, with the reason.
     if (/no TEE evidence/.test(verdict.error)) {
-      step.absent(`root quote for ${cloud}: not re-checked — ${verdict.error}`);
+      step.notProven(`root quote for ${cloud}: not re-checked — ${verdict.error}`);
     } else {
       step.fail(`root quote for ${cloud}: ${verdict.error}`);
     }
@@ -172,7 +242,7 @@ async function checkRootQuote(args: {
     .filter(([, value]) => value === 'not-evaluated')
     .map(([clause]) => clause);
   if (unevaluated.length > 0) {
-    step.absent(
+    step.notProven(
       `root quote for ${cloud}: ${unevaluated.join(', ')} need Intel's collateral, the measurement registry and MAA (SUP-1268)`,
       { pinTimeVerdict: recorded ?? null },
     );
@@ -189,10 +259,15 @@ async function checkNode(
 ): Promise<void> {
   const { bundle, step, node, hostname, roots } = args;
 
+  const required = args.requiredNodes.has(node);
   const bundleFile = BUNDLE.evidenceBundle(node);
   const evidenceText = bundle.text(bundleFile);
   if (evidenceText === undefined) {
-    step.absent(`${node}: ${bundleFile} is not in the bundle, so its Deployment Evidence cannot be re-checked`);
+    const line = `${node}: ${bundleFile} is not in the bundle, so its Deployment Evidence cannot be re-checked`;
+    // Required for a node that took part in an admitted session; legitimately absent for one that
+    // was refused before there was anything to archive, which is the storyboard's Lab C.
+    if (required) step.missing(line);
+    else step.notProven(`${line} (no receipt records an admitted session with it)`);
     return;
   }
 
@@ -206,9 +281,9 @@ async function checkNode(
   const leafPem = bundle.text(BUNDLE.evidenceTlsLeaf(node));
   let observedTlsFingerprint: string | undefined;
   if (leafPem === undefined) {
-    step.absent(
-      `${node}: ${BUNDLE.evidenceTlsLeaf(node)} is not in the bundle, so the binding to an observed TLS leaf rests on what the producer asserted`,
-    );
+    const line = `${node}: ${BUNDLE.evidenceTlsLeaf(node)} is not in the bundle, so the binding to an observed TLS leaf rests on what the producer asserted`;
+    if (required) step.missing(line);
+    else step.notProven(line);
   } else {
     try {
       observedTlsFingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(leafPem).rawData));
@@ -277,7 +352,7 @@ async function checkNode(
 
   const admitters = admittedBy(args.trusts, hostname);
   if (admitters.length === 0) {
-    step.absent(`${node}: no trust section in this bundle lists ${hostname} as an approved peer`);
+    step.notProven(`${node}: no trust section in this bundle lists ${hostname} as an approved peer`);
   }
   let approvedAnywhere = false;
   for (const trust of admitters) {
@@ -312,6 +387,9 @@ async function checkNode(
       evidenceDigest: digest,
       cloud: matched?.cloud ?? '',
       rootFingerprint: result.matchedRoot.fingerprint,
+      // `verifyHostname` has already compared this to the stored leaf; carrying it out is what lets
+      // step 3 hold a peer's *observation* to the same fingerprint (ADR-006 step 3).
+      tlsFingerprint: payload.certFingerprint,
     });
   }
 }

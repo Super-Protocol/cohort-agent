@@ -46,7 +46,7 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
     const key = BUNDLE.identity(node);
     const raw = bundle.json<unknown>(key);
     if (raw === undefined) {
-      step.absent(`${node}: ${key} is not in the bundle`);
+      step.missing(`${node}: ${key} is not in the bundle`);
       continue;
     }
     if (raw === null) {
@@ -80,7 +80,7 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
   }
 
   if (params.hosts.size === 0) {
-    step.absent('the bundle names no node whose identity document could be checked');
+    step.missing('the bundle names no node whose identity document could be checked');
   }
 
   return { documents };
@@ -123,7 +123,7 @@ async function checkObservation(
       text(receipt.attributes['peer.hostname']) === hostname,
   );
   if (observers.length === 0) {
-    step.absent(
+    step.notProven(
       `${node}: no other node's receipts record having fetched ${hostname}'s identity document, so its key binding is not attested by observation here`,
     );
     return;
@@ -153,13 +153,24 @@ async function checkObservation(
     );
     const fingerprint = pinned === undefined ? undefined : text(pinned.attributes['peer.tls_fingerprint']);
     if (fingerprint === undefined) {
-      step.absent(
+      step.notProven(
         `${node}: ${observer.node} recorded the identity document but no TLS leaf it was pinned to, so the host binding is attested without a fingerprint`,
       );
       continue;
     }
+
+    // "Served on that host **with that fingerprint**" is the whole of ADR-006 step 3. The leaf the
+    // observer pinned has to be the leaf the node's own evidence binds to, or the observation
+    // attests an identity hash and says nothing about where it was served.
+    const attested = args.evidence.verified.get(node);
+    if (attested !== undefined && attested.tlsFingerprint !== fingerprint) {
+      step.fail(
+        `${node}: ${observer.node} pinned leaf ${fingerprint} on ${hostname} and the archived evidence binds to ${attested.tlsFingerprint}`,
+      );
+      continue;
+    }
     step.pass(
-      `${node}: identity ${identityHash} attested by observation of ${observer.node} on ${hostname}, leaf ${fingerprint}`,
+      `${node}: identity ${identityHash} attested by observation of ${observer.node} on ${hostname}, leaf ${fingerprint}${attested === undefined ? ' (no archived evidence to compare the leaf with)' : ''}`,
     );
   }
 }

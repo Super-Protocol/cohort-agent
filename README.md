@@ -110,9 +110,14 @@ lab-a.conf-apps.superprotocol.dev,lab-b.conf-apps.superprotocol.dev,lab-c.conf-a
 node apps/verify/dist/cli.js verify recordings/<date>/<session-id>
 ```
 
+The officer keys and pinned roots every bundle is held to come from **this repository**, not from
+the bundle: `--trust` defaults to `policies/`, which is what you just cloned and what the `verify`
+image carries. A recording commits the packs its clouds were deployed with beside it, and
+`--trust recordings/<date>/anchor` points at those.
+
 ```
 VERIFIED
-✓ manifest covers 106 file(s) of session s-cohort-20261231
+✓ manifest covers 124 file(s) of session s-cohort-20261231
 ✓ clinic (clinic.conf-apps.superprotocol.dev): evidence 45ef61b52212… approved by pharma for cloud
   build build-523-release, signer quote/tdx-azure/hardware-bound
 ✓ clinic: 282 span signature(s) verify with receipt key uFcrAWSSbeRg…, bound to evidence
@@ -127,30 +132,37 @@ VERIFIED
 ✓ clinic -> lab-c.conf-apps.superprotocol.dev: BLOCKED at attestation.digest — digest.not-approved
 ! model endpoint signer: not-hardware-bound — the hardware-bound requirement is waived for the
   Confidential Router only
-  5 node(s), offline re-check, 0.9 s
+  5 node(s), offline re-check against policies/, 0.9 s
 ```
 
 `--verbose` prints every one of the hundreds of individual checks instead of the digest above;
 `--json` prints the whole report, every finding of every step, plus the same lines classified for
-a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `2` the command could not run.
+a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `3` INCOMPLETE, and `2` for a
+command that could not run at all.
 
 Three things about that output are the point.
 
-**A `!` line is not a pass.** `verify` separates a check that ran and holds (`✓`) from one that
-ran and did **not** hold (`×`) from one it could not run at all (`!`). The verdict is FAILED only
-for the middle one. Anything the bundle does not carry, and any clause this run could not reach,
-is printed — never left as silence. Two of them are expected offline today: the pinned roots'
-embedded TEE quotes re-verify for integrity and key binding without the network, but the TCB
-status, the revocation lists, Super Protocol's measurement registry and Microsoft Azure
-Attestation do not (`--collateral` turns those on; they are a dependency of the attestation
-library, SUP-1268). And the Confidential Router's evidence signer is not bound to measured
-hardware; that waiver is printed, not hidden (ADR-001 item 6).
+**There are three verdicts, and a `!` line is not one of them.** `✓` is a check that ran and holds,
+`×` is something wrong with the bundle, `!` is a clause this run could not reach. **NOT VERIFIED**
+(exit 1) means something was checked and came out wrong. **INCOMPLETE** (exit 3) means nothing is
+wrong and the bundle did not bring everything it has to: a participant with no spans file, an
+organization with no signed trust section, an evidence bundle for a node that took part in an
+admitted session, the archived request behind a Cedar decision. A stripped bundle and a tampered one
+are different accusations and read differently; both are nonzero. **VERIFIED** (exit 0) means every
+required part is there and every check over it holds — with a `!` section naming what no bundle can
+carry: the pinned roots' TCB status, the revocation lists, Super Protocol's measurement registry and
+Microsoft Azure Attestation (`--collateral` turns those on; they are a dependency of the attestation
+library, SUP-1268), and the Confidential Router's evidence signer, which is not bound to measured
+hardware and whose waiver is printed rather than hidden (ADR-001 item 6).
 
-**Nothing is taken from the bundle on trust.** The roots are the ones each organization's privacy
-officer signed into its pack, which travels in the bundle with that signature; the approved digest
-list is theirs too. A root certificate in a bundle that no officer-signed trust section pins is
-refused rather than used — "verified against the root that came with the bundle" is the one
-sentence this tool must not be able to say.
+**The anchor is this repository, not the bundle.** A trust section carries the officer *public* key
+it was signed with, so a pack, an officer key, a pinned root and a set of evidence bundles all
+produced by one party verify against each other and prove nothing. So for every organization in the
+bundle, the officer key id and JWK have to be the ones `policies/` publishes, and every root its
+officer pinned has to be published there for the same cloud; `verify` refuses to start with no
+anchor at all. A forger can copy a public officer key — it cannot sign a trust section with one.
+The session window is taken from the signed span timestamps for the same reason: the manifest is not
+signed, and a reader who could widen it could make any evidence fresh and any passport unexpired.
 
 **Nothing goes to the network.** The evidence is replayed from what the session archived, not
 re-fetched: a second observation of a host that is allowed to change between the two is the gap

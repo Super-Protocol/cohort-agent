@@ -27,7 +27,7 @@ export function checkPsi(params: PsiCheckParams): void {
   const { bundle, step } = params;
   const runs = params.receipts.filter((receipt) => receipt.name === 'psi.run');
   if (runs.length === 0) {
-    step.absent('the bundle carries no psi.run span, so no private set intersection is recorded');
+    step.notProven('the bundle carries no psi.run span, so no private set intersection is recorded');
     return;
   }
 
@@ -63,7 +63,7 @@ export function checkPsi(params: PsiCheckParams): void {
     // The message that cites this run, found through the provenance it publishes.
     const citing = citingResults(bundle).filter((result) => result.provenance.receiptSpanIds.includes(run.spanId));
     if (citing.length === 0) {
-      step.absent(`${run.node}: no stored CohortResult cites psi.run ${run.spanId}`);
+      step.notProven(`${run.node}: no stored CohortResult cites psi.run ${run.spanId}`);
       continue;
     }
     let broken = false;
@@ -89,7 +89,7 @@ export function checkPsi(params: PsiCheckParams): void {
       [...bySpanId.values()].some((run) => run.spanId === spanId),
     );
     if (!named) {
-      step.absent(
+      step.missing(
         `a stored CohortResult carries psiResultHash ${result.provenance.psiResultHash} and cites no psi.run span in this bundle`,
       );
     }

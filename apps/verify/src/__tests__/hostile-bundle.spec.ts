@@ -1,11 +1,20 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort-agent/receipts';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
+import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { assembleBundle, RECEIPTS_PATH } from '../verify/fetch.js';
 import { verifyBundle } from '../verify/verify.js';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+let anchor: TrustAnchor;
+
+beforeAll(async () => {
+  anchor = await loadTrustAnchor(join(repoRoot, 'policies'));
+});
 
 /**
  * A bundle is a document a stranger hands you, so every one of these is a finding and none of them
@@ -43,7 +52,7 @@ describe('a bundle built to break the reader', () => {
       'tokens/cccccccccccccccc.jwt': `${token('cccccccccccccccc', 'bbbbbbbbbbbbbbbb')}\n`,
     });
 
-    const report = await verifyBundle(dir);
+    const report = await verifyBundle(dir, { anchor });
     expect(report.verdict).toBe('FAILED');
     expect(report.failures.join('\n')).toContain('is part of no chain that ends anywhere');
   }, 20_000);
@@ -67,12 +76,12 @@ describe('a bundle built to break the reader', () => {
 
     // Before the guard this threw a SyntaxError out of the session-window calculation and the
     // reader saw no transcript at all.
-    const report = await verifyBundle(dir);
+    const report = await verifyBundle(dir, { anchor });
     expect(report.steps).toHaveLength(10);
     // The span is read, reported on by the steps that can say something about it, and the run
     // reaches a verdict: the point is a transcript rather than a stack trace.
     expect(report.failures.join('\n')).toContain('with no reason recorded');
-    expect(report.notProven.join('\n')).toContain('signatures/clinic.jsonl is not in the bundle');
+    expect(report.missing.join('\n')).toContain('signatures/clinic.jsonl is not in the bundle');
   });
 });
 
@@ -112,7 +121,7 @@ describe('assembling from hosts', () => {
     // The host's own entry stays in the merged manifest whatever happened to the file, so the
     // directory describes what was promised and step 1 says what is missing from it. Recording
     // only what arrived would have left a perfectly self-consistent directory and a VERIFIED run.
-    const report = await verifyBundle(out);
+    const report = await verifyBundle(out, { anchor });
     expect(report.verdict).toBe('FAILED');
     expect(report.failures.join('\n')).toContain('spans/clinic.otlp.json is in the manifest and not in the bundle');
   });

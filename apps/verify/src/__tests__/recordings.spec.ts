@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { MANIFEST_FILE } from '@cohort-agent/receipts';
 import { describe, expect, it } from 'vitest';
 
+import { loadTrustAnchor } from '../verify/anchor.js';
+import { isDirectory } from '../verify/bundle.js';
 import { renderText } from '../verify/render.js';
 import { verifyBundle } from '../verify/verify.js';
 
@@ -31,8 +33,16 @@ describe('verify over the committed recordings', () => {
     }
 
     for (const bundle of bundles) {
-      const report = await verifyBundle(bundle);
-      expect(report.failures, `${bundle}\n${renderText(report, { verbose: true })}`).toEqual([]);
+      // A recording is held to what the repository published about the clouds it ran on. The
+      // committed `policies/` carries the officer keys and no roots — roots are pinned per cloud at
+      // deploy time — so a recording commits the deployed packs beside it as `anchor/`, and this is
+      // where a recording without one comes out INCOMPLETE rather than quietly VERIFIED.
+      const beside = join(bundle, '..', 'anchor');
+      const anchor = await loadTrustAnchor((await isDirectory(beside)) ? beside : join(repoRoot, 'policies'));
+      const report = await verifyBundle(bundle, { anchor });
+      const transcript = `${bundle}\n${renderText(report, { verbose: true })}`;
+      expect(report.failures, transcript).toEqual([]);
+      expect(report.missing, transcript).toEqual([]);
       expect(report.verdict).toBe('VERIFIED');
     }
   }, 120_000);

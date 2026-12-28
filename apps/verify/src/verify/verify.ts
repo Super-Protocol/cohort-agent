@@ -1,6 +1,7 @@
+import type { TrustAnchor } from './anchor.js';
 import { Bundle } from './bundle.js';
 import { reportOf, type StepId, StepRecorder, type VerifyReport } from './report.js';
-import { nodeFactsOf, type Receipt, receiptsOf } from './spans.js';
+import { nodeFactsOf, type Receipt, receiptsOf, text } from './spans.js';
 import { checkCedar } from './steps/cedar.js';
 import { checkEvidence } from './steps/evidence.js';
 import { checkIdentity } from './steps/identity.js';
@@ -21,6 +22,17 @@ export interface VerifyOptions {
    * printed as not proven rather than skipped in silence (SUP-1268).
    */
   collateral?: boolean;
+}
+
+export interface VerifyParams extends VerifyOptions {
+  /**
+   * The officer keys and pinned roots this bundle is held to, from outside it.
+   *
+   * Required, not optional: a bundle carries the key its own trust section is signed with, so
+   * without an anchor the strongest thing `verify` could say is "this party agrees with itself".
+   * The command resolves the repository's `policies/` by default and refuses to run without one.
+   */
+  anchor: TrustAnchor;
 }
 
 /** The ten steps of ADR-006 decision 6, with the line each one prints as its heading. */
@@ -51,10 +63,11 @@ const STEPS: ReadonlyArray<{ id: StepId; title: string }> = [
  * over those bytes — which is why this runs in about a second with collateral cached, as the
  * storyboard's last scene requires.
  */
-export async function verifyBundle(bundleDir: string, options: VerifyOptions = {}): Promise<VerifyReport> {
+export async function verifyBundle(bundleDir: string, params: VerifyParams): Promise<VerifyReport> {
   const startedMs = Date.now();
   const bundle = await Bundle.open(bundleDir);
-  const collateral = options.collateral ?? false;
+  const collateral = params.collateral ?? false;
+  const anchor = params.anchor;
 
   const recorders = new Map<StepId, StepRecorder>(
     STEPS.map((step, index) => [step.id, new StepRecorder(index + 1, step.id, step.title)]),
@@ -72,26 +85,23 @@ export async function verifyBundle(bundleDir: string, options: VerifyOptions = {
 
   const window = sessionWindow(bundle, receipts);
   const hosts = hostsOf(bundle, byNode);
+  windowFindings({ bundle, step: recorder('manifest'), window, hasSpans: receipts.length > 0 });
 
   const trusts: LoadedTrust[] = [];
   for (const load of await loadTrustSections(bundle)) {
-    if (load.ok) {
-      trusts.push(load.trust);
-      recorder('evidence').pass(
-        `trust section of ${load.trust.organization} signed by officer ${load.trust.officer.kid}: ${load.trust.roots.length} root(s), ${load.trust.approvedDigests.length} approved digest(s)`,
-      );
-    } else if ('absent' in load) {
-      recorder('evidence').absent(load.reason);
-    } else {
-      recorder('evidence').fail(`trust section of ${load.organization}: ${load.reason}`);
-    }
+    if (load.ok) trusts.push(load.trust);
+    // An absent section is reported against the participant list in `checkEvidence`, which knows
+    // which organizations the bundle had to carry one for; here only a broken one is a finding.
+    else if (!('absent' in load)) recorder('evidence').fail(`trust section of ${load.organization}: ${load.reason}`);
   }
 
   const evidence = await checkEvidence({
     bundle,
     step: recorder('evidence'),
     trusts,
+    anchor,
     hosts,
+    requiredNodes: admittedNodes(hosts, receipts),
     collateral,
     window,
   });
@@ -109,6 +119,7 @@ export async function verifyBundle(bundleDir: string, options: VerifyOptions = {
     step: recorder('signatures'),
     byNode,
     documents,
+    evidence,
     sessionId: bundle.manifest.sessionId,
   });
 
@@ -116,7 +127,7 @@ export async function verifyBundle(bundleDir: string, options: VerifyOptions = {
   await checkPassports({ bundle, step: recorder('passports'), receipts, documents, window });
   checkMessages({ bundle, step: recorder('messages'), receipts });
   checkPsi({ bundle, step: recorder('psi'), receipts });
-  await checkModel({ bundle, step: recorder('model'), receipts, trusts, window });
+  await checkModel({ bundle, step: recorder('model'), receipts, trusts, evidence, window });
   checkOutcomes({ step: recorder('laboratories'), receipts, trusts, hosts });
 
   return reportOf({
@@ -126,9 +137,31 @@ export async function verifyBundle(bundleDir: string, options: VerifyOptions = {
     startedAt: new Date(window.startedAt).toISOString(),
     endedAt: new Date(window.endedAt).toISOString(),
     mode: collateral ? 'online' : 'offline',
+    trustAnchor: anchor.directory,
     steps: STEPS.map((step) => recorder(step.id).result()),
     elapsedMs: Date.now() - startedMs,
   });
+}
+
+/**
+ * The nodes whose archived evidence the session's own receipts make required.
+ *
+ * A node that took part in an admitted session: either some receipt records ADMITTED about its
+ * hostname, or it recorded an ADMITTED outcome itself. A message only crosses on an admitted
+ * session, so that covers every sender and every receiver of a stored one — and it leaves out, by
+ * the rule rather than by name, a peer that was BLOCKED before there was anything to archive.
+ */
+function admittedNodes(hosts: ReadonlyMap<string, string>, receipts: readonly Receipt[]): Set<string> {
+  const admitted = new Set<string>();
+  const outcomes = receipts.filter(
+    (receipt) => receipt.name === 'handshake.outcome' && text(receipt.attributes.outcome) === 'ADMITTED',
+  );
+  for (const [node, hostname] of hosts) {
+    if (outcomes.some((outcome) => outcome.node === node || text(outcome.attributes['peer.hostname']) === hostname)) {
+      admitted.add(node);
+    }
+  }
+  return admitted;
 }
 
 /**
@@ -157,20 +190,15 @@ function hostsOf(bundle: Bundle, byNode: ReadonlyMap<string, readonly Receipt[]>
 }
 
 /**
- * The session window the evidence freshness is judged against.
+ * The session window the evidence freshness and the passport clocks are judged against.
  *
- * The manifest's own `startedAt`/`endedAt` when they parse — that is the recording host's
- * statement about the session it merged — and the span timestamps otherwise, so a bundle whose
- * manifest carries no window is still checked against something the spans themselves fix rather
- * than against the moment the reader happens to run this.
+ * Taken from the **span timestamps**, which are inside the signatures step 4 checks, and not from
+ * the manifest, which nothing signs: a reader who could widen the window could make any `issuedAt`
+ * fresh and any `exp` unexpired, and on an assembled bundle the manifest is written by this tool
+ * itself. The manifest's declared window is a cross-check — it has to contain the spans — and
+ * `windowFindings` is where that is reported.
  */
 function sessionWindow(bundle: Bundle, receipts: readonly Receipt[]): { startedAt: number; endedAt: number } {
-  const declaredStart = Date.parse(bundle.manifest.startedAt ?? '');
-  const declaredEnd = Date.parse(bundle.manifest.endedAt ?? '');
-  if (!Number.isNaN(declaredStart) && !Number.isNaN(declaredEnd) && declaredEnd >= declaredStart) {
-    return { startedAt: declaredStart, endedAt: declaredEnd };
-  }
-
   let start: number | undefined;
   let end: number | undefined;
   for (const receipt of receipts) {
@@ -180,8 +208,51 @@ function sessionWindow(bundle: Bundle, receipts: readonly Receipt[]): { startedA
     if (from !== undefined && (start === undefined || from < start)) start = from;
     if (to !== undefined && (end === undefined || to > end)) end = to;
   }
+  if (start !== undefined || end !== undefined) {
+    const from = start ?? (end as number);
+    return { startedAt: from, endedAt: end ?? from };
+  }
+
+  // No span carries a readable timestamp. The manifest is then the only statement there is; step 1
+  // has already said the bundle carries no checkable spans.
+  const declaredStart = Date.parse(bundle.manifest.startedAt ?? '');
+  const declaredEnd = Date.parse(bundle.manifest.endedAt ?? '');
+  if (!Number.isNaN(declaredStart) && !Number.isNaN(declaredEnd) && declaredEnd >= declaredStart) {
+    return { startedAt: declaredStart, endedAt: declaredEnd };
+  }
   const fallback = Date.now();
-  return { startedAt: start ?? fallback, endedAt: end ?? start ?? fallback };
+  return { startedAt: fallback, endedAt: fallback };
+}
+
+/**
+ * The manifest's declared window against the one the signed spans fix.
+ *
+ * A manifest that does not contain its own spans is describing a different session, or has been
+ * edited to move the clock the evidence and the passports are judged by. Either way it is a
+ * failure of the bundle rather than a thing to prefer one of.
+ */
+function windowFindings(args: {
+  bundle: Bundle;
+  step: StepRecorder;
+  window: { startedAt: number; endedAt: number };
+  hasSpans: boolean;
+}): void {
+  if (!args.hasSpans) return;
+  const declaredStart = Date.parse(args.bundle.manifest.startedAt ?? '');
+  const declaredEnd = Date.parse(args.bundle.manifest.endedAt ?? '');
+  if (Number.isNaN(declaredStart) || Number.isNaN(declaredEnd)) {
+    args.step.missing('the manifest declares no readable session window');
+    return;
+  }
+  if (declaredStart > args.window.startedAt || declaredEnd < args.window.endedAt) {
+    args.step.fail(
+      `the manifest declares ${args.bundle.manifest.startedAt}..${args.bundle.manifest.endedAt}, which does not contain the signed spans ${new Date(args.window.startedAt).toISOString()}..${new Date(args.window.endedAt).toISOString()}`,
+    );
+    return;
+  }
+  args.step.pass(
+    `session window ${new Date(args.window.startedAt).toISOString()}..${new Date(args.window.endedAt).toISOString()}, from the signed spans and within the manifest's`,
+  );
 }
 
 /**

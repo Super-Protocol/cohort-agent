@@ -3,6 +3,7 @@ import { importPublicKey, jcs, verifyDetached } from '@cohort-agent/receipts';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { nodeFactsOf, type Receipt, signaturesOf } from '../spans.js';
+import type { EvidenceOutcome } from './evidence.js';
 
 const encoder = new TextEncoder();
 
@@ -12,6 +13,8 @@ export interface SignatureCheckParams {
   /** Receipts grouped by the node that wrote them. */
   byNode: ReadonlyMap<string, readonly Receipt[]>;
   documents: ReadonlyMap<string, IdentityDocument>;
+  /** Step 2's outcome, so this step claims a binding to evidence only where there is evidence. */
+  evidence: EvidenceOutcome;
   sessionId: string;
 }
 
@@ -35,13 +38,13 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
   for (const [node, receipts] of params.byNode) {
     const signatures = signaturesOf(bundle, node);
     if (signatures === undefined) {
-      step.absent(`${node}: ${BUNDLE.signatures(node)} is not in the bundle, so no span of it is checkable`);
+      step.missing(`${node}: ${BUNDLE.signatures(node)} is not in the bundle, so no span of it is checkable`);
       continue;
     }
 
     const document = params.documents.get(node);
     if (document === undefined) {
-      step.absent(
+      step.missing(
         `${node}: no verified identity document, so there is no receipt key to check ${receipts.length} span(s) with`,
       );
       continue;
@@ -93,14 +96,22 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
     broken += bindingFindings({ step, node, receipts, document, sessionId: params.sessionId });
 
     if (broken === 0) {
+      // What the binding rests on, said exactly. The chain is span → receipt key → `identity.json`
+      // → the host that document was served on → a peer's observation of it, and the *evidence*
+      // link of that chain is step 2's. Where step 2 had no archived evidence to check, this line
+      // must not borrow its conclusion: the digest here is one `identity.json` names, and whether
+      // a deployment attested to it is a different sentence.
+      const attested = params.evidence.verified.has(node);
       step.headline(
-        `${node}: ${receipts.length} span signature(s) verify with receipt key ${document.keys.receipt.kid}, bound to evidence ${hexDigest(document.evidenceDigest)} on ${document.hostname}`,
+        `${node}: ${receipts.length} span signature(s) verify with receipt key ${document.keys.receipt.kid}, bound to ${
+          attested ? 'evidence' : 'the digest identity.json names,'
+        } ${hexDigest(document.evidenceDigest)} on ${document.hostname}${attested ? '' : ' (not re-checked: no archived evidence)'}`,
       );
     }
   }
 
   if (params.byNode.size === 0) {
-    step.absent('the bundle carries no spans file, so there is no signature to check');
+    step.missing('the bundle carries no spans file, so there is no signature to check');
   }
 }
 

@@ -52,7 +52,7 @@ export function checkMessages(params: MessageCheckParams): void {
 
     const stored = bundle.json<Record<string, unknown>>(BUNDLE.message(hash));
     if (stored === undefined) {
-      step.absent(`${where}: ${BUNDLE.message(hash)} is not in the bundle`);
+      step.missing(`${where}: ${BUNDLE.message(hash)} is not in the bundle`);
       continue;
     }
     if (stored === null) {
@@ -99,7 +99,7 @@ export function checkMessages(params: MessageCheckParams): void {
   }
 
   if (spans.length === 0) {
-    step.absent('the bundle carries no egress.message span, so no message crossing a boundary is recorded');
+    step.notProven('the bundle carries no egress.message span, so no message crossing a boundary is recorded');
   }
 }
 

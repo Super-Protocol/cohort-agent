@@ -102,6 +102,15 @@ export interface Peer {
   readonly receiptsDirectory: string;
   /** This node's part of the session bundle: what `verify` is run over (SUP-1250). */
   readonly bundle: SessionBundleService;
+  /**
+   * The signed pack this node started with — roots, officer key and approved digests.
+   *
+   * Exposed because `verify` holds a bundle's officer keys and pinned roots to what is published
+   * **outside** it, and this harness re-signs the committed packs with the run's own fake roots. A
+   * suite that wants the run's own anchor writes it from here; one that wants to prove the anchor
+   * bites points `--trust` at the committed `policies/` instead (SUP-1250).
+   */
+  readonly packDocument: unknown;
   /** The records server of this Pod, where the organization holds a dataset. */
   readonly records: INestApplication | null;
   readonly clinicAgent: ClinicAgentService;
@@ -278,6 +287,7 @@ export class Cohort {
         nodeRequests,
         receiptsDirectory,
         bundle: node.get(SessionBundleService),
+        packDocument,
         records,
         clinicAgent: node.get(ClinicAgentService),
         pharmaAgent: node.get(PharmaAgentService),

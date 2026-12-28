@@ -12,8 +12,8 @@ import { verifyCommand } from './verify-command.js';
 
 const USAGE = `usage:
   cohort-agent policy pin-root <cloud-hostname> [--cloud <name>] [--operator <id>] [--out <file>] [--offline]
-  cohort-agent verify <bundle-directory> [--json] [--verbose] [--collateral]
-  cohort-agent verify --from <host,host,...> [--session <id>] [--out <dir>] [--json] [--verbose]
+  cohort-agent verify <bundle-directory> [--trust <dir>] [--json] [--verbose] [--collateral]
+  cohort-agent verify --from <host,host,...> [--session <id>] [--out <dir>] [--trust <dir>] [--json] [--verbose]
 
   pin-root
   --offline  dry run: check the quote's integrity and its binding to the root's key without
@@ -27,6 +27,10 @@ const USAGE = `usage:
                 /.well-known/cohort-agent/receipts/<session-id>/.
   --session     which session to assemble; without it each host is asked what it publishes.
   --out         where an assembled bundle is written (default: a temporary directory).
+  --trust       the published <organization>/pack.json each organization's officer key and
+                pinned roots are held to. Defaults to this repository's policies/. A bundle
+                carries the key its own trust section is signed with, so without an anchor the
+                strongest thing verify could say is that one party agrees with itself.
   --json        the whole report, every check of every step, for a machine.
   --verbose     print every check rather than the digest the closing scene shows.
   --collateral  reach Intel's collateral, the measurement registry and Microsoft Azure
@@ -34,7 +38,8 @@ const USAGE = `usage:
                 session is checked after its deployments are gone, and the clauses that need
                 those services are printed as not proven rather than skipped in silence.
 
-  Exit code: 0 VERIFIED, 1 FAILED, 2 the command could not be run.
+  Exit code: 0 VERIFIED, 1 FAILED, 3 INCOMPLETE (a required part of the bundle is missing),
+  2 the command could not be run.
 `;
 
 async function main(argv: string[]): Promise<number> {

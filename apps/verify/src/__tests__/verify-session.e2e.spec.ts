@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CLINIC_DATASET,
   CLINIC_PROPOSAL,
@@ -14,6 +15,7 @@ import { FakePeer } from '@cohort-agent/peer-attestation/testing';
 import { hashTree, MANIFEST_FILE } from '@cohort-agent/receipts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { assembleBundle } from '../verify/fetch.js';
 import { renderText } from '../verify/render.js';
 import type { StepId, VerifyReport } from '../verify/report.js';
@@ -48,6 +50,7 @@ describe('verify over a session the cohort produced', () => {
   let cohort: Cohort;
   let router: FakePeer;
   let bundleDir: string;
+  let anchor: TrustAnchor;
   let report: VerifyReport;
 
   const stepOf = (id: StepId) => report.steps.find((step) => step.id === id);
@@ -134,7 +137,26 @@ describe('verify over a session the cohort produced', () => {
     expect(assembled.problems).toEqual([]);
     expect(assembled.parts).toHaveLength(peers.length);
 
-    report = await verifyBundle(bundleDir);
+    // The anchor: what this run published about itself, outside the bundle. It is the analogue of
+    // the committed `policies/` a recording is held to — the same officer keys, and the roots this
+    // run actually pinned, which the committed packs cannot carry because roots are pinned per
+    // cloud at deploy time. The case below points `--trust` at the committed directory instead and
+    // shows the anchor refusing this bundle, which is what proves the anchor is load-bearing.
+    // `COHORT_VERIFY_ANCHOR_OUT` keeps it beside the bundle, because a recording has to hand over
+    // both: a bundle without the packs its clouds were deployed with cannot be anchored to anything
+    // (`recordings/<date>/anchor/`, SUP-1252).
+    const anchorDir = process.env.COHORT_VERIFY_ANCHOR_OUT ?? (await mkdtemp(join(tmpdir(), 'cohort-anchor-')));
+    for (const peer of peers) {
+      await mkdir(join(anchorDir, peer.organization), { recursive: true });
+      await writeFile(
+        join(anchorDir, peer.organization, 'pack.json'),
+        `${JSON.stringify(peer.packDocument, null, 2)}\n`,
+        'utf8',
+      );
+    }
+    anchor = await loadTrustAnchor(anchorDir);
+
+    report = await verifyBundle(bundleDir, { anchor });
   }, 300_000);
 
   afterAll(async () => {
@@ -232,6 +254,18 @@ describe('verify over a session the cohort produced', () => {
     for (const line of outcomes) expect(line).toMatch(/ — .+$/);
   });
 
+  it('is refused by an anchor that published other roots', async () => {
+    // The repository's own `policies/`: the same officer keys this run signed with — the harness
+    // uses the committed demo keys — and none of the roots it pinned, because a pinned root enters
+    // a pack at deploy time. So the officer line passes and the roots do not, which is the half of
+    // the anchor a forger cannot get around by copying a public key.
+    const committed = await loadTrustAnchor(join(repoRoot(), 'policies'));
+    const held = await verifyBundle(bundleDir, { anchor: committed });
+
+    expect(held.verdict).not.toBe('VERIFIED');
+    expect([...held.missing, ...held.failures].join('\n')).toMatch(/pins no root for cloud|does not publish/);
+  }, 60_000);
+
   /**
    * The four edited bundles of the issue's acceptance criterion.
    *
@@ -246,7 +280,7 @@ describe('verify over a session the cohort produced', () => {
       await cp(bundleDir, copy, { recursive: true });
       await edit(copy);
       await rehash(copy);
-      const edited = await verifyBundle(copy);
+      const edited = await verifyBundle(copy, { anchor });
       // The edit must not be what step 1 notices, or the rest of the claim is untested.
       expect(edited.steps.find((step) => step.id === 'manifest')?.status, renderText(edited)).toBe('ok');
       return edited;
@@ -310,6 +344,11 @@ describe('verify over a session the cohort produced', () => {
     });
   });
 });
+
+/** The repository root, from `apps/verify/src/__tests__`. */
+function repoRoot(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+}
 
 /** Reaches the gate of whichever peer serves a hostname, since `localhost` is not `clinic.…`. */
 function gateFetcher(peers: readonly Peer[]): typeof fetch {

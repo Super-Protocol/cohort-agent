@@ -1,14 +1,23 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort-agent/receipts';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
+import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { Bundle, isSafeBundleKey } from '../verify/bundle.js';
 import { linesOf, renderJson, renderText } from '../verify/render.js';
-import { reportOf, STEP_IDS, StepRecorder } from '../verify/report.js';
+import { EXIT_CODES, reportOf, STEP_IDS, StepRecorder } from '../verify/report.js';
 import { verifyBundle } from '../verify/verify.js';
 import { verifyCommand } from '../verify-command.js';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+let anchor: TrustAnchor;
+
+beforeAll(async () => {
+  anchor = await loadTrustAnchor(join(repoRoot, 'policies'));
+});
 
 /**
  * The parts of `verify` that do not need a session: what a report says, how it is printed, and what
@@ -16,7 +25,7 @@ import { verifyCommand } from '../verify-command.js';
  *
  * The end-to-end suite checks the ten steps against a real session; these check the shape of the
  * answer, because the demo dashboard streams it as classified lines and the exit code is what a CI
- * job reads (SUP-1245, ADR-007 item 3).
+ * job and a `verify … && echo ok` read (SUP-1245, ADR-007 item 3).
  */
 describe('the verify report', () => {
   const report = (findings: (step: StepRecorder) => void) => {
@@ -29,39 +38,57 @@ describe('the verify report', () => {
       startedAt: '2026-12-28T00:00:00.000Z',
       endedAt: '2026-12-28T00:00:10.000Z',
       mode: 'offline',
+      trustAnchor: '/repo/policies',
       steps: [step.result()],
       elapsedMs: 900,
     });
   };
 
-  it('is VERIFIED when nothing was checked and came out wrong', () => {
+  it('is VERIFIED only when every required part is there and the rest is network', () => {
     const verified = report((step) => {
       step.headline('manifest covers 3 file(s) of session s-test');
-      step.absent('root quote for recording-cloud-1: not re-checked');
+      step.notProven('root quote for recording-cloud-1: not re-checked');
     });
 
-    // A clause that could not run is printed and does not change the verdict: saying NOT VERIFIED
-    // for it would be claiming the clause was refuted (ADR-006 decision 6).
+    // A clause that needs a network is printed and does not move the verdict: saying NOT VERIFIED
+    // for it would be claiming the clause was refuted.
     expect(verified.verdict).toBe('VERIFIED');
     expect(verified.notProven).toEqual(['root quote for recording-cloud-1: not re-checked']);
+    expect(verified.missing).toEqual([]);
     expect(verified.failures).toEqual([]);
+    expect(EXIT_CODES[verified.verdict]).toBe(0);
   });
 
-  it('is FAILED as soon as one check ran and did not hold', () => {
-    const failed = report((step) => {
+  it('is INCOMPLETE when a part the bundle had to carry is not there', () => {
+    const incomplete = report((step) => {
       step.headline('manifest covers 3 file(s) of session s-test');
+      step.missing('clinic: identity/clinic.json is not in the bundle');
+    });
+
+    // Nothing was refuted, and the evidence for what the bundle claims was left out. Different
+    // accusation from a tampered bundle, so a different word and a different nonzero code.
+    expect(incomplete.verdict).toBe('INCOMPLETE');
+    expect(incomplete.missing).toHaveLength(1);
+    expect(EXIT_CODES[incomplete.verdict]).toBe(3);
+  });
+
+  it('is FAILED as soon as one check ran and did not hold, missing parts or not', () => {
+    const failed = report((step) => {
+      step.missing('clinic: identity/clinic.json is not in the bundle');
       step.fail('spans/clinic.otlp.json hashes to beef, where the manifest records cafe');
     });
 
     expect(failed.verdict).toBe('FAILED');
     expect(failed.failures).toHaveLength(1);
+    expect(failed.missing).toHaveLength(1);
+    expect(EXIT_CODES[failed.verdict]).toBe(1);
   });
 
   it('prints the verdict first, with a mark on every line', () => {
     const text = renderText(
       report((step) => {
         step.headline('manifest covers 3 file(s) of session s-test');
-        step.absent('root quote for recording-cloud-1: not re-checked');
+        step.notProven('root quote for recording-cloud-1: not re-checked');
       }),
     );
 
@@ -69,19 +96,31 @@ describe('the verify report', () => {
     expect(lines[0]).toBe('VERIFIED');
     expect(lines[1]).toBe('✓ manifest covers 3 file(s) of session s-test');
     expect(lines[2]).toBe('! root quote for recording-cloud-1: not re-checked');
-    expect(lines.at(-1)).toContain('offline re-check');
+    expect(lines.at(-1)).toContain('offline re-check against /repo/policies');
   });
 
-  it('keeps every failure in the short form and drops only passes', () => {
+  it('marks a missing part like a failure and says which kind in the verdict', () => {
+    const lines = linesOf(report((step) => step.missing('clinic: identity/clinic.json is not in the bundle')));
+
+    // Three marks, four statuses: `×` is "something is wrong with this bundle" and `!` is "this was
+    // not checked", so a reader never has to tell a missing part from an unreached clause by colour.
+    expect(lines[0]?.kind).toBe('warn');
+    expect(lines[0]?.text).toContain('INCOMPLETE — 1 required part(s) missing');
+    expect(lines[1]).toEqual({ kind: 'fail', text: 'clinic: identity/clinic.json is not in the bundle' });
+  });
+
+  it('keeps every failure and every missing part in the short form, and drops only passes', () => {
     const mixed = report((step) => {
       step.pass('a detail the closing scene does not need');
       step.fail('something that did not hold');
-      step.absent('something that could not be checked');
+      step.missing('something the bundle left out');
+      step.notProven('something that could not be checked');
     });
 
     expect(linesOf(mixed).map((line) => line.text)).toEqual([
       'NOT VERIFIED',
       'something that did not hold',
+      'something the bundle left out',
       'something that could not be checked',
       expect.stringContaining('offline re-check'),
     ]);
@@ -91,13 +130,11 @@ describe('the verify report', () => {
   });
 
   it('classifies every line for the dashboard terminal', () => {
-    const parsed = JSON.parse(
-      renderJson(
-        report((step) => {
-          step.fail('something that did not hold');
-        }),
-      ),
-    ) as { verdict: string; lines: Array<{ kind: string }>; steps: unknown[] };
+    const parsed = JSON.parse(renderJson(report((step) => step.fail('something that did not hold')))) as {
+      verdict: string;
+      lines: Array<{ kind: string }>;
+      steps: unknown[];
+    };
 
     expect(parsed.verdict).toBe('FAILED');
     expect(parsed.lines[0]).toEqual({ kind: 'fail', text: 'NOT VERIFIED' });
@@ -108,6 +145,78 @@ describe('the verify report', () => {
     expect(STEP_IDS).toHaveLength(10);
     expect(STEP_IDS[0]).toBe('manifest');
     expect(STEP_IDS.at(-1)).toBe('laboratories');
+  });
+});
+
+/**
+ * The two bundles the CTO review reproduced, which answered VERIFIED with nothing checked.
+ *
+ * Both are the same defect from different directions: a bundle can leave out the evidence for the
+ * claims it makes, and before the `missing` status existed every absence was an unknown and every
+ * unknown left the verdict alone. The first word and the exit code are what a camera and a
+ * `verify … && echo ok` read, and "the `!` lines are printed" survives neither.
+ */
+describe('a bundle with nothing in it', () => {
+  it('is INCOMPLETE, not VERIFIED, when it carries only a manifest', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cohort-empty-'));
+    await writeFile(
+      join(dir, MANIFEST_FILE),
+      JSON.stringify({
+        sessionId: 's-forged',
+        participants: [],
+        startedAt: '2026-12-28T00:00:00.000Z',
+        endedAt: '2026-12-28T00:00:10.000Z',
+        files: {},
+      } satisfies BundleManifest),
+      'utf8',
+    );
+
+    const report = await verifyBundle(dir, { anchor });
+    expect(report.verdict, renderText(report, { verbose: true })).toBe('INCOMPLETE');
+    expect(EXIT_CODES[report.verdict]).toBe(3);
+    expect(report.missing.join('\n')).toContain('the manifest names no participants');
+    expect(report.failures).toEqual([]);
+  });
+
+  it('is INCOMPLETE when the spans are there and the evidence they name is not', async () => {
+    // The second reproduction: a real bundle with `trust/` and `evidence/` removed and the manifest
+    // re-hashed. Built here from one node's part so the suite needs no session.
+    const dir = await mkdtemp(join(tmpdir(), 'cohort-stripped-'));
+    await mkdir(join(dir, 'spans'), { recursive: true });
+    await writeFile(
+      join(dir, 'spans', 'clinic.otlp.json'),
+      JSON.stringify({
+        resourceSpans: [
+          {
+            resource: { attributes: [{ key: 'cohort.node.evidence_host', value: { stringValue: 'clinic.test' } }] },
+            scopeSpans: [
+              { scope: { name: 'cohort-agent' }, spans: [{ spanId: 'a'.repeat(16), name: 'policy.loaded' }] },
+            ],
+          },
+        ],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(dir, MANIFEST_FILE),
+      JSON.stringify({
+        sessionId: 's-stripped',
+        participants: ['clinic'],
+        startedAt: '2026-12-28T00:00:00.000Z',
+        endedAt: '2026-12-28T00:00:10.000Z',
+        files: await hashTree(dir),
+      } satisfies BundleManifest),
+      'utf8',
+    );
+
+    const report = await verifyBundle(dir, { anchor });
+    expect(report.verdict, renderText(report, { verbose: true })).toBe('INCOMPLETE');
+    const missing = report.missing.join('\n');
+    expect(missing).toContain('trust/clinic.approved-digests.json is not in the bundle');
+    expect(missing).toContain('identity/clinic.json is not in the bundle');
+    expect(missing).toContain('signatures/clinic.jsonl is not in the bundle');
+    // And no line claims a span signature verified against evidence that is not there.
+    expect(renderText(report, { verbose: true })).not.toContain('span signature(s) verify');
   });
 });
 
@@ -133,7 +242,7 @@ describe('the bundle a stranger hands you', () => {
       'utf8',
     );
 
-    const report = await verifyBundle(dir);
+    const report = await verifyBundle(dir, { anchor });
     expect(report.verdict).toBe('FAILED');
     expect(report.failures.join('\n')).toContain('which is not a path inside the bundle');
   });
@@ -154,7 +263,7 @@ describe('the bundle a stranger hands you', () => {
       'utf8',
     );
 
-    const report = await verifyBundle(dir);
+    const report = await verifyBundle(dir, { anchor });
     expect(report.failures.join('\n')).toContain('spans/clinic.otlp.json is in the bundle and not in the manifest');
   });
 
@@ -208,7 +317,45 @@ describe('the verify command', () => {
     expect(err).toContain('cannot be read');
   });
 
-  it('exits 1 on a bundle that fails, and prints the transcript on stdout', async () => {
+  it('refuses to run at all against an anchor that publishes nothing', async () => {
+    // Not a verdict about a bundle: a run with nothing to anchor to could say no more than "this
+    // party agrees with itself", and answering VERIFIED to that would be worse than not starting.
+    const empty = await mkdtemp(join(tmpdir(), 'cohort-anchor-'));
+    const { code, err } = await run(['./somewhere', '--trust', empty]);
+    expect(code).toBe(2);
+    expect(err).toContain('publishes no <organization>/pack.json');
+  });
+
+  it('finds the repository’s policies/ when nobody passes --trust', async () => {
+    // The default anchor is resolved from the CLI's own location, not from the working directory:
+    // a bundle is usually somewhere else, and an anchor that moved with `cwd` would change meaning
+    // with it. A bundle that is not a bundle still exits 2 — after the anchor loaded.
+    const dir = await mkdtemp(join(tmpdir(), 'cohort-bundle-'));
+    const { code, err } = await run([dir]);
+    expect(code).toBe(2);
+    expect(err).not.toContain('no trust anchor found');
+  });
+
+  it('exits 3 on a bundle that is incomplete, and prints the transcript on stdout', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cohort-bundle-'));
+    await writeFile(
+      join(dir, MANIFEST_FILE),
+      JSON.stringify({
+        sessionId: 's-test',
+        participants: [],
+        startedAt: '2026-12-28T00:00:00.000Z',
+        endedAt: '2026-12-28T00:00:01.000Z',
+        files: {},
+      } satisfies BundleManifest),
+      'utf8',
+    );
+
+    const { code, out } = await run([dir]);
+    expect(code).toBe(3);
+    expect(out).toContain('INCOMPLETE');
+  });
+
+  it('exits 1 on a bundle whose manifest does not describe it', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cohort-bundle-'));
     await writeFile(
       join(dir, MANIFEST_FILE),

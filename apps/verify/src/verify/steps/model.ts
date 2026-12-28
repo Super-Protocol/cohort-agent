@@ -5,12 +5,15 @@ import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
 import type { LoadedTrust } from '../trust.js';
+import type { EvidenceOutcome } from './evidence.js';
 
 export interface ModelCheckParams {
   bundle: Bundle;
   step: StepRecorder;
   receipts: readonly Receipt[];
   trusts: readonly LoadedTrust[];
+  /** Step 2's outcome, for the one list of roots both steps are allowed to trust. */
+  evidence: EvidenceOutcome;
   window: { startedAt: number; endedAt: number };
 }
 
@@ -31,7 +34,7 @@ export async function checkModel(params: ModelCheckParams): Promise<void> {
   const { step } = params;
   const calls = params.receipts.filter((receipt) => receipt.name === 'agent.model.call');
   if (calls.length === 0) {
-    step.absent('the bundle carries no agent.model.call span, so no model endpoint is named in it');
+    step.notProven('the bundle carries no agent.model.call span, so no model endpoint is named in it');
     return;
   }
 
@@ -68,7 +71,7 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
 
   const trust = args.trusts.find((candidate) => candidate.organization === organization);
   if (trust === undefined) {
-    step.absent(
+    step.missing(
       `${organization}: no trust section in this bundle, so its model endpoint cannot be checked against a pack`,
     );
   } else if (trust.modelEndpoint === null) {
@@ -98,7 +101,7 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
 
   // The waiver, spelled out whatever the rest of the step concluded (ADR-001 item 6).
   if (/not-hardware-bound|not recorded/.test(binding)) {
-    step.absent(
+    step.notProven(
       `model endpoint signer: ${binding} — the hardware-bound requirement is waived for the Confidential Router only`,
     );
   } else {
@@ -114,7 +117,9 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
   const file = BUNDLE.evidenceBundle(host);
   const evidenceText = bundle.text(file);
   if (evidenceText === undefined) {
-    step.absent(`${file} is not in the bundle, so the model endpoint's evidence rests on the receipt that recorded it`);
+    step.notProven(
+      `${file} is not in the bundle, so the model endpoint's evidence rests on the receipt that recorded it`,
+    );
     return;
   }
 
@@ -125,13 +130,12 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
     return;
   }
 
-  const roots: { name: string; pem: string }[] = [];
-  for (const rootName of bundle.rootNames) {
-    const pem = bundle.text(BUNDLE.root(rootName));
-    if (pem !== undefined) roots.push({ name: rootName, pem });
-  }
+  // The roots step 2 accepted, not every PEM under `trust/`: step 2 refuses a root no officer-signed
+  // trust section pins and no anchor publishes, and a step that took the unfiltered directory would
+  // quietly re-admit exactly those.
+  const roots = args.evidence.roots;
   if (roots.length === 0) {
-    step.absent(`${file}: the bundle pins no root to check the model endpoint's evidence against`);
+    step.notProven(`${file}: the bundle pins no root to check the model endpoint's evidence against`);
     return;
   }
 
@@ -151,7 +155,7 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
     result = await verifyHostname({
       hostname: host,
       ...(observedTlsFingerprint === undefined ? {} : { observedTlsFingerprint }),
-      trustedRoots: roots,
+      trustedRoots: [...roots],
       // Waived here and nowhere else; the observed binding is printed above.
       requireHardwareBoundSigner: false,
       fetcher: async () => new Response(evidenceText, { status: 200, headers: { 'content-type': 'application/json' } }),

@@ -111,18 +111,41 @@ over the span object alone would not cover Resource attributes; and
 - A fixture bundle lives in the repository and `verify` runs over it in CI (ADR-007).
 - Implemented in SUP-1250, with four points the implementation had to settle (architecture 7.1
   carries the detail):
-  - **A verdict is about checks that ran.** `verify` separates `ok`, `failed` and `not proven`, and
-    answers FAILED only for the middle one. An offline run over a complete bundle is VERIFIED with a
-    "not proven" section naming the clauses that need Intel's collateral, the measurement registry
-    and MAA — which is the state the storyboard's last scene is in, and saying VERIFIED there is not
-    a claim about those clauses because they are printed. Exit codes: 0 VERIFIED, 1 FAILED, 2 the
-    command could not run.
+  - **A missing required part is a defect of the bundle, not an unknown.** `verify` separates four
+    statuses — `ok`, `failed`, `missing`, `not proven` — and `not proven` is only for what no bundle
+    could carry: the root quotes' TCB status, revocation lists, the measurement registry and MAA
+    (SUP-1268), and the Router's printed waiver (ADR-001 item 6). Everything else a bundle has to
+    bring: a non-empty participant list, a signed trust section and an `identity.json` and a
+    signatures file for every participant, an evidence bundle and a TLS leaf for every node that
+    took part in an **admitted** session — which is why a peer refused at the digest step, Lab C in
+    the storyboard, is legitimately without one — a policy set, an archived request and an archived
+    entity set for every `handshake.policy.evaluate` span, and the document behind every receipt
+    that names one. Three verdicts follow, each with its own exit code: **FAILED** (1) when
+    something was checked and came out wrong, **INCOMPLETE** (3) when nothing is wrong and what is
+    there is not enough, **VERIFIED** (0) otherwise. A stripped bundle and a tampered one are
+    different accusations and read differently; both are nonzero, because the first word and the
+    exit code are what a camera and a `verify … && echo ok` actually read. (Exit 2 stays what it
+    was: a command that could not run at all.)
+  - **The anchor is outside the bundle.** A trust section carries the officer **public** key it is
+    signed with, so a pack, an officer key, a pinned root and a set of evidence bundles all produced
+    by one party verify against each other and prove nothing. `verify` therefore takes
+    `--trust <dir>` — a directory of published `<organization>/pack.json`, defaulting to the
+    repository's own `policies/`, which is what a sceptic cloned and what the `verify` image
+    carries — and refuses to run without one. For every organization in the bundle the officer key
+    id and JWK must be the published ones, and every root its trust section pins must be published
+    for the same cloud. A forger can copy a public officer key; it cannot sign a trust section with
+    one. Where the anchor publishes no root for a cloud the bundle used, that is `missing`: the
+    recording commits the deployed packs, whose roots are pinned and frozen (SUP-1258).
   - **The bundle leaves the Pod through the gate** at
     `/.well-known/cohort-agent/receipts/<session-id>/`, unauthenticated, and `verify --from` points
     at hostnames (CTO decision on SUP-1269; architecture 7.1a).
   - **A root in `trust/` is used only if an officer-signed trust section in the same bundle pins its
-    fingerprint.** Otherwise "verified against the root that came with the bundle" would be a
-    sentence this tool could say.
+    fingerprint** *and* the anchor publishes it. Otherwise "verified against the root that came with
+    the bundle" would be a sentence this tool could say.
+  - **The session window comes from the signed spans**, not from the manifest, which nothing signs
+    and which this tool writes itself when it assembles a bundle. A reader who could widen it could
+    make any `issuedAt` fresh and any passport unexpired. The manifest's declared window is a
+    cross-check: it has to contain the spans.
   - **Each probe of the counter-proposal search carries its own archived request.** ADR-003 item 4
     makes every probe a real evaluation with its own receipt and its own exchange hash, so a bundle
     without them has spans `verify` cannot replay.

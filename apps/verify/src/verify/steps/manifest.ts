@@ -56,7 +56,7 @@ export function checkManifest(bundle: Bundle, step: StepRecorder): void {
   const nodes = bundle.spanNodes;
   for (const participant of participants) {
     if (!nodes.includes(participant)) {
-      step.absent(`the manifest names participant ${participant}, whose ${BUNDLE.spans(participant)} is not here`);
+      step.missing(`the manifest names participant ${participant}, whose ${BUNDLE.spans(participant)} is not here`);
     }
   }
   for (const node of nodes) {
@@ -65,6 +65,6 @@ export function checkManifest(bundle: Bundle, step: StepRecorder): void {
     }
   }
   if (participants.length === 0) {
-    step.absent('the manifest names no participants, so there is no list to check the parts against');
+    step.missing('the manifest names no participants, so there is no list to check the parts against');
   }
 }

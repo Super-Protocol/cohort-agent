@@ -29,7 +29,7 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
   const { step } = params;
   const outcomes = params.receipts.filter((receipt) => receipt.name === 'handshake.outcome');
   if (outcomes.length === 0) {
-    step.absent('the bundle carries no handshake.outcome span, so no peer verdict is recorded');
+    step.missing('the bundle carries no handshake.outcome span, so no peer verdict is recorded');
     return;
   }
 
@@ -71,7 +71,7 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     if (missing.length === 0) {
       step.pass(line);
     } else {
-      step.absent(`${line} — ${missing.map((peer) => peer.displayName).join(', ')} were not asked in this session`);
+      step.notProven(`${line} — ${missing.map((peer) => peer.displayName).join(', ')} were not asked in this session`);
     }
   }
 }

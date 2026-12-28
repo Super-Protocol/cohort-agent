@@ -21,9 +21,17 @@ const MARK: Record<VerifyLine['kind'], string> = {
   dim: '  ',
 };
 
+/**
+ * Three marks for four statuses, because the visual language fixes three (SUP-1245).
+ *
+ * `failed` and `missing` share `×`: both say something is wrong with this bundle, and the verdict
+ * word — NOT VERIFIED against INCOMPLETE — says which kind. `!` therefore means one thing only,
+ * "this was not checked", which is the distinction the marks exist to carry.
+ */
 const KIND: Record<StepStatus, VerifyLine['kind']> = {
   ok: 'ok',
   failed: 'fail',
+  missing: 'fail',
   'not-proven': 'warn',
 };
 
@@ -35,18 +43,13 @@ export interface RenderOptions {
 /**
  * The transcript.
  *
- * The verdict comes first, as one word read from across a room, and the failures that produced a
- * NOT VERIFIED are never abbreviated: the short form drops passes, never a failure and never a
- * line the run could not prove. The last line is the cost, because "about a second" is one of the
- * claims the scene makes.
+ * The verdict comes first, as one word read from across a room, and nothing that produced it is
+ * ever abbreviated: the short form drops passes, never a failure, never a missing part and never a
+ * line the run could not prove. The last line is the cost and the anchor, because "about a second"
+ * and "against the roots this repository publishes" are both claims the scene makes.
  */
 export function linesOf(report: VerifyReport, options: RenderOptions = {}): VerifyLine[] {
-  const lines: VerifyLine[] = [
-    {
-      kind: report.verdict === 'VERIFIED' ? 'headline' : 'fail',
-      text: report.verdict === 'VERIFIED' ? 'VERIFIED' : 'NOT VERIFIED',
-    },
-  ];
+  const lines: VerifyLine[] = [headlineOf(report)];
 
   for (const step of report.steps) {
     for (const finding of step.findings) {
@@ -60,7 +63,7 @@ export function linesOf(report: VerifyReport, options: RenderOptions = {}): Veri
     ?.findings.filter((finding) => finding.status === 'ok').length;
   lines.push({
     kind: 'dim',
-    text: `${report.participants.length || spans || 0} node(s), ${report.mode} re-check, ${(report.elapsedMs / 1000).toFixed(1)} s`,
+    text: `${report.participants.length || spans || 0} node(s), ${report.mode} re-check against ${report.trustAnchor}, ${(report.elapsedMs / 1000).toFixed(1)} s`,
   });
 
   return lines;
@@ -68,6 +71,20 @@ export function linesOf(report: VerifyReport, options: RenderOptions = {}): Veri
 
 function keepInBrief(finding: Finding): boolean {
   return finding.status !== 'ok' || finding.brief === true;
+}
+
+/**
+ * The verdict, as the one word read from across a room.
+ *
+ * `INCOMPLETE` is amber rather than red because nothing here is wrong: what the bundle carries
+ * holds, and what it needs is not all there. It is still a nonzero exit.
+ */
+function headlineOf(report: VerifyReport): VerifyLine {
+  if (report.verdict === 'VERIFIED') return { kind: 'headline', text: 'VERIFIED' };
+  if (report.verdict === 'INCOMPLETE') {
+    return { kind: 'warn', text: `INCOMPLETE — ${report.missing.length} required part(s) missing` };
+  }
+  return { kind: 'fail', text: 'NOT VERIFIED' };
 }
 
 /** The same transcript as text, one line per entry, with the mark the dashboard draws. */
