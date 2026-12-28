@@ -6,19 +6,17 @@ import {
 } from '@cohort-agent/schemas';
 
 import { type BoardSources, composeBoard } from '@/lib/board/compose';
-import type { BoardState } from '@/lib/session';
+import type { BoardRead } from '@/lib/board/stream';
 import type { DashboardConfig } from './config';
 
 /**
  * One read of the board, from the nodes themselves.
  *
- * `null` is a real answer and the one the design depends on: the node did not
- * answer, or answered something that is not a session, so the board renders
- * "unreachable" instead of the last state it had. Nothing is cached between
- * reads — a dashboard that kept a copy would keep showing a node that went away,
- * which is the one thing a screen making verifiable claims must not do.
+ * The same type the stream carries and the screen renders, declared once in
+ * `@/lib/board/stream`: `null` from a read below is "unreachable" above, and two
+ * spellings of that would be two answers to one question.
  */
-export type BoardRead = { board: BoardState } | { unavailable: 'unreachable' };
+export type { BoardRead };
 
 /**
  * Reads this node's session and the other organizations' public status pages.
