@@ -29,6 +29,7 @@ describe('composing the board from node documents', () => {
     approvedPeers: [
       { organization: 'pharma', displayName: 'Pharma', hostname: host('pharma'), cloudBuild: 'api-6d36444' },
       { organization: 'lab-a', displayName: 'Lab A', hostname: host('lab-a'), cloudBuild: 'api-6d36444' },
+      { organization: 'lab-b', displayName: 'Lab B', hostname: host('lab-b'), cloudBuild: 'api-6d36444' },
       { organization: 'lab-c', displayName: 'Lab C', hostname: host('lab-c'), cloudBuild: 'api-6d36444' },
     ],
   };
@@ -227,6 +228,58 @@ describe('composing the board from node documents', () => {
 
       expect(board.peers).toHaveLength(1);
       expect(board.peers[0]?.outcome).toBe('ADMITTED');
+    });
+
+    /**
+     * The storyboard's frame: the Clinic puts one proposal to three laboratories and the panel
+     * shows the three answers side by side, from one session's own state (SUP-1282).
+     */
+    it('shows all three laboratories of one session, in the order they were asked', () => {
+      const admitted = handshake('lab-a', { at: '2026-12-27T14:03:00.000Z' });
+      const declined = handshake('lab-b', {
+        outcome: 'DECLINED',
+        stage: 'boundary.counter-proposal',
+        reason: 'No boundary policy permits the proposed exchange.',
+        at: '2026-12-27T14:03:10.000Z',
+      });
+      const blocked = handshake('lab-c', {
+        outcome: 'BLOCKED',
+        stage: 'attestation.digest',
+        reason: 'digest.not-approved: lab-c attests to a digest this organization has not approved',
+        at: '2026-12-27T14:03:20.000Z',
+      });
+
+      const board = composeBoard({
+        own: own([verified('lab-a'), verified('lab-b'), blockedAtDigest('lab-c')], [admitted, declined, blocked]),
+        peers: [],
+      });
+
+      expect(board.peers.map((peer) => [peer.peer.name, peer.outcome])).toEqual([
+        ['Lab A', 'ADMITTED'],
+        ['Lab B', 'DECLINED'],
+        ['Lab C', 'BLOCKED'],
+      ]);
+    });
+
+    /**
+     * The sponsor is a peer the Clinic both answered and asked: the result travels over a session
+     * the Clinic opens in the other direction (architecture 5.2a). It belongs on an organization
+     * card, and a fourth panel next to the three laboratories would read as a fourth laboratory.
+     */
+    it('leaves the organization that asked out of the laboratory panel', () => {
+      const board = composeBoard({
+        own: own(
+          [verified('pharma'), verified('lab-a')],
+          [
+            handshake('pharma', { direction: 'inbound', at: '2026-12-27T14:02:00.000Z' }),
+            handshake('lab-a', { at: '2026-12-27T14:03:00.000Z' }),
+            handshake('pharma', { at: '2026-12-27T14:04:00.000Z' }),
+          ],
+        ),
+        peers: [],
+      });
+
+      expect(board.peers.map((peer) => peer.peer.hostname)).toEqual([host('lab-a')]);
     });
   });
 

@@ -15,11 +15,19 @@ import { SessionViewService } from '../session/session-view.service.js';
 import { Cohort, type Peer } from '../testing/cohort.js';
 
 /**
- * The whole arc, end to end over three real nodes: Pharma asks, the Clinic reads its own notes and
- * finds that biomarker X is in none of them, a laboratory supplies that attribute class through a
- * private set intersection, and the cohort size reaches Pharma as a range (SUP-1246 acceptance).
+ * The whole arc, end to end over five real nodes: Pharma asks, the Clinic reads its own notes and
+ * finds that biomarker X is in none of them, puts the same proposal to all three laboratories its
+ * pack names, and the one that admits it supplies that attribute class through a private set
+ * intersection, so the cohort size reaches Pharma as a range (SUP-1246 and SUP-1282 acceptance).
  *
- * Nothing above the platform line is a fixture. Three real gate-and-node pairs with the committed
+ * The three outcomes come out of **one** `openingAct`, which is what the recording needs: Lab A
+ * ADMITTED with the intersection, Lab B DECLINED after the counter-proposal, Lab C BLOCKED at the
+ * digest, each decided where the design says it is decided and each with its own receipt on the
+ * Clinic. `three-peers.e2e.spec.ts` proves the same three outcomes against proposals a suite puts
+ * by hand; this one proves the driver reaches all three on its own, and that only one of them
+ * yields a `CohortResult`.
+ *
+ * Nothing above the platform line is a fixture. Five real gate-and-node pairs with the committed
  * packs and officer-signed policy sets, real pinned channels, both Cedar engines, the real MCP
  * server, the real egress gateway and `@openmined/psi.js` itself. The model is the one stand-in,
  * because a test cannot predict a language model's prose — and what the agent does *with* a
@@ -35,16 +43,21 @@ import { Cohort, type Peer } from '../testing/cohort.js';
  * record reference. That is a property of the corpus, not of the protocol — the *exchange* here
  * carries two opaque rounds and a bucketed count — and ADR-008 lists the sentence it rules out.
  */
-describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', () => {
+describe('Pharma → Clinic → three laboratories: a cohort size out of an intersection', () => {
   let cohort: Cohort;
   let pharma: Peer;
   let clinic: Peer;
   let labA: Peer;
+  let labB: Peer;
+  let labC: Peer;
   let exchangeHash: string;
   let assessment: CohortAssessment;
 
   beforeAll(async () => {
-    cohort = await Cohort.start(['pharma', 'clinic', 'lab-a'], {
+    // Lab B and Lab C hold no dataset: neither is ever sent a `LabRequest`, because neither admits
+    // the exchange. Lab C's unapproved digest is not arranged here either — it is the committed
+    // pack's, the same one `three-peers.e2e.spec.ts` exercises.
+    cohort = await Cohort.start(['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'], {
       datasets: { clinic: CLINIC_DATASET, 'lab-a': LAB_A_DATASET },
       studyBriefs: { pharma: PHARMA_BRIEF },
       models: { clinic: new DeterministicModel() },
@@ -52,6 +65,8 @@ describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', ()
     pharma = cohort.peer('pharma');
     clinic = cohort.peer('clinic');
     labA = cohort.peer('lab-a');
+    labB = cohort.peer('lab-b');
+    labC = cohort.peer('lab-c');
 
     const [outcome] = await pharma.driver.openingAct();
     expect(outcome?.stage).toBe('criteria-sent');
@@ -71,6 +86,61 @@ describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', ()
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.labRequest).toEqual({ attributeClass: 'biomarker.x.presence' });
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
+  });
+
+  /** The Clinic's own outcome receipts for the laboratory leg, in the order it asked. */
+  const laboratoryOutcomes = () =>
+    clinic.receipts
+      .named(SPAN.handshakeOutcome)
+      .filter(
+        (span) =>
+          span.attributes.side === 'requester' &&
+          [labA.hostname, labB.hostname, labC.hostname].includes(String(span.attributes['peer.hostname'])),
+      );
+
+  it('handshakes every laboratory its pack names, in pack order', () => {
+    // One `openingAct`, three laboratories, three outcomes — none of them arranged by this suite:
+    // Lab B's floor of 50 and Lab C's unapproved digest are in the committed, officer-signed packs
+    // and policy sets, and both Cedar engines are the real ones (SUP-1282).
+    expect(
+      laboratoryOutcomes().map((span) => [
+        span.attributes['peer.hostname'],
+        span.attributes.outcome,
+        span.attributes.stage,
+      ]),
+    ).toEqual([
+      [labA.hostname, 'ADMITTED', 'boundary.admitted'],
+      [labB.hostname, 'DECLINED', 'boundary.counter-proposal'],
+      [labC.hostname, 'BLOCKED', 'attestation.digest'],
+    ]);
+  });
+
+  it('gives each of the three outcomes its reason, which is what a reader checks', () => {
+    const reasons = new Map(
+      laboratoryOutcomes().map((span) => [String(span.attributes['peer.hostname']), String(span.attributes.reason)]),
+    );
+    // Lab B: no matching permit at k = 10, then the Clinic's own passport ceiling forbade the
+    // counter-proposal it was offered. Lab C: valid, fresh, hardware-bound evidence for a digest
+    // the Clinic's officer has not approved.
+    expect(reasons.get(labB.hostname)).not.toBe('');
+    expect(reasons.get(labC.hostname)).toContain('digest.not-approved');
+    // One proposal to all three, so Lab A and Lab C name the same exchange — three boundaries
+    // answering one question, not three different questions. Lab B's outcome names the *raised*
+    // request instead, because it was reached after its counter-proposal was applied, which is the
+    // exchange the Clinic's passport ceiling refused.
+    const hashOf = (hostname: string) =>
+      laboratoryOutcomes().find((span) => span.attributes['peer.hostname'] === hostname)?.attributes['exchange.hash'];
+    expect(hashOf(labC.hostname)).toBe(hashOf(labA.hostname));
+    expect(hashOf(labB.hostname)).not.toBe(hashOf(labA.hostname));
+  });
+
+  it('sends the cohort to the one laboratory that admitted it, and to no other', () => {
+    // Lab B's gate did forward the handshake to its node — that is how its own engine decided —
+    // and neither Lab B nor Lab C was ever sent an A2A message. Lab C saw no handshake at all.
+    expect(labA.nodeRequests).toContain('/internal/a2a');
+    expect(labB.nodeRequests).toContain('/internal/exchange');
+    expect(labB.nodeRequests).not.toContain('/internal/a2a');
+    expect(labC.nodeRequests.filter((path) => path !== '/internal/identity')).toEqual([]);
   });
 
   it('computes the intersection the corpus was generated to contain', () => {
@@ -101,6 +171,24 @@ describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', ()
     // The Clinic opened the laboratory leg and blinded its set; Lab A answered with round 2.
     expect(schemasOut(clinic)).toEqual(expect.arrayContaining(['LabRequest', 'PsiRound', 'CohortResult']));
     expect(schemasOut(labA)).toEqual(['PsiRound']);
+    // The two that did not admit the exchange sent nothing through their gateways: the handshake
+    // is the gate's path, not the egress gateway's.
+    expect(schemasOut(labB)).toEqual([]);
+    expect(schemasOut(labC)).toEqual([]);
+  });
+
+  it('answers the exchange once, however many laboratories were asked', () => {
+    // One `LabRequest` and one `CohortResult`: the data leg goes to the first laboratory that is
+    // ADMITTED and completes a run, and the exchange is answered once (SUP-1282).
+    const sent = (schema: string) =>
+      clinic.receipts
+        .named(SPAN.egressMessage)
+        .filter(
+          (span) => span.attributes['egress.decision'] === 'allow' && span.attributes['message.schema'] === schema,
+        );
+    expect(sent('LabRequest')).toHaveLength(1);
+    expect(sent('CohortResult')).toHaveLength(1);
+    expect(clinic.receipts.named(SPAN.psiRun)).toHaveLength(1);
   });
 
   it('reports the intersection to Pharma as a range the gateway produced', () => {
@@ -130,6 +218,26 @@ describe('Pharma → Clinic → Lab A: a cohort size out of an intersection', ()
       studyId: 'sp-demo-01',
       verdict: 'feasible',
       cohortSize: { low: 20, high: 40, width: 20 },
+    });
+  });
+
+  it('serves the three outcomes side by side in the session document the dashboard reads', () => {
+    // `GET /internal/session`, composed from this node's own receipts. The dashboard's handshake
+    // panel is these three cards (SUP-1249), so the storyboard's frame is one poll of one node
+    // rather than three handshakes driven by hand.
+    const handshakes = clinic.sessionView.session().handshakes.filter((entry) => entry.direction === 'outbound');
+    const laboratories = handshakes.filter((entry) =>
+      [labA.hostname, labB.hostname, labC.hostname].includes(entry.peerHostname),
+    );
+    expect(laboratories.map((entry) => [entry.peerHostname, entry.outcome])).toEqual([
+      [labA.hostname, 'ADMITTED'],
+      [labB.hostname, 'DECLINED'],
+      [labC.hostname, 'BLOCKED'],
+    ]);
+    // The counter-proposal Lab B offered and the Clinic refused, which is the panel's one line
+    // about that outcome.
+    expect(laboratories.find((entry) => entry.peerHostname === labB.hostname)?.counterProposal).toMatchObject({
+      field: 'minSampleSize',
     });
   });
 

@@ -77,7 +77,17 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
   // The panel is "the laboratories this node asked". A peer that asked *this*
   // node is on an organization card, with the channel between them drawn; putting
   // it in the panel as well would read as a fourth laboratory.
-  const handshakes = latestPerPeer(own.handshakes.filter((handshake) => handshake.direction === 'outbound'));
+  //
+  // Which takes both halves of that peer, not only its inbound one: the Clinic
+  // answers the sponsor over a session it opens in the other direction
+  // (architecture 5.2a), so the sponsor is a peer this node both answered *and*
+  // asked. The laboratories are the peers it only asked (SUP-1282).
+  const asked = new Set(
+    own.handshakes.filter((handshake) => handshake.direction === 'inbound').map((handshake) => handshake.peerHostname),
+  );
+  const handshakes = latestPerPeer(
+    own.handshakes.filter((handshake) => handshake.direction === 'outbound' && !asked.has(handshake.peerHostname)),
+  );
   const board: BoardState = {
     header: {
       sessionId: own.sessionId,
