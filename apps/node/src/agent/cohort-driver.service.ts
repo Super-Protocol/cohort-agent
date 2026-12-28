@@ -328,11 +328,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       if (peer.hostname === requester || peer.hostname === this.config.hostname) continue;
 
       // A refusal the environment produced is asked again here too, on the opening act's terms and
-      // inside the mid-arc window (SUP-1285) — but only while the data leg still has nowhere to go.
-      // Once a laboratory has answered, every later handshake is a receipt the storyboard wants and
-      // nothing waits on its outcome, so holding one open would only delay a result the sponsor is
-      // already owed. A deadline that has passed is one attempt and no retry.
-      const deadline = answered === null ? Date.now() + this.config.driver.exchangeTimeoutMs : 0;
+      // inside the mid-arc window (SUP-1285). **Every** handshake of this pass gets that window,
+      // and not only the ones before a laboratory has answered: once the pass runs ahead of the
+      // data leg (SUP-1277) there is no result yet for a retry to delay — nothing is reported until
+      // every laboratory has been asked — and each outcome here is both a scene the storyboard
+      // films and a candidate for the leg, which falls to the next ADMITTED laboratory when the
+      // first does not complete its run. A transient allowed to stand as one peer's answer would
+      // cost either of those. The pass is bounded by one window per peer, which is what the opening
+      // act spends on a pack of the same size.
+      const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
         { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
         peer.hostname,
@@ -348,6 +352,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // Two: the data leg, to the first of them that answers. The chain each handshake presented is
     // still held — `presentedChain` keeps 64 and these are three — so the `LabRequest` carries the
     // one its responder admitted.
+    //
+    // No window of its own: nothing here is a handshake, so there is no refusal of the kind
+    // `#handshakeWithin` asks again about. A `LabRequest` or a `PsiRound` that does not get through
+    // over an already admitted session comes back as `null`, and what that says is "this laboratory
+    // did not answer" — which the loop already acts on by offering the leg to the next ADMITTED one,
+    // over a session admitted a moment ago and good for 15 minutes (SUP-1285).
     let answered: PsiRun | null = null;
     for (const { peer, decision } of admitted) {
       if (this.#stopped) break;
