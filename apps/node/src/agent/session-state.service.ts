@@ -1,3 +1,4 @@
+import type { CohortResult } from '@cohort-agent/schemas';
 import { Injectable, Logger } from '@nestjs/common';
 
 import type { CohortAssessment, FeasibilityVerdict } from './contracts.js';
@@ -20,6 +21,8 @@ export class SessionStateService {
   readonly #logger = new Logger(SessionStateService.name);
   readonly #assessments = new Map<string, CohortAssessment>();
   readonly #verdicts = new Map<string, FeasibilityVerdict>();
+  /** The cohort result of each exchange, as it crossed, and which way it went. */
+  readonly #results = new Map<string, CrossedCohortResult>();
   readonly #running = new Map<string, Promise<void>>();
 
   /**
@@ -72,6 +75,29 @@ export class SessionStateService {
     this.#verdicts.set(verdict.exchangeHash, verdict);
   }
 
+  /**
+   * The cohort result of an exchange, as it crossed this node's boundary (SUP-1284).
+   *
+   * Recorded by the side that released it, from the message the egress gateway produced, and by
+   * the side that received it, from the message its gate admitted. Not rounded here and not
+   * re-derived: it is already a bucket of the admitted width or a suppression marker below the
+   * admitted `k`, and it is kept so the node's own screen can show the answer the session
+   * produced. It stays inside the perimeter, like everything else in this service.
+   */
+  recordCohortResult(direction: 'in' | 'out', result: CohortResult): void {
+    this.#results.set(result.exchangeHash, { direction, result });
+  }
+
+  /**
+   * The result of the most recent exchange that produced one.
+   *
+   * One exchange per session in the storyboard, like the assessment and the verdict beside it, so
+   * the screen shows what most recently crossed rather than a list it would have to choose from.
+   */
+  latestCohortResult(): CrossedCohortResult | null {
+    return [...this.#results.values()].at(-1) ?? null;
+  }
+
   assessment(exchangeHash: string): CohortAssessment | null {
     return this.#assessments.get(exchangeHash) ?? null;
   }
@@ -114,4 +140,10 @@ export class SessionStateService {
         return `no note could be read for this request`;
     }
   }
+}
+
+/** A `CohortResult` of this session and the direction it crossed in. */
+export interface CrossedCohortResult {
+  readonly direction: 'in' | 'out';
+  readonly result: CohortResult;
 }

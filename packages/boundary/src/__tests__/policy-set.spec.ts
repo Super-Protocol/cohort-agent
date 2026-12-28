@@ -40,6 +40,7 @@ describe('the committed policy sets', () => {
       'clinic-aggregates',
       'clinic-no-free-text',
       'clinic-no-raw-records',
+      'clinic-psi-run',
       'within-passport-ceiling',
       'within-passport-floor',
     ]);
@@ -199,7 +200,14 @@ describe('the committed policy sets', () => {
 
   it('reads the summary and the effect of every committed policy, which is what a card shows', async () => {
     const set = await loadPolicySet({ organization: 'clinic', directory: join(policiesDir, 'clinic') });
-    expect(set.policies.map((policy) => policy.effect)).toEqual(['permit', 'forbid', 'forbid', 'forbid', 'forbid']);
+    expect(set.policies.map((policy) => policy.effect)).toEqual([
+      'permit',
+      'forbid',
+      'forbid',
+      'permit',
+      'forbid',
+      'forbid',
+    ]);
     expect(set.policies.find((policy) => policy.id === 'clinic-no-raw-records')?.summary).toBe(
       'Never release a raw record.',
     );

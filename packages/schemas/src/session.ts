@@ -334,6 +334,64 @@ export const feasibilityVerdictViewSchema = z
   })
   .strict();
 
+/**
+ * The bounded `CohortResult` of this session, as it crossed this node's boundary (SUP-1284).
+ *
+ * Not a count and not a receipt: it is the message the egress gateway produced — a bucket of the
+ * admitted width, or a suppression marker below the admitted `k` — recorded by the side that
+ * released it and by the side that received it. Both hold the same bytes, which is why one field
+ * serves both and why neither side rounds anything: a second place that bounded a count would be
+ * a second place that could get it wrong, and the gateway's receipt would then describe a number
+ * it did not produce (ADR-004 rules 4 and 5).
+ *
+ * Inside the perimeter, because a result is a statement between the two organizations that agreed
+ * the exchange. It crossed once, to the requester; a status page carrying it would hand it to
+ * everybody else as well. The node's own screen may show it, which is the whole reason it is
+ * recorded — the cohort size is the answer the session produces, and before this it had no path
+ * onto any board.
+ */
+export const cohortResultViewSchema = z
+  .object({
+    /** `out` on the side that released it, `in` on the side that received it. */
+    direction: z.enum(['in', 'out']),
+    /** The `cohortSize` of the message exactly as it crossed. */
+    cohortSize: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('range'), low: z.int().min(0), high: z.int().min(0), width: z.int().min(1) }).strict(),
+      z.object({ kind: z.literal('suppressed'), k: z.int().min(1) }).strict(),
+    ]),
+    /** `dropoutFactor` as it crossed: shares are fractions of 1, bucketed by the gateway. */
+    dropoutFactor: z.array(
+      z
+        .object({
+          criterionId: tokenSchema,
+          share: z
+            .object({
+              kind: z.literal('range'),
+              low: z.number().min(0).max(1),
+              high: z.number().min(0).max(1),
+              width: z.number().gt(0).max(1),
+            })
+            .strict(),
+        })
+        .strict(),
+    ),
+    /**
+     * `provenance` as it crossed.
+     *
+     * The hashes are bare hex in the message (`a2a/common.schema.json`), and
+     * {@link payloadHashSchema} is what accepts a hash in the framing the thing that wrote it
+     * wrote it in — nothing here re-spells one.
+     */
+    provenance: z
+      .object({
+        policyHash: payloadHashSchema,
+        psiResultHash: payloadHashSchema.optional(),
+        receiptSpanIds: z.array(z.string().min(1)).min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
 /** What the local agent did inside the perimeter, from this node's own spans. */
 export const perimeterViewSchema = z
   .object({
@@ -388,6 +446,11 @@ export const perimeterViewSchema = z
      */
     assessment: agentAssessmentViewSchema.optional(),
     feasibility: feasibilityVerdictViewSchema.optional(),
+    /**
+     * The cohort result of this session, as it crossed — released by the Clinic, received by the
+     * sponsor. Present on both sides of one exchange and on neither before one has crossed.
+     */
+    cohortResult: cohortResultViewSchema.optional(),
   })
   .strict();
 
@@ -466,6 +529,7 @@ export interface PassportScopeView {
 }
 
 export type AgentAssessmentView = z.infer<typeof agentAssessmentViewSchema>;
+export type CohortResultView = z.infer<typeof cohortResultViewSchema>;
 export type FeasibilityVerdictView = z.infer<typeof feasibilityVerdictViewSchema>;
 export type PayloadHash = z.infer<typeof payloadHashSchema>;
 export type CedarRuleView = z.infer<typeof cedarRuleViewSchema>;

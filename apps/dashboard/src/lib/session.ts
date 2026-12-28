@@ -161,6 +161,20 @@ export interface PsiState {
   status: 'idle' | 'running' | 'done';
   /** `psi.protocol`, e.g. `ecdh-psi`. Never the library's package name. */
   protocol: string;
+  /**
+   * `psi.library_version` — the version of the library that ran the protocol. The protocol is the
+   * claim; this is the code a reader of the receipts checks the claim against, so the screen
+   * carries both rather than conflating them.
+   */
+  libraryVersion?: string;
+  /**
+   * `psi.side` — which half of the two-message protocol this node ran.
+   *
+   * On screen because it is what makes an empty result honest: the server half of ECDH-PSI
+   * produces no output at all, so a finished run with no count there is the protocol working and
+   * not a run that has not started (SUP-1284).
+   */
+  side?: 'client' | 'server';
   round: number;
   totalRounds: number;
   /** `psi.input_size_self_bucket` — a bucket, never the exact size. */
@@ -190,8 +204,17 @@ export interface PassportScopeState {
   parentScope?: PassportScopeState['scope'];
 }
 
+/**
+ * The answer, as it crossed the boundary.
+ *
+ * Every field is read off the `CohortResult` the egress gateway produced — the bucket of the
+ * admitted width or the suppression marker below the admitted `k`. The board does not round, band
+ * or derive any of it: the count is bounded once, by the gateway, and a screen that bounded it a
+ * second time could disagree with the receipt (`perimeter.cohortResult`, SUP-1284).
+ */
 export interface CohortResultState {
   cohortSize: { kind: 'range'; low: number; high: number; width: number } | { kind: 'suppressed'; k: number };
+  /** The share is the fraction of 1 the message carries, formatted as a percentage on screen. */
   dropoutFactor?: { criterionId: string; share: { low: number; high: number } };
   provenance: { policyHash: string; psiResultHash?: string; receiptSpanIds: string[] };
 }

@@ -34,6 +34,12 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
      the boundary"; once the question is "what happened at the boundary", the
      organizations shrink to their evidence and then step out entirely. */
   const withOrganizations = act === 'question' || act === 'labs';
+  /* The exchange panel belongs to whichever act the node is actually in. A laboratory runs the
+     server half of the protocol and emits no `CohortResult`, so its session never reaches the
+     result act and the panel was never drawn on the one board the storyboard asks to show "the
+     same run with no result" (SUP-1284). The act stays derived; what changed is that the panel is
+     no longer tied to an act only the requesting side reaches. */
+  const asidePanels = state.passport !== undefined || state.psi !== undefined;
 
   return (
     <IdentifierProvider>
@@ -81,6 +87,7 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
               <div className="flex min-w-0 flex-col gap-6">
                 {act === 'question' && state.perimeter ? <PerimeterView state={state.perimeter} /> : null}
                 {act === 'labs' ? <HandshakePanel peers={peers} /> : null}
+                {state.psi ? <PsiExchange state={state.psi} /> : null}
               </div>
             </div>
           ) : null}
@@ -90,11 +97,21 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
                was matched on the left, what left the perimeter and what the requester
                got on the right. Stacked, the answer falls past the bottom of a 1080
                frame, and the answer is the point of the scene. */
-            <div className="grid min-w-0 flex-1 content-start gap-6 @5xl:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-6">
-                {state.passport ? <PassportScope state={state.passport} /> : null}
-                {state.psi ? <PsiExchange state={state.psi} /> : null}
-              </div>
+            <div
+              className={cn(
+                'grid min-w-0 flex-1 content-start gap-6',
+                /* The requester holds no passport of its own and runs no intersection, so its
+                   result act has one column and the answer takes the frame rather than sitting
+                   beside an empty one. */
+                asidePanels && '@5xl:grid-cols-2',
+              )}
+            >
+              {asidePanels ? (
+                <div className="flex min-w-0 flex-col gap-6">
+                  {state.passport ? <PassportScope state={state.passport} /> : null}
+                  {state.psi ? <PsiExchange state={state.psi} /> : null}
+                </div>
+              ) : null}
               <div className="flex min-w-0 flex-col gap-6">
                 {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={false} /> : null}
                 <CohortResultCard result={state.result} />

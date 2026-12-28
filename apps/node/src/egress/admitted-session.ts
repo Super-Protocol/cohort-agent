@@ -1,6 +1,6 @@
 import type { AdmittedSession } from '@cohort-agent/egress';
 import { hexDigest } from '@cohort-agent/peer-attestation';
-import type { ExchangeProposal, HandshakeDecision, OutputKind } from '@cohort-agent/schemas';
+import type { ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
 
 /**
  * What the handshake admitted, in the shape the egress gateway checks a message against
@@ -49,16 +49,6 @@ export interface AdmittedSessionInput {
   /** Meaning hash of the policy set this node evaluated with. */
   readonly policyHash: string;
   /**
-   * Output kinds the session carries beyond the one the exchange proposed.
-   *
-   * A PSI run needs `psi-cardinality` admitted, because the gateway refuses a `PsiRound` on a
-   * session that does not carry it (`request-basis`), while the exchange's own `outputKind` is the
-   * kind of the *result* — `range` for the storyboard. Cedar declares a `RunPsi` action for
-   * exactly this and no reference policy permits it yet, so admitting the kind is the caller's
-   * statement rather than a policy decision; gating a run on `RunPsi` is ADR-003's follow-up.
-   */
-  readonly alsoAdmits?: readonly OutputKind[];
-  /**
    * The passport chain this session rests on, newest link last.
    *
    * The gateway reads it for a `LabRequest` and for nothing else (`request-basis`), which is why
@@ -94,11 +84,6 @@ export function admittedSessionOf(input: AdmittedSessionInput): AdmittedSession 
     }
   }
 
-  const outputKinds: OutputKind[] = [proposal.outputKind];
-  for (const kind of input.alsoAdmits ?? []) {
-    if (!outputKinds.includes(kind)) outputKinds.push(kind);
-  }
-
   return {
     sessionId: decision.sessionId,
     exchangeHash,
@@ -106,7 +91,13 @@ export function admittedSessionOf(input: AdmittedSessionInput): AdmittedSession 
     peerSpiffeId: input.peerSpiffeId,
     scope: {
       attributeClasses: [...proposal.attributeClasses],
-      outputKinds,
+      // The exchange's own kind and nothing else. A PSI run needs `psi-cardinality` admitted as
+      // well, because the gateway refuses a `PsiRound` and a `LabRequest` on a session that does
+      // not carry it (`request-basis`) — and that kind is a Cedar decision on `RunPsi`, taken by
+      // `PsiRunGate` and written into a copy of this session (SUP-1274). A caller used to assert
+      // it here about itself, which made the one boundary crossing the policies declare an action
+      // for the one crossing no policy decided.
+      outputKinds: [proposal.outputKind],
       minSampleSize: proposal.minSampleSize,
       roundingWidth: proposal.roundingWidth,
       notAfter: expiryOf(decision, input.now),
