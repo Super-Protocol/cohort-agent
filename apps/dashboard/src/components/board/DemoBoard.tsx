@@ -108,9 +108,7 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
                 {state.psi ? <PsiExchange state={state.psi} /> : null}
               </div>
               <div className="flex min-w-0 flex-col gap-6">
-                {state.perimeter ? (
-                  <PerimeterView state={state.perimeter} showConclusion={act === 'exchange'} />
-                ) : null}
+                {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={act === 'exchange'} /> : null}
                 {act === 'result' ? <CohortResultCard result={state.result} /> : null}
               </div>
             </div>

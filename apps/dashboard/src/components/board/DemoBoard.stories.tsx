@@ -90,13 +90,15 @@ export const Scene4TheExchange: Story = {
 };
 
 /**
- * A laboratory's own screen, which is not filmed and is served all the same.
+ * A laboratory's own screen once its run is over, which is not filmed and is served
+ * all the same.
  *
  * No handshake panel — it was called, it did not call — and a finished run with no
  * cardinality and no result hash, because the protocol gives the responder none.
- * This is the last act a laboratory reaches.
+ * This is the last act a laboratory reaches: no answer is ever sent to it, so it
+ * holds this screen for the rest of the session.
  */
-export const LaboratoryDuringTheRun: Story = {
+export const LaboratoryAfterItsRun: Story = {
   args: { state: boardLaboratory },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

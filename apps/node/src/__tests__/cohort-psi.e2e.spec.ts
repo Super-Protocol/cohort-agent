@@ -13,6 +13,7 @@ import { ClinicAgentService } from '../agent/clinic-agent.service.js';
 import type { CohortAssessment } from '../agent/contracts.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { Cohort, type Peer } from '../testing/cohort.js';
+import type { RecordedSpan } from '../testing/recording-receipts.js';
 
 /**
  * The whole arc, end to end over five real nodes: Pharma asks, the Clinic reads its own notes and
@@ -113,6 +114,38 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
       [labB.hostname, 'DECLINED', 'boundary.counter-proposal'],
       [labC.hostname, 'BLOCKED', 'attestation.digest'],
     ]);
+  });
+
+  it('asks every laboratory before the first round crosses, so the three outcomes stand together', () => {
+    // The order the storyboard films and the order the board derives its act from: handshakes, then
+    // the exchange, then the result (SUP-1277). The run used to start inside the peer loop, after
+    // the first ADMITTED laboratory and before the next was asked — which put a run in flight while
+    // two of the three outcomes did not exist yet, and moved the Clinic's screen off the scene the
+    // recording is built around. Asserted on the receipt order, because that is the order the
+    // session document and the board are projections of.
+    const index = (predicate: (span: RecordedSpan) => boolean) => clinic.receipts.spans.findIndex(predicate);
+    const lastOutcome = clinic.receipts.spans.reduce(
+      (latest, span, at) =>
+        span.name === SPAN.handshakeOutcome &&
+        span.attributes.side === 'requester' &&
+        [labA.hostname, labB.hostname, labC.hostname].includes(String(span.attributes['peer.hostname']))
+          ? at
+          : latest,
+      -1,
+    );
+    const firstRound = index(
+      (span) => span.name === SPAN.egressMessage && span.attributes['message.schema'] === 'PsiRound',
+    );
+
+    expect(lastOutcome).toBeGreaterThanOrEqual(0);
+    expect(firstRound).toBeGreaterThanOrEqual(0);
+    expect(lastOutcome).toBeLessThan(firstRound);
+    // And the laboratory leg's own first message is after them too: nothing of the data leg starts
+    // while a laboratory is still unasked.
+    const firstLabRequest = index(
+      (span) => span.name === SPAN.egressMessage && span.attributes['message.schema'] === 'LabRequest',
+    );
+    expect(lastOutcome).toBeLessThan(firstLabRequest);
   });
 
   it('gives each of the three outcomes its reason, which is what a reader checks', () => {

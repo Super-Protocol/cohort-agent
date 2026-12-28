@@ -3,6 +3,7 @@ import {
   hexDigest,
   IDENTITY_PATH,
   isEnvironmentReason,
+  type PackPeer,
   PeerVerifier,
   PinnedChannel,
   type PinnedChannelOptions,
@@ -289,6 +290,14 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * Sequential, one handshake at a time (architecture 5.2b): each peer is a separate handshake over
    * its own pinned channel, the recording wants them to appear in the pack's order, and a failure
    * against one peer must not stop the others.
+   *
+   * **Every handshake first, then the data leg** (SUP-1277). The two passes below are one decision:
+   * the storyboard's order is handshakes → exchange → result, and the board's act is derived from
+   * what the session has done, so a run started between the first laboratory's outcome and the
+   * second's would move the screen off the three outcomes before two of them exist. The cohort size
+   * does not depend on the order — the leg still goes to the first laboratory that is ADMITTED and
+   * completes a run — and an admitted session lives 15 minutes (`SESSION_LIFETIME_MS`), which three
+   * handshakes do not come close to spending.
    */
   async #withLaboratory(inbound: AdmittedSession, assessment: CohortAssessment): Promise<void> {
     const identifiers = this.clinic.cohortIdentifiers(assessment.exchangeHash);
@@ -299,7 +308,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
     const proposal = this.#laboratoryProposal(inbound, assessment);
     const requester = trustDomainOf(inbound.peerSpiffeId);
-    let answered: PsiRun | null = null;
+
+    // One: ask every laboratory, and send none of them anything. Each outcome receipt is written by
+    // the handshake itself, with this peer's hostname and this exchange's hash on it, which is what
+    // the session reports it by.
+    const admitted: { peer: PackPeer; decision: HandshakeDecision }[] = [];
     for (const peer of this.config.peers) {
       if (this.#stopped) break;
       // The laboratories are the peers that are not the organization that asked. True of every
@@ -313,11 +326,18 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
         proposal,
       });
       if (decision.outcome !== 'ADMITTED') {
-        // The outcome receipt is already written by the handshake, with this peer's hostname and
-        // this exchange's hash on it, which is what the session reports it by.
         this.#logger.log(`${peer.organization}: ${decision.outcome} at ${decision.stage} for the laboratory leg`);
         continue;
       }
+      admitted.push({ peer, decision });
+    }
+
+    // Two: the data leg, to the first of them that answers. The chain each handshake presented is
+    // still held — `presentedChain` keeps 64 and these are three — so the `LabRequest` carries the
+    // one its responder admitted.
+    let answered: PsiRun | null = null;
+    for (const { peer, decision } of admitted) {
+      if (this.#stopped) break;
       if (answered !== null) {
         this.#logger.log(
           `${peer.organization}: ADMITTED, and this exchange has its intersection; no lab request is sent`,
