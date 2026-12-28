@@ -9,7 +9,7 @@ import {
 } from '@super-protocol/swarm-attestation';
 import { verifyRootCertificate } from '../../pin-root/root-quote.js';
 import { sameKey, type TrustAnchor } from '../anchor.js';
-import { DIGEST_CHARS, type DisplayNames, plural, short } from '../brief.js';
+import { type DisplayNames, evidenceLine, plural } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
@@ -96,8 +96,21 @@ export async function checkEvidence(params: EvidenceCheckParams): Promise<Eviden
     step.missing('the bundle pins no cloud root, so no evidence bundle can be checked against one');
   }
 
+  const chains = { pinned: 0, unpinned: 0 };
   for (const [node, hostname] of params.hosts) {
-    await checkNode({ ...params, node, hostname, roots, verified });
+    await checkNode({ ...params, node, hostname, roots, verified, chains });
+  }
+
+  // The clause the per-node lines no longer repeat: a root is pinned per cloud, four nodes of two
+  // clouds said it four times, and the camera has better uses for those characters. Said once, over
+  // the nodes it is true of — "every" only when no node's evidence chained anywhere else.
+  if (roots.length > 0 && chains.pinned > 0) {
+    step.headline(
+      chains.unpinned === 0
+        ? `${plural(roots.length, 'cloud root')} pinned by their officers, every node's evidence chains to one`
+        : `${plural(roots.length, 'cloud root')} pinned by their officers, ${chains.pinned} of ${chains.pinned + chains.unpinned} nodes' evidence chaining to one`,
+      { pinned: chains.pinned, unpinned: chains.unpinned },
+    );
   }
 
   if (params.hosts.size === 0) {
@@ -295,6 +308,8 @@ async function checkNode(
     hostname: string;
     roots: readonly PinnedRootPem[];
     verified: EvidenceOutcome['verified'];
+    /** Counted for the one line that states the root pinning for the run. */
+    chains: { pinned: number; unpinned: number };
   },
 ): Promise<void> {
   const { bundle, step, node, hostname, roots } = args;
@@ -388,6 +403,8 @@ async function checkNode(
   }
 
   const matched = roots.find((root) => root.fingerprint === result.matchedRoot.fingerprint);
+  if (matched === undefined) args.chains.unpinned += 1;
+  else args.chains.pinned += 1;
   const digest = hexDigest(payload.evidenceDigest);
   if (digest === '') {
     step.fail(`${node}: evidence digest ${String(payload.evidenceDigest)} is neither hex nor sha256/<base64url>`);
@@ -425,9 +442,11 @@ async function checkNode(
         step.headline(
           line,
           undefined,
-          `${args.names.address(node)}  ${
-            result.signerBinding.hardwareBound ? 'hardware-bound signer' : 'signer not hardware-bound'
-          }, ${matched === undefined ? 'root not pinned here' : 'root pinned'}, digest ${short(digest, DIGEST_CHARS)}`,
+          evidenceLine({
+            address: args.names.address(node),
+            hardwareBound: result.signerBinding.hardwareBound,
+            digest,
+          }),
         );
       }
       approvedAnywhere = true;

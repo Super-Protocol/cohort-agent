@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { CAMERA_COLUMNS, widthOf } from './brief.js';
+import { CAMERA_COLUMNS, plural, widthOf } from './brief.js';
 import type { Finding, StepStatus, VerifyReport } from './report.js';
 
 /**
@@ -13,6 +13,16 @@ import type { Finding, StepStatus, VerifyReport } from './report.js';
 export interface VerifyLine {
   kind: 'headline' | 'ok' | 'warn' | 'fail' | 'dim';
   text: string;
+  /**
+   * The verdict's colour, said rather than inferred.
+   *
+   * A verdict is **not** a check: it carries the headline's weight, no mark, and a tone of its own,
+   * because NOT VERIFIED set in body type under a `×` line is a frame with no headline on it at all
+   * (Design Engineer, review of PR #35). `!` and `×` stay the three marks of the three check
+   * statuses; this is the fourth channel, and a component reads it instead of deciding a colour
+   * from the text of a line.
+   */
+  tone?: 'ok' | 'warn' | 'fail';
 }
 
 const MARK: Record<VerifyLine['kind'], string> = {
@@ -122,15 +132,21 @@ function summaryOf(report: VerifyReport, options: RenderOptions): string {
 /**
  * The verdict, as the one word read from across a room.
  *
- * `INCOMPLETE` is amber rather than red because nothing here is wrong: what the bundle carries
- * holds, and what it needs is not all there. It is still a nonzero exit.
+ * All three are headlines and none of them carries a mark: a reader who cannot see the colour reads
+ * the word, and the word is the verdict. `INCOMPLETE` is amber rather than red because nothing here
+ * is wrong — what the bundle carries holds, and what it needs is not all there. It is still a
+ * nonzero exit.
  */
 function headlineOf(report: VerifyReport): VerifyLine {
-  if (report.verdict === 'VERIFIED') return { kind: 'headline', text: 'VERIFIED' };
+  if (report.verdict === 'VERIFIED') return { kind: 'headline', tone: 'ok', text: 'VERIFIED' };
   if (report.verdict === 'INCOMPLETE') {
-    return { kind: 'warn', text: `INCOMPLETE — ${report.missing.length} required part(s) missing` };
+    return {
+      kind: 'headline',
+      tone: 'warn',
+      text: `INCOMPLETE — ${plural(report.missing.length, 'required part')} missing`,
+    };
   }
-  return { kind: 'fail', text: 'NOT VERIFIED' };
+  return { kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' };
 }
 
 /**

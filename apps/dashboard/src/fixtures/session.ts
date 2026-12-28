@@ -321,15 +321,16 @@ export const resultSuppressed: CohortResultState = {
  * the CLI is the form of each line, so that this screen cannot drift away from the tool it shows.
  */
 export const verifyLines: VerifyLine[] = [
-  { kind: 'headline', text: 'VERIFIED' },
+  { kind: 'headline', tone: 'ok', text: 'VERIFIED' },
   {
     kind: 'ok',
-    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e',
+    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
   },
   {
     kind: 'ok',
-    text: 'Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e',
+    text: 'Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
   },
+  { kind: 'ok', text: "2 cloud roots pinned by their officers, every node's evidence chains to one" },
   { kind: 'ok', text: "41 span signatures verify, each bound to its node's evidence" },
   { kind: 'ok', text: 'Cedar policies replayed, 6 of 6 decisions reproduced' },
   { kind: 'ok', text: 'Passport chains narrow at every link, deepest depth 2' },
@@ -341,11 +342,11 @@ export const verifyLines: VerifyLine[] = [
 ];
 
 export const verifyWithFailure: VerifyLine[] = [
-  { kind: 'fail', text: 'NOT VERIFIED' },
+  { kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' },
   { kind: 'fail', text: 'Clinic: span 9f2c1d4b8a6e3057 (handshake.outcome): signature does not verify' },
   {
     kind: 'ok',
-    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e',
+    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
   },
   { kind: 'warn', text: 'Root quotes: no TEE evidence to re-check, the pin-time verdict stands, 2 roots' },
   { kind: 'dim', text: '5 nodes, 41 spans, offline re-check against policies/, 0.9 s' },

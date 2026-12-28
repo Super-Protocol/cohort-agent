@@ -189,7 +189,17 @@ describe('verify over a session the cohort produced', () => {
       const transcript = lines.join('\n');
       expect(lines.length, transcript).toBeLessThanOrEqual(CAMERA_LINES);
       for (const line of lines) expect(widthOf(line), line).toBeLessThanOrEqual(CAMERA_COLUMNS);
+      // The verdict is the headline and carries no mark: not `✓ VERIFIED`, and not `× NOT VERIFIED`
+      // on the run that fails.
       expect(lines[0]).toBe('VERIFIED');
+      expect(transcriptOf(report)[0]).toEqual({ kind: 'headline', tone: 'ok', text: 'VERIFIED' });
+    });
+
+    it('states the root pinning once rather than on every node', () => {
+      const pinning = camera().filter((line) => line.includes('pinned by their officers'));
+      expect(pinning).toHaveLength(1);
+      expect(pinning[0]).toMatch(/^✓ \d+ cloud roots pinned by their officers, every node's evidence chains to one$/);
+      expect(camera().filter((line) => line.includes('root pinned'))).toEqual([]);
     });
 
     it('shortens a deployment digest to twelve characters and keeps the hostname whole', () => {
@@ -248,7 +258,7 @@ describe('verify over a session the cohort produced', () => {
       const lines = transcriptOf(report);
       expect(lines.length).toBeGreaterThan(10);
       expect(lines.every((line) => line.text.length > 0)).toBe(true);
-      expect(lines[0]).toEqual({ kind: 'headline', text: 'VERIFIED' });
+      expect(lines[0]).toEqual({ kind: 'headline', tone: 'ok', text: 'VERIFIED' });
       const out = process.env.COHORT_VERIFY_LINES_OUT;
       if (out !== undefined) await writeFile(out, `${JSON.stringify(lines, null, 2)}\n`, 'utf8');
     });
@@ -382,6 +392,14 @@ describe('verify over a session the cohort produced', () => {
       expect(result.verdict).toBe('FAILED');
       expect(result.failures.join('\n')).toMatch(/clinic: span [0-9a-f]+ \(handshake\.outcome\)/);
       expect(result.failures.join('\n')).not.toMatch(/manifest/);
+
+      // The failure frame is the one the demo is about, so the dashboard reviews a real one too:
+      // `COHORT_VERIFY_FAILED_LINES_OUT` writes it where `COHORT_VERIFY_LINES_OUT` writes the
+      // verified one (SUP-1287, Design Engineer's review of PR #35).
+      const lines = transcriptOf(result);
+      expect(lines[0]).toEqual({ kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' });
+      const out = process.env.COHORT_VERIFY_FAILED_LINES_OUT;
+      if (out !== undefined) await writeFile(out, `${JSON.stringify(lines, null, 2)}\n`, 'utf8');
     });
 
     it('reports a swapped policy set as one that does not answer to the hash the receipt names', async () => {

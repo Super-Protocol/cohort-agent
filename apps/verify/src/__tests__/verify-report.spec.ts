@@ -6,9 +6,11 @@ import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
+import { CAMERA_COLUMNS, DisplayNames, evidenceLine, widthOf } from '../verify/brief.js';
 import { Bundle, isSafeBundleKey } from '../verify/bundle.js';
 import { linesOf, renderJson, renderText } from '../verify/render.js';
 import { EXIT_CODES, reportOf, STEP_IDS, StepRecorder } from '../verify/report.js';
+import type { LoadedTrust } from '../verify/trust.js';
 import { verifyBundle } from '../verify/verify.js';
 import { verifyCommand } from '../verify-command.js';
 
@@ -112,8 +114,8 @@ describe('the verify report', () => {
 
     // Three marks, four statuses: `×` is "something is wrong with this bundle" and `!` is "this was
     // not checked", so a reader never has to tell a missing part from an unreached clause by colour.
-    expect(lines[0]?.kind).toBe('warn');
-    expect(lines[0]?.text).toContain('INCOMPLETE — 1 required part(s) missing');
+    // The verdict is not a check: the headline's weight, no mark, and a tone of its own.
+    expect(lines[0]).toEqual({ kind: 'headline', tone: 'warn', text: 'INCOMPLETE — 1 required part missing' });
     expect(lines[1]).toEqual({ kind: 'fail', text: 'clinic: identity/clinic.json is not in the bundle' });
   });
 
@@ -180,7 +182,7 @@ describe('the verify report', () => {
       });
 
       expect(linesOf(transcript).map((line) => `${line.kind}:${line.text}`)).toEqual([
-        'fail:NOT VERIFIED',
+        'headline:NOT VERIFIED',
         'fail:something that did not hold',
         'fail:something the bundle left out',
         'ok:a fact the scene is about',
@@ -239,6 +241,74 @@ describe('the verify report', () => {
     });
   });
 
+  /**
+   * The evidence line against a hostname nobody controls the length of (SUP-1287).
+   *
+   * The e2e bundle's hostnames are 34 characters, which is as long as the drawn line could afford;
+   * this repository already names a 40-character host and a 49-character one. Measured here rather
+   * than on the day it is filmed, because the failure mode is every node's line wrapping at once and
+   * the frame quietly growing by five lines.
+   */
+  describe('the evidence line, against the hostnames this repository has', () => {
+    const SUITE = 'clinic.conf-apps.superprotocol.dev';
+    const BOARD = 'clinic-board.conf-apps.superprotocol.dev';
+    const CONSOLE = 'cohort-dev-s3-console.conf-apps.superprotocol.dev';
+
+    /** The four evidence lines of a bundle whose longest hostname is `longest`, mark included. */
+    const bundleLines = (longest: string): string[] => {
+      const hosts = new Map([
+        ['pharma', 'pharma.conf-apps.superprotocol.dev'],
+        ['clinic', longest],
+        ['lab-a', 'lab-a.conf-apps.superprotocol.dev'],
+        ['lab-b', 'lab-b.conf-apps.superprotocol.dev'],
+      ]);
+      const display: Record<string, string> = {
+        pharma: 'Pharma',
+        clinic: 'Clinic',
+        'lab-a': 'Lab A',
+        'lab-b': 'Lab B',
+      };
+      const peers = [...hosts].map(([node, hostname]) => ({
+        hostname,
+        organization: node,
+        displayName: display[node] as string,
+        cloud: 'recording-cloud-1',
+        cloudBuild: 'api-6d36444',
+      }));
+      const names = new DisplayNames([{ peers } as unknown as LoadedTrust], hosts);
+      return [...hosts.keys()].map(
+        (node) =>
+          `✓ ${evidenceLine({ address: names.address(node), hardwareBound: true, digest: '45ef61b52212'.padEnd(64, 'a') })}`,
+      );
+    };
+
+    it.each([
+      ['the suite\u2019s own', SUITE],
+      ['this repository\u2019s 40-character', BOARD],
+      ['this repository\u2019s 49-character', CONSOLE],
+    ])('fits the frame beside %s hostname', (_case, hostname) => {
+      const lines = bundleLines(hostname);
+      for (const line of lines) expect(widthOf(line), line).toBeLessThanOrEqual(CAMERA_COLUMNS);
+      // Whole, every time: a half hostname fetches nothing, and it is how a reader re-runs the check.
+      expect(lines.some((line) => line.includes(hostname))).toBe(true);
+      expect(lines.every((line) => line.endsWith('digest 45ef61b52212'))).toBe(true);
+      // One wording per bundle, so the column the frame shows stays a column: the facts are what
+      // follows the last run of spaces, and the addresses before them are padded to one width.
+      const facts = new Set(lines.map((line) => line.slice(line.lastIndexOf('  ') + 2)));
+      expect(facts.size, [...facts].join(' | ')).toBe(1);
+      expect(new Set(lines.map((line) => line.indexOf(facts.values().next().value as string))).size).toBe(1);
+    });
+
+    it('spells out the signer where there is room and keeps the binding where there is not', () => {
+      expect(bundleLines(SUITE)[0]).toContain('hardware-bound signer, digest');
+      expect(bundleLines(CONSOLE)[0]).toMatch(/hardware-bound, digest/);
+      // What it never does is drop the binding itself, or say the wrong thing about it.
+      expect(evidenceLine({ address: 'Clinic clinic.test', hardwareBound: false, digest: 'a'.repeat(64) })).toContain(
+        'signer not hardware-bound',
+      );
+    });
+  });
+
   it('classifies every line for the dashboard terminal', () => {
     const parsed = JSON.parse(renderJson(report((step) => step.fail('something that did not hold')))) as {
       verdict: string;
@@ -247,7 +317,7 @@ describe('the verify report', () => {
     };
 
     expect(parsed.verdict).toBe('FAILED');
-    expect(parsed.lines[0]).toEqual({ kind: 'fail', text: 'NOT VERIFIED' });
+    expect(parsed.lines[0]).toEqual({ kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' });
     expect(parsed.steps).toHaveLength(1);
   });
 

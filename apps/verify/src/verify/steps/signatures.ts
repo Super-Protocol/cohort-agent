@@ -62,6 +62,7 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
     }
 
     let broken = 0;
+    let verifiedSpans = 0;
     for (const receipt of receipts) {
       const jws = signatures.get(receipt.spanId);
       if (jws === undefined) {
@@ -87,7 +88,9 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
           `${node}: span ${receipt.spanId} (${receipt.name}) was signed by ${String(verified.kid)}, a key identity.json does not list`,
         );
         broken += 1;
+        continue;
       }
+      verifiedSpans += 1;
     }
 
     const orphans = [...signatures.keys()].filter((spanId) => !receipts.some((receipt) => receipt.spanId === spanId));
@@ -110,8 +113,14 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
           attested ? 'evidence' : 'the digest identity.json names,'
         } ${hexDigest(document.evidenceDigest)} on ${document.hostname}${attested ? '' : ' (not re-checked: no archived evidence)'}`,
       );
+    }
+
+    // Counted per span rather than per node, so a frame adds up: one tampered receipt out of 341
+    // reads as "340 verify" over a `×` line naming the one that did not, not as a node's whole file
+    // dropping out of the count.
+    if (verifiedSpans > 0) {
       whole.nodes.push(node);
-      whole.spans += receipts.length;
+      whole.spans += verifiedSpans;
     }
   }
 

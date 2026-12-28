@@ -173,10 +173,11 @@ image carries. A recording commits the packs its clouds were deployed with besid
 
 ```
 VERIFIED
-✓ Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 45ef61b52212
-✓ Lab A  lab-a.conf-apps.superprotocol.dev   hardware-bound signer, root pinned, digest 45ef61b52212
-✓ Lab B  lab-b.conf-apps.superprotocol.dev   hardware-bound signer, root pinned, digest 45ef61b52212
-✓ Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 45ef61b52212
+✓ Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, digest 45ef61b52212
+✓ Lab A  lab-a.conf-apps.superprotocol.dev   hardware-bound signer, digest 45ef61b52212
+✓ Lab B  lab-b.conf-apps.superprotocol.dev   hardware-bound signer, digest 45ef61b52212
+✓ Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, digest 45ef61b52212
+✓ 6 cloud roots pinned by their officers, every node's evidence chains to one
 ✓ 341 span signatures verify, bound to each node's digest, 4 of 5 re-checked against evidence
 ✓ Cedar policies replayed, 24 of 24 decisions reproduced
 ✓ Passport chains narrow at every link, deepest depth 1
@@ -200,8 +201,10 @@ receipt bundle the end-to-end suite's five nodes produce, held to 24 lines of 10
 can be read off a frame (SUP-1287). It is a digest and not a summary: nothing a check refuted,
 nothing a bundle left out and no clause this run could not reach is ever dropped from it. What the
 budget buys is said in fewer words — one line per reason rather than per root, one line per pair of
-parties rather than per exchange, twelve characters of a digest rather than sixty-four, and the
-display names the packs approved instead of three names for the same node.
+parties rather than per exchange, twelve characters of a digest rather than sixty-four, a clause
+that reads the same on every node's line said once for the run, and the display names the packs
+approved instead of three names for the same node. The verdict is the one line with no mark on it:
+`✓`, `!` and `×` are the three checks, and VERIFIED, INCOMPLETE and NOT VERIFIED are not checks.
 
 `--verbose` prints every one of the hundreds of individual checks with every value in full, in the
 order the ten steps ran; `--json` prints the whole report, every finding of every step, plus the

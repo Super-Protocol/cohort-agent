@@ -141,3 +141,34 @@ export function fit(line: string, columns = CAMERA_COLUMNS - 2): string {
     .join('')
     .trimEnd()}…`;
 }
+
+/**
+ * A node's evidence line, built to the frame rather than hoped to fit.
+ *
+ * The three facts a sceptic came for are the signer binding, the pinned root and the approved
+ * digest — but the root is pinned once per cloud and the clause read the same on all four lines, so
+ * it is stated once for the run and the per-node line carries the two that differ (Design Engineer,
+ * review of PR #35). What is left still has to fit beside a hostname nobody controls the length of:
+ * `clinic-board.conf-apps.superprotocol.dev` is 40 characters and
+ * `cohort-dev-s3-console.conf-apps.superprotocol.dev` is 49, against the 34 of the hostnames this
+ * repository's own suite happens to use.
+ *
+ * So the line gives up a word before it gives up a hostname or a second line: the binding is "a
+ * hardware-bound signer" where there is room for the noun and "hardware-bound" where there is not.
+ * The address is padded to the widest in the bundle, so whichever wording a bundle lands on, every
+ * node lands on the same one and the column stays a column.
+ */
+export function evidenceLine(args: {
+  /** `Pharma pharma.conf-apps.superprotocol.dev`, padded by `DisplayNames.address`. */
+  address: string;
+  hardwareBound: boolean;
+  /** The digest in full; the line shortens it. */
+  digest: string;
+  columns?: number;
+}): string {
+  const columns = (args.columns ?? CAMERA_COLUMNS) - 2; // the mark and its space
+  const digest = `digest ${short(args.digest, DIGEST_CHARS)}`;
+  const spelled = `${args.address}  ${args.hardwareBound ? 'hardware-bound signer' : 'signer not hardware-bound'}, ${digest}`;
+  if (widthOf(spelled) <= columns) return spelled;
+  return `${args.address}  ${args.hardwareBound ? 'hardware-bound' : 'not hardware-bound'}, ${digest}`;
+}
