@@ -32,60 +32,83 @@ which is the single property `expectedDigest` rests on.
 
 ## `evidence.expectedDigest`
 
-Not declared yet, and the comment in `app.yaml` says what it takes. In short:
+Measured on 2026-12-28, on the recording clouds, and declared:
 
-- it is **read from a deployment**, `GET <cloud>/api/v1/deployments/<id>/evidence`,
-  never from the marketplace's pre-apply render. The two were measured side by
-  side on `cohort-dev` and disagreed — `d4c540a9…` rendered against `bba21bbf…`
-  published, with `matchesExpected: null` (SUP-1269);
-- it is **a property of the pinned image set**, and that set is final: both
-  changes the stage-4 order put ahead of this definition are in it — SUP-1274
-  (`321cc72`) and SUP-1275 (`b3826df`), both ancestors of
-  `ae30ef12e2cbbe871347a633f59651d3ac3b995a`, the commit these digests were
-  built from;
-- it is **a property of the image reference**, registry host included, so a
-  deployment pulling the same code from a mirror produces a different number.
-  The GHCR packages are private while the repository is (SUP-1260), and that is
-  the one thing left standing between this listing and a measured digest — not
-  the code, and not the clouds, which are up, connected and empty.
+| | |
+|---|---|
+| `cohort-agent` 0.1.2 | `7b69b70f2bd7cc733afba6ac0b34d49100b2b17538fe52f2c3269ad4b16d37fd` |
+| `cohort-agent` 0.1.2-labc.1 | `abc21bdbf9f4fa348c46ffec1f799d437607d9516393961d948012ae9f8dca4d` |
 
-### The runbook, once a recording cloud can pull the images
+The honest number comes from **two** deployments — a Clinic on `cohort-rec-a` and
+a Laboratory on `cohort-rec-b`, two organizations, two clouds, two namespaces, two
+pairs of hostnames, two officer keys, two signed packs and two policy sets. Their
+published snapshots are **byte-identical**: 9 resources, 9,929 bytes, and
+`sha256(snapshot)` is the digest itself. Two further deployments created from
+0.1.2 after the number was declared both report `matchesExpected: true`.
+
+Three things that are worth knowing before anybody measures this again.
+
+- **Read it from the cloud, not from the render.** `GET
+  …/deployments/<id>/evidence` answered `7b69b70f…`; the marketplace's own
+  pre-apply `renderDigest` answered `7a745420…` for the same deployments, and a
+  deployment's `expectedEvidenceDigest` field is that render value, not the
+  listing's declared one. Only the published evidence's `matchesExpected` compares
+  against what the listing declares.
+- **Declaring the number is a version bump.** The seeder leaves a version that is
+  already published alone (`[seed] cohort-agent is already published at this
+  version, left as it is`), so a digest added in place never reaches a
+  marketplace that already holds that version (SUP-108). 0.1.1 is the version
+  that was measured; 0.1.2 is the identical render that declares it.
+- **The exclusion entries name `cohort-agent-cohort-agent…`, not
+  `cohort-agent…`.** The marketplace names a component's Helm release `<app
+  name>-<component name>`, so this chart's `fullname` is
+  `cohort-agent-cohort-agent`. The first draft of the listing matched on
+  `cohort-agent` and would have displayed exclusions against objects that do not
+  exist. Nothing catches that but a published snapshot: the chart's own
+  annotations do the real work, so the digest was right either way and only the
+  listing page would have lied. The platform appends
+  `/metadata/labels/swarm.cloud~1app-deployment-id` to each annotation itself.
+
+### The runbook
 
 ```
-# 1. Seed this one app as a slice. The chart may come from the stand's own
-#    repository rather than the catalog's: repoUrl is not in the rendered
-#    manifests, so serving the identical chart from elsewhere does not move the
-#    digest. The chart CONTENT must be the version this listing pins.
+# 1. Seed this one app as a slice, with repoUrl overridden to the stand's own
+#    chart repository. repoUrl is not in the rendered manifests, so serving the
+#    identical chart from elsewhere does not move the digest — but the chart
+#    CONTENT must be the version the listing pins.
 ssh denisbezrukov@20.240.194.2 \
-  'docker exec -e SWM_SEED_CATALOG=/tmp/seed-cohort marketplace-api-1 \
-     node /app/apps/swarm-marketplace-api/dist/cli/seed.js'
+  'docker exec marketplace-api-1 rm -rf /tmp/seed-cohort \
+   && docker cp /tmp/seed-cohort marketplace-api-1:/tmp/seed-cohort \
+   && docker exec -e SWM_SEED_CATALOG=/tmp/seed-cohort marketplace-api-1 \
+        node /app/apps/swarm-marketplace-api/dist/cli/seed.js'
+#    `docker cp` into a directory that already exists nests the copy inside it,
+#    which seeds the previous slice again and reports success.
 
-# 2. Two deployments, one on each recording cloud, with the hostnames the packs
-#    name. Poll the hostname list until it names both hosts, write DNS, poll
-#    until each reads verified and delegated, then publish (marketplace skill,
-#    "the hostname list is the critical path").
+# 2. One deployment per recording cloud. Poll `endpoints` until every host reads
+#    verified and delegated — the marketplace writes the DNS itself for the
+#    `platform` zone — then publish.
 
-# 3. Read what each published, from the cloud, inside marketplace-api-1 so the
-#    encrypted access token never moves:
-GET <cloud baseUrl>/api/v1/deployments/<cloudDeploymentId>/evidence
-    → { digest, jws, snapshot, matchesExpected }
+# 3. Read what each published, from the cloud. Both must be the same number.
 
-# 4. Both answers must be the same number. Declare it as expectedDigest, bump
-#    metadata.version, and re-seed: a version already published is left alone,
-#    so the new number only reaches the marketplace under a new version.
+# 4. Declare it under a new version and re-seed.
 ```
 
-Both recording clouds run the same cloud API build (SUP-1258), and the evidence
-digest depends on that build (SUP-711), so the two deployments owe one value
-rather than two. `confidential-s3` 0.1.12 publishes the same `evidenceDigest` on
-both of them, which is that property witnessed on another application before this
-one relies on it.
+**Restarting a node is `unpublish → reconfigure → publish`, never `unpublish →
+publish`.** Unpublish deletes the workloads and publish does not re-apply them:
+the space comes back published, the deployment reads `running`, and there are no
+pods at all. Measured here, on a node that sat empty for ten minutes while its
+peers waited for it.
 
-The packs the recording runs with name each node's own expected digest, so the
-order is: deploy with provisional packs, read the digest, re-sign the packs with
-it, and reconfigure. A published cluster space refuses a workload change, so each
-reconfigure is `unpublish → reconfigure → publish` and costs a pod bring-up
-(marketplace skill, trap 9).
+**The listing's current version is restored with the publishing API**, not by
+re-seeding and not by hand:
+
+```
+POST /api/v1/organizations/<org>/apps/<listing>/versions/<version>/publish
+```
+
+That is what points the listing back at the honest version after the Lab C
+version has been seeded — ADR-007 item 7 called it "republishing the honest
+version first" and assumed a new version was needed; it is not.
 
 ## The Lab C version
 
@@ -93,7 +116,20 @@ reconfigure is `unpublish → reconfigure → publish` and costs a pod bring-up
 changed in `packages/egress/src/rules/k-threshold.ts` — the line that suppresses
 a count below the admitted minimum sample size. It exists for one scene: a node
 that approved the honest version refuses it, by digest, with the reason on
-screen.
+screen. Confirmed on the stand on 2026-12-28, in one run of one node — the
+Clinic, whose officer approved `7b69b70f…` for every laboratory in its pack:
+
+```
+inbound   pharma  ADMITTED  boundary.admitted   Permitted by clinic-aggregates.
+outbound  lab-a   ADMITTED  boundary.admitted   Permitted by clinic-aggregates.
+outbound  lab-c   BLOCKED   attestation.digest
+    digest.not-approved: cohort-rec-m-lab-c… attests to abc21bdbf9f4…, which this
+    organization has not approved for cloud build api-pin-077ba74c
+```
+
+Both laboratories were on the same cloud, at the same cloud build, with
+hardware-bound signers and fresh evidence; the only difference between the one
+that was admitted and the one that was refused is which listing version it runs.
 
 It is **stand only**. A public listing that disables a privacy control is a bad
 artefact even labelled, so it is seeded as a one-app slice to the recording
@@ -126,8 +162,9 @@ that cannot be recovered from by retrying:
 1. deploy Pharma, Clinic, Lab A and Lab B from the honest version;
 2. seed the Lab C version;
 3. deploy Lab C;
-4. check `current_version_id` before **any** later deployment — re-creating an
-   honest node after this needs the honest version republished first.
+4. point the listing back at the honest version before **any** later deployment,
+   with `POST …/apps/<listing>/versions/<version>/publish`. Re-seeding will not
+   do it: the seeder leaves a published version alone.
 
 ## Checks
 
