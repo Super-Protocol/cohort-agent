@@ -8,8 +8,8 @@ import type { HandshakeDecision } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
-import { CLINIC_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
-import { Cohort } from '../testing/cohort.js';
+import { CLINIC_DATASET, LAB_A_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
+import { Cohort, type Peer } from '../testing/cohort.js';
 import type { RecordingReceipts } from '../testing/recording-receipts.js';
 
 /**
@@ -44,6 +44,25 @@ describe('the node starts its own session', () => {
       studyBriefs: { pharma: studyBrief },
       models: { clinic: new DeterministicModel() },
     });
+
+  /**
+   * One refusal for the first handshake this node makes, and the real service for every one after.
+   *
+   * The refusals SUP-1285 was filed on are a peer's gate relaying what *its* verifier saw of us, so
+   * they cannot be arranged by taking a host away — the host in the message is this node's own, and
+   * it is answering. Standing in for one attempt is also what makes the case deterministic: what is
+   * under test is which refusals the driver asks again about, and the retry has to land on the real
+   * gate for the arc to be able to finish at all.
+   */
+  function refuseFirstHandshakeOf(peer: Peer, refusal: HandshakeDecision): void {
+    const initiate = peer.handshake.initiate.bind(peer.handshake);
+    let refused = false;
+    vi.spyOn(peer.handshake, 'initiate').mockImplementation(async (args) => {
+      if (refused) return await initiate(args);
+      refused = true;
+      return refusal;
+    });
+  }
 
   it('waits for a peer and gives up without sending anything', async () => {
     cohort = await start(PHARMA_BRIEF);
@@ -321,6 +340,122 @@ describe('the node starts its own session', () => {
     });
     expect(numbers).not.toContain(47);
   }, 120_000);
+
+  /**
+   * The same refusal, on the leg the whole run is addressed to (SUP-1285).
+   *
+   * Measured on `cohort-dev`: the Clinic reached a conclusion, opened the session its
+   * `CohortResult` travels back over, and the sponsor's gate refused it at `attestation.tls-pin`
+   * because the *peer's* verifier could not read the Clinic's evidence — the Clinic's own hostname
+   * in the message, relayed back as the handshake's outcome. From outside the cluster the same
+   * endpoint answered 200 in about a second throughout. That refusal is `pin.transport`, it is in
+   * `ENVIRONMENT_REASONS`, and after the opening act it used to be final for the life of the
+   * exchange: the Clinic sat on `psi: done` for ten minutes and the sponsor's board showed nothing,
+   * which to a viewer is the run having failed. It is asked again now, on the opening act's terms.
+   */
+  it('asks again when the result’s own handshake is refused by the environment', async () => {
+    // No biomarker class, so the Clinic answers from its own notes and the result leg is the first
+    // handshake it makes — which is what the refusal below lands on.
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    refuseFirstHandshakeOf(clinic, {
+      outcome: 'BLOCKED',
+      stage: 'attestation.tls-pin',
+      reason: `pin.transport: https://${clinic.hostname}/.well-known/swarm-evidence could not be read: fetch failed`,
+      exchangeHash: `sha256/${'A'.repeat(43)}`,
+    });
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    await clinic.sessionState.quiet();
+
+    // The result reached the one screen the arc is addressed to, which is what was lost.
+    const sent = (clinic.receipts as RecordingReceipts)
+      .named(SPAN.egressMessage)
+      .filter((span) => span.attributes['message.schema'] === 'CohortResult');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.attributes['egress.decision']).toBe('allow');
+    expect(pharma.sessionState.verdicts.at(-1)).toMatchObject({
+      verdict: 'feasible',
+      cohortSize: { low: 40, high: 60, width: 20 },
+    });
+    // And it took asking again, rather than one `CohortCriteria` that happened to arrive late
+    // enough: no second one was ever sent.
+    expect(clinic.driver.handshakeAttempts).toBeGreaterThan(1);
+    expect(pharma.driver.handshakeAttempts).toBe(1);
+  }, 120_000);
+
+  /**
+   * And a mid-arc refusal that **is** the peer's answer stays final, for the same reason the
+   * opening act's does: asking again would turn a boundary decision into a poll.
+   */
+  it('does not ask again when the result’s own handshake is the peer’s answer', async () => {
+    cohort = await start(briefWith(['dx.c50', 'age.band']));
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    refuseFirstHandshakeOf(clinic, {
+      outcome: 'DECLINED',
+      stage: 'boundary.responder',
+      reason: 'the purpose is not one this dataset is held for',
+      exchangeHash: `sha256/${'A'.repeat(43)}`,
+    });
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    await clinic.sessionState.quiet();
+
+    expect(clinic.driver.handshakeAttempts).toBe(1);
+    expect(
+      (clinic.receipts as RecordingReceipts)
+        .named(SPAN.egressMessage)
+        .filter((span) => span.attributes['message.schema'] === 'CohortResult'),
+    ).toEqual([]);
+    expect(pharma.sessionState.verdicts).toEqual([]);
+  }, 120_000);
+
+  /**
+   * The other mid-arc handshake — the laboratory leg — on the same terms (SUP-1285).
+   *
+   * The second refusal of the measured window landed here: `clinic → lab-a BLOCKED
+   * attestation.tls-pin`, and the Clinic reported nothing for the fifteen minutes that followed.
+   * The leg is retried and the arc completes on its own, intersection and all, with no second
+   * `CohortCriteria` to drive it.
+   */
+  it('asks again when a laboratory leg is refused by the environment', async () => {
+    cohort = await Cohort.start(['pharma', 'clinic', 'lab-a'], {
+      datasets: { clinic: CLINIC_DATASET, 'lab-a': LAB_A_DATASET },
+      studyBriefs: { pharma: PHARMA_BRIEF },
+      models: { clinic: new DeterministicModel() },
+    });
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    const labA = cohort.peer('lab-a');
+    // The committed brief names biomarker X, which no note reports, so the first handshake the
+    // Clinic makes is the laboratory's.
+    refuseFirstHandshakeOf(clinic, {
+      outcome: 'BLOCKED',
+      stage: 'attestation.tls-pin',
+      reason: `pin.transport: https://${clinic.hostname}/.well-known/swarm-evidence could not be read: fetch failed`,
+      exchangeHash: `sha256/${'A'.repeat(43)}`,
+    });
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    await clinic.sessionState.quiet();
+
+    expect(clinic.sessionState.assessment(hexDigest(outcome?.decision?.exchangeHash ?? ''))?.decision).toBe(
+      'needs-lab',
+    );
+    // The intersection ran against the laboratory that was refused the first time, and its
+    // cardinality reached Pharma as a bucket.
+    expect((labA.receipts as RecordingReceipts).named(SPAN.psiRun)).toHaveLength(1);
+    expect(pharma.sessionState.verdicts.at(-1)).toMatchObject({ verdict: 'feasible' });
+    // Three handshakes at least: the laboratory's refused one, the one that replaced it, and the
+    // result's own — all of them the Clinic's, on one `CohortCriteria`.
+    expect(clinic.driver.handshakeAttempts).toBeGreaterThan(2);
+    expect(pharma.driver.handshakeAttempts).toBe(1);
+  }, 240_000);
 
   /**
    * A brief addressed to an organization the pack does not know is a configuration error, not a

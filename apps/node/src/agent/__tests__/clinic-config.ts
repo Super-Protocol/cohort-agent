@@ -40,7 +40,7 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     datasetDirectory: null,
     study: null,
     studyBriefFile: null,
-    driver: { autostart: false, readinessIntervalMs: 50, readinessTimeoutMs: 1_000 },
+    driver: { autostart: false, readinessIntervalMs: 50, readinessTimeoutMs: 1_000, exchangeTimeoutMs: 1_000 },
     attributeClasses: attributeClassesOf(entities),
     ...overrides,
   };
