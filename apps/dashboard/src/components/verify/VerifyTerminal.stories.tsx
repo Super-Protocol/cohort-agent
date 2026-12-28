@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { SceneFrame } from '@/components/board/SceneFrame';
 import { verifyLines, verifyWithFailure } from '@/fixtures/session';
-import { expectNoOverflow, narrowViewport } from '@/test/narrow';
+import { verifyTranscript } from '@/fixtures/verify-transcript';
+import { expectFitsTheStage, expectNoOverflow, narrowViewport } from '@/test/narrow';
 import { VerifyTerminal } from './VerifyTerminal';
 
 const meta = {
@@ -8,7 +10,9 @@ const meta = {
   component: VerifyTerminal,
   args: { status: 'done', lines: verifyLines, bundlePath: 'receipts/3f1c7a9b4e2d6058' },
   parameters: {
-    review: { order: ['Verified', 'NotVerified', 'Running', 'BeforeItRuns', 'EmptyBundle', 'Narrow390'] },
+    review: {
+      order: ['InTheFrame', 'Verified', 'NotVerified', 'Running', 'BeforeItRuns', 'EmptyBundle', 'Narrow390'],
+    },
     docs: {
       description: {
         component:
@@ -20,6 +24,28 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+/**
+ * The real thing, in the frame it is filmed in.
+ *
+ * Not a transcript written to fit: `verifyTranscript` is what the CLI printed over the receipt
+ * bundle five nodes produced, and this story is where "it fits on camera" stops being a promise —
+ * `SceneFrame` hides what does not fit, and the check measures the frame rather than the eye
+ * (SUP-1287). The CLI's own suite holds the same transcript to 24 lines of 100 characters.
+ */
+export const InTheFrame: Story = {
+  args: { lines: verifyTranscript, bundlePath: 'recordings/2026-12-31/s-cohort-20261231' },
+  decorators: [
+    (Story) => (
+      <SceneFrame>
+        <div className="flex h-full flex-col justify-center p-16">
+          <Story />
+        </div>
+      </SceneFrame>
+    ),
+  ],
+  play: expectFitsTheStage,
+};
 
 export const Verified: Story = {};
 

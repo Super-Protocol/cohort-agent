@@ -173,28 +173,40 @@ image carries. A recording commits the packs its clouds were deployed with besid
 
 ```
 VERIFIED
-✓ manifest covers 124 file(s) of session s-cohort-20261231
-✓ clinic (clinic.conf-apps.superprotocol.dev): evidence 45ef61b52212… approved by pharma for cloud
-  build build-523-release, signer quote/tdx-azure/hardware-bound
-✓ clinic: 282 span signature(s) verify with receipt key uFcrAWSSbeRg…, bound to evidence
-  45ef61b52212… on clinic.conf-apps.superprotocol.dev
-✓ Cedar decisions replayed: 12 of 12 reproduced from the archived requests and entity sets
-✓ task cc5b337c1ee15183: 2 link(s), depth 1, scope k≥10..20 width≥20, monotone
-✓ clinic: ecdh-psi-p256 run 3cd5d2f6037c3e51, result hash matches the CohortResult provenance
-✓ clinic -> lab-a.conf-apps.superprotocol.dev: ADMITTED at boundary.admitted — Permitted by
-  clinic-aggregates.
-✓ clinic -> lab-b.conf-apps.superprotocol.dev: DECLINED at boundary.responder — No boundary policy
-  permits the proposed exchange.
-✓ clinic -> lab-c.conf-apps.superprotocol.dev: BLOCKED at attestation.digest — digest.not-approved
-! model endpoint signer: not-hardware-bound — the hardware-bound requirement is waived for the
-  Confidential Router only
-  5 node(s), offline re-check against policies/, 0.9 s
+✓ Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 45ef61b52212
+✓ Lab A  lab-a.conf-apps.superprotocol.dev   hardware-bound signer, root pinned, digest 45ef61b52212
+✓ Lab B  lab-b.conf-apps.superprotocol.dev   hardware-bound signer, root pinned, digest 45ef61b52212
+✓ Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, root pinned, digest 45ef61b52212
+✓ 341 span signatures verify, bound to each node's digest, 4 of 5 re-checked against evidence
+✓ Cedar policies replayed, 24 of 24 decisions reproduced
+✓ Passport chains narrow at every link, deepest depth 1
+✓ Clinic  PSI result hash matches the CohortResult provenance
+✓ Clinic -> Pharma  ADMITTED — permitted by clinic-aggregates
+✓ Clinic -> Lab A   ADMITTED — permitted by clinic-aggregates
+✓ Clinic -> Lab B   DECLINED — forbidden by within-passport-ceiling
+✓ Clinic -> Lab C   BLOCKED — digest not approved, 0 bytes of payload
+✓ Lab A -> Clinic   ADMITTED — permitted by clinic-aggregates
+✓ Lab B -> Clinic   DECLINED — no boundary policy permits the proposed exchange
+✓ Pharma -> Clinic  ADMITTED — permitted by clinic-aggregates
+! Root quotes: no TEE evidence to re-check, the pin-time verdict stands, 6 roots
+! Lab C: no archived evidence, no observed key binding — refused, nothing to re-check
+! Model endpoint signer: not hardware-bound, and no archived evidence to re-check
+! 13 approved peers of 4 organizations were not asked in this session
+  5 nodes, 341 spans, offline re-check against anchor/, 0.3 s
 ```
 
-`--verbose` prints every one of the hundreds of individual checks instead of the digest above;
-`--json` prints the whole report, every finding of every step, plus the same lines classified for
-a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `3` INCOMPLETE, and `2` for a
-command that could not run at all.
+That is the whole of the default output — the transcript above is a real one, printed over the
+receipt bundle the end-to-end suite's five nodes produce, held to 24 lines of 100 characters so it
+can be read off a frame (SUP-1287). It is a digest and not a summary: nothing a check refuted,
+nothing a bundle left out and no clause this run could not reach is ever dropped from it. What the
+budget buys is said in fewer words — one line per reason rather than per root, one line per pair of
+parties rather than per exchange, twelve characters of a digest rather than sixty-four, and the
+display names the packs approved instead of three names for the same node.
+
+`--verbose` prints every one of the hundreds of individual checks with every value in full, in the
+order the ten steps ran; `--json` prints the whole report, every finding of every step, plus the
+same lines classified for a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `3`
+INCOMPLETE, and `2` for a command that could not run at all.
 
 Three things about that output are the point.
 

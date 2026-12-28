@@ -46,7 +46,10 @@ export function checkManifest(bundle: Bundle, step: StepRecorder): void {
   }
 
   if (unsafe.length === 0 && mismatched === 0) {
-    step.headline(`manifest covers ${bundle.files.length} file(s) of session ${bundle.manifest.sessionId}`);
+    // A pass rather than one of the scene's lines: step 1 holding is what makes every later line
+    // mean anything, and a reader of the frame learns that from the ten steps under it, not from a
+    // file count. `--verbose` prints it, and a manifest that does not cover the directory fails.
+    step.pass(`manifest covers ${bundle.files.length} file(s) of session ${bundle.manifest.sessionId}`);
   }
 
   // The participants the recording host wrote against the parts actually merged into the

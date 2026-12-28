@@ -35,6 +35,9 @@ export interface SignatureCheckParams {
 export async function checkSignatures(params: SignatureCheckParams): Promise<void> {
   const { bundle, step } = params;
 
+  /** The nodes whose every span verified, and how many spans that was. */
+  const whole = { nodes: [] as string[], spans: 0 };
+
   for (const [node, receipts] of params.byNode) {
     const signatures = signaturesOf(bundle, node);
     if (signatures === undefined) {
@@ -102,12 +105,27 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
       // must not borrow its conclusion: the digest here is one `identity.json` names, and whether
       // a deployment attested to it is a different sentence.
       const attested = params.evidence.verified.has(node);
-      step.headline(
+      step.pass(
         `${node}: ${receipts.length} span signature(s) verify with receipt key ${document.keys.receipt.kid}, bound to ${
           attested ? 'evidence' : 'the digest identity.json names,'
         } ${hexDigest(document.evidenceDigest)} on ${document.hostname}${attested ? '' : ' (not re-checked: no archived evidence)'}`,
       );
+      whole.nodes.push(node);
+      whole.spans += receipts.length;
     }
+  }
+
+  // One line for the lot on camera, because the closing scene's claim is about the session and not
+  // about any one node: every span of it is signed, and every signing key is bound to a deployment
+  // somebody attested to. Where a node's evidence was never archived the line says so by counting
+  // — five nodes signed, four of them re-checked — rather than letting the other four carry it.
+  if (whole.nodes.length > 0) {
+    const attested = whole.nodes.filter((node) => params.evidence.verified.has(node)).length;
+    step.headline(
+      attested === whole.nodes.length
+        ? `${whole.spans} span signatures verify, each bound to its node's evidence`
+        : `${whole.spans} span signatures verify, bound to each node's digest, ${attested} of ${whole.nodes.length} re-checked against evidence`,
+    );
   }
 
   if (params.byNode.size === 0) {

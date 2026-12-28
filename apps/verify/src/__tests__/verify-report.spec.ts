@@ -37,6 +37,7 @@ describe('the verify report', () => {
       participants: ['clinic', 'pharma'],
       startedAt: '2026-12-28T00:00:00.000Z',
       endedAt: '2026-12-28T00:00:10.000Z',
+      spans: 41,
       mode: 'offline',
       trustAnchor: '/repo/policies',
       steps: [step.result()],
@@ -96,7 +97,14 @@ describe('the verify report', () => {
     expect(lines[0]).toBe('VERIFIED');
     expect(lines[1]).toBe('✓ manifest covers 3 file(s) of session s-test');
     expect(lines[2]).toBe('! root quote for recording-cloud-1: not re-checked');
-    expect(lines.at(-1)).toContain('offline re-check against /repo/policies');
+    // The anchor is named rather than pathed on camera: `policies/` is what a reader can clone.
+    expect(lines.at(-1)).toBe('  2 nodes, 41 spans, offline re-check against policies/, 0.9 s');
+    expect(
+      renderText(
+        report((step) => step.pass('a detail')),
+        { verbose: true },
+      ),
+    ).toContain('offline re-check against /repo/policies');
   });
 
   it('marks a missing part like a failure and says which kind in the verdict', () => {
@@ -127,6 +135,108 @@ describe('the verify report', () => {
     expect(linesOf(mixed, { verbose: true }).map((line) => line.text)).toContain(
       'a detail the closing scene does not need',
     );
+  });
+
+  /**
+   * The two forms of one transcript (SUP-1287).
+   *
+   * A step may write a second, shorter wording for the frame, and a family of findings may say its
+   * reason once with a count. What the default form must never do is lose a claim: the tests below
+   * are the two directions of that — the camera wording replaces the line, and `--verbose` still
+   * carries the line it replaced.
+   */
+  describe('the camera wording', () => {
+    it('replaces the line in the default form and keeps it in --verbose', () => {
+      const transcript = report((step) => {
+        step.headline(
+          'clinic (clinic.test): evidence 45ef61b52212ab… approved by pharma',
+          undefined,
+          'Clinic  digest 45ef61b52212',
+        );
+        step.notProven('root quote for cloud-1: cert chain revocation needs Intel collateral', undefined, false);
+        step.notProven('root quote for cloud-2: cert chain revocation needs Intel collateral', undefined, false);
+        step.notProven('Root TCB status and revocation: not proven offline, 2 roots');
+      });
+
+      expect(linesOf(transcript).map((line) => line.text)).toEqual([
+        'VERIFIED',
+        'Clinic  digest 45ef61b52212',
+        'Root TCB status and revocation: not proven offline, 2 roots',
+        expect.stringContaining('offline re-check'),
+      ]);
+      const verbose = linesOf(transcript, { verbose: true }).map((line) => line.text);
+      expect(verbose).toContain('clinic (clinic.test): evidence 45ef61b52212ab… approved by pharma');
+      expect(verbose.filter((line) => line.startsWith('root quote for'))).toHaveLength(2);
+      // Both forms carry the reason and the count: `brief: false` folds a line, never a claim.
+      expect(transcript.notProven).toHaveLength(3);
+    });
+
+    it('reads what is wrong first and what was not reached last', () => {
+      const transcript = report((step) => {
+        step.notProven('a clause this run could not reach');
+        step.headline('a fact the scene is about');
+        step.fail('something that did not hold');
+        step.missing('something the bundle left out');
+      });
+
+      expect(linesOf(transcript).map((line) => `${line.kind}:${line.text}`)).toEqual([
+        'fail:NOT VERIFIED',
+        'fail:something that did not hold',
+        'fail:something the bundle left out',
+        'ok:a fact the scene is about',
+        'warn:a clause this run could not reach',
+        expect.stringContaining('dim:'),
+      ]);
+      // `--verbose` is a transcript of the run and stays in the order the steps ran.
+      expect(linesOf(transcript, { verbose: true })[1]?.text).toBe('a clause this run could not reach');
+    });
+
+    it('wraps the default form to the frame, with the mark keeping its column', () => {
+      const long = `a line about ${'x'.repeat(60)} and ${'y'.repeat(40)} as well`;
+      const lines = renderText(
+        report((step) => step.fail(long)),
+        { columns: 100 },
+      )
+        .trimEnd()
+        .split('\n');
+
+      expect(lines[1]?.startsWith('× a line about')).toBe(true);
+      // Broken between words, so the next word would not have fitted: nothing is cut mid-value.
+      expect(lines[1]?.endsWith('and')).toBe(true);
+      expect(lines[2]?.startsWith('  yyy')).toBe(true);
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(100);
+      // A terminal narrower than the frame is honoured; a wider one is not, because the frame is 100.
+      expect(
+        renderText(
+          report((step) => step.fail(long)),
+          { columns: 400 },
+        ),
+      ).toBe(
+        renderText(
+          report((step) => step.fail(long)),
+          { columns: 100 },
+        ),
+      );
+      // `--verbose` is not wrapped: its lines carry values a reader is copying out.
+      expect(
+        renderText(
+          report((step) => step.fail(long)),
+          { verbose: true },
+        ).split('\n')[1],
+      ).toBe(`× ${long}`);
+    });
+
+    it('never breaks a machine value in half', () => {
+      const digest = 'f'.repeat(120);
+      const lines = renderText(
+        report((step) => step.fail(`a span signed by ${digest}`)),
+        { columns: 100 },
+      )
+        .trimEnd()
+        .split('\n');
+
+      expect(lines[2]).toBe(`  ${digest}`);
+    });
   });
 
   it('classifies every line for the dashboard terminal', () => {

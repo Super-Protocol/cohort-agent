@@ -50,17 +50,25 @@ export type StepId = (typeof STEP_IDS)[number];
 
 export interface Finding {
   status: StepStatus;
-  /** One line, as it is printed. Written for a reader, not for a parser. */
+  /** One line, as `--verbose` prints it: every value in full. Written for a reader, not a parser. */
   line: string;
   /**
-   * Whether this line belongs in the short form.
+   * What the default form does with this finding.
    *
-   * The last scene of the storyboard is a terminal pane read from across a room, so the default
-   * output is a digest: the facts the scene turns on, plus **every** failure, every missing part
-   * and every "not proven" line, because none of those is ever abbreviated. `--verbose` prints
-   * each of the hundreds of individual checks.
+   * The last scene of the storyboard is a terminal pane filmed at 1920x1080, so the default form
+   * is held to 24 lines of 100 characters (SUP-1287): the facts the scene turns on, plus **every**
+   * failure, every missing part and every "not proven" reason, because none of those is ever
+   * abbreviated away. The budget is met by saying the same thing in fewer words, never by
+   * dropping a claim — so a finding may carry a second, shorter wording for the camera:
+   *
+   * - `undefined` — a pass is printed only by `--verbose`; anything else is printed in full.
+   * - `true` — this line is camera-ready as it stands.
+   * - a string — print this instead in the default form. The full line stays in `--verbose`.
+   * - `false` — another finding's camera line carries this one's claim, so printing both would
+   *   say it twice. Only a `not-proven` finding may do this: a failure and a missing part are
+   *   never folded into somebody else's sentence.
    */
-  brief?: true;
+  brief?: true | string | false;
   /** Anything a machine would rather have than the line. */
   detail?: Readonly<Record<string, unknown>>;
 }
@@ -82,6 +90,8 @@ export interface VerifyReport {
   participants: readonly string[];
   startedAt: string;
   endedAt: string;
+  /** Signed spans the bundle carries, over every node. The closing scene counts them out loud. */
+  spans: number;
   /** Whether the clauses that need Intel's collateral, the registry and MAA were attempted. */
   mode: 'offline' | 'online';
   /** Where the officer keys and pinned roots were checked against. */
@@ -123,9 +133,14 @@ export class StepRecorder {
     this.findings.push({ status: 'ok', line, ...(detail ? { detail } : {}) });
   }
 
-  /** A pass the short form keeps: one of the facts the closing scene is about. */
-  headline(line: string, detail?: Readonly<Record<string, unknown>>): void {
-    this.findings.push({ status: 'ok', line, brief: true, ...(detail ? { detail } : {}) });
+  /**
+   * A pass the short form keeps: one of the facts the closing scene is about.
+   *
+   * `brief` is how that fact is put on camera when the full line is longer than a frame: the line
+   * itself keeps every value, the camera wording says the same thing in the budget (SUP-1287).
+   */
+  headline(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string): void {
+    this.findings.push({ status: 'ok', line, brief: brief ?? true, ...(detail ? { detail } : {}) });
   }
 
   fail(line: string, detail?: Readonly<Record<string, unknown>>): void {
@@ -137,9 +152,20 @@ export class StepRecorder {
     this.findings.push({ status: 'missing', line, ...(detail ? { detail } : {}) });
   }
 
-  /** A clause this run could not reach: the network ones, and the printed waiver. */
-  notProven(line: string, detail?: Readonly<Record<string, unknown>>): void {
-    this.findings.push({ status: 'not-proven', line, ...(detail ? { detail } : {}) });
+  /**
+   * A clause this run could not reach: the network ones, and the printed waiver.
+   *
+   * `brief` is the camera wording, or `false` where another finding's camera line already carries
+   * this reason — a family of roots that could not be re-checked prints its reason and its count
+   * once, not once per root.
+   */
+  notProven(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string | false): void {
+    this.findings.push({
+      status: 'not-proven',
+      line,
+      ...(brief === undefined ? {} : { brief }),
+      ...(detail ? { detail } : {}),
+    });
   }
 
   get status(): StepStatus {
@@ -160,6 +186,7 @@ export function reportOf(args: {
   participants: readonly string[];
   startedAt: string;
   endedAt: string;
+  spans: number;
   mode: 'offline' | 'online';
   trustAnchor: string;
   steps: readonly StepResult[];

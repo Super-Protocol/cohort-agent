@@ -16,8 +16,9 @@ import { hashTree, MANIFEST_FILE } from '@cohort-agent/receipts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
+import { CAMERA_COLUMNS, CAMERA_LINES, widthOf } from '../verify/brief.js';
 import { assembleBundle } from '../verify/fetch.js';
-import { renderText } from '../verify/render.js';
+import { renderText, linesOf as transcriptOf } from '../verify/render.js';
 import type { StepId, VerifyReport } from '../verify/report.js';
 import { verifyBundle } from '../verify/verify.js';
 
@@ -170,6 +171,87 @@ describe('verify over a session the cohort produced', () => {
     expect(report.verdict).toBe('VERIFIED');
     expect(report.sessionId).toBe(SESSION_ID);
     expect([...report.participants]).toEqual([...ORGANIZATIONS].sort());
+  });
+
+  /**
+   * The default form against the frame it is filmed in (SUP-1287).
+   *
+   * `SceneFrame` is 1920x1080 and hides what does not fit, so the budget is 24 lines of 100
+   * characters — measured here over the transcript of a real five-node session rather than over a
+   * fixture written to fit. Nothing is dropped to get there: every `!` line of this run is still on
+   * the frame, with its reason and its count.
+   */
+  describe('the default form, in the frame the closing scene is filmed in', () => {
+    const camera = () => renderText(report, { columns: CAMERA_COLUMNS }).trimEnd().split('\n');
+
+    it('fits 24 lines of 100 characters', () => {
+      const lines = camera();
+      const transcript = lines.join('\n');
+      expect(lines.length, transcript).toBeLessThanOrEqual(CAMERA_LINES);
+      for (const line of lines) expect(widthOf(line), line).toBeLessThanOrEqual(CAMERA_COLUMNS);
+      expect(lines[0]).toBe('VERIFIED');
+    });
+
+    it('shortens a deployment digest to twelve characters and keeps the hostname whole', () => {
+      const evidence = camera().filter((line) => line.includes('hardware-bound signer'));
+      expect(evidence).toHaveLength(4);
+      for (const line of evidence) {
+        expect(line).toMatch(/ digest [0-9a-f]{12}$/);
+        expect(line).toContain('.conf-apps.superprotocol.dev');
+      }
+      // No 64-character digest, key or span id survives into the frame; `--verbose` has them all.
+      expect(camera().join('\n')).not.toMatch(/[0-9a-f]{20,}/);
+      expect(renderText(report, { verbose: true })).toMatch(/[0-9a-f]{64}/);
+    });
+
+    it('prints one line per pair of parties, in the names their packs approved', () => {
+      const pairs = camera().filter((line) => / -> /.test(line));
+      expect(pairs.filter((line) => line.includes('Clinic -> Pharma'))).toHaveLength(1);
+      expect(pairs.filter((line) => line.includes('Clinic -> Lab C'))).toHaveLength(1);
+      expect(pairs.some((line) => line.includes('BLOCKED — digest not approved, 0 bytes of payload'))).toBe(true);
+      expect(pairs.some((line) => line.includes('DECLINED — forbidden by within-passport-ceiling'))).toBe(true);
+      // Every exchange is still checked and still printed: four rounds of `clinic -> pharma` and all.
+      const verbose = renderText(report, { verbose: true }).split('\n');
+      expect(verbose.filter((line) => line.includes('clinic -> pharma.conf-apps')).length).toBeGreaterThan(1);
+    });
+
+    it('folds a family of unreachable clauses into its reason and its count', () => {
+      const roots = camera().filter((line) => line.startsWith('! Root'));
+      expect(roots).toHaveLength(1);
+      expect(roots[0]).toMatch(/6 roots$/);
+      // The six per-root lines, and the OID each of them names, are one flag away.
+      expect(report.notProven.filter((line) => line.startsWith('root quote for'))).toHaveLength(6);
+      expect(renderText(report, { verbose: true })).toContain('0.6.9.42.840.113741.1337.6');
+    });
+
+    it('keeps every unproven claim of this run on the frame', () => {
+      const unproven = camera()
+        .filter((line) => line.startsWith('! '))
+        .join('\n');
+      expect(unproven).toContain('Lab C: no archived evidence, no observed key binding');
+      expect(unproven).toContain('Model endpoint signer: not hardware-bound');
+      expect(unproven).toMatch(/were not asked in this session/);
+    });
+
+    it('closes with what the run cost and what it was held to', () => {
+      expect(camera().at(-1)).toMatch(/^ {2}5 nodes, \d+ spans, offline re-check against \S+\/, \d+\.\d s$/);
+    });
+
+    /**
+     * The transcript the dashboard's `VerifyTerminal` story is reviewed against.
+     *
+     * `COHORT_VERIFY_LINES_OUT=apps/dashboard/src/fixtures/verify-transcript.json` writes the lines
+     * this run classified, so the story mounts the CLI's own output rather than a hand-written
+     * imitation of it (SUP-1287). Off by default: a test run must not edit the repository.
+     */
+    it('hands the dashboard the lines it classified', async () => {
+      const lines = transcriptOf(report);
+      expect(lines.length).toBeGreaterThan(10);
+      expect(lines.every((line) => line.text.length > 0)).toBe(true);
+      expect(lines[0]).toEqual({ kind: 'headline', text: 'VERIFIED' });
+      const out = process.env.COHORT_VERIFY_LINES_OUT;
+      if (out !== undefined) await writeFile(out, `${JSON.stringify(lines, null, 2)}\n`, 'utf8');
+    });
   });
 
   it('runs offline, in about a second', () => {

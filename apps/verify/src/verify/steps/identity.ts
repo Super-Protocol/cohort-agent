@@ -4,6 +4,7 @@ import {
   identityHashOf,
   verifyIdentityDocument,
 } from '@cohort-agent/peer-attestation';
+import type { DisplayNames } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
@@ -12,6 +13,8 @@ import type { EvidenceOutcome } from './evidence.js';
 export interface IdentityCheckParams {
   bundle: Bundle;
   step: StepRecorder;
+  /** One name per party on screen (SUP-1287). */
+  names: DisplayNames;
   /** Node name to the hostname its part names. */
   hosts: ReadonlyMap<string, string>;
   /** Every receipt in the bundle, from every node. */
@@ -87,6 +90,28 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
 }
 
 /**
+ * What a node nobody admitted leaves behind, in one line.
+ *
+ * A peer refused at the digest step — the storyboard's Lab C — was refused before there was
+ * anything to archive: no deployment collected its evidence and no peer recorded fetching its
+ * identity document. Both are absences by the rule rather than defects of the bundle, and a reader
+ * of the frame is owed the conclusion rather than the two files it was derived from.
+ */
+function nothingRecheckedLine(
+  args: IdentityCheckParams & { node: string },
+  found: { archived: boolean; observed: boolean },
+): string {
+  const gaps = [
+    ...(found.archived ? [] : ['no archived evidence']),
+    ...(found.observed ? [] : ['no observed key binding']),
+  ];
+  // Only a node no admitted session names was refused that early. Where the bundle *had* to carry
+  // the evidence, step 2's `×` line is the sentence, and this one must not call it a refusal.
+  const refused = !found.archived && !found.observed && !args.evidence.required.has(args.node);
+  return `${args.names.ofNode(args.node)}: ${gaps.join(', ')}${refused ? ' — refused, nothing to re-check' : ''}`;
+}
+
+/**
  * The other half of the cycle: some *other* node's signed span recording this document.
  *
  * `handshake.peer.identity` carries the hash of the document the observer fetched; the
@@ -122,11 +147,25 @@ async function checkObservation(
       receipt.name === 'handshake.peer.identity' &&
       text(receipt.attributes['peer.hostname']) === hostname,
   );
+  const archived = args.evidence.verified.has(node);
   if (observers.length === 0) {
     step.notProven(
       `${node}: no other node's receipts record having fetched ${hostname}'s identity document, so its key binding is not attested by observation here`,
+      undefined,
+      nothingRecheckedLine(args, { archived, observed: false }),
     );
     return;
+  }
+
+  // Observed, and with no archived evidence to hold the observation to. Step 2 has said so about
+  // the evidence; this is the camera line that says what it means for this node, because on a frame
+  // the two absences are one sentence (SUP-1287).
+  if (!archived) {
+    step.notProven(
+      `${node}: no archived Deployment Evidence of it travels in this bundle, so the digest and the leaf its receipts name were not re-checked against a deployment`,
+      undefined,
+      nothingRecheckedLine(args, { archived, observed: true }),
+    );
   }
 
   for (const observer of observers) {

@@ -99,35 +99,56 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
     );
   }
 
-  // The waiver, spelled out whatever the rest of the step concluded (ADR-001 item 6).
-  if (/not-hardware-bound|not recorded/.test(binding)) {
+  // The waiver, spelled out whatever the rest of the step concluded (ADR-001 item 6). The endpoint's
+  // own evidence is replayed first so that the waiver can say, on one line, both of the things this
+  // run could not establish about the endpoint — a frame has no room for a line each, and ADR-008
+  // asks for "not hardware-bound" in words where the receipt carries an enum.
+  const waived = /not-hardware-bound|not recorded/.test(binding);
+  const archived = await replayEndpointEvidence({ ...args, host, foldAbsence: waived });
+  if (waived) {
     step.notProven(
       `model endpoint signer: ${binding} — the hardware-bound requirement is waived for the Confidential Router only`,
+      { signerBinding: binding },
+      `Model endpoint signer: ${signerWords(binding)}${archived ? '' : ', and no archived evidence to re-check'}`,
     );
   } else {
-    step.headline(`model endpoint signer: ${binding}`);
+    step.headline(`model endpoint signer: ${binding}`, { signerBinding: binding });
   }
-
-  await replayEndpointEvidence({ ...args, host });
 }
 
-/** The endpoint's own archived evidence, when the bundle carries it. */
-async function replayEndpointEvidence(args: ModelCheckParams & { host: string }): Promise<void> {
+/** The enum a receipt records, in the words ADR-008 asks the transcript to use. */
+function signerWords(binding: string): string {
+  if (/not-hardware-bound/.test(binding)) return 'not hardware-bound';
+  if (/not recorded/.test(binding)) return 'not recorded in the receipts';
+  return binding;
+}
+
+/**
+ * The endpoint's own archived evidence, when the bundle carries it.
+ *
+ * Answers whether it was there, so the waiver above can fold the absence into its own line rather
+ * than spending a second one on it.
+ */
+async function replayEndpointEvidence(
+  args: ModelCheckParams & { host: string; foldAbsence: boolean },
+): Promise<boolean> {
   const { bundle, step, host } = args;
   const file = BUNDLE.evidenceBundle(host);
   const evidenceText = bundle.text(file);
   if (evidenceText === undefined) {
     step.notProven(
       `${file} is not in the bundle, so the model endpoint's evidence rests on the receipt that recorded it`,
+      undefined,
+      args.foldAbsence ? false : 'Model endpoint: no archived evidence, only the receipt that recorded it',
     );
-    return;
+    return false;
   }
 
   try {
     JSON.parse(evidenceText);
   } catch (cause) {
     step.fail(`${file} is not JSON: ${messageOf(cause)}`);
-    return;
+    return true;
   }
 
   // The roots step 2 accepted, not every PEM under `trust/`: step 2 refuses a root no officer-signed
@@ -136,7 +157,7 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
   const roots = args.evidence.roots;
   if (roots.length === 0) {
     step.notProven(`${file}: the bundle pins no root to check the model endpoint's evidence against`);
-    return;
+    return true;
   }
 
   const leafPem = bundle.text(BUNDLE.evidenceTlsLeaf(host));
@@ -146,7 +167,7 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
       observedTlsFingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(leafPem).rawData));
     } catch (cause) {
       step.fail(`${BUNDLE.evidenceTlsLeaf(host)} does not parse: ${messageOf(cause)}`);
-      return;
+      return true;
     }
   }
 
@@ -165,14 +186,15 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
     // A finding, like the same call in step 2: a bundle that makes the platform verifier throw
     // must not cost the reader the nine steps that already ran.
     step.fail(`${file}: the platform verifier threw: ${messageOf(cause)}`);
-    return;
+    return true;
   }
   if (!result.ok) {
     step.fail(`${file}: the model endpoint's evidence does not verify (${result.stage}): ${result.reason}`);
-    return;
+    return true;
   }
   const payload = result.payload as DeploymentEvidencePayload;
   step.pass(
     `${host}: archived evidence ${hexDigest(payload.evidenceDigest)} verifies against ${result.matchedRoot.name}, signer ${encodeSignerBinding(result.signerBinding)}`,
   );
+  return true;
 }
