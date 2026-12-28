@@ -115,8 +115,24 @@ export const copy = {
     sizesNote: 'Set sizes are inferable from message lengths and are not claimed to be hidden.',
     resultLabel: 'Matches',
     resultHashLabel: 'Result hash',
+    /** The version of the library that ran the protocol, from `psi.library_version`. */
+    libraryLabel: 'PSI library',
     running: 'Running',
     idle: 'Not started',
+    /**
+     * A finished run with no count on this side, and the four lines that say so without
+     * contradicting the rounds and the result hash beside them (SUP-1284).
+     *
+     * `Not started` used to serve every one of these states, so a laboratory's board claimed the
+     * matching had not begun on a run that had completed two rounds. A run that is over says
+     * which kind of nothing it has: the server half of ECDH-PSI produces no output at all, and a
+     * node that ran the client half and reported no count is a node whose screen says exactly
+     * that rather than borrowing the protocol's answer.
+     */
+    serverHalf: 'None — this side ran the server half',
+    unreported: 'Not reported by this node',
+    noResultHash: 'No result on this side',
+    peerBucketElsewhere: 'On the peer’s own receipt',
   },
 
   passport: {

@@ -2,7 +2,7 @@ import { Identifier } from '@/components/primitives/Identifier';
 import { Eyebrow, Panel, PanelTitle } from '@/components/primitives/Panel';
 import { copy } from '@/copy/dashboard';
 import { cn } from '@/lib/cn';
-import { formatCohortSize } from '@/lib/identifiers';
+import { formatCohortSize, formatShareRange } from '@/lib/identifiers';
 import type { CohortResultState } from '@/lib/session';
 
 /**
@@ -65,7 +65,7 @@ export function CohortResultCard({ result, className }: { result?: CohortResultS
             <Eyebrow>{copy.result.dropoutLabel}</Eyebrow>
             <p className="font-mono text-sm break-all text-foreground">{result.dropoutFactor.criterionId}</p>
             <p className="font-mono text-sm tabular-nums text-muted-foreground">
-              {`${result.dropoutFactor.share.low}\u2013${result.dropoutFactor.share.high}%`}
+              {formatShareRange(result.dropoutFactor.share)}
             </p>
           </div>
         ) : null}

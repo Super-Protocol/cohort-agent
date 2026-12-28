@@ -223,6 +223,8 @@ export const perimeterResult: PerimeterState = {
 export const psiDone: PsiState = {
   status: 'done',
   protocol: 'ecdh-psi, cardinality only',
+  libraryVersion: '2.0.6',
+  side: 'client',
   round: 2,
   totalRounds: 2,
   selfSizeBucket: '1k–2k',
@@ -231,9 +233,28 @@ export const psiDone: PsiState = {
   resultHash: '2b7c4e81d93a5f06',
 };
 
+/**
+ * The same run from the laboratory's side.
+ *
+ * The server half of ECDH-PSI is given no output, so there is no count and no result hash to
+ * carry — and the peer's own set size is on the peer's own receipt, which this board does not
+ * read. Every absence on this panel is one the protocol produced.
+ */
+export const psiLaboratory: PsiState = {
+  status: 'done',
+  protocol: 'ecdh-psi, cardinality only',
+  libraryVersion: '2.0.6',
+  side: 'server',
+  round: 2,
+  totalRounds: 2,
+  selfSizeBucket: '100–1k',
+};
+
 export const psiRunning: PsiState = {
   status: 'running',
   protocol: 'ecdh-psi, cardinality only',
+  libraryVersion: '2.0.6',
+  side: 'client',
   round: 1,
   totalRounds: 2,
   selfSizeBucket: '1k–2k',
@@ -273,7 +294,9 @@ export const passport: PassportScopeState = {
 
 export const resultRange: CohortResultState = {
   cohortSize: { kind: 'range', low: 40, high: 60, width: 20 },
-  dropoutFactor: { criterionId: 'biomarker.x.presence', share: { low: 30, high: 40 } },
+  /* The share as the message carries it: a fraction of 1, bucketed by the gateway. The card
+     renders it as `30–40%`. */
+  dropoutFactor: { criterionId: 'biomarker.x.presence', share: { low: 0.3, high: 0.4 } },
   provenance: {
     policyHash: 'b907e4c1d5a28f36019b7c4e2a6d8f05',
     psiResultHash: '2b7c4e81d93a5f06',
@@ -349,6 +372,71 @@ export const boardResult: BoardState = {
   perimeter: perimeterResult,
   psi: psiDone,
   passport,
+  result: resultRange,
+};
+
+/**
+ * A laboratory's board: the run it took part in, and no answer.
+ *
+ * Its session never reaches the result act — it emits no `CohortResult`, because the answer is
+ * the requester's to report onward — so the exchange panel sits in the act the node is actually
+ * in. This is the storyboard's "the laboratory shows the same run with no result" (SUP-1284).
+ */
+export const boardLaboratory: BoardState = {
+  header,
+  act: 'question',
+  organizations: [clinic, labA],
+  peers: [],
+  perimeter: {
+    nodeName: 'Lab A',
+    nodeHostname: labA.hostname,
+    inside: [],
+    crossing: [
+      {
+        direction: 'out',
+        schema: 'PsiRound',
+        hash: '07a5cbb899ab01e4',
+        k: 10,
+        width: 20,
+        summary: 'Round 2 of the protocol, one sealed payload.',
+      },
+    ],
+  },
+  psi: psiLaboratory,
+};
+
+/**
+ * The requester's board: the answer, and nothing beside it.
+ *
+ * The sponsor holds no passport of its own and runs no intersection, so the act has one column
+ * and the cohort size takes the frame — which is the scene the arc exists to produce.
+ */
+export const boardResultRequester: BoardState = {
+  header,
+  act: 'result',
+  organizations: [pharma, clinic],
+  peers: [],
+  perimeter: {
+    nodeName: 'Pharma',
+    nodeHostname: pharma.hostname,
+    inside: [],
+    crossing: [
+      {
+        direction: 'out',
+        schema: 'CohortCriteria',
+        hash: 'a1c7490e5b2d836f',
+        k: 10,
+        width: 20,
+        summary: 'Three criteria, three attribute classes, purpose: cohort feasibility.',
+      },
+      {
+        direction: 'in',
+        schema: 'CohortResult',
+        hash: '5e9b31c7a248d06f',
+        summary: 'Cohort size 40–60. Main dropout factor: biomarker.x.presence, 30–40%.',
+      },
+    ],
+  },
   result: resultRange,
 };
 

@@ -333,6 +333,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${assessment.exchangeHash}: no laboratory completed a PSI run; nothing is reported`);
       return;
     }
+    // The cardinality the intersection returned, for this node's own screen. No receipt carries
+    // it — `psi.run` records its hash, because the number is what the egress gateway rounds and
+    // thresholds before anything may carry it out (architecture 5.4) — so the side the protocol
+    // gives it to is the side that has to state it (SUP-1284).
+    this.projection.psiMatched(answered.cardinality);
     await this.#reportCohortResult(inbound, assessment, {
       count: answered.cardinality,
       psiResultHash: answered.resultHash,
@@ -522,6 +527,13 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     });
     if (sent.decision === 'reject') {
       this.#logger.warn(`the egress gateway refused the cohort result: ${sent.rule} — ${sent.reason}`);
+      return;
+    }
+    // What actually crossed, which is the gateway's payload and not the draft above: the bucket of
+    // the admitted width, or the suppression marker below the admitted `k`. Kept so this node's
+    // own screen can show the answer it released (SUP-1284).
+    if (sent.payload.messageType === 'CohortResult') {
+      this.sessions.recordCohortResult('out', sent.payload);
     }
   }
 

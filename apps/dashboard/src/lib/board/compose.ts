@@ -4,6 +4,7 @@ import type {
   BoardAct,
   BoardState,
   CedarDiagnostic,
+  CohortResultState,
   CrossingMessage,
   HandshakeStep,
   HandshakeStepId,
@@ -114,6 +115,8 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
   if (psi !== null) board.psi = psi;
   const passport = passportState(own);
   if (passport !== null) board.passport = passport;
+  const result = resultState(own);
+  if (result !== null) board.result = result;
 
   board.act = actOf(board, own);
   return board;
@@ -129,6 +132,10 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
  */
 function actOf(board: BoardState, own: NodeSessionState): BoardAct {
   if (board.verify !== undefined) return 'proof';
+  // A result crossed this boundary, in either direction. The requester is the side the answer is
+  // *for*, and it emits no `CohortResult` of its own — reading only the outbound crossing left the
+  // one board the whole arc is addressed to stuck in an earlier act (SUP-1284).
+  if (board.result !== undefined) return 'result';
   if (own.crossings.some((crossing) => crossing.direction === 'out' && crossing.schema === 'CohortResult')) {
     return 'result';
   }
@@ -477,10 +484,62 @@ function psiState(own: NodeSessionState): PsiState | null {
     round: own.psi.rounds.completed,
     totalRounds: own.psi.rounds.total,
   };
+  if (own.psi.libraryVersion !== undefined) state.libraryVersion = own.psi.libraryVersion;
+  if (own.psi.side !== undefined) state.side = own.psi.side;
   if (own.psi.selfSizeBucket !== undefined) state.selfSizeBucket = own.psi.selfSizeBucket;
   if (own.perimeter?.psiMatches !== undefined) state.matches = own.perimeter.psiMatches;
   if (own.psi.resultHash !== undefined) state.resultHash = own.psi.resultHash;
   return state;
+}
+
+/**
+ * The answer, from the `CohortResult` that crossed this node's boundary.
+ *
+ * The node records the message the egress gateway produced — on the side that released it and on
+ * the side that received it — so the range on screen is the range that crossed and nothing here
+ * computes one. There is no path from the exact count to this card: the count is inside the
+ * perimeter, the gateway is the one thing that bounds it, and a board that banded it again could
+ * put a number on screen the receipt does not carry.
+ *
+ * `null` until a result has crossed, which is what keeps the result act out of a session that has
+ * not produced one.
+ */
+function resultState(own: NodeSessionState): CohortResultState | null {
+  const crossed = own.perimeter?.cohortResult;
+  if (crossed === undefined) return null;
+  const state: CohortResultState = {
+    cohortSize: { ...crossed.cohortSize },
+    provenance: {
+      policyHash: crossed.provenance.policyHash,
+      receiptSpanIds: [...crossed.provenance.receiptSpanIds],
+    },
+  };
+  if (crossed.provenance.psiResultHash !== undefined) {
+    state.provenance.psiResultHash = crossed.provenance.psiResultHash;
+  }
+  const main = mainDropoutFactor(crossed.dropoutFactor);
+  if (main !== undefined) state.dropoutFactor = main;
+  return state;
+}
+
+/**
+ * The card names one dropout factor and calls it the main one, so the main one is what it is
+ * handed: the criterion that removed the largest share of the candidates still standing.
+ *
+ * Chosen by share and not by position. The message lists the factors in the order the agent
+ * evaluated its criteria, which is the order of the study brief — so taking the first would call
+ * whichever criterion happened to be written first "the main dropout factor", which is a claim
+ * about the cohort that nothing measured.
+ */
+function mainDropoutFactor(
+  factors: readonly { criterionId: string; share: { low: number; high: number } }[],
+): CohortResultState['dropoutFactor'] {
+  const main = [...factors].sort(
+    (left, right) => right.share.high - left.share.high || right.share.low - left.share.low,
+  )[0];
+  return main === undefined
+    ? undefined
+    : { criterionId: main.criterionId, share: { low: main.share.low, high: main.share.high } };
 }
 
 function passportState(own: NodeSessionState): PassportScopeState | null {
