@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { CAMERA_COLUMNS, CAMERA_LINES, plural, widthOf } from './brief.js';
+import { CAMERA_COLUMNS, CAMERA_LINES, type Enumeration, FOLD_ORDER, plural, widthOf } from './brief.js';
 import type { Finding, StepStatus, VerifyReport } from './report.js';
 
 /**
@@ -23,6 +23,16 @@ export interface VerifyLine {
    * from the text of a line.
    */
   tone?: 'ok' | 'warn' | 'fail';
+}
+
+/**
+ * A classified line with the fold it takes part in, which is the renderer's business and not the
+ * dashboard's: `VerifyLine` is the contract a component reads, and an enumeration's group key is
+ * spent deciding what reaches the frame before any line is handed over.
+ */
+interface Classified extends VerifyLine {
+  group?: Enumeration;
+  collapsed?: string;
 }
 
 const MARK: Record<VerifyLine['kind'], string> = {
@@ -70,7 +80,7 @@ export interface RenderOptions {
  * and "against the roots this repository publishes" are both claims the scene makes.
  */
 export function linesOf(report: VerifyReport, options: RenderOptions = {}): VerifyLine[] {
-  const body: VerifyLine[] = [];
+  const body: Classified[] = [];
   const said = new Set<string>();
 
   for (const step of report.steps) {
@@ -89,15 +99,25 @@ export function linesOf(report: VerifyReport, options: RenderOptions = {}): Veri
         if (said.has(`${kind}\u0000${text}`)) continue;
         said.add(`${kind}\u0000${text}`);
       }
-      body.push({ kind, text });
+      body.push({
+        kind,
+        text,
+        ...(finding.group === undefined ? {} : { group: finding.group }),
+        ...(finding.collapsed === undefined ? {} : { collapsed: finding.collapsed }),
+      });
     }
   }
 
   return [
     headlineOf(report),
-    ...(options.verbose === true ? body : grouped(body)),
+    ...(options.verbose === true ? body.map(plainLine) : grouped(body)),
     { kind: 'dim', text: summaryOf(report, options) },
   ];
+}
+
+/** The line as the dashboard and `--json` get it: no fold bookkeeping. */
+function plainLine({ group, collapsed, ...line }: Classified): VerifyLine {
+  return line;
 }
 
 /**
@@ -108,16 +128,20 @@ export function linesOf(report: VerifyReport, options: RenderOptions = {}): Veri
  * so the `×` lines come first whatever step found them, the `✓` lines follow in the steps' order,
  * and the `!` lines close, where "what this run could not reach" belongs (SUP-1287).
  */
-function grouped(body: readonly VerifyLine[]): VerifyLine[] {
+function grouped(body: readonly Classified[]): VerifyLine[] {
   const of = (...kinds: Array<VerifyLine['kind']>) => body.filter((line) => kinds.includes(line.kind));
   const failures = of('fail');
   const holds = of('ok');
   const unproven = of('warn', 'headline', 'dim');
-  return [...failures, ...abridged(holds, failures.length + unproven.length), ...unproven];
+  return [
+    ...failures.map(plainLine),
+    ...abridged(holds, failures.length + unproven.length),
+    ...unproven.map(plainLine),
+  ];
 }
 
 /**
- * The passes a frame has room for, and a counted line in place of the rest.
+ * The passes a frame has room for: the enumerations folded whole, and a counted line after that.
  *
  * A VERIFIED bundle fits: SUP-1287 measured it, and the wordings are built to the budget. A hostile
  * one need not — a swapped policy set refuses eleven decisions, and an identity document that does
@@ -126,28 +150,74 @@ function grouped(body: readonly VerifyLine[]): VerifyLine[] {
  * wrong and for what this run could not reach, and a transcript that abbreviated those away to keep
  * a pass on screen would be the one failure mode this tool exists to rule out.
  *
- * So the passes give way, from the end, and the frame says how many and where to read them. The
- * count is the honest part: `SceneFrame` hides what does not fit without saying so, and a frame
- * that quietly lost three lines to CSS is a frame nobody can check (Design Engineer, SUP-1289).
+ * So the passes give way, and the order they give way in is the claim this function makes
+ * (SUP-1290). First the enumerations, each folded **whole** to the one line its step wrote for it,
+ * in `FOLD_ORDER`: seven pair-of-parties lines become `7 exchanges replayed: 4 ADMITTED, 2 DECLINED,
+ * 1 BLOCKED`, which recovers six lines and is a claim rather than an ellipsis. A single claim — the
+ * roots, the span signatures, Cedar, the passports, the PSI hash — is a whole category of check and
+ * gives way only after both enumerations have folded and the frame still overruns.
+ *
+ * Then, and only then, the counted line, which is the honest part: `SceneFrame` hides what does not
+ * fit without saying so, and a frame that quietly lost three lines to CSS is a frame nobody can
+ * check (Design Engineer, SUP-1289). By the time it appears it is standing in for whole categories,
+ * which is exactly the case the reader must be told about.
  *
  * A bundle whose failures alone outrun the frame is left to overflow: at that point the default
  * form is the wrong form for it, and dropping a failure to fit would be worse than a long
  * transcript.
  */
-function abridged(holds: readonly VerifyLine[], others: number): VerifyLine[] {
+function abridged(holds: readonly Classified[], others: number): VerifyLine[] {
   // The verdict and the closing summary, which are not findings and are never dropped.
-  const room = CAMERA_LINES - 2 - others;
   // `Math.max` because a frame the failures have already filled has no room to give: there is then
-  // nothing to abridge, and "0 passing checks not on this frame" is not a line anybody needs.
-  if (holds.length <= Math.max(room, 0)) return [...holds];
-  const kept = holds.slice(0, Math.max(room - 1, 0));
+  // nothing to abridge, and "and 0 more passing checks" is not a line anybody needs.
+  const room = Math.max(CAMERA_LINES - 2 - others, 0);
+  let block: Pass[] = holds.map((line) => ({ line, stands: 1 }));
+  for (const enumeration of FOLD_ORDER) {
+    if (block.length <= room) break;
+    block = foldedWhole(block, enumeration);
+  }
+  if (block.length <= room) return block.map((pass) => plainLine(pass.line));
+
+  const kept = block.slice(0, Math.max(room - 1, 0));
+  const dropped = block.slice(kept.length).reduce((count, pass) => count + pass.stands, 0);
   return [
-    ...kept,
+    ...kept.map((pass) => plainLine(pass.line)),
     {
       kind: 'dim',
-      text: `${plural(holds.length - kept.length, 'passing check')} not on this frame; --verbose prints them`,
+      // "and", because the line's job is to say that the block above it is cut rather than to make
+      // an aside about a count. It stays `dim` and unmarked: a `✓` here would be claiming the
+      // passes it is standing in for (Design Engineer, review of PR #37).
+      text: `and ${plural(dropped, 'more passing check')}; --verbose prints them`,
     },
   ];
+}
+
+/** A pass on the frame, and how many of them it speaks for once a fold has happened. */
+interface Pass {
+  line: Classified;
+  stands: number;
+}
+
+/**
+ * One enumeration, folded to the single line its step wrote for the set.
+ *
+ * In the place its first instance held, so the pass block stays in step order, and only where there
+ * is something to fold: a set of one is already one line, and `1 exchange replayed: 1 ADMITTED` says
+ * less than the exchange itself does. A group whose step wrote no collapsed line cannot fold, and
+ * the frame then falls through to the counted line.
+ */
+function foldedWhole(block: readonly Pass[], enumeration: Enumeration): Pass[] {
+  const members = block.filter((pass) => pass.line.group === enumeration);
+  const collapsed = members.find((pass) => pass.line.collapsed !== undefined)?.line.collapsed;
+  if (members.length < 2 || collapsed === undefined) return [...block];
+  const fold: Pass = {
+    line: { kind: 'ok', text: collapsed },
+    stands: members.reduce((count, pass) => count + pass.stands, 0),
+  };
+  return block.flatMap((pass) => {
+    if (pass.line.group !== enumeration) return [pass];
+    return pass === members[0] ? [fold] : [];
+  });
 }
 
 /**

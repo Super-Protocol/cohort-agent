@@ -206,6 +206,14 @@ that reads the same on every node's line said once for the run, and the display 
 approved instead of three names for the same node. The verdict is the one line with no mark on it:
 `✓`, `!` and `×` are the three checks, and VERIFIED, INCOMPLETE and NOT VERIFIED are not checks.
 
+A broken bundle has more to say than a verified one, and where a frame cannot hold all of it the
+passes give way — never a `×` and never a `!` line. They give way in an order: an enumeration folds
+**whole**, to its own count, before any single claim does. The seven pair-of-parties lines become
+`✓ 7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED` and the four node lines become
+`✓ 4 nodes, hardware-bound signers, one digest 45ef61b52212`, because four of seven exchanges on a
+frame reads as all of them there were — and only after both have folded does a frame say
+`and 3 more passing checks; --verbose prints them` (SUP-1290).
+
 `--verbose` prints every one of the hundreds of individual checks with every value in full, in the
 order the ten steps ran; `--json` prints the whole report, every finding of every step, plus the
 same lines classified for a machine. The exit code is the verdict: `0` VERIFIED, `1` FAILED, `3`

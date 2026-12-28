@@ -1,3 +1,5 @@
+import type { Enumeration } from './brief.js';
+
 /**
  * What `verify` concluded, as a value rather than as printed text.
  *
@@ -79,6 +81,23 @@ export interface Finding {
    * used to take the folded claim off the frame with it (SUP-1289).
    */
   fold?: string;
+  /**
+   * The enumeration this finding is one instance of, where a step enumerates a set (SUP-1290).
+   *
+   * Two kinds of line share the pass block, and a frame that runs out has to tell them apart: a
+   * single claim is a whole category of check, while these are instances of one. Saying which is
+   * the step's job and not the renderer's — `abridged()` sees a string and a kind, and recognising
+   * a pair-of-parties line by its text is exactly what this field exists to make unnecessary.
+   */
+  group?: Enumeration;
+  /**
+   * The one line that stands for this finding's whole enumeration, where the frame cannot hold it.
+   *
+   * Written by the step, over the set, and only once the set is known: `4 nodes, hardware-bound
+   * signers, one digest 45ef61b52212` is not a claim the second node's line could have made. Every
+   * member of the group carries it, so the fold does not depend on which of them is read.
+   */
+  collapsed?: string;
   /** Anything a machine would rather have than the line. */
   detail?: Readonly<Record<string, unknown>>;
 }
@@ -149,8 +168,26 @@ export class StepRecorder {
    * `brief` is how that fact is put on camera when the full line is longer than a frame: the line
    * itself keeps every value, the camera wording says the same thing in the budget (SUP-1287).
    */
-  headline(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string): void {
-    this.findings.push({ status: 'ok', line, brief: brief ?? true, ...(detail ? { detail } : {}) });
+  headline(line: string, detail?: Readonly<Record<string, unknown>>, brief?: string, group?: Enumeration): void {
+    this.findings.push({
+      status: 'ok',
+      line,
+      brief: brief ?? true,
+      ...(group === undefined ? {} : { group }),
+      ...(detail ? { detail } : {}),
+    });
+  }
+
+  /**
+   * The line a whole enumeration folds to, for the frame that cannot hold its lines (SUP-1290).
+   *
+   * Said after the lines it stands for, because it is a claim about the set rather than about any
+   * one of them — how many exchanges were replayed and how they came out is not knowable while the
+   * second one is still being checked. A group whose step never collapses it is an enumeration the
+   * frame cannot fold, and the frame then gives way the way it did before: a counted line.
+   */
+  collapse(group: Enumeration, collapsed: string): void {
+    for (const finding of this.findings) if (finding.group === group) finding.collapsed = collapsed;
   }
 
   /**

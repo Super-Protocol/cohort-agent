@@ -294,9 +294,9 @@ describe('the verify report', () => {
      * What gives way when a hostile bundle has more to say than a frame holds (SUP-1289).
      *
      * Never a `×` and never a `!`: a reader of a NOT VERIFIED frame came for what is wrong and for
-     * what this run could not reach. The passes give way, from the end, and the frame says how many
-     * and where to read them — `SceneFrame` hides what does not fit without saying so, and a frame
-     * that quietly lost three lines to CSS is a frame nobody can check.
+     * what this run could not reach. The passes give way, and the frame says how many and where to
+     * read them — `SceneFrame` hides what does not fit without saying so, and a frame that quietly
+     * lost three lines to CSS is a frame nobody can check.
      */
     it('abridges the passes rather than the failures when the frame runs out', () => {
       const transcript = report((step) => {
@@ -310,11 +310,136 @@ describe('the verify report', () => {
       expect(lines.map((line) => line.kind).filter((kind) => kind === 'fail')).toEqual(['fail']);
       expect(lines.map((line) => line.kind).filter((kind) => kind === 'warn')).toEqual(['warn']);
       expect(lines.at(-4)?.text).toBe('a fact the scene is about, number 18');
-      expect(lines.at(-3)).toEqual({ kind: 'dim', text: '11 passing checks not on this frame; --verbose prints them' });
+      // "and", because this line's job is to say the block above it is cut rather than to make an
+      // aside about a count; `dim` and unmarked, because a `✓` would claim the passes it stands in
+      // for (Design Engineer, review of PR #37).
+      expect(lines.at(-3)).toEqual({ kind: 'dim', text: 'and 11 more passing checks; --verbose prints them' });
       // The verdict, the failure, the unreached clause and the closing summary all survive.
       expect(lines.at(-2)?.text).toBe('a clause this run could not reach');
       // `--verbose` prints all thirty-two findings and is not held to a frame at all.
       expect(linesOf(transcript, { verbose: true })).toHaveLength(34);
+    });
+
+    /**
+     * Which passes give way first, which is a claim about what a frame invites a reader to conclude
+     * (SUP-1290).
+     *
+     * The pass block is two kinds of line. A **single claim** — the pinned roots, the span
+     * signatures, Cedar, the passports, the PSI hash — is already a count and a whole category of
+     * check. An **enumeration** is a set of instances, where the instances are cheap and the set is
+     * the information. Cutting an enumeration from the end turns a partial list into what reads as a
+     * complete one: four of the Clinic's seven exchanges, every one of them Clinic sending, and a
+     * sceptic concludes the return direction was never checked off a frame where it holds.
+     *
+     * So an enumeration folds whole, to its own count, before any single claim gives way: the
+     * exchanges first, then the nodes, and the counted line only after both.
+     */
+    describe('the fold order, when a frame cannot hold the passes', () => {
+      /** The pass block in step order: the nodes, the single claims, then the exchanges. */
+      const block = (singles: number) =>
+        report((step) => {
+          step.fail('something that did not hold');
+          step.notProven('a clause this run could not reach');
+          for (const node of ['Clinic', 'Lab A', 'Lab B', 'Pharma']) {
+            step.headline(`${node}: evidence approved`, undefined, `${node}  hardware-bound signer`, 'nodes');
+          }
+          step.collapse('nodes', '4 nodes, hardware-bound signers, one digest 45ef61b52212');
+          for (let index = 0; index < singles; index += 1) step.headline(`a whole category of check ${index}`);
+          for (let index = 0; index < 7; index += 1) {
+            step.headline(`exchange ${index} in full`, undefined, `Clinic -> Peer ${index}  ADMITTED`, 'exchanges');
+          }
+          step.collapse('exchanges', '7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED');
+        });
+      const texts = (singles: number) => linesOf(block(singles)).map((line) => line.text);
+
+      it('leaves both enumerations alone while the frame holds them', () => {
+        // 4 + 8 + 7 = 19 passes against the 20 a frame with one failure and one unreached clause
+        // leaves: nothing has to give, so nothing does.
+        const lines = texts(8);
+        expect(lines).toContain('Clinic -> Peer 0  ADMITTED');
+        expect(lines).toContain('Clinic  hardware-bound signer');
+        expect(lines.filter((line) => line.startsWith('and '))).toEqual([]);
+      });
+
+      it('folds the exchanges first, and only the exchanges', () => {
+        const lines = texts(12);
+        expect(lines).toContain('7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED');
+        expect(lines.filter((line) => line.startsWith('Clinic -> Peer'))).toEqual([]);
+        // The nodes are still enumerated, and no single claim has given way.
+        expect(lines).toContain('Clinic  hardware-bound signer');
+        expect(lines).toContain('Pharma  hardware-bound signer');
+        for (let index = 0; index < 12; index += 1) expect(lines).toContain(`a whole category of check ${index}`);
+        expect(lines.filter((line) => line.startsWith('and '))).toEqual([]);
+      });
+
+      it('folds the nodes next, before any single claim gives way', () => {
+        const lines = texts(18);
+        expect(lines).toContain('7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED');
+        expect(lines).toContain('4 nodes, hardware-bound signers, one digest 45ef61b52212');
+        expect(lines.filter((line) => line.startsWith('Lab A'))).toEqual([]);
+        for (let index = 0; index < 18; index += 1) expect(lines).toContain(`a whole category of check ${index}`);
+        expect(lines.filter((line) => line.startsWith('and '))).toEqual([]);
+      });
+
+      it('counts what it drops only once both have folded, and counts the checks not the lines', () => {
+        const lines = texts(22);
+        // Both folds have happened and the frame still overruns, so the counted line appears — by
+        // which point it is dropping whole categories of check, which is the case it exists for.
+        expect(lines).toContain('4 nodes, hardware-bound signers, one digest 45ef61b52212');
+        expect(lines).toContain('and 11 more passing checks; --verbose prints them');
+        // Eleven, not five: the four single claims that fell off, plus the seven exchanges behind
+        // the collapsed line that fell off with them. A line that speaks for seven counts as seven.
+        expect(lines.filter((line) => line.startsWith('a whole category of check'))).toHaveLength(18);
+        expect(lines).not.toContain('7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED');
+        expect(linesOf(block(22))).toHaveLength(24);
+      });
+
+      it('never leaves part of an enumeration on the frame, at any size', () => {
+        // The property the fold exists for, swept rather than sampled: a frame shows seven
+        // exchanges or none of them, four nodes or none of them. Four of seven is the frame that
+        // invites the wrong reading, and there is no size at which it is the frame a reader gets.
+        for (let singles = 0; singles <= 40; singles += 1) {
+          const lines = texts(singles);
+          const pairs = lines.filter((line) => line.includes(' -> Peer '));
+          expect([0, 7], `${singles} single claims`).toContain(pairs.length);
+          const nodes = lines.filter((line) => line.endsWith('hardware-bound signer'));
+          expect([0, 4], `${singles} single claims`).toContain(nodes.length);
+        }
+      });
+
+      it('never folds a single claim: it is printed in full or counted, never summarised', () => {
+        // A single claim has no collapsed form to fold to, and nothing invents one for it: on every
+        // frame it either stands as the category it is or it is behind the counted line.
+        for (let singles = 0; singles <= 40; singles += 1) {
+          const lines = texts(singles);
+          const printed = lines.filter((line) => line.startsWith('a whole category of check'));
+          // Printed in full, every one of them — never shortened into a count of its own.
+          for (const line of printed) expect(line).toMatch(/^a whole category of check \d+$/);
+          // And where one did not fit, the counted line is there to say so.
+          if (printed.length < singles) expect(lines.filter((line) => line.startsWith('and '))).toHaveLength(1);
+        }
+      });
+
+      it('leaves an enumeration of one as the line it already is', () => {
+        const single = report((step) => {
+          for (let index = 0; index < 30; index += 1) step.headline(`a whole category of check ${index}`);
+          step.headline('the one exchange in full', undefined, 'Clinic -> Pharma  ADMITTED', 'exchanges');
+          step.collapse('exchanges', '1 exchange replayed: 1 ADMITTED');
+        });
+
+        // `1 exchange replayed: 1 ADMITTED` says less than the exchange does and saves no line, so
+        // the fold does not happen and the counted line is what gives way instead.
+        expect(linesOf(single).map((line) => line.text)).not.toContain('1 exchange replayed: 1 ADMITTED');
+      });
+
+      /** The fold is the renderer's bookkeeping: what a component and `--json` read is a line. */
+      it('hands the dashboard a line and not a group key', () => {
+        for (const line of linesOf(block(12)).filter((line) => line.kind === 'ok')) {
+          expect(Object.keys(line).sort()).toEqual(['kind', 'text']);
+        }
+        const parsed = JSON.parse(renderJson(block(12))) as { lines: Array<Record<string, unknown>> };
+        for (const line of parsed.lines) expect(Object.keys(line)).not.toContain('group');
+      });
     });
 
     it('never breaks a machine value in half', () => {
