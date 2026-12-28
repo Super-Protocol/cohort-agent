@@ -167,8 +167,12 @@ nodes on an interval (`COHORT_BOARD_POLL_MS`, 1s by default) and sends a board o
 changed. The node addresses stay on the server, the browser holds one connection for the session,
 and a stalled session produces a quiet stream.
 
-**`act` is derived**, as the design requires: `proof` > `result` > `labs` > `question` >
+**`act` is derived**, as the design requires: `proof` > `result` > `exchange` > `labs` > `question` >
 `organizations`, each read from what the session has done. There is no control that advances it.
+`exchange` and the direction-blind reading of `CohortResult` are SUP-1277's: a run in flight is an
+act, so `running` is reachable and a laboratory's board draws the one thing it did, and the answer
+counts whichever way it crossed, so the sponsor that receives it reaches the same act as the Clinic
+that sent it.
 
 **Absence is enforced, not remembered.** `DemoBoardUnavailable` is rendered whenever the node
 cannot be read, including after a stream drops with a board already on screen — there is a story

@@ -150,7 +150,7 @@ itself as if it had 1920px. It also makes the 390px check mean something: the pr
 
 ## What each act puts on screen
 
-The board has five acts and `act` is a field of the session state, derived by the node. The
+The board has six acts and `act` is a field of the session state, derived by the node. The
 arrangement answers the question the act is asking, which is why it is not the same every time:
 
 | Act | On screen | Why |
@@ -158,12 +158,21 @@ arrangement answers the question the act is asking, which is why it is not the s
 | `organizations` | Two node cards with their full boundary, the pinned channel between them | The question is who set the rules, so the rules are the content |
 | `question` | Both cards reduced to evidence, the boundary shown only for the node whose perimeter is the subject, the perimeter view beside them — with the inbound criterion that is already inside it and the agent's own conclusion | One perimeter is the subject; both rule sets were read a moment ago, and the conclusion is the hinge into the next act |
 | `labs` | Both cards at their evidence, the three peers side by side | The frame belongs to the handshake |
+| `exchange` | The result arrangement without its last panel: passport and the run on the left, the perimeter on the right, with the agent's conclusion still on it | The rounds cross between the handshake and the answer, and this is the only act that can show a run as `running`; the conclusion is what asked for the run, so it stays until the answer spends it |
 | `result` | No organization column. Two columns, each read top to bottom: passport and PSI on the left, the perimeter and the result on the right. The agent's conclusion is dropped here | The organizations have made their point; stacked, the answer falls past the bottom of a 1080 frame, and the answer is the scene |
 | `proof` | The terminal, full frame | It is a terminal |
 
 Side-column cards use the compact density. That is not a detail: two comfortable cards plus the
 Clinic's three rules do not fit in 1080, and a frame that scrolls during a recording is a frame
 that was designed for a different screen.
+
+**Why the exchange earned an act of its own (SUP-1277).** Confined to `result`, the exchange panel
+could only ever read `done`: the rounds cross before the answer exists, so `running` was a state the
+panel renders and no session could reach. Under the three laboratory cards it does not fit — stacked
+there it falls 155px past the bottom of the 1080 frame `SceneFrame` hides and the camera crops, and
+beside them it is worse — so the act the run belongs to is its own, and it is the result scene one
+panel short. It is also a laboratory's last act: a laboratory runs the protocol, asks nothing and is
+sent no answer, so without it a laboratory's own board never drew a panel for the one thing it did.
 
 ## The boundary is drawn broken where a message crossed it
 

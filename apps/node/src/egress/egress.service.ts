@@ -14,8 +14,7 @@ import { PeerVerifier } from '@cohort-agent/peer-attestation';
 import { type ReceiptRecorder, SPAN } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
-import { RECEIPT_RECORDER } from '../receipts/receipts.module.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { type NodeReceipts, RECEIPT_RECORDER, RECEIPTS } from '../receipts/receipts.port.js';
 import { SESSION_HEADER } from './session-header.js';
 
 /**

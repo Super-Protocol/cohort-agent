@@ -221,9 +221,19 @@ export interface CohortResultState {
 
 export type VerifyLineKind = 'ok' | 'warn' | 'fail' | 'dim' | 'headline';
 
+/**
+ * The colour of a line, said by the CLI rather than inferred here.
+ *
+ * Only the verdict needs it: a verdict is not a check, so it carries no mark and its three forms —
+ * VERIFIED, INCOMPLETE, NOT VERIFIED — differ by tone alone. Every other line gets its colour from
+ * its mark, which is the channel a grayscale frame keeps.
+ */
+export type VerifyLineTone = 'ok' | 'warn' | 'fail';
+
 export interface VerifyLine {
   kind: VerifyLineKind;
   text: string;
+  tone?: VerifyLineTone;
 }
 
 export interface SessionHeaderState {
@@ -246,7 +256,7 @@ export interface SessionHeaderState {
 }
 
 /** Which act of the storyboard the board is in. Derived from session state, never set by hand. */
-export type BoardAct = 'organizations' | 'question' | 'labs' | 'result' | 'proof';
+export type BoardAct = 'organizations' | 'question' | 'labs' | 'exchange' | 'result' | 'proof';
 
 export interface BoardState {
   header: SessionHeaderState;

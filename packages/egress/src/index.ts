@@ -18,6 +18,9 @@ export {
 } from './gateway.js';
 export { messageHash } from './hash.js';
 export type { ExactCount } from './rules/counts.js';
+// A predicate over a number and a width, exported for `verify`, which carries its own copy of
+// the rules it re-checks (ADR-006 consequences). It reads nothing and sends nothing.
+export { isOnShareGrid } from './rules/rounding.js';
 export type { ExactShare } from './rules/shares.js';
 export {
   type AdmittedSession,

@@ -34,11 +34,19 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
      the boundary"; once the question is "what happened at the boundary", the
      organizations shrink to their evidence and then step out entirely. */
   const withOrganizations = act === 'question' || act === 'labs';
-  /* The exchange panel belongs to whichever act the node is actually in. A laboratory runs the
-     server half of the protocol and emits no `CohortResult`, so its session never reaches the
-     result act and the panel was never drawn on the one board the storyboard asks to show "the
-     same run with no result" (SUP-1284). The act stays derived; what changed is that the panel is
-     no longer tied to an act only the requesting side reaches. */
+  /* The exchange and the answer are the same arrangement, one panel apart: the run
+     is read beside the perimeter it happened inside, and the result card joins it
+     once there is a result. Rendered only in `result`, the exchange panel could
+     state nothing but `done` — the rounds cross before a result does — and a
+     laboratory, which runs the protocol and is sent no answer, drew no panel at
+     all (SUP-1277, SUP-1284: the same defect from both ends). The act carries the
+     panel rather than the laboratories column, because stacked under three
+     laboratory cards the exchange falls past the bottom of the 1080 frame
+     (`expectFitsTheStage`). */
+  const withExchange = act === 'exchange' || act === 'result';
+  /* Whether anything stands beside the answer. A sponsor holds no passport of its own and runs no
+     intersection, so its result act has one column and the answer takes the frame rather than
+     sitting next to an empty one (SUP-1284). */
   const asidePanels = state.passport !== undefined || state.psi !== undefined;
 
   return (
@@ -87,25 +95,21 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
               <div className="flex min-w-0 flex-col gap-6">
                 {act === 'question' && state.perimeter ? <PerimeterView state={state.perimeter} /> : null}
                 {act === 'labs' ? <HandshakePanel peers={peers} /> : null}
-                {state.psi ? <PsiExchange state={state.psi} /> : null}
               </div>
             </div>
           ) : null}
 
-          {act === 'result' ? (
+          {withExchange ? (
             /* Two columns, each read top to bottom: how the rights narrowed and what
                was matched on the left, what left the perimeter and what the requester
                got on the right. Stacked, the answer falls past the bottom of a 1080
-               frame, and the answer is the point of the scene. */
-            <div
-              className={cn(
-                'grid min-w-0 flex-1 content-start gap-6',
-                /* The requester holds no passport of its own and runs no intersection, so its
-                   result act has one column and the answer takes the frame rather than sitting
-                   beside an empty one. */
-                asidePanels && '@5xl:grid-cols-2',
-              )}
-            >
+               frame, and the answer is the point of the scene.
+
+               The exchange act is this scene without its last panel. The conclusion
+               stays on screen while the run is in flight — the run is what the
+               conclusion asked for — and is dropped once the answer is there, which
+               is where the design spends it. */
+            <div className={cn('grid min-w-0 flex-1 content-start gap-6', asidePanels && '@5xl:grid-cols-2')}>
               {asidePanels ? (
                 <div className="flex min-w-0 flex-col gap-6">
                   {state.passport ? <PassportScope state={state.passport} /> : null}
@@ -113,8 +117,8 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
                 </div>
               ) : null}
               <div className="flex min-w-0 flex-col gap-6">
-                {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={false} /> : null}
-                <CohortResultCard result={state.result} />
+                {state.perimeter ? <PerimeterView state={state.perimeter} showConclusion={act === 'exchange'} /> : null}
+                {act === 'result' ? <CohortResultCard result={state.result} /> : null}
               </div>
             </div>
           ) : null}

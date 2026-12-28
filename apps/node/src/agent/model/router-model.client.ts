@@ -3,6 +3,7 @@ import type { PackModel } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
+import { SessionBundleService } from '../../receipts/session-bundle.service.js';
 import { type ModelCompletion, type ModelEndpointFacts, type ModelPort, ModelUnavailableError } from './model.port.js';
 
 /**
@@ -39,6 +40,7 @@ export class RouterModelClient implements ModelPort {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   async endpoint(): Promise<ModelEndpointFacts> {
@@ -49,6 +51,10 @@ export class RouterModelClient implements ModelPort {
     if (verdict.outcome !== 'VERIFIED') {
       throw new ModelUnavailableError(`${verdict.outcome} at ${verdict.stage} (${verdict.reason}): ${verdict.detail}`);
     }
+
+    // The endpoint's own evidence, archived so `verify` step 9 can re-check it rather than take
+    // the `agent.model.call` receipt's word for the digest it names.
+    await this.bundle.recordModelEndpoint(verdict.endpoint);
 
     const facts: ModelEndpointFacts = {
       host: verdict.endpoint.hostname,

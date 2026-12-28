@@ -10,6 +10,13 @@ import { cn } from '@/lib/cn';
  */
 export function SceneFrame({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn('h-stage-h w-stage-w overflow-hidden bg-background text-foreground', className)}>{children}</div>
+    <div
+      // The one box a scene has to fit in. It hides what does not fit, the way the
+      // camera does, so a story that overflows it is measured rather than noticed.
+      data-testid="scene-frame"
+      className={cn('h-stage-h w-stage-w overflow-hidden bg-background text-foreground', className)}
+    >
+      {children}
+    </div>
   );
 }

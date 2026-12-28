@@ -312,25 +312,44 @@ export const resultSuppressed: CohortResultState = {
   },
 };
 
+/**
+ * The board's own transcript, in the wordings the CLI prints (SUP-1287).
+ *
+ * Shorter than a real one, because scene 6 shows the terminal beside the rest of the board rather
+ * than on its own; the lines a sceptic actually reads, end to end, are in `verify-transcript.ts`,
+ * which is a capture rather than a fixture. Every value here is still made up — what is copied from
+ * the CLI is the form of each line, so that this screen cannot drift away from the tool it shows.
+ */
 export const verifyLines: VerifyLine[] = [
-  { kind: 'headline', text: 'VERIFIED' },
-  { kind: 'ok', text: 'Pharma  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
-  { kind: 'ok', text: 'Clinic  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
-  { kind: 'ok', text: 'Cedar policies replayed, 6 decisions reproduced' },
-  { kind: 'ok', text: 'Passport chain narrows at every link, depth 2' },
-  { kind: 'ok', text: 'Lab A  PSI result hash matches the receipt' },
-  { kind: 'ok', text: 'Lab B  DECLINED by the engine, diagnostics reproduced' },
-  { kind: 'ok', text: 'Lab C  BLOCKED, 0 bytes of payload' },
+  { kind: 'headline', tone: 'ok', text: 'VERIFIED' },
+  {
+    kind: 'ok',
+    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
+  },
+  {
+    kind: 'ok',
+    text: 'Clinic clinic.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
+  },
+  { kind: 'ok', text: "2 cloud roots pinned by their officers, every node's evidence chains to one" },
+  { kind: 'ok', text: "41 span signatures verify, each bound to its node's evidence" },
+  { kind: 'ok', text: 'Cedar policies replayed, 6 of 6 decisions reproduced' },
+  { kind: 'ok', text: 'Passport chains narrow at every link, deepest depth 2' },
+  { kind: 'ok', text: 'Clinic  PSI result hash matches the CohortResult provenance' },
+  { kind: 'ok', text: 'Clinic -> Lab B  DECLINED — forbidden by within-passport-ceiling' },
+  { kind: 'ok', text: 'Clinic -> Lab C  BLOCKED — digest not approved, 0 bytes of payload' },
   { kind: 'warn', text: 'Model endpoint signer: not hardware-bound' },
-  { kind: 'dim', text: '41 spans, 5 nodes, 0.9 s' },
+  { kind: 'dim', text: '5 nodes, 41 spans, offline re-check against policies/, 0.9 s' },
 ];
 
 export const verifyWithFailure: VerifyLine[] = [
-  { kind: 'fail', text: 'NOT VERIFIED' },
-  { kind: 'ok', text: 'Pharma  hardware-bound signer, root pinned, digest 7f3a0b1c2d3e' },
-  { kind: 'fail', text: 'Clinic  span signature does not verify for 2 spans' },
-  { kind: 'warn', text: 'Root quote for cloud 2: not proven, collateral missing from the pack' },
-  { kind: 'dim', text: '41 spans, 5 nodes, 0.9 s' },
+  { kind: 'headline', tone: 'fail', text: 'NOT VERIFIED' },
+  { kind: 'fail', text: 'Clinic: span 9f2c1d4b8a6e3057 (handshake.outcome): signature does not verify' },
+  {
+    kind: 'ok',
+    text: 'Pharma pharma.conf-apps.superprotocol.dev  hardware-bound signer, digest 7f3a0b1c2d3e',
+  },
+  { kind: 'warn', text: 'Root quotes: no TEE evidence to re-check, the pin-time verdict stands, 2 roots' },
+  { kind: 'dim', text: '5 nodes, 41 spans, offline re-check against policies/, 0.9 s' },
 ];
 
 const header: BoardState['header'] = {
@@ -364,6 +383,24 @@ export const boardLabs: BoardState = {
   peers: [admittedPeer, declinedPeer, blockedPeer],
 };
 
+/**
+ * The exchange, while it is running.
+ *
+ * The one scene where `running` can be on screen: the rounds cross after the
+ * laboratory that admitted the Clinic has been admitted and before the answer
+ * exists, and the conclusion that asked for the run is still on screen beside it
+ * (SUP-1277).
+ */
+export const boardExchange: BoardState = {
+  header,
+  act: 'exchange',
+  organizations: [pharma, clinic],
+  peers: [admittedPeer, declinedPeer, blockedPeer],
+  perimeter: perimeterQuestion,
+  psi: psiRunning,
+  passport,
+};
+
 export const boardResult: BoardState = {
   header,
   act: 'result',
@@ -381,10 +418,13 @@ export const boardResult: BoardState = {
  * Its session never reaches the result act — it emits no `CohortResult`, because the answer is
  * the requester's to report onward — so the exchange panel sits in the act the node is actually
  * in. This is the storyboard's "the laboratory shows the same run with no result" (SUP-1284).
+ *
+ * That act is `exchange`, and it is this board's last: a run of its own is what a laboratory has,
+ * and nothing after it ever arrives (SUP-1277).
  */
 export const boardLaboratory: BoardState = {
   header,
-  act: 'question',
+  act: 'exchange',
   organizations: [clinic, labA],
   peers: [],
   perimeter: {

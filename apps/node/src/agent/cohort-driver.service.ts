@@ -3,6 +3,7 @@ import {
   hexDigest,
   IDENTITY_PATH,
   isEnvironmentReason,
+  type PackPeer,
   PeerVerifier,
   PinnedChannel,
   type PinnedChannelOptions,
@@ -109,10 +110,13 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * How many handshakes the opening act has started, retries included.
+   * How many handshakes this driver has started, retries included — the opening act's and the
+   * mid-arc ones alike.
    *
    * The same reason as above, for the other half of the wait: a refusal the environment produced is
-   * asked again, and a suite has to be able to say so without reading logs (SUP-1279).
+   * asked again, and a suite has to be able to say so without reading logs (SUP-1279, SUP-1285).
+   * One counter for both because a node is on one side of this or the other: the organization that
+   * holds a study brief opens the act, and the one that answers it only ever handshakes mid-arc.
    */
   get handshakeAttempts(): number {
     return this.#handshakeAttempts;
@@ -267,10 +271,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * result goes out as a `CohortResult` the gateway buckets or withholds — the intersection count
    * never leaves this node unbounded.
    *
-   * A laboratory that declines, blocks or cannot be reached is not a failure of the exchange: the
-   * Clinic goes on to the next one the pack names. What it does **not** do is answer Pharma from its
-   * own records instead — that would answer a narrower question than the one that was asked, which
-   * is the whole reason the decision was `needs-lab`.
+   * A laboratory that declines or blocks is not a failure of the exchange: the Clinic goes on to
+   * the next one the pack names. One that could not be reached is asked again first, while the
+   * refusal is the environment's answer rather than its own (SUP-1285). What the Clinic does
+   * **not** do, either way, is answer Pharma from its own records instead — that would answer a
+   * narrower question than the one that was asked, which is the whole reason the decision was
+   * `needs-lab`.
    *
    * **Every** laboratory the pack names is handshaked, in pack order, and not only the ones before
    * the first that answers (SUP-1282). The handshake is what the session is a record of: its
@@ -291,6 +297,14 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * Sequential, one handshake at a time (architecture 5.2b): each peer is a separate handshake over
    * its own pinned channel, the recording wants them to appear in the pack's order, and a failure
    * against one peer must not stop the others.
+   *
+   * **Every handshake first, then the data leg** (SUP-1277). The two passes below are one decision:
+   * the storyboard's order is handshakes → exchange → result, and the board's act is derived from
+   * what the session has done, so a run started between the first laboratory's outcome and the
+   * second's would move the screen off the three outcomes before two of them exist. The cohort size
+   * does not depend on the order — the leg still goes to the first laboratory that is ADMITTED and
+   * completes a run — and an admitted session lives 15 minutes (`SESSION_LIFETIME_MS`), which three
+   * handshakes do not come close to spending.
    */
   async #withLaboratory(inbound: AdmittedSession, assessment: CohortAssessment): Promise<void> {
     const identifiers = this.clinic.cohortIdentifiers(assessment.exchangeHash);
@@ -301,7 +315,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
     const proposal = this.#laboratoryProposal(inbound, assessment);
     const requester = trustDomainOf(inbound.peerSpiffeId);
-    let answered: PsiRun | null = null;
+
+    // One: ask every laboratory, and send none of them anything. Each outcome receipt is written by
+    // the handshake itself, with this peer's hostname and this exchange's hash on it, which is what
+    // the session reports it by.
+    const admitted: { peer: PackPeer; decision: HandshakeDecision }[] = [];
     for (const peer of this.config.peers) {
       if (this.#stopped) break;
       // The laboratories are the peers that are not the organization that asked. True of every
@@ -309,17 +327,40 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // role in the pack rather than this rule, and `PackPeer` has no role field today.
       if (peer.hostname === requester || peer.hostname === this.config.hostname) continue;
 
-      const decision = await this.handshake.initiate({
-        peerOrganization: peer.organization,
-        datasetId: assessment.datasetId,
-        proposal,
-      });
+      // A refusal the environment produced is asked again here too, on the opening act's terms and
+      // inside the mid-arc window (SUP-1285). **Every** handshake of this pass gets that window,
+      // and not only the ones before a laboratory has answered: once the pass runs ahead of the
+      // data leg (SUP-1277) there is no result yet for a retry to delay — nothing is reported until
+      // every laboratory has been asked — and each outcome here is both a scene the storyboard
+      // films and a candidate for the leg, which falls to the next ADMITTED laboratory when the
+      // first does not complete its run. A transient allowed to stand as one peer's answer would
+      // cost either of those. The pass is bounded by one window per peer, which is what the opening
+      // act spends on a pack of the same size.
+      const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
+      const decision = await this.#handshakeWithin(
+        { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
+        peer.hostname,
+        deadline,
+      );
       if (decision.outcome !== 'ADMITTED') {
-        // The outcome receipt is already written by the handshake, with this peer's hostname and
-        // this exchange's hash on it, which is what the session reports it by.
         this.#logger.log(`${peer.organization}: ${decision.outcome} at ${decision.stage} for the laboratory leg`);
         continue;
       }
+      admitted.push({ peer, decision });
+    }
+
+    // Two: the data leg, to the first of them that answers. The chain each handshake presented is
+    // still held — `presentedChain` keeps 64 and these are three — so the `LabRequest` carries the
+    // one its responder admitted.
+    //
+    // No window of its own: nothing here is a handshake, so there is no refusal of the kind
+    // `#handshakeWithin` asks again about. A `LabRequest` or a `PsiRound` that does not get through
+    // over an already admitted session comes back as `null`, and what that says is "this laboratory
+    // did not answer" — which the loop already acts on by offering the leg to the next ADMITTED one,
+    // over a session admitted a moment ago and good for 15 minutes (SUP-1285).
+    let answered: PsiRun | null = null;
+    for (const { peer, decision } of admitted) {
+      if (this.#stopped) break;
       if (answered !== null) {
         this.#logger.log(
           `${peer.organization}: ADMITTED, and this exchange has its intersection; no lab request is sent`,
@@ -486,11 +527,16 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       freeText: false,
       purpose: 'cohort-feasibility',
     };
-    const decision = await this.handshake.initiate({
-      peerOrganization: organization,
-      datasetId: assessment.datasetId,
-      proposal,
-    });
+    // The last leg of the arc, and the one the whole run is addressed to: the conclusion is reached,
+    // the receipts are written, and this is what carries it to the screen that asked. So a refusal
+    // the environment produced is asked again inside the mid-arc window rather than taken as the
+    // end of the exchange — on `cohort-dev` a `pin.transport` here left the Clinic holding a result
+    // it never delivered, and the only thing that moved it was restarting the sponsor (SUP-1285).
+    const decision = await this.#handshakeWithin(
+      { peerOrganization: organization, datasetId: assessment.datasetId, proposal },
+      hostname,
+      Date.now() + this.config.driver.exchangeTimeoutMs,
+    );
     if (decision.outcome !== 'ADMITTED') {
       this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
       return;
@@ -611,6 +657,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * Pod came up between two attempts terminates TLS on a leaf of its own, and a retry that kept the
    * pin from before would read that as `pin.leaf-changed` — a refusal about the peer — rather than
    * as the deployment it was waiting for.
+   *
+   * Every handshake this node makes goes through here, not only the opening act's: a `LabRequest`
+   * leg and the session a `CohortResult` travels back over are refused by the same cloud for the
+   * same reasons, and a node that took one of those as final sat on a conclusion it could not
+   * deliver until the sponsor was restarted (SUP-1285). The *window* is the caller's — `deadline` —
+   * because what waits on each of them differs; what may be asked again does not.
+   *
+   * The first attempt is always made: a `deadline` already passed means exactly one, which is how a
+   * caller says "take whatever this comes back with".
    */
   async #handshakeWithin(args: InitiateArgs, hostname: string, deadline: number): Promise<HandshakeDecision> {
     this.#handshakeAttempts += 1;

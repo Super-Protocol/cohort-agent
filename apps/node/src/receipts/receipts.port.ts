@@ -43,3 +43,20 @@ export interface NodeReceipts {
 }
 
 export const RECEIPTS = Symbol('RECEIPTS');
+
+/**
+ * The signing recorder itself: the tracer, the receipt key and the append-only store.
+ *
+ * Separate from {@link RECEIPTS} so that a suite can replace the transport — the signing recorder
+ * writes files and holds a key — without replacing the tap that feeds the session projection.
+ *
+ * The tokens live here, beside the port, rather than in `receipts.module.ts`: a service that both
+ * the module provides and the module's own providers inject would otherwise import the module that
+ * imports it, and a `@Inject(TOKEN)` decorator evaluated inside that cycle is handed `undefined`
+ * (which Nest reports as "the argument Function at index [n]"). The gate keeps its tokens apart
+ * for the same reason (`apps/gate/src/receipts/receipts.token.ts`).
+ */
+export const RECEIPT_RECORDER = Symbol('RECEIPT_RECORDER');
+
+/** The transport the receipts are written to, before the tap the dashboard's projection reads. */
+export const RECEIPT_SINK = Symbol('RECEIPT_SINK');

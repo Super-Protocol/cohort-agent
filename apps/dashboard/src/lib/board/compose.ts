@@ -129,16 +129,42 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
  * the question scene is over; a result has crossed, so the laboratories are. The
  * board has no control that advances it and no timer — the only way to reach the
  * next act is for the node to do the next thing.
+ *
+ * Two of these lines are SUP-1277's, and both are about an act no session could
+ * reach:
+ *
+ * **A run in flight is an act.** The rounds of an intersection cross between the
+ * handshake that admitted a laboratory and the result that comes out of it, so an
+ * exchange panel drawn only beside the result could state nothing but `done`, and
+ * a laboratory — which runs the protocol and is sent no answer — drew no panel at
+ * all. It is derived from the run the node reports, which is itself read from the
+ * `psi.run` receipt and, before that, from the `PsiRound` messages that crossed.
+ *
+ * **A `CohortResult` is the answer whichever way it crossed.** The organization
+ * that computed it sends one and the organization that asked receives one, and
+ * both are the same moment of the story. Read outbound only, a sponsor's board
+ * stayed in the laboratory act for the rest of the session — `board.peers` only
+ * ever grows — and the one act that would have shown it the answer it is holding
+ * was unreachable. SUP-1284 reached the same act from the other end, by the result
+ * document the sponsor composes; both lines stay, because they answer different
+ * questions. A sponsor that holds a verdict has a `result` to render, and a node
+ * that carried an answer across its boundary is past the laboratories whether or
+ * not it is the side that gets to render one.
+ *
+ * The order is the storyboard's and the acts are ordered, not latched: each line
+ * is the latest state the session has reached, and every role reaches its own last
+ * one. A laboratory never asks, so its last act is the exchange; a sponsor never
+ * runs the protocol, so it goes from the laboratories to the answer.
  */
 function actOf(board: BoardState, own: NodeSessionState): BoardAct {
   if (board.verify !== undefined) return 'proof';
-  // A result crossed this boundary, in either direction. The requester is the side the answer is
-  // *for*, and it emits no `CohortResult` of its own — reading only the outbound crossing left the
-  // one board the whole arc is addressed to stuck in an earlier act (SUP-1284).
+  // The answer, read two ways: the document the node holds (SUP-1284) and the message that crossed
+  // its boundary in either direction (SUP-1277). The requester is the side the answer is *for* and
+  // emits no `CohortResult` of its own, so the outbound crossing alone left the one board the whole
+  // arc is addressed to stuck in an earlier act.
   if (board.result !== undefined) return 'result';
-  if (own.crossings.some((crossing) => crossing.direction === 'out' && crossing.schema === 'CohortResult')) {
-    return 'result';
-  }
+  if (own.crossings.some((crossing) => crossing.schema === 'CohortResult')) return 'result';
+  if (board.psi !== undefined) return 'exchange';
   if (board.peers.length > 0) return 'labs';
   if (board.perimeter !== undefined) return 'question';
   return 'organizations';

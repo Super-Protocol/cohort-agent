@@ -29,6 +29,7 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
+    packDocument: pack,
     hostname: 'clinic.conf-apps.superprotocol.dev',
     instance: 'i-01',
     policyDirectory: join(repoRoot, 'policies', 'clinic'),
@@ -40,7 +41,7 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     datasetDirectory: null,
     study: null,
     studyBriefFile: null,
-    driver: { autostart: false, readinessIntervalMs: 50, readinessTimeoutMs: 1_000 },
+    driver: { autostart: false, readinessIntervalMs: 50, readinessTimeoutMs: 1_000, exchangeTimeoutMs: 1_000 },
     attributeClasses: attributeClassesOf(entities),
     ...overrides,
   };
