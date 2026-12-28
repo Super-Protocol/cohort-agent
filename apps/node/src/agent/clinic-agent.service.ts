@@ -10,8 +10,9 @@ import {
   type CohortAssessment,
   type CohortPlan,
   cohortPlanSchema,
+  type ExtractedFinding,
+  extractedFindingsSchema,
   type NoteFinding,
-  noteFindingsSchema,
 } from './contracts.js';
 import { MODEL, type ModelPort } from './model/model.port.js';
 import {
@@ -21,10 +22,25 @@ import {
   planningUserPrompt,
 } from './prompts.js';
 import { RECORDS, type RecordsPort } from './records.client.js';
-import { domainOf } from './vocabulary.js';
+import { type DerivedCriterion, derivedCriteriaOf, derivedCriterion, domainOf } from './vocabulary.js';
 
 /** The narrowing and probe calls ask for at most this many notes at a time. */
 const TOOL_LIMIT = 500;
+
+/**
+ * Notes per extraction call. Measured, and the node's decision rather than the plan's.
+ *
+ * How much to put in one prompt is an engineering choice, not a reading one, and it is paid for in
+ * accuracy: against the live Confidential Router, ten notes per call misread one to two therapy
+ * lines in 120 — different ones on each run, since which note loses the attention is not stable —
+ * and five per call was no better. One note per call read the committed corpus exactly: 120 of 120
+ * diagnoses, ages and therapy lines, twice over (SUP-1280). A batch is an optimisation, and this
+ * one bought a wrong number on screen.
+ *
+ * The cost is a model call per note, which for a corpus the node can read whole is the same order
+ * as reading it: 120 calls, about three minutes against the live Router.
+ */
+const EXTRACTION_BATCH = 1;
 
 /**
  * The Clinic's local agent (architecture 5.3, the hinge of scene 2).
@@ -44,11 +60,13 @@ const TOOL_LIMIT = 500;
  *     something nobody asked for, is replaced by a deterministic fallback and the
  *     receipt says which it was.
  *  2. **Read** (`agent.tool.call`, one per call). Probe the corpus for each
- *     requested attribute class, narrow to candidates, read them.
+ *     requested attribute class, then read it: whole where it fits this node's
+ *     tool limit, narrowed by the plan's terms where it does not.
  *  3. **Extract and conclude** (`agent.model.call`, then `agent.conclusion`). The
- *     model reports vocabulary members per note; `assembleAssessment` computes
- *     the count, the dropout and the coverage, and the coverage is what decides
- *     whether a laboratory is needed.
+ *     model reports vocabulary members per note, and the plain numbers behind the
+ *     criteria this build derives; `assembleAssessment` computes the count, the
+ *     dropout and the coverage, and the coverage is what decides whether a
+ *     laboratory is needed.
  */
 @Injectable()
 export class ClinicAgentService {
@@ -92,13 +110,27 @@ export class ClinicAgentService {
       truncated ||= result.truncated;
     }
 
-    // 2. Narrow, then read. The union of the plan's narrowing terms: a criterion is
-    //    decided by extraction, so narrowing only bounds how much is read, and a
-    //    narrowing that is too tight shows up as `notesRead < notesConsidered`
-    //    rather than as a count that is quietly short.
-    const narrowingTerms = [...new Set(Object.values(plan.narrowingTerms).flat())];
+    // 2. Read. The whole corpus where it fits in one answer, the plan's narrowing where it does
+    //    not.
+    //
+    //    Narrowing exists to bound how much is read over a corpus larger than a tool answer can
+    //    carry. Where there is nothing to bound it only decides *which* notes are read, and the
+    //    terms are the model's — so the same corpus and the same criteria read 83 notes on one
+    //    live run and 120 on the next, and the cohort moved with it (SUP-1280, measured). A
+    //    corpus the agent can read whole is read whole, and `notesRead` then equals
+    //    `notesConsidered` rather than reporting a short read nobody asked for.
+    //
+    //    Above the limit the plan still narrows, and a narrowing that is too tight still shows up
+    //    as `notesRead < notesConsidered` rather than as a count that is quietly short.
+    const wholeCorpus = notesConsidered > 0 && notesConsidered <= TOOL_LIMIT && !truncated;
+    const narrowingTerms = wholeCorpus ? [] : [...new Set(Object.values(plan.narrowingTerms).flat())];
     const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
+    );
+    this.#logger.log(
+      wholeCorpus
+        ? `${notesConsidered} notes fit this node's tool limit; reading the corpus whole`
+        : `${notesConsidered} notes exceed this node's tool limit; narrowing by the plan's terms`,
     );
     notesConsidered = Math.max(notesConsidered, candidates.noteCount);
     truncated ||= candidates.truncated;
@@ -112,11 +144,17 @@ export class ClinicAgentService {
     }
 
     // 3. Extract in batches, and count what the vocabulary refused.
-    const criterionIds = criteria.criteria.map((criterion) => criterion.id);
+    //
+    //    A criterion this build derives is not among the ids the model is asked for: it is
+    //    answered from the number the note states, and asking for both would be asking the model
+    //    to agree with arithmetic it is not doing (SUP-1280).
+    const requestedIds = criteria.criteria.map((criterion) => criterion.id);
+    const facts = derivedCriteriaOf(requestedIds);
+    const criterionIds = requestedIds.filter((id) => derivedCriterion(id) === undefined);
     const findings: NoteFinding[] = [];
     let refused = 0;
-    for (const batch of chunk(notes, plan.batchSize)) {
-      const extracted = await this.#extract(batch, criterionIds, criteria.attributeClasses);
+    for (const batch of chunk(notes, EXTRACTION_BATCH)) {
+      const extracted = await this.#extract(batch, criterionIds, facts, criteria.attributeClasses);
       findings.push(...extracted.findings);
       refused += extracted.refused;
     }
@@ -283,13 +321,14 @@ export class ClinicAgentService {
   async #extract(
     notes: readonly { noteId: string; text: string }[],
     criterionIds: readonly string[],
+    facts: readonly DerivedCriterion[],
     attributeClasses: readonly string[],
   ): Promise<{ findings: NoteFinding[]; refused: number }> {
     let text: string;
     try {
       text = await this.#complete({
         system: EXTRACTION_SYSTEM_PROMPT,
-        user: extractionUserPrompt({ criterionIds, attributeClasses, notes }),
+        user: extractionUserPrompt({ criterionIds, facts, attributeClasses, notes }),
       });
     } catch (cause) {
       // A batch the model could not read is a batch of refused notes, not a batch
@@ -299,7 +338,7 @@ export class ClinicAgentService {
       return { findings: [], refused: notes.length };
     }
 
-    const parsed = noteFindingsSchema.safeParse(parseJsonObject(text));
+    const parsed = extractedFindingsSchema.safeParse(parseJsonObject(text));
     if (!parsed.success) {
       this.#logger.warn(`an extraction answer did not match the published shape; ${notes.length} notes refused`);
       return { findings: [], refused: notes.length };
@@ -307,6 +346,7 @@ export class ClinicAgentService {
 
     const asked = new Set(notes.map((note) => note.noteId));
     const wantedCriteria = new Set(criterionIds);
+    const wantedFacts = new Set(facts.map((fact) => fact.fact));
     const wantedClasses = new Set(attributeClasses);
     const findings: NoteFinding[] = [];
     const seen = new Set<string>();
@@ -326,9 +366,19 @@ export class ClinicAgentService {
       // run reported a cohort of zero with `notesRefused: 0`. A wrong answer read as a healthy
       // one. An answer about ids this node never sent is not a partial answer; it is an answer to
       // a different question, and counting it is what makes the run red (SUP-1278).
+      //
+      // A derived criterion's id is one of those ids now: it is not in `criterionIds`, so a model
+      // that answers `age.band` as a value — the question this build stopped asking — has the
+      // note refused rather than counted on a bucketing it was told not to make (SUP-1280).
       const unknownCriterion = finding.values.find((value) => !wantedCriteria.has(value.criterionId));
-      const unknownClass = finding.attributeClassesPresent.find((id) => !wantedClasses.has(id));
-      if (unknownCriterion !== undefined || unknownClass !== undefined) {
+      const unknownFact = finding.facts.find((entry) => !wantedFacts.has(entry.fact));
+      // The presence record answers about every requested class and about nothing else. A missing
+      // key is not read as "absent": the request asked about that class, so an answer that passes
+      // over it is incomplete, and coverage decided from it would be a conclusion about a question
+      // nobody answered.
+      const reported = Object.keys(finding.attributeClassesPresent);
+      const classesConform = reported.length === wantedClasses.size && reported.every((id) => wantedClasses.has(id));
+      if (unknownCriterion !== undefined || unknownFact !== undefined || !classesConform) {
         nonConforming += 1;
         continue;
       }
@@ -341,7 +391,10 @@ export class ClinicAgentService {
         values: finding.values.filter(
           (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
-        attributeClassesPresent: [...finding.attributeClassesPresent],
+        // A number outside every band of its criterion is dropped the same way, by `valueFor`:
+        // what is kept here is what the note was read as stating.
+        facts: finding.facts.map((entry) => ({ ...entry })),
+        attributeClassesPresent: presentClassesOf(finding, facts),
       });
     }
 
@@ -355,13 +408,42 @@ export class ClinicAgentService {
 }
 
 /**
+ * The attribute classes a note reports, from an answer that conformed.
+ *
+ * Two sources, and the second overrules the first. The model answers for the classes it was asked
+ * about; for a class a derived criterion supplies, the **number** answers — the model is not asked
+ * for that criterion any more, so it has nothing left to recognise the class by, and asked anyway
+ * it reported `age.band` absent from every note of a corpus that states an age on every one of
+ * them (SUP-1280, measured). A note that states the number reports the class; one that does not,
+ * does not.
+ */
+function presentClassesOf(finding: ExtractedFinding, facts: readonly DerivedCriterion[]): string[] {
+  const present = new Set<string>();
+  for (const [attributeClass, isPresent] of Object.entries(finding.attributeClassesPresent)) {
+    if (isPresent) present.add(attributeClass);
+  }
+  for (const derived of facts) {
+    // Only a class this request asked about, which — the keys having conformed — is exactly a key
+    // of the record. `Object.hasOwn` and not an index: an attribute class is a boundary token and
+    // `constructor` is one of those (`domainOf`).
+    if (derived.attributeClass === undefined || !Object.hasOwn(finding.attributeClassesPresent, derived.attributeClass))
+      continue;
+    const stated = finding.facts.find((entry) => entry.fact === derived.fact)?.value ?? null;
+    if (stated === null) present.delete(derived.attributeClass);
+    else present.add(derived.attributeClass);
+  }
+  return [...present];
+}
+
+/**
  * The plan used when the model cannot be reached or did not answer with one.
  *
  * It is written out rather than derived so that a reader can see exactly what a
  * run without the model does: probe for every requested attribute class by its
- * own id, narrow by every criterion value that was asked for, and read ten notes
- * at a time. It finds less than a good plan does, and it never finds something a
- * note does not say.
+ * own id and narrow by every criterion value that was asked for. It finds less
+ * than a good plan does, and it never finds something a note does not say. How
+ * many notes go into one extraction call is not part of it — that is the node's
+ * (`EXTRACTION_BATCH`), whoever wrote the plan.
  */
 export function fallbackPlan(criteria: CohortCriteria): CohortPlan {
   const probeTerms: Record<string, string[]> = {};
@@ -373,7 +455,6 @@ export function fallbackPlan(criteria: CohortCriteria): CohortPlan {
   return {
     probeTerms: Object.keys(probeTerms).length > 0 ? probeTerms : { unspecified: ['unspecified'] },
     narrowingTerms: Object.keys(narrowingTerms).length > 0 ? narrowingTerms : { unspecified: ['unspecified'] },
-    batchSize: 10,
   };
 }
 

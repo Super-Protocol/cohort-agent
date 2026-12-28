@@ -80,68 +80,66 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
 }
 
 /**
- * What a live run reproduces, and what it does not.
+ * What a live run reproduces.
  *
- * Measured against `qwen/qwen3-coder-next` on 2026-12-27, after the SUP-1278 fixes, over three
- * consecutive runs of the whole 120-note corpus: `needs-lab` on `biomarker.x.presence` every time,
- * nothing refused or at most a note or two, 120 notes read. Before the fixes the same suite
- * answered a cohort of 0 three times out of three; between the two, with only the prompts fixed,
- * the decision flapped `needs-lab` / `answerable` / `needs-lab` on one note in 120 claiming a class
- * the corpus never mentions (`coverageFloor` in `cohort.ts` is what settled that).
+ * Measured against `qwen/qwen3-coder-next` on 2026-12-27 over the whole 120-note corpus. The
+ * history is worth keeping, because it is what each assertion below was bought with:
  *
- * The **decision** is reproducible and is what the acceptance asks for. The **count** is not: it
- * moves with two things the model decides. Its plan picks the narrowing terms, so how many notes
- * are read at all varies (120 or 83 of the same corpus — the assessment reports `notesRead` against
- * `notesConsidered`, so a short read is visible rather than silent). And its reading of `age.band`
- * matches an age to the nearest band *label* rather than to the band's range, so a note or two
- * lands in the neighbouring band; measured cohorts of 45, 45 and 46 against the corpus's own 47,
- * with `dx.primary` and `therapy.line` exact over thirty readings.
+ *  - before SUP-1278 the suite answered a cohort of **0** three times out of three — the model
+ *    answered every `criterionId` from the attribute-class list and the code accepted it;
+ *  - with the prompts fixed the decision flapped `needs-lab` / `answerable` / `needs-lab` on one
+ *    note in 120 claiming a class the corpus never mentions (`coverageFloor` settled that);
+ *  - then the decision was exact every time, and only the **count** still moved: 45, 45, 46
+ *    against the corpus's own 47. Two things moved it, and SUP-1280 took both away. Asked for
+ *    `age.band` directly, the model matched an age to the nearest band *label* rather than to the
+ *    band's range, so a note or two landed in the neighbouring band — the extraction now asks for
+ *    the age and the node derives the band. And the plan's narrowing terms decided which notes
+ *    were read at all (83 on one run, 120 on the next) — a corpus that fits the tool limit is now
+ *    read whole.
  *
- * So this suite asserts the decision exactly, and otherwise asserts the two *shapes* of the defect
- * it exists for rather than a number it cannot promise: nothing systematically refused, a cohort
- * that is not empty, and no criterion that removed every candidate. The exact 47 is the
- * deterministic suite's assertion, where the reading is code.
+ * So the count is asserted exactly again, as the deterministic suite asserts it, and `notesRead`
+ * is asserted to equal `notesConsidered`: what a live run still decides is the per-note reading,
+ * and over this corpus that reading is exact on all three criteria.
  */
-
 describe.skipIf(!live)('the local agent against the live Confidential Router', () => {
-  /** Every criterion matched something, nothing was answered from the wrong list. */
-  const expectHealthy = (assessment: CohortAssessment): void => {
+  /** The cohort the corpus holds, read by a language model: every note, nothing refused, 47. */
+  const expectTheCorpusItself = (assessment: CohortAssessment): void => {
     expect(assessment.notesConsidered).toBe(120);
-    expect(assessment.notesRead).toBeGreaterThan(0);
+    // The corpus fits the tool limit, so the whole of it is read and the plan narrows nothing
+    // (SUP-1280). Before that the same corpus read 83 notes on one run and 120 on the next.
+    expect(assessment.notesRead).toBe(assessment.notesConsidered);
+    expect(assessment.notesRefused).toBe(0);
 
-    // A model answering from the wrong list refuses *every* note — 120 of 120 is what this looked
-    // like before SUP-1278. A handful is the model occasionally naming an id it was not sent, and
-    // those notes are excluded from the cohort rather than counted wrongly.
-    expect(assessment.notesRefused).toBeLessThanOrEqual(Math.floor(assessment.notesRead / 10));
-
-    // The defect itself, as a floor: a criterion that matched nothing at all produced a cohort of
-    // zero that read as healthy.
-    expect(assessment.matchingCount).toBeGreaterThan(0);
+    // The number on screen. A criterion answered from the wrong list used to remove every
+    // candidate and leave a cohort of zero that read as healthy (SUP-1278); a band matched to the
+    // nearest label used to leave it at 45 or 46 (SUP-1280).
+    expect(assessment.matchingCount).toBe(47);
     for (const entry of assessment.dropout) {
       expect(entry.share, `${entry.criterionId} removed every candidate`).toBeLessThan(1);
     }
   };
 
-  it('reaches the conclusion the recording rests on', async () => {
+  it('reaches the conclusion the recording rests on, and the count the corpus holds', async () => {
     const { agent } = await liveAgent();
     const assessment = await agent.assess(committedCriteria());
 
     expect(assessment.decision).toBe('needs-lab');
     expect(assessment.missingAttributeClasses).toEqual(['biomarker.x.presence']);
-    expectHealthy(assessment);
+    expectTheCorpusItself(assessment);
   }, 600_000);
 
   /**
-   * And again, because "across runs" is the acceptance's own word. The decision and the missing
-   * class are identical; the count is not compared, for the reason recorded above.
+   * And again, because "across runs" is the acceptance's own word — and the count is part of what
+   * is compared now, which is the stronger claim the recording rests on (SUP-1280, SUP-1252).
    */
-  it('reaches it again, with the same decision', async () => {
+  it('reaches it again, with the same decision and the same count', async () => {
     const first = await (await liveAgent()).agent.assess(committedCriteria());
     const second = await (await liveAgent()).agent.assess(committedCriteria());
 
     expect(second.decision).toBe(first.decision);
+    expect(second.matchingCount).toBe(first.matchingCount);
     expect(second.missingAttributeClasses).toEqual(first.missingAttributeClasses);
-    expectHealthy(first);
-    expectHealthy(second);
+    expectTheCorpusItself(first);
+    expectTheCorpusItself(second);
   }, 1_200_000);
 });

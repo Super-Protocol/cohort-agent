@@ -29,6 +29,105 @@ export const CRITERION_VOCABULARY = {
 } as const;
 
 /**
+ * A criterion whose value this node computes from a number the note states.
+ *
+ * `fact` is what the extraction asks for — a quantity, as the note writes it — and the bands are
+ * the ranges this vocabulary's labels stand for. Both halves are needed: without the fact there
+ * is nothing to compute from, and without the ranges the labels are only strings that happen to
+ * look like numbers.
+ */
+export interface DerivedCriterion {
+  readonly criterionId: string;
+  /** The fact the model is asked for instead of the criterion's own value. */
+  readonly fact: string;
+  /** What the fact is, in the words the extraction prompt prints. */
+  readonly description: string;
+  /**
+   * The attribute class a stated fact is evidence for, where this vocabulary names one.
+   *
+   * Declared, and not inferred from the ids looking alike: an attribute class and a criterion may
+   * share a name and are never the same list (SUP-1278). What it is for is coverage. The model is
+   * no longer asked for this criterion, so it has nothing to say about whether a note reports the
+   * class behind it — and asked anyway it says no, on every note of a corpus that states an age
+   * on every note (measured). The node knows better, from the number it asked for.
+   */
+  readonly attributeClass?: string;
+  /** Values of the fact this vocabulary has a label for; one outside them derives nothing. */
+  readonly bands: readonly { readonly id: string; readonly low: number; readonly high: number }[];
+}
+
+/** Age bands as the policy vocabulary spells them, with the ages each covers. */
+const AGE_BANDS = [
+  { id: '35-44', low: 35, high: 44 },
+  { id: '45-54', low: 45, high: 54 },
+  { id: '55-64', low: 55, high: 64 },
+  { id: '65-74', low: 65, high: 74 },
+] as const;
+
+/**
+ * The criteria this build derives rather than asks a model for (SUP-1280).
+ *
+ * A note states an age as a number — `Age / sex  40 / F` — and asking a model to say which band
+ * that number falls in is asking it to do arithmetic in prose. Measured against the live
+ * Confidential Router over thirty readings of the committed corpus, it matched an age to the
+ * **nearest band label** rather than to the band's range: 40 and 43 came back `45-54`, 51 came
+ * back `55-64`, and the cohort landed at 45 or 46 against the corpus's own 47, with `dx.primary`
+ * and `therapy.line` exact. Glossing the ranges in the prompt made it worse — the answer stopped
+ * being stable between identical runs and the model began inventing criterion ids.
+ *
+ * Bucketing is the node's half of this design: the model reads prose, the node computes. So the
+ * extraction asks for the age as the note states it and `satisfies` evaluates `age.band` over the
+ * band this table derives. Pharma's criteria are untouched — they still name `age.band` and its
+ * labels; only where the value comes from changed.
+ *
+ * A `Map`, for the reason `DOMAINS` is one.
+ */
+const DERIVED = new Map<string, DerivedCriterion>([
+  [
+    'age.band',
+    {
+      criterionId: 'age.band',
+      fact: 'age',
+      description: 'the age in years this note states for the patient, as a whole number',
+      attributeClass: 'age.band',
+      bands: AGE_BANDS,
+    },
+  ],
+]);
+
+/** How this build answers a criterion it derives, or `undefined` for one the model is asked for. */
+export function derivedCriterion(criterionId: string): DerivedCriterion | undefined {
+  return DERIVED.get(criterionId);
+}
+
+/**
+ * The derived criteria among the requested ones, one entry per fact.
+ *
+ * Deduplicated by fact rather than by criterion: two criteria over the same number — an age band
+ * and an age floor — are one thing to read out of a note and must not be asked for twice.
+ */
+export function derivedCriteriaOf(criterionIds: readonly string[]): DerivedCriterion[] {
+  const byFact = new Map<string, DerivedCriterion>();
+  for (const criterionId of criterionIds) {
+    const derived = DERIVED.get(criterionId);
+    if (derived !== undefined && !byFact.has(derived.fact)) byFact.set(derived.fact, derived);
+  }
+  return [...byFact.values()];
+}
+
+/**
+ * The label a stated value falls in, or `undefined` for one no band covers.
+ *
+ * An age of 28 in a vocabulary that starts at 35 is not a near miss to be rounded into the first
+ * band: it is a value this vocabulary has no label for, and a criterion over it is simply not
+ * satisfied — the same answer a note that states no age at all gets.
+ */
+export function bandOf(derived: DerivedCriterion, value: number): string | undefined {
+  if (!Number.isFinite(value)) return undefined;
+  return derived.bands.find((band) => value >= band.low && value <= band.high)?.id;
+}
+
+/**
  * Values each criterion may take, so an extraction can be checked against its own criterion.
  *
  * A `Map` and not an object literal, and `domainOf` and not an index: a criterion id is a
@@ -38,7 +137,9 @@ export const CRITERION_VOCABULARY = {
  */
 const DOMAINS = new Map<string, readonly string[]>([
   ['dx.primary', ['c50', 'c34', 'c18', 'c61']],
-  ['age.band', ['35-44', '45-54', '55-64', '65-74']],
+  // The one table: the labels are the bands' own ids, so a band added to `AGE_BANDS` cannot end
+  // up outside the domain its criterion is checked against.
+  ['age.band', AGE_BANDS.map((band) => band.id)],
   ['therapy.line', ['first', 'second', 'third']],
 ]);
 

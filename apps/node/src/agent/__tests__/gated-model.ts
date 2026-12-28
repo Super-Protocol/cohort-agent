@@ -5,7 +5,7 @@ import type { ModelCompletion, ModelEndpointFacts, ModelPort } from '../model/mo
  *
  * It exists for one assertion: that a `CohortCriteria` is acknowledged **before** the agent has
  * read anything. A run against the live Confidential Router is one planning call plus a call per
- * batch of notes, and the caller is waiting on a pinned channel whose headers timeout is 15 s, so
+ * note, and the caller is waiting on a pinned channel whose headers timeout is 15 s, so
  * an acknowledgement that waited for the run would fail on the stand and pass in a suite whose
  * model answers in microseconds. Holding the first completion open is how that difference is made
  * visible in milliseconds.

@@ -3,6 +3,9 @@ import type { Dataset, Note } from './corpus.js';
 /**
  * The three read operations behind the MCP tools (architecture 5.3).
  *
+ * `listCohortCandidates` takes an empty term list as "narrow by nothing" and answers with the
+ * whole corpus; `searchNotes` requires at least one term. See the comment on each.
+ *
  * They are deliberately plain functions over an in-memory corpus: the tools are
  * read-only, so there is nothing to transact, and the agent's run has to be
  * reproducible, so every answer is ordered by note reference rather than by a
@@ -87,6 +90,12 @@ export function readNote(dataset: Dataset, noteId: string): Note | undefined {
  * It answers with `noteCount` as well as the candidates so that "how much of the
  * dataset did you look at" has an answer that does not depend on the agent having
  * counted correctly.
+ *
+ * **No terms is not no notes.** An empty list narrows by nothing and answers with every note in
+ * the corpus, each with no matched term, because that is what an agent means when it has
+ * established that the corpus fits inside one answer and has nothing to narrow by (SUP-1280). A
+ * caller that wants nothing back asks for nothing at all; `search_notes`, whose answer is lines
+ * around a needle, still requires one.
  */
 export function listCohortCandidates(
   dataset: Dataset,
@@ -100,7 +109,7 @@ export function listCohortCandidates(
   for (const note of dataset.notes) {
     const haystack = note.text.toLowerCase();
     const matchedTerms = needles.filter((term) => haystack.includes(term));
-    if (matchedTerms.length === 0) continue;
+    if (needles.length > 0 && matchedTerms.length === 0) continue;
     if (candidates.length >= bound(limit)) {
       truncated = true;
       break;

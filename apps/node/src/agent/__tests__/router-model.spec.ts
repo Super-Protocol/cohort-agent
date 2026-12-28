@@ -5,7 +5,7 @@ import { PeerVerifier, type PinnedChannelOptions, TrustStore } from '@cohort-age
 import { buildPack, FakePeer, HARDWARE_BOUND, TOKEN_SIGNER } from '@cohort-agent/peer-attestation/testing';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
-
+import type { NodeConfig } from '../../config/node-config.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ModelUnavailableError } from '../model/model.port.js';
 import { RouterModelClient } from '../model/router-model.client.js';
@@ -25,6 +25,9 @@ interface Stand {
   readonly endpoint: FakePeer;
   readonly client: RouterModelClient;
   readonly receipts: RecordingReceipts;
+  /** The real verifier and config, for a test that puts a flaky channel in front of them. */
+  readonly verifier: PeerVerifier;
+  readonly config: NodeConfig;
   /** Every request the completions endpoint received, headers included. */
   readonly requests: Array<{ path: string; authorization?: string; body: unknown }>;
 }
@@ -91,11 +94,14 @@ async function stand(
   const verifier = new PeerVerifier({ trust, receipts, channelOptions });
   open.push(() => verifier.close());
 
+  const config = clinicConfig({ trust, model: MODEL });
   return {
     endpoint,
     receipts,
     requests,
-    client: new RouterModelClient(clinicConfig({ trust, model: MODEL }), verifier),
+    verifier,
+    config,
+    client: new RouterModelClient(config, verifier),
   };
 }
 
@@ -171,6 +177,45 @@ describe('the Confidential Router as a model dependency', () => {
    * and what this client owes it is a hash of the request and of the answer, and
    * the text of neither.
    */
+  /**
+   * A send that never reached an answer is sent again (SUP-1280).
+   *
+   * A run is one model call per note, so over the committed corpus a single dropped connection is
+   * a note missing from the cohort and a different number on screen — measured once in 360 live
+   * calls. The prompt is identical on the second attempt, so the determinism the recording rests
+   * on is untouched.
+   */
+  it('asks again when a completion never reached an answer', async () => {
+    const { config, verifier, endpoint, requests } = await stand();
+    // The channel is real and pinned; its first send rejects the way a dropped connection does.
+    await new RouterModelClient(config, verifier).endpoint();
+    const pinned = verifier.channelFor(endpoint.hostname);
+    expect(pinned).not.toBeNull();
+    let dropped = false;
+    const flaky = {
+      channelFor: () => ({
+        origin: pinned?.origin,
+        fetch: async (url: URL, init: unknown) => {
+          if (!dropped) {
+            dropped = true;
+            throw new TypeError('fetch failed');
+          }
+          return await (pinned as { fetch: (url: URL, init: unknown) => Promise<Response> }).fetch(url, init);
+        },
+      }),
+      verifyModelEndpoint: async () => await verifier.verifyModelEndpoint(),
+    } as unknown as PeerVerifier;
+
+    const completion = await new RouterModelClient(config, flaky).complete({ system: 'system', user: 'user' });
+
+    expect(dropped).toBe(true);
+    expect(completion.text).toBe('{"findings":[]}');
+    // One request reached the endpoint: the attempt that never left is not one of them, and the
+    // one that did carried the same prompt.
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.path).toBe('/v1/chat/completions');
+  });
+
   it('hands back a hash of the prompt and of the completion', async () => {
     const { client } = await stand();
     const completion = await client.complete({ system: 'system', user: 'user with a note in it' });

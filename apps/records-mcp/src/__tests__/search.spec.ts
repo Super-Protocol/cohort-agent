@@ -83,4 +83,30 @@ describe('list_cohort_candidates', () => {
     expect(result.candidates).toEqual([]);
     expect(result.noteCount).toBe(120);
   });
+
+  /**
+   * No terms is not no notes (SUP-1280): an empty list narrows by nothing, which is what an agent
+   * means when it has established that the corpus fits inside one answer. A caller that wanted
+   * nothing back would not call.
+   */
+  it('answers with the whole corpus when there is nothing to narrow by', () => {
+    const result = listCohortCandidates(dataset, [], 500);
+    expect(result.candidates).toHaveLength(120);
+    expect(result.noteCount).toBe(120);
+    expect(result.truncated).toBe(false);
+    for (const candidate of result.candidates) expect(candidate.matchedTerms).toEqual([]);
+  });
+
+  /** A term list of nothing but blanks is a list of no terms. */
+  it('treats blank terms as no terms at all', () => {
+    expect(listCohortCandidates(dataset, ['  ', ''], 500).candidates).toHaveLength(120);
+  });
+
+  /** The limit still bounds it: an unnarrowed corpus larger than one answer is still truncated. */
+  it('reports a corpus that does not fit the limit as truncated', () => {
+    const result = listCohortCandidates(dataset, [], 20);
+    expect(result.candidates).toHaveLength(20);
+    expect(result.truncated).toBe(true);
+    expect(result.noteCount).toBe(120);
+  });
 });

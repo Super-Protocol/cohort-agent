@@ -58,36 +58,76 @@ export const cohortPlanSchema = z
     probeTerms: termsByIdSchema,
     /** For each criterion, the terms that narrow the corpus before anything is read. */
     narrowingTerms: termsByIdSchema,
-    /** Notes per extraction call. Bounded: a plan may not ask for the whole corpus at once. */
-    batchSize: z.int().min(1).max(20),
   })
   .strict();
 
 export type CohortPlan = z.infer<typeof cohortPlanSchema>;
 
 /**
- * What the model read out of one note.
+ * What the model answered about one note.
  *
  * `value: null` means "this note does not state it", which is a different answer
  * from "it states something that is not in the vocabulary" — the latter is
  * dropped by `parseFindings` and counted, because a value outside the closed
  * vocabulary is exactly what must not become a cohort member silently.
  */
-export const noteFindingSchema = z
+export const extractedFindingSchema = z
   .object({
     noteId: z.string().regex(/^[A-Z]{2,8}-\d{4,8}$/),
     values: z
       .array(z.object({ criterionId: tokenSchema, value: tokenSchema.nullable() }).strict())
       .min(0)
       .max(16),
-    /** Requested attribute classes this note actually reports a value for. */
-    attributeClassesPresent: z.array(tokenSchema).max(16),
+    /**
+     * Numbers the note states, for the criteria this node derives rather than asks for.
+     *
+     * The second channel exists because the first one asks the wrong question of a quantity: a
+     * criterion like `age.band` is a *bucketing* of a number, and a model asked to bucket matches
+     * the number to the nearest band label instead of to the band's range (SUP-1280, measured).
+     * So the model reports the age as the note writes it — an integer, never a label — and
+     * `satisfies` evaluates the criterion over the band `vocabulary.ts` derives from it.
+     *
+     * `value` is a number and not a token, and that is not an exception to the rule above it: a
+     * finding is node-internal state, and what crosses a boundary is built from the criteria it
+     * satisfies, never from the number itself.
+     */
+    facts: z
+      .array(z.object({ fact: tokenSchema, value: z.int().nullable() }).strict())
+      .min(0)
+      .max(16),
+    /**
+     * Whether this note reports a value for each requested attribute class: one key per class,
+     * **keyed by the id**.
+     *
+     * A list of ids the model writes out is a list it composes, and SUP-1278 measured what that
+     * costs — the ids came from the wrong list on every call. A plan's ids became keys for that
+     * reason, and these are keys for the same one. Asked for a list, the live Router answered
+     * `dx.c34` and `dx.c61` for notes coded C34 and C61: ids formed by analogy from `dx.c50`,
+     * which refused three findings in ten. Asked for one key per id it copied all three, every
+     * time (SUP-1280, measured before and after).
+     */
+    attributeClassesPresent: z.record(tokenSchema, z.boolean()),
   })
   .strict();
 
-export type NoteFinding = z.infer<typeof noteFindingSchema>;
+export type ExtractedFinding = z.infer<typeof extractedFindingSchema>;
 
-export const noteFindingsSchema = z.object({ findings: z.array(noteFindingSchema).max(20) }).strict();
+export const extractedFindingsSchema = z.object({ findings: z.array(extractedFindingSchema).max(20) }).strict();
+
+/**
+ * What the agent keeps from one note, after checking the answer against what it asked.
+ *
+ * The presence record becomes the list of classes this note reports — only ids the request sent,
+ * and with a class a derived criterion supplies decided by the number rather than by the model.
+ * A list and not the record, so that reading it cannot answer `constructor` with a function the
+ * way indexing an object with a boundary token can (`domainOf`).
+ */
+export interface NoteFinding {
+  readonly noteId: string;
+  readonly values: readonly { readonly criterionId: string; readonly value: string | null }[];
+  readonly facts: readonly { readonly fact: string; readonly value: number | null }[];
+  readonly attributeClassesPresent: readonly string[];
+}
 
 /** Coverage of one requested attribute class across the notes that were read. */
 export interface AttributeClassCoverage {

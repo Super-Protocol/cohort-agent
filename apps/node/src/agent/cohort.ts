@@ -7,7 +7,7 @@ import type {
   CriterionDropout,
   NoteFinding,
 } from './contracts.js';
-import { domainOf } from './vocabulary.js';
+import { bandOf, derivedCriterion, domainOf } from './vocabulary.js';
 
 /**
  * Turning findings into a conclusion. Pure, and deliberately so: the model's part
@@ -18,17 +18,39 @@ import { domainOf } from './vocabulary.js';
  *
  * That split is the answer to "can you trust an agent at a privacy boundary": the
  * model reads prose and reports vocabulary members; the decision is computed.
+ *
+ * `age.band` is where the line between the two moved once: a band is a bucketing of a number the
+ * note states, which is arithmetic, so the model reports the number and `valueFor` computes the
+ * band (SUP-1280). The same reasoning, one step further in.
  */
+
+/**
+ * The value a criterion is judged on: the one the model reported, or the one this node derived.
+ *
+ * A derived criterion is answered **only** from the fact the note states — a band the model
+ * volunteered in `values` is not consulted, because the whole point of deriving it is that the
+ * model's own bucketing of a number is what this criterion got wrong (SUP-1280).
+ */
+function valueFor(criterionId: string, finding: NoteFinding): string | null {
+  const derived = derivedCriterion(criterionId);
+  if (derived === undefined) {
+    return finding.values.find((value) => value.criterionId === criterionId)?.value ?? null;
+  }
+  const stated = finding.facts.find((entry) => entry.fact === derived.fact)?.value ?? null;
+  // A number no band covers is not a near miss: it derives nothing, which is the same answer as
+  // a note that states no number at all.
+  return stated === null ? null : (bandOf(derived, stated) ?? null);
+}
 
 /** Whether a finding satisfies one criterion. `null` — not stated — never satisfies. */
 export function satisfies(criterion: CohortCriteria['criteria'][number], finding: NoteFinding): boolean {
-  const entry = finding.values.find((value) => value.criterionId === criterion.id);
-  const value = entry?.value ?? null;
+  const value = valueFor(criterion.id, finding);
   if (value === null) return false;
 
   // A value outside the criterion's closed domain is not a near miss, it is an
   // answer this node does not accept; `parseFindings` has already dropped it, and
-  // this is the second gate on the same rule.
+  // this is the second gate on the same rule. A derived value is in the domain by
+  // construction — the bands and the labels are one table — and passes it unchanged.
   const domain = domainOf(criterion.id);
   if (domain !== undefined && !domain.includes(value)) return false;
 

@@ -41,8 +41,7 @@ the agent needs rich access to notes and a model. The two worlds must not share 
 
    Two consequences of the 15-second headers timeout of the pinned channel, settled in review:
    an inbound `CohortCriteria` is **acknowledged as soon as it is validated and bound** and the
-   agent runs off the request, because a run is one planning call plus a model call per batch of
-   notes; and the typed answer therefore travels as a **message of its own** over a session the
+   agent runs off the request, because a run is one planning call plus a model call per note; and the typed answer therefore travels as a **message of its own** over a session the
    responder opens in the other direction, since by the time there is one the caller holds no open
    request. Binding is what makes accepting early safe: caller host and session id from the gate's
    envelope, exchange hash from the message, all three against the agreement the responder recorded

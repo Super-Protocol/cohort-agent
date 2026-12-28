@@ -72,7 +72,7 @@ export class EmptyRecords implements RecordsPort {
 /**
  * A dataset holding only the named notes, copied out of the committed corpus.
  *
- * Used where a test has to predict every model call — a scripted answer per batch
+ * Used where a test has to predict every model call — a scripted answer per note
  * — and 120 notes would make the script longer than the behaviour it checks. The
  * notes themselves are still the committed ones: all synthetic clinical text in
  * this repository lives under `data/synthetic/` and nowhere else (ADR-007 item 8).

@@ -38,9 +38,16 @@ const criteria = (overrides: Partial<CohortCriteria> = {}): CohortCriteria => ({
   ...overrides,
 });
 
-const finding = (noteId: string, values: Record<string, string | null>, present: string[] = []): NoteFinding => ({
+const finding = (
+  noteId: string,
+  values: Record<string, string | null>,
+  present: string[] = [],
+  /** Numbers the note states, for the criteria this build derives (SUP-1280). */
+  facts: Record<string, number | null> = {},
+): NoteFinding => ({
   noteId,
   values: Object.entries(values).map(([criterionId, value]) => ({ criterionId, value })),
+  facts: Object.entries(facts).map(([fact, value]) => ({ fact, value })),
   attributeClassesPresent: present,
 });
 
@@ -67,9 +74,55 @@ describe('satisfies', () => {
   });
 
   it('reads `in` against the list that was asked for', () => {
-    const op = { id: 'age.band', op: 'in' as const, value: ['45-54', '55-64'] };
-    expect(satisfies(op, finding('CLN-0001', { 'age.band': '55-64' }))).toBe(true);
-    expect(satisfies(op, finding('CLN-0001', { 'age.band': '65-74' }))).toBe(false);
+    const op = { id: 'therapy.line', op: 'in' as const, value: ['second', 'third'] };
+    expect(satisfies(op, finding('CLN-0001', { 'therapy.line': 'third' }))).toBe(true);
+    expect(satisfies(op, finding('CLN-0001', { 'therapy.line': 'first' }))).toBe(false);
+  });
+
+  /**
+   * The defect SUP-1280 exists for, as the arithmetic that replaces it.
+   *
+   * Asked for `age.band` directly, the live model matched an age to the nearest band *label*: 40
+   * and 43 came back `45-54` (nearer 45 than 35), 51 came back `55-64` (nearer 55 than 45), and
+   * 49 and 55 happened to be nearest their own label and came out right. These are those five
+   * notes, with the band computed from the age the note states — every one of them correct,
+   * including the three the model got wrong.
+   */
+  describe('a derived criterion', () => {
+    const band = { id: 'age.band', op: 'in' as const, value: ['45-54', '55-64'] };
+    const aged = (age: number | null) => finding('CLN-0001', {}, [], { age });
+
+    it('maps an age to the band whose range covers it, not to the nearest label', () => {
+      // CLN-0004 (40) and CLN-0009 (43): the corpus says 35-44, the model said 45-54.
+      expect(satisfies(band, aged(40))).toBe(false);
+      expect(satisfies(band, aged(43))).toBe(false);
+      // CLN-0006 (51): the corpus says 45-54, the model said 55-64 — which the criterion also
+      // admits, so this one was counted into the cohort for the wrong reason.
+      expect(satisfies(band, aged(51))).toBe(true);
+      // CLN-0001 (49) and CLN-0005 (55): right either way.
+      expect(satisfies(band, aged(49))).toBe(true);
+      expect(satisfies(band, aged(55))).toBe(true);
+    });
+
+    it('is satisfied by nothing when the note states no number', () => {
+      expect(satisfies(band, aged(null))).toBe(false);
+      expect(satisfies(band, finding('CLN-0001', {}))).toBe(false);
+    });
+
+    it('derives nothing from a number no band covers', () => {
+      expect(satisfies(band, aged(28))).toBe(false);
+      expect(satisfies(band, aged(80))).toBe(false);
+      expect(satisfies({ ...band, value: ['35-44', '45-54', '55-64', '65-74'] }, aged(28))).toBe(false);
+    });
+
+    /**
+     * The point of deriving it: the model's own bucketing is not consulted even when it offers
+     * one. A band in `values` is an answer to a question this build stopped asking.
+     */
+    it('ignores a band the model volunteered in place of the number', () => {
+      expect(satisfies(band, finding('CLN-0001', { 'age.band': '45-54' }))).toBe(false);
+      expect(satisfies(band, finding('CLN-0001', { 'age.band': '45-54' }, [], { age: 40 }))).toBe(false);
+    });
   });
 
   it('compares numerically only where the extracted value is a number', () => {
@@ -87,9 +140,9 @@ describe('assembleAssessment', () => {
    * the most is the therapy line.
    */
   const findings: NoteFinding[] = [
-    finding('CLN-0001', { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, ['dx.c50', 'age.band']),
-    finding('CLN-0002', { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'first' }, ['dx.c50', 'age.band']),
-    finding('CLN-0003', { 'dx.primary': 'c34', 'age.band': '45-54', 'therapy.line': 'second' }, ['age.band']),
+    finding('CLN-0001', { 'dx.primary': 'c50', 'therapy.line': 'second' }, ['dx.c50', 'age.band'], { age: 60 }),
+    finding('CLN-0002', { 'dx.primary': 'c50', 'therapy.line': 'first' }, ['dx.c50', 'age.band'], { age: 60 }),
+    finding('CLN-0003', { 'dx.primary': 'c34', 'therapy.line': 'second' }, ['age.band'], { age: 50 }),
   ];
 
   const assess = (probeMatches: Map<string, readonly string[]> = new Map()) =>
@@ -170,12 +223,17 @@ describe('assembleAssessment', () => {
   it('does not let one note in a large read decide that a class is recorded', () => {
     const many = Array.from({ length: 120 }, (_unused, index) => {
       const noteId = `CLN-${String(index + 1).padStart(4, '0')}`;
-      return finding(noteId, { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, [
-        'dx.c50',
-        'age.band',
-        // One note of the hundred and twenty claims it.
-        ...(index === 7 ? ['biomarker.x.presence'] : []),
-      ]);
+      return finding(
+        noteId,
+        { 'dx.primary': 'c50', 'therapy.line': 'second' },
+        [
+          'dx.c50',
+          'age.band',
+          // One note of the hundred and twenty claims it.
+          ...(index === 7 ? ['biomarker.x.presence'] : []),
+        ],
+        { age: 60 },
+      );
     });
     const assessment = assembleAssessment({
       datasetId: 'clinic-records',
@@ -203,11 +261,12 @@ describe('assembleAssessment', () => {
   it('treats a class a twentieth of the notes report as recorded', () => {
     const many = Array.from({ length: 120 }, (_unused, index) => {
       const noteId = `CLN-${String(index + 1).padStart(4, '0')}`;
-      return finding(noteId, { 'dx.primary': 'c50', 'age.band': '55-64', 'therapy.line': 'second' }, [
-        'dx.c50',
-        'age.band',
-        ...(index < 6 ? ['biomarker.x.presence'] : []),
-      ]);
+      return finding(
+        noteId,
+        { 'dx.primary': 'c50', 'therapy.line': 'second' },
+        ['dx.c50', 'age.band', ...(index < 6 ? ['biomarker.x.presence'] : [])],
+        { age: 60 },
+      );
     });
     const assessment = assembleAssessment({
       datasetId: 'clinic-records',

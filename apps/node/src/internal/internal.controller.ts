@@ -197,7 +197,7 @@ export class InternalController {
    * A `CohortCriteria` is acknowledged at once and the agent runs off the request. The typed
    * answer is a later `CohortResult` through the egress gateway, which is what this comment used
    * to promise and the code did not do: an assessment is one planning call plus a model call per
-   * batch of notes, and the caller is waiting on a pinned channel whose headers timeout is 15 s.
+   * note, and the caller is waiting on a pinned channel whose headers timeout is 15 s.
    * A `PsiRound` is answered inline, because round 2 *is* the answer (SUP-1246).
    */
   // 200 with an outcome in the body, like `/internal/exchange`: the gate relays
@@ -247,7 +247,7 @@ export class InternalController {
    * The three checks are the ones `PsiSessionService.answerRound1` makes, for the same reason: an
    * exchange hash names a proposal, not a peer, so without them any admitted organization could
    * send criteria for an exchange this node's Cedar engine never permitted and drive 120 note
-   * reads and thirteen model calls on it. The egress rules would still refuse the result, but by
+   * reads and a model call on each of them. The egress rules would still refuse the result, but by
    * then the reading and the model calls have happened.
    *
    * The session id binds on first use rather than being compared from the start: the gate issues it

@@ -46,7 +46,7 @@ resolve itself.
 
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
-batch of notes, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
+note, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
 travels as a message of its own, over a session the Clinic opens in the other direction — the same
 path it uses to reach a laboratory. `SessionStateService.settled` is what a dashboard or a suite
 waits on instead, and a run that fails is logged against the exchange it belongs to rather than
@@ -56,7 +56,8 @@ Binding is the other half of accepting early. The caller host and the session id
 gate's envelope, the exchange hash from the message, and all three are compared against the
 agreement the responder recorded when its own engine permitted it (`AdmittedExchangeStore`). An
 exchange hash names a proposal and not a peer: without the binding, any admitted organization could
-make the Clinic read 120 notes and spend thirteen model calls on an exchange it never agreed to,
+make the Clinic read 120 notes and spend a model call on each of them for an exchange it never
+agreed to,
 and the egress rules refusing the result afterwards would be too late.
 
 ## 1. The shape of a run
@@ -77,10 +78,10 @@ sequenceDiagram
   N->>R: plan (system + user prompt)
   R-->>N: typed plan
   N->>M: list_cohort_candidates (probe per attribute class)
-  N->>M: list_cohort_candidates (narrowing)
+  N->>M: list_cohort_candidates (whole corpus, or narrowed above the tool limit)
   N->>M: read_note × candidates
-  N->>R: extract (batch of notes)
-  R-->>N: typed findings per note
+  N->>R: extract (one note)
+  R-->>N: typed finding for that note
   N->>N: count, dropout, coverage → CohortAssessment
   N->>P: CohortResult, or a lab request first (SUP-1246)
 ```
@@ -94,7 +95,7 @@ channel its evidence was verified on.
 | Part | Where | Decides |
 |---|---|---|
 | `records-mcp` | `apps/records-mcp` | Nothing. Three read-only tools over the organization's notes. |
-| The model | Confidential Router | What a note *says*, as members of a closed vocabulary, and which terms would find a fact in prose. |
+| The model | Confidential Router | What a note *says*: members of a closed vocabulary, the plain numbers behind the criteria this build derives, and which terms would find a fact in prose. |
 | `ClinicAgentService` | `apps/node/src/agent` | Everything else: what counts, what each criterion removed, which attribute class nobody reported, and therefore whether a laboratory is needed. |
 
 That split is the answer to "can an agent be trusted at a privacy boundary". The
@@ -115,7 +116,9 @@ annotated `readOnlyHint` and `destructiveHint: false`:
   record.
 - `list_cohort_candidates({ terms, limit })` — the notes mentioning at least one
   term, plus `noteCount` for the whole corpus and `truncated` when the limit cut
-  the list. `noteCount` is what coverage is reported against, so "how much did you
+  the list. **An empty term list narrows by nothing and answers with every note**, which is what
+  the agent asks for once it knows the corpus fits inside one answer (SUP-1280); `search_notes`
+  still requires a term, because its answer is lines around a needle. `noteCount` is what coverage is reported against, so "how much did you
   look at" has an answer that does not depend on the agent having counted
   correctly, and a `truncated` answer makes the run `not-answerable`: the notes it
   left out are notes nobody looked at, and a coverage conclusion over them would
@@ -188,7 +191,7 @@ Four things make that true, in descending order of how much work they do:
    | `temperature` | `0` | Greedy decoding; the extraction task has one right answer per note. |
    | `top_p` | `1` | With `temperature: 0` it changes nothing, and sending it means the request does not depend on an endpoint default. |
    | `seed` | `1248` | Fixed, so an endpoint that honours it answers the same way twice. |
-   | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | A batch of ten notes' findings fits well inside it; a truncated completion does not parse and the batch is refused rather than half-counted. |
+   | `max_tokens` | `2048` for a plan, `4096` for a live extraction run | One note's findings fit many times over; a truncated completion does not parse and the note is refused rather than half-counted. |
 
 5. **An id is copied, never composed.** Every id a completion carries is either a key the request
    listed or a value named in a list printed in the same message, and the prompt says which field
@@ -199,13 +202,19 @@ Four things make that true, in descending order of how much work they do:
    model asked to restate an id in a value position restated the whole criterion line
    (`"dx.primary eq c50"`). Both were measured, before and after (SUP-1278).
 
-What a live run does **not** reproduce is the cohort *count*: the model's plan picks the narrowing
-terms, so how many notes are read varies, and its reading of `age.band` matches an age to the
-nearest band label rather than to the band's range. Measured cohorts of 45, 45 and 46 against the
-corpus's own 47, with `dx.primary` and `therapy.line` exact over thirty readings. The exact 47 is
-the deterministic suite's assertion, where the reading is code; the live suite asserts the decision
-and the shapes of that defect — nothing systematically refused, a cohort that is not empty, and no
-criterion that removed every candidate.
+6. **What is a number is computed, and what is prose is read.** Three things a live run used to
+   decide, and does not any more (SUP-1280, each measured before and after):
+
+   | Was the model's | Is the node's | Why it moved |
+   |---|---|---|
+   | `age.band` | `vocabulary.ts` derives the band from the age the note states | Asked for the band, the model matched an age to the nearest band *label*: 40 and 43 came back `45-54`, 51 came back `55-64`. Cohorts of 45, 45 and 46 against the corpus's own 47. Glossing the ranges in the prompt made it unstable instead of right. |
+   | Which notes are read | The corpus is read whole where it fits the tool limit | The plan's narrowing terms read 83 notes on one run and 120 on the next, and the cohort moved with it. Narrowing is for a corpus larger than one answer. |
+   | How many notes per prompt | `EXTRACTION_BATCH`, one note per call | Ten notes per call misread one to two therapy lines in 120 — a different note each run. One per call read the committed corpus exactly, twice over. |
+
+   With those three in the node, the only thing a live run decides is the per-note reading, and
+   over this corpus that reading is exact: 120 of 120 diagnoses, ages and therapy lines. So the
+   **live suite asserts the count exactly** — 47, nothing refused, `notesRead` equal to
+   `notesConsidered` — and not only the decision.
 
    A `seed` is a courtesy from an endpoint, not a guarantee: batched inference can
    reorder floating-point reductions whatever the seed says. That is why point 1
@@ -226,6 +235,9 @@ prompt:
 2. **Never restate a note.** The model is asked for values from a closed
    vocabulary, never for a summary, so no step of this loop has prose about a
    patient as its natural output.
+3. **A number is copied, never classified.** Where a criterion buckets a quantity the note states,
+   the prompt asks for the quantity and prints nothing about the buckets — the bands are not in
+   the extraction prompt at all (SUP-1280).
 
 ## 7. The guardrail
 
@@ -241,6 +253,19 @@ structurally, in three layers, and each is tested:
   with nothing refused — a wrong answer that read as a healthy one (SUP-1278). A value outside a
   *known* criterion's domain is still only dropped: the id was asked for, so that is the right
   question answered with a wrong value, and the criterion simply does not match.
+- **A criterion over a number is the node's arithmetic.** `age.band` is not asked for: the
+  extraction asks for the age the note states and `vocabulary.ts` derives the band from the
+  ranges the labels stand for, so the one step of this reading that is arithmetic is done by the
+  half of the agent a reviewer can check (SUP-1280). A band the model volunteers anyway is an
+  answer to an id this request did not send, and refuses the note. The same declaration carries
+  coverage: a note that states the number reports the attribute class behind it, whatever the
+  model ticked for that class.
+- **Presence is answered by key, not by list.** `attributeClassesPresent` is one key per requested
+  class with a boolean, because a list of ids is a list the model composes: asked for one, the
+  live Router answered `dx.c34` and `dx.c61` for notes coded C34 and C61 — ids formed by analogy
+  from `dx.c50` — which refused three findings in ten. Asked for one key per id it copied all of
+  them, every time. A record missing a requested key refuses the note too: that class was asked
+  about, and coverage drawn from an unanswered question is not coverage.
 - **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
   when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
   a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to
