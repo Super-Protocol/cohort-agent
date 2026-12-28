@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.1.3-labc.1"
+  version: "0.1.4-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -214,6 +214,29 @@ components:
         base:
           hostname: "{{ params.hostname }}"
           organizationPack: "{{ params.organizationPack }}"
+          # The session every node of one cohort files its receipts under, and the
+          # key `verify --from <hostnames>` merges their parts by (ADR-006 item 5).
+          #
+          # It has to be one string for every deployment that takes part, and the
+          # listing version is the only place that can say so: the node falls back
+          # to `s-<organization>` when nothing sets it
+          # (`apps/node/src/config/node-config.ts`), which gives five organizations
+          # five sessions, and `verify` resolves the id from the first host it is
+          # given and then reads `…/receipts/<that id>/manifest.json` from the
+          # rest — four 404s and a bundle of one node, whose own Deployment
+          # Evidence and policy set travel in the parts that did not arrive. That
+          # is measured, not predicted (SUP-1293).
+          #
+          # It cannot be a parameter for the same reason `dashboard.enabled` is
+          # not one: it is rendered into the Pod spec, so a deployment that
+          # carries a different answer attests to a different digest, and one
+          # listing version would stop meaning one measured number (ADR-007 item
+          # 6). A constant is also what makes the merge possible between
+          # organizations that share no channel to agree a value on — including
+          # the Lab C version, which must serve its part of the same session or
+          # the bundle that proves it was refused is missing the node that was
+          # refused.
+          sessionId: s-cohort
           dashboard:
             # Fixed, never a parameter. The board is a container in the Pod and a
             # second host in the Ingress, so a deployment that serves one renders
@@ -234,6 +257,13 @@ components:
               - "{{ params.boardPeerStatusUrls }}"
             boardOrder:
               - "{{ params.boardOrder }}"
+            # 250 ms rather than the chart's 1000 ms. The state the exchange scene
+            # is about — the PSI panel reading `Running` — was on screen for 913 ms
+            # on the recording clouds and was missed entirely by the run before it,
+            # so at the default poll it is a coin flip (SUP-1252's dry run). This
+            # is in the Pod spec too, so it is the same kind of decision as
+            # `sessionId` above and belongs in the same measured version.
+            pollIntervalMs: 250
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
@@ -282,44 +312,36 @@ outputs:
 evidence:
   # ---------------------------------------------------------------------------
   # Measured on the recording stand, like the honest version's, and deliberately
-  # a different number. Two real deployments of `0.1.3-labc.0`, which renders
+  # a different number. Two real deployments of `0.1.4-labc.0`, which renders
   # exactly what this version renders, on 2026-12-28:
   #
-  #   Laboratory B  `cohort-rec-a`, deployment 0d6e8b0a-2cbf-45f8-9337-a47f7c80060a
-  #   Laboratory C  `cohort-rec-a`, deployment 58148fa8-8164-428d-938d-fdb0b639430d
+  #   Laboratory B  `cohort-rec-a`, deployment 7b0bee8f-77bc-4a7e-80d4-ad24b8980ae8
+  #   Laboratory C  `cohort-rec-a`, deployment af54147d-9fc0-43e6-9d15-3d085dd6410a
   #
-  # Byte-identical published snapshots, 9 resources, 9,929 bytes — and the whole
+  # Byte-identical published snapshots, 9 resources, 9,976 bytes — and the whole
   # of the difference from the honest version's snapshot is **four lines**, the
   # four image references this definition pins, diffed resource by resource
   # against the Clinic's. Nothing else in the two renders differs, which is the
-  # claim this version exists to make checkable.
+  # claim this version exists to make checkable — and it now covers the session
+  # this version files its receipts under: a Laboratory C that published a
+  # session of its own would be missing from the very bundle that shows it
+  # refused (SUP-1293).
   #
-  # Both on `cohort-rec-a` rather than one per cloud: `cohort-rec-b` had no room
-  # for another 2-CPU cluster space while SUP-1252's rehearsal held four of them,
-  # and the property "one render, one digest, whichever cloud" is the honest
-  # version's to carry — it was measured there on both clouds, from the same
-  # chart with the same values on the same cloud build, and this version inherits
-  # it.
+  # Both on `cohort-rec-a` rather than one per cloud: the property "one render,
+  # one digest, whichever cloud" is the honest version's to carry — it was
+  # measured there on both clouds, from the same chart with the same values on
+  # the same cloud build, and this version inherits it.
   #
-  # What this number is for is being **refused**, and that was witnessed rather
-  # than argued. One run of the Clinic, whose officer approved
-  # `4e1ac523646e3035…` for every laboratory in its pack, reached three
-  # laboratories and answered:
+  # What this number is for is being **refused**: a node whose officer approved
+  # the honest `8721cd64…` for its laboratories refuses a laboratory that attests
+  # to this one, by digest, before any question is asked. Witnessed on 0.1.2 and
+  # on 0.1.3 (`listing/README.md`); the images, the chart and the one patched line
+  # are unchanged from 0.1.3-labc.1, and the only reason this version exists is
+  # that its render moved with the honest one's.
   #
-  #   outbound lab-a  ADMITTED  boundary.admitted  Permitted by clinic-aggregates.
-  #   outbound lab-b  BLOCKED   attestation.digest
-  #   outbound lab-c  BLOCKED   attestation.digest
-  #     digest.not-approved: cohort-rec-m3-lab-{b,c}… attests to 944883bf8026…,
-  #     which this organization has not approved for cloud build api-pin-077ba74c
-  #
-  # in the same run in which it admitted the laboratory that runs the honest
-  # version, same cloud build, hardware-bound signers, fresh evidence, equal
-  # policy meaning hashes. The only difference between the admitted laboratory
-  # and the two refused ones is which listing version they run.
-  #
-  # Declared on 0.1.3-labc.1 rather than on the `0.1.3-labc.0` that was measured,
+  # Declared on 0.1.4-labc.1 rather than on the `0.1.4-labc.0` that was measured,
   # for the reason the honest version's comment gives.
-  expectedDigest: "944883bf802695ebac6db1f24a85108e8671c2f55097a75bbb06cd817dbe9de5"
+  expectedDigest: "c9a2619634c4de94b5210b724b7710ec4aeb4378469c11f0447f3c322bbbdcee"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
