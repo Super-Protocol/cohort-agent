@@ -1,4 +1,8 @@
-# Chart tests
+# Listing tests
+
+Two scripts: `run.sh` over the chart, `app.sh` over the two definitions.
+
+## The chart
 
 `run.sh` is what the marketplace catalog's `charts/tests/run.sh` would run on a
 mirror PR, run in this repository first so a listing error cannot have its debut
@@ -30,3 +34,39 @@ accepts is built by `tools/make-pack.mjs` and signed by a privacy officer.
 `documents.py` filters a multi-document render by `kind`. It parses no YAML on
 purpose: this job installs Helm and nothing else, and splitting on the document
 separator is all the text checks need.
+
+## The definitions
+
+`app.sh` is the other half of the same idea, and it **does not reimplement the
+catalog's checks**. It stages `listing/` as the catalog expects to see it — the
+two definitions as `apps/*/app.yaml`, the chart as `charts/cohort-agent` — and
+runs `apps/tests/run.sh` from a pinned revision of
+`Super-Protocol/swarm-marketplace-catalog` over that tree. A copy of those checks
+living here would drift from theirs silently, which is exactly the class of
+mistake they exist to catch.
+
+```bash
+listing/tests/app.sh                                        # pinned catalog, fetched
+CATALOG_DIR=../swarm-marketplace-catalog listing/tests/app.sh   # against a checkout
+BASE_REF=origin/main listing/tests/app.sh                   # version-bump baseline
+```
+
+That suite brings the specification schemas at the revision the catalog pins,
+the marketplace's own `{{ … }}` grammar, the base-key check against this chart,
+the placeholder-digest check, and the rule that a definition whose render changed
+cannot keep a measured evidence digest. The version-bump check needs git history,
+so `listing-check.yml` checks out with `fetch-depth: 0` and passes the pull
+request's base as `BASE_REF`; the baseline is staged into the throwaway tree, so a
+definition with no history yet passes on the truth rather than on a skip.
+
+`definitions.py` is what only this repository can check: the chart version the
+listing pins is the chart in this tree, the image allow-list is exactly what the
+chart renders, `evidence.exclude` names exactly the pointers the chart annotates
+with `swarm.io/exclude-evidence-fields`, the pack parameter is sensitive, and the
+Lab C version differs from the honest one only in its version, its title, its
+description and its image digests (ADR-007 item 7).
+
+It renders under release name `cohort-agent`, because that is the release name
+the marketplace gives a component when no prefix is configured — object names
+come from it and `evidence.exclude` matches on object names, so a check rendered
+under any other release name would compare the wrong strings.
