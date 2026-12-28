@@ -1,0 +1,74 @@
+import type { SessionBundleService } from '../receipts/session-bundle.service.js';
+
+/** One call the session bundle was asked to file, for a suite to assert on. */
+export interface RecordedArtifact {
+  kind:
+    | 'trust'
+    | 'identity'
+    | 'policy-set'
+    | 'peer'
+    | 'caller-identity'
+    | 'model-endpoint'
+    | 'exchange'
+    | 'proof'
+    | 'passports';
+  /** The peer, the organization or the exchange the call was about, where there is one. */
+  subject?: string;
+}
+
+/**
+ * The session bundle a unit test hands to a service under test.
+ *
+ * It files nothing: the real service writes into the receipt store's append-only bundle directory,
+ * and a unit test of the handshake has no store. What a suite asserts on is that the service asked
+ * for the right thing at the right point — the end-to-end suites exercise the writing itself over
+ * a real store (`Cohort`).
+ */
+export class RecordingBundle {
+  readonly artifacts: RecordedArtifact[] = [];
+
+  async recordTrust(): Promise<void> {
+    this.artifacts.push({ kind: 'trust' });
+  }
+
+  async recordIdentity(): Promise<void> {
+    this.artifacts.push({ kind: 'identity' });
+  }
+
+  async recordPolicySet(set: { organization: string }): Promise<void> {
+    this.artifacts.push({ kind: 'policy-set', subject: set.organization });
+  }
+
+  async recordPeer(peer: { hostname: string }): Promise<void> {
+    this.artifacts.push({ kind: 'peer', subject: peer.hostname });
+  }
+
+  async recordCallerIdentity(hostname: string): Promise<void> {
+    this.artifacts.push({ kind: 'caller-identity', subject: hostname });
+  }
+
+  async recordModelEndpoint(endpoint: { hostname: string }): Promise<void> {
+    this.artifacts.push({ kind: 'model-endpoint', subject: endpoint.hostname });
+  }
+
+  async recordExchange(args: { exchangeHash: string }): Promise<void> {
+    this.artifacts.push({ kind: 'exchange', subject: args.exchangeHash });
+  }
+
+  async recordProof(hostname: string): Promise<void> {
+    this.artifacts.push({ kind: 'proof', subject: hostname });
+  }
+
+  async recordPassports(chain: readonly string[]): Promise<void> {
+    this.artifacts.push({ kind: 'passports', subject: String(chain.length) });
+  }
+
+  /** `SessionBundleService` carries private fields, so the cast is the only way to pass this. */
+  get asService(): SessionBundleService {
+    return this as unknown as SessionBundleService;
+  }
+
+  kinds(kind: RecordedArtifact['kind']): RecordedArtifact[] {
+    return this.artifacts.filter((artifact) => artifact.kind === kind);
+  }
+}

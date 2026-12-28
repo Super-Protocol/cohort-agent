@@ -43,6 +43,12 @@ export async function proposeCounter(args: {
   engine: BoundaryEngine;
   request: ExchangeRequest;
   receipts?: PolicyReceipts;
+  /**
+   * Where each probe's canonical request goes, so `verify` can replay the question (ADR-006
+   * decision 5). A probe whose request is not archived is a receipt a reader has to take on trust,
+   * which is exactly what this bundle exists not to ask of anybody.
+   */
+  archive?: (probe: { exchangeHash: string; request: ExchangeRequest }) => Promise<void> | void;
 }): Promise<CounterProposal | undefined> {
   const { engine, request, receipts } = args;
   const candidates = COUNTER_PROPOSAL_LADDER.filter((value) => value > request.context.minSampleSize);
@@ -59,6 +65,7 @@ export async function proposeCounter(args: {
       receipts,
       evaluationId: `${engine.policySet.organization}:responder-probe:${index}:k${minSampleSize}`,
     });
+    await args.archive?.({ exchangeHash: evaluation.exchangeHash, request: probe });
     if (evaluation.decision === 'permit') {
       return { minSampleSize, roundingWidth: request.context.roundingWidth };
     }

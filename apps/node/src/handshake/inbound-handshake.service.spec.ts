@@ -16,6 +16,7 @@ import { organizationPackSchema } from '@cohort-agent/schemas';
 import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { PassportCheck, PassportService } from '../passport/passport.service.js';
+import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
 import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
@@ -151,6 +152,7 @@ const ADMITTED_PASSPORT: AdmittedPassport = {
 describe('the responder-side handshake', () => {
   let service: InboundHandshakeService;
   let receipts: RecordingReceipts;
+  let bundle: RecordingBundle;
   let admitted: AdmittedExchangeStore;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
@@ -171,7 +173,14 @@ describe('the responder-side handshake', () => {
       verify: async (): Promise<PassportCheck> => passportAnswer,
     } as unknown as PassportService;
     admitted = new AdmittedExchangeStore();
-    service = new InboundHandshakeService(receipts, { engine } as unknown as BoundaryService, passports, admitted);
+    bundle = new RecordingBundle();
+    service = new InboundHandshakeService(
+      receipts,
+      { engine } as unknown as BoundaryService,
+      passports,
+      admitted,
+      bundle.asService,
+    );
   });
 
   const decide = async (organization: string, request: ExchangeRequest, overrides: Partial<AdmittedCaller> = {}) =>
@@ -179,6 +188,26 @@ describe('the responder-side handshake', () => {
       caller: await callerOf(organization, { exchangeHash: await exchangeHash(request), ...overrides }),
       exchangeRequest: request,
     });
+
+  /**
+   * A refusal a reader cannot replay is a refusal they have to take on trust, so everything this
+   * side will be asked to justify is archived before it decides anything (ADR-006 decision 5,
+   * SUP-1250). A DECLINED exchange is archived exactly like an admitted one.
+   */
+  it('archives the request, the entity set, the caller’s document and its proof before deciding', async () => {
+    const declined = await decide('clinic', requestFrom('clinic', { minSampleSize: 1 }));
+    expect(declined.outcome).toBe('DECLINED');
+
+    expect(bundle.kinds('exchange').map((artifact) => artifact.subject)).toContain(declined.exchangeHash);
+    expect(bundle.kinds('caller-identity').map((artifact) => artifact.subject)).toEqual([
+      'clinic.conf-apps.superprotocol.dev',
+    ]);
+    expect(bundle.kinds('proof')).toHaveLength(1);
+    expect(bundle.kinds('passports')).toHaveLength(1);
+    // Every probe of the counter-proposal search is a real evaluation with its own exchange hash,
+    // so each one needs its own archived request or `verify` has a span it cannot replay.
+    expect(bundle.kinds('exchange').length).toBeGreaterThan(1);
+  });
 
   /**
    * The responder has to remember what it agreed to, or a later message on the session can only be

@@ -1,0 +1,218 @@
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import { type BundleManifest, MANIFEST_FILE } from '@cohort-agent/receipts';
+
+/**
+ * A receipt bundle on disk, in the layout of ADR-006 decision 5 (architecture 7.1).
+ *
+ * Read once, held in memory, and handed to the steps. Two rules make the rest of this tool
+ * simple to reason about:
+ *
+ * - **Nothing is read outside the directory.** Every path a bundle names — a node, an
+ *   organization, a message hash — ends up as a file name, and a bundle is a document a stranger
+ *   hands you. `#resolve` refuses a key that escapes, so a manifest naming `../../etc/passwd`
+ *   is a finding rather than a read.
+ * - **A missing file is an answer, not an exception.** `verify` prints "not proven" for what a
+ *   bundle lacks, so every accessor here is total and the steps decide what absence means.
+ */
+export class BundleReadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BundleReadError';
+  }
+}
+
+/** The officer-signed trust section of an organization pack, as it travels in `trust/`. */
+export interface BundleTrustSection {
+  organization: string;
+  /** `OrganizationPackTrustSection`, verified by `TrustStore.load` in step 2. */
+  raw: unknown;
+}
+
+export class Bundle {
+  private constructor(
+    readonly dir: string,
+    readonly manifest: BundleManifest,
+    /** Every file on disk, relative to the bundle root, with `/` separators, manifest excluded. */
+    readonly files: readonly string[],
+    readonly contents: ReadonlyMap<string, Buffer>,
+  ) {}
+
+  static async open(dir: string): Promise<Bundle> {
+    let manifestText: string;
+    try {
+      manifestText = await readFile(join(dir, MANIFEST_FILE), 'utf8');
+    } catch (cause) {
+      throw new BundleReadError(`${join(dir, MANIFEST_FILE)} cannot be read: ${messageOf(cause)}`);
+    }
+    let manifest: BundleManifest;
+    try {
+      manifest = JSON.parse(manifestText) as BundleManifest;
+    } catch (cause) {
+      throw new BundleReadError(`${MANIFEST_FILE} is not JSON: ${messageOf(cause)}`);
+    }
+    if (typeof manifest.sessionId !== 'string' || manifest.files === null || typeof manifest.files !== 'object') {
+      throw new BundleReadError(`${MANIFEST_FILE} is not a bundle manifest`);
+    }
+
+    const contents = new Map<string, Buffer>();
+    const walk = async (current: string): Promise<void> => {
+      for (const entry of await readdir(current, { withFileTypes: true })) {
+        const path = join(current, entry.name);
+        if (entry.isDirectory()) {
+          await walk(path);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const key = relative(dir, path).split(sep).join('/');
+        if (key === MANIFEST_FILE) continue;
+        contents.set(key, await readFile(path));
+      }
+    };
+    await walk(dir);
+
+    return new Bundle(dir, manifest, [...contents.keys()].sort(), contents);
+  }
+
+  has(key: string): boolean {
+    return this.contents.has(key);
+  }
+
+  bytes(key: string): Buffer | undefined {
+    return this.contents.get(key);
+  }
+
+  text(key: string): string | undefined {
+    return this.contents.get(key)?.toString('utf8');
+  }
+
+  /** The parsed file, or `undefined` when it is absent; `null` when it is there and not JSON. */
+  json<T>(key: string): T | null | undefined {
+    const text = this.text(key);
+    if (text === undefined) return undefined;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Every file under a directory of the bundle, in sorted order. */
+  under(prefix: string): string[] {
+    const head = prefix.endsWith('/') ? prefix : `${prefix}/`;
+    return this.files.filter((key) => key.startsWith(head));
+  }
+
+  /**
+   * The nodes whose parts are in this directory.
+   *
+   * The manifest's `participants` is what the recording host wrote; the spans files are what is
+   * actually here. A node named by one and not the other is a finding for step 1, so both are
+   * available and nothing guesses.
+   */
+  get spanNodes(): string[] {
+    return this.under('spans')
+      .filter((key) => key.endsWith('.otlp.json'))
+      .map((key) => key.slice('spans/'.length, -'.otlp.json'.length))
+      .sort();
+  }
+
+  get participants(): string[] {
+    return Array.isArray(this.manifest.participants) ? [...this.manifest.participants].sort() : [];
+  }
+
+  /** Organizations with a policy set in the bundle. */
+  get policyOrganizations(): string[] {
+    const organizations = new Set<string>();
+    for (const key of this.under('policies')) {
+      const segment = key.slice('policies/'.length).split('/')[0];
+      if (segment !== undefined && segment.length > 0) organizations.add(segment);
+    }
+    return [...organizations].sort();
+  }
+
+  /**
+   * The pinned roots in the bundle, by the opaque name each one is filed under.
+   *
+   * Opaque on purpose: a pack may pin several roots for one cloud — it has to, during a root
+   * rotation — so a name is not a cloud, and which cloud a root belongs to is the officer-signed
+   * entry that pins its fingerprint, never the file name.
+   */
+  get rootNames(): string[] {
+    return this.under('trust')
+      .filter((key) => key.endsWith('.root.pem'))
+      .map((key) => key.slice('trust/'.length, -'.root.pem'.length))
+      .sort();
+  }
+
+  /** Organizations whose officer-signed trust section travels in the bundle. */
+  get trustOrganizations(): string[] {
+    return this.under('trust')
+      .filter((key) => key.endsWith('.approved-digests.json'))
+      .map((key) => key.slice('trust/'.length, -'.approved-digests.json'.length))
+      .sort();
+  }
+
+  /** Exchange hashes, in the hex spelling the bundle names its files with. */
+  get requestHashes(): string[] {
+    return this.under('requests')
+      .filter((key) => key.endsWith('.json'))
+      .map((key) => key.slice('requests/'.length, -'.json'.length))
+      .sort();
+  }
+
+  get tokenJtis(): string[] {
+    return this.under('tokens')
+      .filter((key) => key.endsWith('.jwt'))
+      .map((key) => key.slice('tokens/'.length, -'.jwt'.length))
+      .sort();
+  }
+}
+
+/**
+ * The file names of the layout, in one place.
+ *
+ * `exchangeHash` is spelled hex here and canonically (`sha256/<base64url>`) everywhere else: the
+ * canonical framing carries a `/`, which is a directory separator and not a file name. The node
+ * writes the same hex spelling it already keys its presented chains by.
+ */
+export const BUNDLE = {
+  spans: (node: string) => `spans/${node}.otlp.json`,
+  signatures: (node: string) => `signatures/${node}.jsonl`,
+  identity: (node: string) => `identity/${node}.json`,
+  evidenceBundle: (node: string) => `evidence/${node}.bundle.json`,
+  evidenceTlsLeaf: (node: string) => `evidence/${node}.tls-leaf.pem`,
+  root: (name: string) => `trust/${name}.root.pem`,
+  rootQuote: (name: string) => `trust/${name}.root-quote.json`,
+  approvedDigests: (organization: string) => `trust/${organization}.approved-digests.json`,
+  policySet: (organization: string) => `policies/${organization}`,
+  request: (exchangeHashHex: string) => `requests/${exchangeHashHex}.json`,
+  entities: (organization: string, exchangeHashHex: string) => `entities/${organization}/${exchangeHashHex}.json`,
+  /**
+   * A `HandshakeProve`, named after the peer it concerns **and** a digest of the proof itself: one
+   * peer proves itself once per round and a counter-proposal is a second round, so a name without
+   * the digest would keep only the first. `readProofs` reads every `*.prove.jws` under `handshake/`
+   * rather than composing a name, because the digest is not a value a reader has.
+   */
+  proof: (peer: string, jwsDigest12: string) => `handshake/${peer}-${jwsDigest12}.prove.jws`,
+  message: (hash: string) => `messages/${hash}.json`,
+  token: (jti: string) => `tokens/${jti}.jwt`,
+} as const;
+
+/** Whether a path a bundle names stays inside the bundle. */
+export function isSafeBundleKey(key: string): boolean {
+  if (key.length === 0 || key.startsWith('/') || key.includes('\\') || key.includes('\0')) return false;
+  return !key.split('/').some((segment) => segment === '' || segment === '.' || segment === '..');
+}
+
+export async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

@@ -7,6 +7,7 @@ import { BoundaryService } from '../boundary/boundary.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
 
 /**
  * Whether this node's own boundary permits running the protocol on an admitted exchange
@@ -38,6 +39,7 @@ export class PsiRunGate {
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   /**
@@ -73,6 +75,15 @@ export class PsiRunGate {
       this.#logger.error(`the boundary could not decide a PSI run: ${reason}`);
       return { outcome: 'ERROR', reason };
     }
+
+    // The derived document, archived under its own exchange hash. It is not the handshake's
+    // request — the action and the output kind moved — so without this the `run-psi` span names a
+    // document no reader has, and `verify` step 5 has an evaluation it cannot replay (SUP-1250).
+    await this.bundle.recordExchange({
+      exchangeHash: evaluation.exchangeHash,
+      request,
+      entities: this.boundary.engine.entityStore.entities,
+    });
 
     if (evaluation.decision === 'deny') {
       const reason = evaluation.authzen.context.reason_user.en;

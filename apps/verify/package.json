@@ -12,11 +12,20 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.16.0",
+    "@cohort-agent/boundary": "workspace:*",
+    "@cohort-agent/egress": "workspace:*",
+    "@cohort-agent/passport": "workspace:*",
     "@cohort-agent/peer-attestation": "workspace:*",
+    "@cohort-agent/receipts": "workspace:*",
     "@cohort-agent/schemas": "workspace:*",
     "@peculiar/x509": "1.14.3",
     "@super-protocol/attestation-common": "0.3.1",
     "@super-protocol/attestation-wasm": "0.3.0",
-    "@super-protocol/swarm-attestation": "workspace:*"
+    "@super-protocol/swarm-attestation": "workspace:*",
+    "jose": "^6.1.3"
+  },
+  "devDependencies": {
+    "@cohort-agent/node": "workspace:*"
   }
 }

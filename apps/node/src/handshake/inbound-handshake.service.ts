@@ -14,6 +14,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
 import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 
 /**
@@ -43,6 +44,7 @@ export class InboundHandshakeService {
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(PassportService) private readonly passports: PassportService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   async decide(body: unknown): Promise<HandshakeDecision> {
@@ -92,6 +94,20 @@ export class InboundHandshakeService {
         caller.hostname,
       );
     }
+
+    // Everything this side will be asked to justify, archived before it decides anything: the
+    // canonical request and the entity set it is about to be evaluated with, the caller's identity
+    // document as the gate fetched it, the proof the caller signed, and the chain it presented
+    // (ADR-006 decision 5). Archived even for a request that is about to be refused — a refusal a
+    // reader cannot replay is a refusal they have to take on trust.
+    await this.bundle.recordExchange({
+      exchangeHash: hash,
+      request: exchangeRequest,
+      entities: this.boundary.engine.entityStore.entities,
+    });
+    await this.bundle.recordCallerIdentity(caller.hostname, caller.identity);
+    await this.bundle.recordProof(caller.hostname, caller.proofJws);
+    await this.bundle.recordPassports(caller.passportChain);
 
     // The scope the request claims, checked against the chain that grants it,
     // before any policy reads a number out of that context.
@@ -147,6 +163,14 @@ export class InboundHandshakeService {
         engine: this.boundary.engine,
         request: exchangeRequest,
         receipts: this.receipts,
+        // Each probe is a real evaluation with its own receipt and its own exchange hash, so each
+        // needs its own archived request or step 5 has a span it cannot replay.
+        archive: (probe) =>
+          this.bundle.recordExchange({
+            exchangeHash: probe.exchangeHash,
+            request: probe.request,
+            entities: this.boundary.engine.entityStore.entities,
+          }),
       });
 
       return this.finish(

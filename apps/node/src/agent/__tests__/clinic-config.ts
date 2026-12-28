@@ -29,6 +29,7 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
+    packDocument: pack,
     hostname: 'clinic.conf-apps.superprotocol.dev',
     instance: 'i-01',
     policyDirectory: join(repoRoot, 'policies', 'clinic'),

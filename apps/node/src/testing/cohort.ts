@@ -21,6 +21,7 @@ import {
   TrustStore,
 } from '@cohort-agent/peer-attestation';
 import { buildPack, FakePeer } from '@cohort-agent/peer-attestation/testing';
+import type { ReceiptRecorder } from '@cohort-agent/receipts';
 import { RECORDS_CONFIG, type RecordsConfig, RecordsMcpModule } from '@cohort-agent/records-mcp';
 import {
   type ExchangeProposal,
@@ -48,12 +49,15 @@ import { OutboundHandshakeService } from '../handshake/outbound-handshake.servic
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PassportService } from '../passport/passport.service.js';
 import { PassportStore } from '../passport/passport.store.js';
-import { RECEIPT_SINK } from '../receipts/receipts.module.js';
-import type { NodeReceipts } from '../receipts/receipts.port.js';
+
+import { type NodeReceipts, RECEIPT_RECORDER, RECEIPT_SINK } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { TracerReceipts } from '../receipts/tracer-receipts.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { RecordingReceipts } from './recording-receipts.js';
+import { SigningRecordingReceipts } from './signing-recording-receipts.js';
 
 /** Repository root, from `apps/node/src/testing`. */
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -96,6 +100,17 @@ export interface Peer {
   readonly nodeRequests: string[];
   /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
   readonly receiptsDirectory: string;
+  /** This node's part of the session bundle: what `verify` is run over (SUP-1250). */
+  readonly bundle: SessionBundleService;
+  /**
+   * The signed pack this node started with — roots, officer key and approved digests.
+   *
+   * Exposed because `verify` holds a bundle's officer keys and pinned roots to what is published
+   * **outside** it, and this harness re-signs the committed packs with the run's own fake roots. A
+   * suite that wants the run's own anchor writes it from here; one that wants to prove the anchor
+   * bites points `--trust` at the committed `policies/` instead (SUP-1250).
+   */
+  readonly packDocument: unknown;
   /** The records server of this Pod, where the organization holds a dataset. */
   readonly records: INestApplication | null;
   readonly clinicAgent: ClinicAgentService;
@@ -136,6 +151,24 @@ export interface CohortOptions {
    * (`CohortDriverService.openingAct` is what a suite calls instead).
    */
   readonly autostartDriver?: boolean;
+  /**
+   * Sign every span into each node's receipt store, instead of only keeping it in memory.
+   *
+   * Off by default because signing is the one part of a session that costs real time per span and
+   * most suites assert on attributes rather than on files. A suite that checks a session bundle —
+   * `verify` over a merged directory — turns it on and gets the production transport
+   * (`TracerReceipts` over `SigningSpanProcessor`) with the in-memory copy kept alongside.
+   */
+  readonly signedReceipts?: boolean;
+  /**
+   * One session id for every node of the run, instead of `s-<organization>` each.
+   *
+   * A recorded session **is** one session id: ADR-006's recording host merges the parts by it, and
+   * `verify` refuses a span that belongs to another session (decision 6 step 4). On a deployment
+   * that is `sessionId` in the chart's values, set once for the whole recording; here it is an
+   * option so the suites that assert on a single node keep their own ids.
+   */
+  readonly sessionId?: string;
 }
 
 /** The `trust.modelEndpoint` half of a pack: what a verification needs. */
@@ -200,7 +233,7 @@ export class Cohort {
       if (pack === undefined || fake === undefined) throw new Error(`${organization} did not start`);
 
       const endpoint = options.modelEndpoints?.[organization];
-      const trust = await loadRunTrust(pack, fakes, endpoint);
+      const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint);
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
@@ -208,6 +241,7 @@ export class Cohort {
       const node = await startNode({
         organization,
         pack,
+        packDocument,
         trust,
         channelOptions,
         nodeRequests,
@@ -219,6 +253,8 @@ export class Cohort {
         datasetDirectory: datasetDirectory ?? null,
         studyBriefFile: options.studyBriefs?.[organization] ?? null,
         policyDirectory: options.policySets?.[organization] ?? join(repoRoot, 'policies', organization),
+        signedReceipts: options.signedReceipts === true,
+        sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
         autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
@@ -250,6 +286,8 @@ export class Cohort {
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
         receiptsDirectory,
+        bundle: node.get(SessionBundleService),
+        packDocument,
         records,
         clinicAgent: node.get(ClinicAgentService),
         pharmaAgent: node.get(PharmaAgentService),
@@ -333,11 +371,19 @@ export function readCommittedPack(organization: string): OrganizationPack {
  * carry one. The peers, the approved digests and the boundary section are the
  * committed ones, so what the suite exercises is what the repository declares.
  */
+/**
+ * The run's trust store and the pack document it was loaded from.
+ *
+ * Both, because a node archives the document it actually trusted into its session bundle
+ * (SUP-1250) and this harness re-signs the committed pack with the run's own fake roots. Handing
+ * the store back without the document would leave the bundle carrying a pack that pins roots the
+ * run never used.
+ */
 async function loadRunTrust(
   pack: OrganizationPack,
   fakes: Map<string, FakePeer>,
   endpoint?: { trust: PackModelEndpoint; model: PackModel },
-): Promise<TrustStore> {
+): Promise<{ store: TrustStore; document: unknown }> {
   const officer = JSON.parse(
     readFileSync(join(repoRoot, 'policies', pack.organization, 'officer-key.demo.json'), 'utf8'),
   ) as Record<string, unknown>;
@@ -400,7 +446,11 @@ async function loadRunTrust(
         }),
   };
   const trustSignature = await signWithOfficer(trust, officer);
-  return await TrustStore.load({ ...signed, trust, trustSignature }, { expectedOfficerKid: String(officer.kid) });
+  const document = { ...signed, trust, trustSignature };
+  return {
+    store: await TrustStore.load(document, { expectedOfficerKid: String(officer.kid) }),
+    document,
+  };
 }
 
 async function importOfficerKey(officer: Record<string, unknown>): Promise<webcrypto.CryptoKey> {
@@ -417,6 +467,8 @@ async function signWithOfficer(payload: unknown, officer: Record<string, unknown
 async function startNode(args: {
   organization: string;
   pack: OrganizationPack;
+  /** The signed pack as this run produced it; archived into the session bundle. */
+  packDocument: unknown;
   trust: TrustStore;
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
@@ -427,6 +479,8 @@ async function startNode(args: {
   policyDirectory: string;
   model: PackModel | null;
   autostartDriver: boolean;
+  signedReceipts: boolean;
+  sessionId: string;
   modelPort?: ModelPort;
 }): Promise<INestApplication> {
   const config: NodeConfig = {
@@ -434,12 +488,13 @@ async function startNode(args: {
     boundary: args.pack.trust.boundary,
     organization: args.organization,
     officer: args.pack.officer,
+    packDocument: args.packDocument,
     peers: args.pack.trust.peers,
     hostname: hostnameOf(args.organization),
     instance: 'i-01',
     policyDirectory: args.policyDirectory,
     port: 0,
-    sessionId: `s-${args.organization}`,
+    sessionId: args.sessionId,
     receiptsDirectory: args.receiptsDirectory,
     model: args.model,
     recordsMcpUrl: args.recordsMcpUrl,
@@ -460,7 +515,11 @@ async function startNode(args: {
     .overrideProvider(CHANNEL_OPTIONS)
     .useValue(args.channelOptions)
     .overrideProvider(RECEIPT_SINK)
-    .useValue(new RecordingReceipts());
+    .useFactory({
+      inject: [RECEIPT_RECORDER],
+      factory: (recorder: ReceiptRecorder): NodeReceipts =>
+        args.signedReceipts ? new SigningRecordingReceipts(new TracerReceipts(recorder)) : new RecordingReceipts(),
+    });
   // Only the model is ever stood in for, and only when a suite asks: the records
   // server, the gateway, both Cedar engines and the pinned channel are the real
   // ones in every suite.

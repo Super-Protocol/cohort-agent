@@ -11,7 +11,8 @@ import type { ReceiptRecorder } from '@cohort-agent/receipts';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
-import { RECEIPT_RECORDER } from '../receipts/receipts.module.js';
+import { RECEIPT_RECORDER } from '../receipts/receipts.port.js';
+import { SessionBundleService } from '../receipts/session-bundle.service.js';
 
 /**
  * The node's two keys and the document that publishes them (architecture 2.4).
@@ -42,6 +43,7 @@ export class NodeIdentityService implements OnModuleInit {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
+    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -58,6 +60,13 @@ export class NodeIdentityService implements OnModuleInit {
         receipt: this.recorder.receiptKey,
       },
     });
+
+    // The session bundle's own copies of what this node publishes about itself (ADR-006
+    // decision 5). Written here rather than at export time because `identity.json` and the
+    // officer-signed trust section are what every later check is anchored to, and a bundle
+    // exported from a node that fell over mid-session should still carry them.
+    await this.bundle.recordIdentity(this.#document);
+    await this.bundle.recordTrust();
   }
 
   /** The stable SPIFFE id — the Cedar principal of this node (architecture 4.1). */

@@ -5,6 +5,7 @@ import { buildPack } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
+import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
@@ -76,7 +77,12 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
   const config = clinicConfig({ trust, model: MODEL });
   return {
     receipts,
-    agent: new ClinicAgentService(config, receipts, new RouterModelClient(config, verifier), new LocalRecords()),
+    agent: new ClinicAgentService(
+      config,
+      receipts,
+      new RouterModelClient(config, verifier, new RecordingBundle().asService),
+      new LocalRecords(),
+    ),
   };
 }
 

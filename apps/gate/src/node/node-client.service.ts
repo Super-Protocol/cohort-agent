@@ -71,6 +71,24 @@ export class NodeClient {
     return response.json();
   }
 
+  /**
+   * A file of the session's receipt bundle, or `null` when the node's own manifest does not name
+   * it (SUP-1250).
+   *
+   * Returned as text rather than parsed: the bundle carries PEM certificates, a JSON Lines
+   * signature file and compact JWTs beside its JSON, and a gate that parsed what it relays would
+   * be a gate that could change a byte of evidence.
+   */
+  async receiptBundle(path: string): Promise<string | null> {
+    const url = new URL(path.length === 0 ? '/internal/receipts' : `/internal/receipts/${path}`, this.config.nodeUrl);
+    const response = await fetch(url, { headers: { accept: '*/*' } });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`node answered ${response.status} for GET ${url.pathname}`);
+    }
+    return await response.text();
+  }
+
   /** Forwards an exchange request. Only ever called after `prove` succeeded. */
   async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
     return this.#post('/internal/exchange', body);

@@ -43,5 +43,10 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out ./
+# The trust anchor `verify` defaults to: the published officer key and pinned roots of each
+# organization (SUP-1250). It travels in the image for the same reason it travels in the clone —
+# a bundle carries the key its own trust section is signed with, so the anchor has to come from
+# somewhere else — and it is public data: officer *public* keys and pinned root certificates.
+COPY --from=build /src/policies ./policies
 USER node
 CMD ["node", "dist/cli.js"]
