@@ -101,15 +101,29 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
  *
  * Consecutive runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83 read, 47
  * matching, nothing refused, plan source `model`, and identical dropout shares (`dx.primary`
- * 0.0482, `age.band` 0.2025, `therapy.line` 0.2540). `notesRead` is not asserted absolutely — the
- * plan may still widen the read — but the count no longer moves with it.
+ * 0.0482, `age.band` 0.2025, `therapy.line` 0.2540).
+ *
+ * Two more things the model decided and no longer does (SUP-1280), which is why `notesRead` is
+ * asserted absolutely now:
+ *
+ *  - **which** notes are read. The floor stopped the count moving with the plan, but the plan still
+ *    chose the 83 of 120 above, and that number is on the screen the recording shows. A corpus
+ *    that fits one tool answer is read whole and narrowed by nothing; the floor is what a plan may
+ *    not read less than above the limit.
+ *  - **how many notes go in one prompt**. Ten per call misread one to two therapy lines in 120 — a
+ *    different note each run, which moved the cohort between 44 and 48 once every note was being
+ *    read. One note per call (`EXTRACTION_BATCH`) read the committed corpus exactly: 120 of 120
+ *    diagnoses, ages and therapy lines over two note-by-note sweeps, and three consecutive full
+ *    runs of this suite at 47.
  */
 
 describe.skipIf(!live)('the local agent against the live Confidential Router', () => {
   /** Every criterion matched something, nothing was answered from the wrong list. */
   const expectHealthy = (assessment: CohortAssessment): void => {
     expect(assessment.notesConsidered).toBe(120);
-    expect(assessment.notesRead).toBeGreaterThan(0);
+    // Every note of it, because this corpus fits inside one tool answer (SUP-1280). What a live run
+    // still decides is the reading of each note, and over this corpus that reading is exact.
+    expect(assessment.notesRead).toBe(assessment.notesConsidered);
 
     // Nothing refused, and that is assertable now rather than bounded. A handful used to be the
     // model naming an attribute class nobody asked about — `dx.c34` beside the requested `dx.c50`,

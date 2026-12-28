@@ -547,7 +547,7 @@ ahead of the verifier's clock stays final.
 
 Two things follow from the 15-second headers timeout of the pinned channel. A `CohortCriteria` is
 **acknowledged at once** and the Clinic's agent runs off the request: a run is one planning call
-plus a model call per batch of notes, and a caller that waited for it would time out after the
+plus a model call per note, and a caller that waited for it would time out after the
 allow receipt had already been written. And the answer therefore travels as a **message of its
 own**, over a session the Clinic opens in the other direction — the same path it uses to reach a
 laboratory — because by the time there is something to say the caller holds no open request.
@@ -598,7 +598,9 @@ and the three layers that keep the agent's own prose off the boundary. The divis
 the point — the model reports members of a closed vocabulary, and the node *computes* the
 decision (`agent.conclusion`) from the coverage of the requested attribute classes, so "biomarker
 X is not in these records, a laboratory is needed" is arithmetic over typed findings rather than
-a sentence a model wrote.
+a sentence a model wrote. How much is read is the node's as well: a corpus that fits one tool
+answer is read whole and the plan's narrowing applies above that limit, and how many notes go in
+one extraction prompt is a constant of the agent rather than a field of the plan (SUP-1280).
 
 ### 5.4 PSI party — the measured configuration (SUP-1239)
 

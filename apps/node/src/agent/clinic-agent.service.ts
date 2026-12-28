@@ -11,8 +11,8 @@ import {
   type CohortAssessment,
   type CohortPlan,
   cohortPlanSchema,
+  extractedFindingsSchema,
   type NoteFinding,
-  noteFindingsSchema,
 } from './contracts.js';
 import { MODEL, type ModelPort, ModelUnavailableError } from './model/model.port.js';
 import {
@@ -26,6 +26,21 @@ import { domainOf, normaliseValue } from './vocabulary.js';
 
 /** The narrowing and probe calls ask for at most this many notes at a time. */
 const TOOL_LIMIT = 500;
+
+/**
+ * Notes per extraction call. Measured, and the node's decision rather than the plan's.
+ *
+ * How much goes in one prompt is an engineering choice, not a reading one, and it is paid for in
+ * accuracy: against the live Confidential Router ten notes per call misread one to two therapy
+ * lines in 120 — a different note on each run, since which note loses the attention is not stable
+ * — and five per call was no better. One note per call read the committed corpus exactly: 120 of
+ * 120 diagnoses, ages and therapy lines, over two separate sweeps (SUP-1280). A batch is an
+ * optimisation, and this one was bought with a wrong number on screen.
+ *
+ * The cost is a model call per note, which for a corpus the node can read whole is the same order
+ * as reading it: 120 calls, about three minutes against the live Router.
+ */
+const EXTRACTION_BATCH = 1;
 
 /**
  * The Clinic's local agent (architecture 5.3, the hinge of scene 2).
@@ -125,13 +140,27 @@ export class ClinicAgentService {
     //    same corpus differed by 37 notes between plans (SUP-1278). The deterministic terms are
     //    the criterion values themselves, so every note stating a value anyone asked about is read
     //    whatever the model thought of.
-    const narrowingTerms = [
-      ...new Set(
-        [...Object.values(plan.narrowingTerms), ...Object.values(fallbackPlan(criteria).narrowingTerms)].flat(),
-      ),
-    ];
+    //
+    //    And where there is nothing to bound, nothing is narrowed at all: a corpus that fits
+    //    inside one tool answer is read **whole**, by asking for candidates with no terms. The
+    //    floor below kept the count from moving with the plan, but the plan still chose which 83
+    //    of the 120 notes were read, and `notesRead` is on the screen the recording shows
+    //    (SUP-1280). Above the limit the floor is what a plan may not read less than.
+    const wholeCorpus = notesConsidered > 0 && notesConsidered <= TOOL_LIMIT && !truncated;
+    const narrowingTerms = wholeCorpus
+      ? []
+      : [
+          ...new Set(
+            [...Object.values(plan.narrowingTerms), ...Object.values(fallbackPlan(criteria).narrowingTerms)].flat(),
+          ),
+        ];
     const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
       this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
+    );
+    this.#logger.log(
+      wholeCorpus
+        ? `${notesConsidered} notes fit this node's tool limit; reading the corpus whole`
+        : `${notesConsidered} notes exceed this node's tool limit; narrowing by the plan's terms and the floor`,
     );
     notesConsidered = Math.max(notesConsidered, candidates.noteCount);
     truncated ||= candidates.truncated;
@@ -148,7 +177,7 @@ export class ClinicAgentService {
     const criterionIds = criteria.criteria.map((criterion) => criterion.id);
     const findings: NoteFinding[] = [];
     let refused = 0;
-    for (const batch of chunk(notes, plan.batchSize)) {
+    for (const batch of chunk(notes, EXTRACTION_BATCH)) {
       const extracted = await this.#extract(batch, criterionIds, criteria.attributeClasses);
       findings.push(...extracted.findings);
       refused += extracted.refused;
@@ -275,7 +304,7 @@ export class ClinicAgentService {
    *
    * Not leniency about an answer — a completion that arrived and did not parse is a refusal and
    * stays one. This is about the ones that never arrived: a `fetch failed` or a 502 from the Router
-   * costs a batch every note in it, which is ten notes out of the cohort and a live run that reads
+   * costs every note of that call, which is a note out of the cohort and a live run that reads
    * as a wrong count rather than as the outage it was (seen twice on 2026-12-27, SUP-1278). One
    * retry, with the identical request so the prompt hash is the same, and both calls recorded —
    * the bundle should show that the endpoint was asked twice, not hide it.
@@ -361,7 +390,7 @@ export class ClinicAgentService {
       return { findings: [], refused: notes.length };
     }
 
-    const parsed = noteFindingsSchema.safeParse(parseFindings(text));
+    const parsed = extractedFindingsSchema.safeParse(parseFindings(text));
     if (!parsed.success) {
       this.#logger.warn(`an extraction answer did not match the published shape; ${notes.length} notes refused`);
       return { findings: [], refused: notes.length };
@@ -396,6 +425,18 @@ export class ClinicAgentService {
         continue;
       }
 
+      // A presence record that passes over a requested class is not an answer about it: that class
+      // was asked about, and coverage drawn from a question nobody answered is not coverage. One
+      // missing key refuses the finding, as an unknown criterion does.
+      const answered = Object.keys(finding.attributeClassesPresent);
+      if (!attributeClasses.every((id) => answered.includes(id))) {
+        nonConforming += 1;
+        continue;
+      }
+      const present = Object.entries(finding.attributeClassesPresent)
+        .filter(([, isPresent]) => isPresent)
+        .map(([attributeClass]) => attributeClass);
+
       // The arithmetic the model is no longer asked to do: a whole number reported for a criterion
       // whose values are bands becomes the band it falls in, here rather than in the completion.
       const values = finding.values.map((value) => ({
@@ -410,14 +451,14 @@ export class ClinicAgentService {
         values: values.filter(
           (value) => value.value === null || (domainOf(value.criterionId)?.includes(value.value) ?? true),
         ),
-        // An attribute class nobody asked about is the other case, and it is *dropped* rather than
-        // refusing the note. It cannot change the coverage of a class that was asked about, so
-        // refusing it throws away a note that was read correctly — asked for `dx.c50`, the live
-        // Router reports `dx.c34` on a note coded C34, about one note per run, and refusing those
-        // made the cohort depend on their happening not to match (SUP-1278 review).
-        attributeClassesPresent: finding.attributeClassesPresent.filter((id) => wantedClasses.has(id)),
+        // The classes this note reports: the keys the answer ticked, and only ones that were
+        // asked about. An id nobody asked for is still *dropped* rather than refusing the note —
+        // it cannot change the coverage of a class that was asked about, and refusing it throws
+        // away a note that was read correctly (SUP-1278 review) — but with the ids as keys rather
+        // than as a list the model composes, there are far fewer of them to drop (SUP-1280).
+        attributeClassesPresent: present.filter((id) => wantedClasses.has(id)),
       });
-      surplusClasses += finding.attributeClassesPresent.filter((id) => !wantedClasses.has(id)).length;
+      surplusClasses += present.filter((id) => !wantedClasses.has(id)).length;
     }
 
     if (nonConforming > 0) {
@@ -455,7 +496,6 @@ export function fallbackPlan(criteria: CohortCriteria): CohortPlan {
   return {
     probeTerms: Object.keys(probeTerms).length > 0 ? probeTerms : { unspecified: ['unspecified'] },
     narrowingTerms: Object.keys(narrowingTerms).length > 0 ? narrowingTerms : { unspecified: ['unspecified'] },
-    batchSize: 10,
   };
 }
 

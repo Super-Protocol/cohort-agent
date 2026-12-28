@@ -7,7 +7,7 @@ import { ClinicAgentService, fallbackPlan } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import { type ModelPort, ModelUnavailableError } from '../model/model.port.js';
 import { EXTRACTION_SYSTEM_PROMPT, extractionUserPrompt } from '../prompts.js';
-import type { RecordsPort } from '../records.client.js';
+import type { CandidateResult, NoteResult, RecordsPort, SearchResult } from '../records.client.js';
 import { clinicConfig } from './clinic-config.js';
 import { committedCriteria } from './criteria.js';
 import { DeterministicModel, ScriptedModel } from './deterministic-model.js';
@@ -19,6 +19,31 @@ function agentOver(model: ModelPort, records: RecordsPort): { agent: ClinicAgent
     agent: new ClinicAgentService(clinicConfig(), receipts, model, records),
     receipts,
   };
+}
+
+/**
+ * The committed notes, served by a dataset that says it holds nine hundred of them.
+ *
+ * A corpus no single tool answer can carry, which no committed dataset is: the agent reads a
+ * corpus that fits its limit whole, so the narrowing path only exists above it (SUP-1280).
+ */
+class LargeCorpusRecords implements RecordsPort {
+  readonly termCalls: string[][] = [];
+
+  constructor(private readonly inner: LocalRecords) {}
+
+  async listCohortCandidates(terms: readonly string[], limit: number): Promise<CandidateResult> {
+    this.termCalls.push([...terms]);
+    return { ...(await this.inner.listCohortCandidates(terms, limit)), noteCount: 900 };
+  }
+
+  async searchNotes(terms: readonly string[], limit: number): Promise<SearchResult> {
+    return { ...(await this.inner.searchNotes(terms, limit)), noteCount: 900 };
+  }
+
+  async readNote(noteId: string): Promise<NoteResult> {
+    return await this.inner.readNote(noteId);
+  }
 }
 
 describe('the Clinic’s local agent over the committed corpus', () => {
@@ -39,6 +64,30 @@ describe('the Clinic’s local agent over the committed corpus', () => {
     expect(assessment.notesConsidered).toBe(120);
     expect(assessment.notesRead).toBe(120);
     expect(assessment.notesRefused).toBe(0);
+  });
+
+  /**
+   * A corpus that fits one tool answer is read whole, and the plan narrows nothing (SUP-1280).
+   *
+   * The floor under the narrowing kept the count from moving with the plan, but the plan still
+   * chose *which* 83 of the 120 notes a live run read, and `notesRead` is on the screen the
+   * recording shows. Narrowing bounds how much is read over a corpus larger than one answer; here
+   * there is nothing to bound. The probes still carry their own terms — a probe is a question
+   * about the whole corpus, not a narrowing.
+   */
+  it('reads the corpus whole rather than narrowing what it can read entirely', () => {
+    const narrowing = records.calls.filter((call) => call.tool === 'list_cohort_candidates');
+    expect(narrowing).toHaveLength(4);
+    expect(narrowing.at(-1)?.argument).toEqual([]);
+    for (const probe of narrowing.slice(0, 3)) expect(probe.argument).not.toEqual([]);
+    expect(assessment.notesRead).toBe(assessment.notesConsidered);
+  });
+
+  /** One note per extraction call, because that is what reads this corpus exactly. */
+  it('asks the model about one note at a time', () => {
+    const extractions = model.prompts.filter((prompt) => prompt.system.startsWith('You read'));
+    expect(extractions).toHaveLength(120);
+    for (const prompt of extractions) expect(prompt.user.match(/^=== CLN-\d{4} ===$/gm)).toHaveLength(1);
   });
 
   /**
@@ -100,14 +149,13 @@ describe('the Clinic’s local agent over the committed corpus', () => {
   });
 
   /**
-   * One planning call and twelve batches of ten notes. The span carries the
-   * endpoint's facts and two hashes, and the text of neither prompt nor
-   * completion — a bundle records *that* the model was asked and what was asked,
-   * by hash (ADR-006 decision 4).
+   * One planning call and one per note. The span carries the endpoint's facts and
+   * two hashes, and the text of neither prompt nor completion — a bundle records
+   * *that* the model was asked and what was asked, by hash (ADR-006 decision 4).
    */
   it('writes a receipt for every model call, with hashes and no text', () => {
     const calls = receipts.named(SPAN.agentModelCall);
-    expect(calls).toHaveLength(13);
+    expect(calls).toHaveLength(121);
     for (const call of calls) {
       expect(call.attributes).toMatchObject({
         'model.endpoint_host': 'router.test',
@@ -173,7 +221,6 @@ describe('the agent against a model that does not answer with a plan', () => {
     const plan = JSON.stringify({
       probeTerms: { 'smoking.status': ['smoker'] },
       narrowingTerms: { 'dx.primary': ['c50'] },
-      batchSize: 10,
     });
     const { agent, receipts } = agentOver(new ScriptedModel([plan]), new EmptyRecords());
     await agent.assess(criteria);
@@ -192,7 +239,6 @@ describe('the agent against a model that answers badly', () => {
   const plan = JSON.stringify({
     probeTerms: Object.fromEntries(criteria.attributeClasses.map((id) => [id, ['carcinoma']])),
     narrowingTerms: Object.fromEntries(criteria.criteria.map((criterion) => [criterion.id, ['carcinoma']])),
-    batchSize: 10,
   });
   const subset = subsetDataset(['CLN-0001', 'CLN-0002', 'CLN-0003']);
 
@@ -211,7 +257,7 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'age.band', value: '45-54' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
@@ -242,7 +288,7 @@ describe('the agent against a model that answers badly', () => {
           { criterionId: 'age.band', value: '45-54' },
           { criterionId: 'biomarker.x.presence', value: null },
         ],
-        attributeClassesPresent: ['dx.c50', 'age.band'],
+        attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
       })),
     });
     const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
@@ -275,7 +321,12 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'age.band', value: '49' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50', 'smoking.status'],
+          attributeClassesPresent: {
+            'dx.c50': true,
+            'age.band': true,
+            'biomarker.x.presence': false,
+            'smoking.status': true,
+          },
         },
       ],
     });
@@ -290,10 +341,37 @@ describe('the agent against a model that answers badly', () => {
     expect(JSON.stringify(assessment)).not.toContain('smoking.status');
   });
 
+  /**
+   * A presence record that passes over a requested class is not an answer about it (SUP-1280): the
+   * class was asked about, and coverage drawn from a question nobody answered is not coverage.
+   */
+  it('refuses a finding whose presence record leaves a requested class unanswered', async () => {
+    const extraction = JSON.stringify({
+      findings: ['CLN-0001', 'CLN-0002', 'CLN-0003'].map((noteId) => ({
+        noteId,
+        values: [
+          { criterionId: 'dx.primary', value: 'c50' },
+          { criterionId: 'age.band', value: '49' },
+          { criterionId: 'therapy.line', value: 'second' },
+        ],
+        attributeClassesPresent: { 'dx.c50': true },
+      })),
+    });
+    const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
+    const assessment = await agent.assess(criteria);
+
+    expect(assessment.notesRefused).toBe(3);
+    expect(assessment.decision).toBe('not-answerable');
+  });
+
   it('drops a finding about a note that was not in the batch', async () => {
     const extraction = JSON.stringify({
       findings: [
-        { noteId: 'CLN-9999', values: [{ criterionId: 'dx.primary', value: 'c50' }], attributeClassesPresent: [] },
+        {
+          noteId: 'CLN-9999',
+          values: [{ criterionId: 'dx.primary', value: 'c50' }],
+          attributeClassesPresent: { 'dx.c50': false, 'age.band': false, 'biomarker.x.presence': false },
+        },
       ],
     });
     const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
@@ -326,7 +404,7 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'constructor', value: 'c50' },
             { criterionId: 'dx.primary', value: 'c50' },
           ],
-          attributeClassesPresent: ['dx.c50'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
@@ -338,7 +416,7 @@ describe('the agent against a model that answers badly', () => {
 
   /**
    * One retry, and only for an endpoint that could not be reached. A `fetch failed` or a 502 on
-   * the way out costs a batch every note in it — ten notes out of the cohort, reading as a wrong
+   * the way out costs every note of that call — a note out of the cohort, reading as a wrong
    * count rather than as the outage it was (SUP-1278, seen live twice).
    */
   it('asks a second time when the endpoint could not be reached', async () => {
@@ -351,7 +429,7 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'age.band', value: '49' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
@@ -381,12 +459,12 @@ describe('the agent against a model that answers badly', () => {
 
     expect(assessment.notesRefused).toBe(2);
     expect(assessment.matchingCount).toBe(1);
-    // Three attempts left the agent — the plan, the batch that failed, the batch again — and two
-    // receipts, because `agent.model.call` is written after a completion comes back: what a bundle
-    // records is the call that produced the answer the run used, and the attempt that never
-    // arrived is in the log instead.
-    expect(asked).toBe(3);
-    expect(receipts.named(SPAN.agentModelCall)).toHaveLength(2);
+    // Five attempts left the agent — the plan, the first note's call and that call again, then the
+    // other two notes — and four receipts, because `agent.model.call` is written after a completion
+    // comes back: what a bundle records is the call that produced the answer the run used, and the
+    // attempt that never arrived is in the log instead.
+    expect(asked).toBe(5);
+    expect(receipts.named(SPAN.agentModelCall)).toHaveLength(4);
   });
 
   it('refuses a batch whose every attempt the model could not be asked about', async () => {
@@ -430,7 +508,7 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'age.band', value: '49' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50', 'age.band'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
@@ -450,7 +528,7 @@ describe('the agent against a model that answers badly', () => {
             { criterionId: 'age.band', value: '92' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50', 'age.band'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
@@ -488,7 +566,7 @@ describe('the agent against a model that answers badly', () => {
           { criterionId: 'age.band', value: '49' },
           { criterionId: 'therapy.line', value: 'second' },
         ],
-        attributeClassesPresent: ['dx.c50'],
+        attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
       },
     ]);
     const { agent } = agentOver(new ScriptedModel([plan, extraction]), new LocalRecords(subset));
@@ -514,13 +592,32 @@ describe('the prompts the agent sends, and the reading they bound', () => {
     const skeleton = JSON.parse(planning.slice(planning.indexOf('{'))) as {
       probeTerms: Record<string, string[]>;
       narrowingTerms: Record<string, string[]>;
-      batchSize: number;
     };
     expect(Object.keys(skeleton.probeTerms)).toEqual([...criteria.attributeClasses]);
     expect(Object.keys(skeleton.narrowingTerms)).toEqual(criteria.criteria.map((c) => c.id));
     // The one thing left for the model to decide is the terms.
     expect(Object.values(skeleton.probeTerms).every((terms) => terms.length === 0)).toBe(true);
     expect(Object.values(skeleton.narrowingTerms).every((terms) => terms.length === 0)).toBe(true);
+  });
+
+  /**
+   * Presence is answered by key (SUP-1280). Asked for a *list*, the live Router answered ids formed
+   * by analogy — `dx.c34` beside the requested `dx.c50` — and, once every note was read one to a
+   * prompt, the request's own list almost verbatim: `dx.c50` on all 120 notes and
+   * `biomarker.x.presence` on 83 of them, a class the corpus never mentions. By key it answered
+   * `dx.c50` on exactly the 79 notes that carry the code and the biomarker `false` on all 120.
+   */
+  it('asks for presence as one key per requested class, not as a list', () => {
+    const user = extractionUserPrompt({
+      criterionIds: criteria.criteria.map((c) => c.id),
+      attributeClasses: criteria.attributeClasses,
+      notes: [{ noteId: 'CLN-0001', text: 'a note' }],
+    });
+    expect(user).toContain(
+      'attributeClassesPresent must have exactly these keys: dx.c50, age.band, biomarker.x.presence',
+    );
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('"attributeClassesPresent":{"<an attribute class id>":true|false}');
+    expect(EXTRACTION_SYSTEM_PROMPT).toContain('has one key per attribute class id');
   });
 
   it('asks for the number a banded criterion’s note states, and for a vocabulary member otherwise', () => {
@@ -535,15 +632,18 @@ describe('the prompts the agent sends, and the reading they bound', () => {
   });
 
   /**
-   * A plan may widen what is read and may not narrow it. This plan's narrowing terms match no note
-   * at all; without the deterministic floor the agent would read nothing, extract nothing and
-   * report a cohort of 0 over a corpus it never looked at.
+   * A plan may widen what is read and may not narrow it — above the tool limit, where narrowing is
+   * the only thing deciding what is read at all.
+   *
+   * This plan's narrowing terms match no note; without the deterministic floor beside them the
+   * agent would read nothing, extract nothing and report a cohort of 0 over a corpus it never
+   * looked at. Below the limit the question does not arise, because the corpus is read whole
+   * (SUP-1280) — which is why this test has to say its corpus is bigger than one answer.
    */
-  it('reads what the deterministic plan would have read even when the plan’s terms match nothing', async () => {
+  it('reads what the deterministic plan would have read, over a corpus above the tool limit', async () => {
     const plan = JSON.stringify({
       probeTerms: Object.fromEntries(criteria.attributeClasses.map((id) => [id, ['carcinoma']])),
       narrowingTerms: Object.fromEntries(criteria.criteria.map((c) => [c.id, ['zzzz-no-such-phrase']])),
-      batchSize: 10,
     });
     const extraction = JSON.stringify({
       findings: [
@@ -554,20 +654,22 @@ describe('the prompts the agent sends, and the reading they bound', () => {
             { criterionId: 'age.band', value: '49' },
             { criterionId: 'therapy.line', value: 'second' },
           ],
-          attributeClassesPresent: ['dx.c50', 'age.band'],
+          attributeClassesPresent: { 'dx.c50': true, 'age.band': true, 'biomarker.x.presence': false },
         },
       ],
     });
-    const records = new LocalRecords(subsetDataset(['CLN-0001']));
+    const records = new LargeCorpusRecords(new LocalRecords(subsetDataset(['CLN-0001'])));
     const { agent, receipts } = agentOver(new ScriptedModel([plan, extraction]), records);
     const assessment = await agent.assess(criteria);
 
     expect(receipts.named(SPAN.agentPlan)[0]?.attributes['agent.plan_source']).toBe('model');
     expect(assessment.notesRead).toBe(1);
     expect(assessment.matchingCount).toBe(1);
+    // A short read against a corpus this node cannot read whole, reported as what it is.
+    expect(assessment.notesConsidered).toBe(900);
     // The widening is the union of both plans' terms, so the model's own terms are still sent.
-    const narrowing = records.calls.filter((call) => call.tool === 'list_cohort_candidates').at(-1);
-    expect(narrowing?.argument).toContain('zzzz-no-such-phrase');
-    expect(narrowing?.argument).toContain('c50');
+    const narrowing = records.termCalls.at(-1);
+    expect(narrowing).toContain('zzzz-no-such-phrase');
+    expect(narrowing).toContain('c50');
   });
 });

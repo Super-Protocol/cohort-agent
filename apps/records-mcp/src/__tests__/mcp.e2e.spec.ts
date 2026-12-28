@@ -92,6 +92,20 @@ describe('records-mcp with the Clinic dataset', () => {
     expect(search.truncated).toBe(true);
   });
 
+  /**
+   * The narrowing tool with nothing to narrow by answers with the corpus (SUP-1280). `search_notes`
+   * still refuses an empty list below: its answer is lines around a needle, and there is no needle.
+   */
+  it('answers list_cohort_candidates with every note when no term is given', async () => {
+    const result = payload(
+      await client.callTool({ name: 'list_cohort_candidates', arguments: { terms: [], limit: 500 } }),
+    ) as { noteCount: number; candidates: Array<{ noteId: string; matchedTerms: string[] }>; truncated: boolean };
+    expect(result.candidates).toHaveLength(120);
+    expect(result.noteCount).toBe(120);
+    expect(result.truncated).toBe(false);
+    expect(result.candidates[0]?.matchedTerms).toEqual([]);
+  });
+
   it('refuses an argument list the tool schema does not admit', async () => {
     for (const call of [
       { name: 'read_note', arguments: {} },

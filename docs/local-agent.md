@@ -55,7 +55,7 @@ resolve itself.
 
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
-batch of notes, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
+note, and the caller is on a pinned channel whose headers timeout is 15 s. The answer
 travels as a message of its own, over a session the Clinic opens in the other direction — the same
 path it uses to reach a laboratory. `SessionStateService.settled` is what a dashboard or a suite
 waits on instead, and a run that fails is logged against the exchange it belongs to rather than
@@ -65,7 +65,8 @@ Binding is the other half of accepting early. The caller host and the session id
 gate's envelope, the exchange hash from the message, and all three are compared against the
 agreement the responder recorded when its own engine permitted it (`AdmittedExchangeStore`). An
 exchange hash names a proposal and not a peer: without the binding, any admitted organization could
-make the Clinic read 120 notes and spend thirteen model calls on an exchange it never agreed to,
+make the Clinic read 120 notes and spend a model call on each of them for an exchange it never
+agreed to,
 and the egress rules refusing the result afterwards would be too late.
 
 ## 1. The shape of a run
@@ -86,10 +87,10 @@ sequenceDiagram
   N->>R: plan (system + user prompt)
   R-->>N: typed plan
   N->>M: list_cohort_candidates (probe per attribute class)
-  N->>M: list_cohort_candidates (narrowing)
+  N->>M: list_cohort_candidates (the whole corpus, or narrowed above the tool limit)
   N->>M: read_note × candidates
-  N->>R: extract (batch of notes)
-  R-->>N: typed findings per note
+  N->>R: extract (one note)
+  R-->>N: typed finding for that note
   N->>N: count, dropout, coverage → CohortAssessment
   N->>P: CohortResult, or a lab request first (SUP-1246)
 ```
@@ -134,7 +135,9 @@ annotated `readOnlyHint` and `destructiveHint: false`:
   record.
 - `list_cohort_candidates({ terms, limit })` — the notes mentioning at least one
   term, plus `noteCount` for the whole corpus and `truncated` when the limit cut
-  the list. `noteCount` is what coverage is reported against, so "how much did you
+  the list. **An empty term list narrows by nothing and answers with every note**, which is what
+  the agent asks for once it knows the corpus fits inside one answer (SUP-1280); `search_notes`
+  still requires a term, because its answer is lines around a needle. `noteCount` is what coverage is reported against, so "how much did you
   look at" has an answer that does not depend on the agent having counted
   correctly, and a `truncated` answer makes the run `not-answerable`: the notes it
   left out are notes nobody looked at, and a coverage conclusion over them would
@@ -236,10 +239,34 @@ Six things make that true, in descending order of how much work they do:
    short read had happened but not that the count was wrong because of it.
 
    Consecutive live runs after that: `needs-lab` on `biomarker.x.presence`, 120 considered, 83
-   read, 47 matching, nothing refused, plan source `model`, identical dropout shares. **The live
-   suite asserts the count again** (`matchingCount === 47`) and asserts `notesRefused === 0`;
-   `notesRead` is not asserted absolutely — a plan may still widen the read, and the count no
-   longer moves with it.
+   read, 47 matching, nothing refused, plan source `model`, identical dropout shares.
+
+7. **What is read, and how much goes in one prompt, are the node's too** (SUP-1280). The floor
+   above stopped the count moving with the plan, but the plan still chose *which* 83 of the 120
+   notes were read, and `notesRead` is on the screen the recording shows. So a corpus that fits
+   inside one tool answer is **read whole** — the agent asks `list_cohort_candidates` for
+   candidates with no terms at all — and the plan's narrowing, with its floor, applies above the
+   limit, where it is the only thing deciding what is read.
+
+   Reading all 120 then showed what a batch costs: ten notes in one prompt misread one to two
+   therapy lines in 120, a different note on each run, which moved the cohort between 44 and 48.
+   Five per call was no better; one per call was exact. The batch size is therefore
+   `EXTRACTION_BATCH` in `ClinicAgentService` and no longer a field of the plan — how much goes in
+   one prompt is an engineering choice, not a reading one.
+
+   Reading all 120 one note to a prompt also broke the *presence* answer, which had been a list of
+   attribute class ids: the model answered the request's own list back almost verbatim — `dx.c50`
+   on all 120 notes including the 41 coded otherwise, and `biomarker.x.presence` on 83 of them, a
+   class the corpus never mentions — and one live run in three decided `answerable`. Presence is
+   now **one key per requested class with a boolean**, which is the same remedy the plan's ids got
+   (§5): by key the model answered `dx.c50` on exactly the 79 notes that carry the code and the
+   biomarker `false` on all 120. A record that leaves a requested class unanswered refuses the
+   note, because coverage drawn from a question nobody answered is not coverage.
+
+   Measured after that: **120 of 120** diagnoses, ages and therapy lines agreeing with the corpus
+   over two note-by-note sweeps, and three consecutive full runs of the live suite at `needs-lab`,
+   120 read, nothing refused and exactly **47**. The live suite asserts the count
+   (`matchingCount === 47`), `notesRefused === 0` and `notesRead === notesConsidered`.
 
 ## 6. The prompts
 
@@ -280,6 +307,12 @@ structurally, in three layers, and each is tested:
   those threw away notes that had been read correctly and made the cohort depend on their happening
   not to match. The entry is filtered out, the count of them is logged, and `notesRefused` is left
   meaning what it says, which is why the live suite can assert it is zero.
+- **Presence is answered by key, not by list.** `attributeClassesPresent` is one key per requested
+  class with a boolean, because a list of ids is a list the model composes — the same reason the
+  plan's ids are keys. Asked for a list it answered `dx.c34` and `dx.c61` beside the requested
+  `dx.c50`, and once every note was read one to a prompt it answered the request's own list almost
+  verbatim (`biomarker.x.presence` on 83 notes of 120, a class the corpus never mentions). A record
+  missing a requested key refuses the note (SUP-1280).
 - **Coverage is a question about the dataset, not about one note.** A class is held to be recorded
   when at least a twentieth of the notes read report it (`coverageFloor`). With `notesReporting > 0`
   a single note of 120 claiming a class the corpus never mentions flipped `needs-lab` to

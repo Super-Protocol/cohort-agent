@@ -56,38 +56,67 @@ export const cohortPlanSchema = z
      * finds out, rather than being told, that biomarker X is not in the records.
      */
     probeTerms: termsByIdSchema,
-    /** For each criterion, the terms that narrow the corpus before anything is read. */
+    /**
+     * For each criterion, the terms that narrow the corpus before anything is read.
+     *
+     * Only ever consulted for a corpus larger than one tool answer: below that the agent reads
+     * every note and narrows by nothing (`ClinicAgentService`, SUP-1280).
+     */
     narrowingTerms: termsByIdSchema,
-    /** Notes per extraction call. Bounded: a plan may not ask for the whole corpus at once. */
-    batchSize: z.int().min(1).max(20),
   })
   .strict();
 
 export type CohortPlan = z.infer<typeof cohortPlanSchema>;
 
 /**
- * What the model read out of one note.
+ * What the model answered about one note.
  *
  * `value: null` means "this note does not state it", which is a different answer
  * from "it states something that is not in the vocabulary" — the latter is
  * dropped by `parseFindings` and counted, because a value outside the closed
  * vocabulary is exactly what must not become a cohort member silently.
  */
-export const noteFindingSchema = z
+export const extractedFindingSchema = z
   .object({
     noteId: z.string().regex(/^[A-Z]{2,8}-\d{4,8}$/),
     values: z
       .array(z.object({ criterionId: tokenSchema, value: tokenSchema.nullable() }).strict())
       .min(0)
       .max(16),
-    /** Requested attribute classes this note actually reports a value for. */
-    attributeClassesPresent: z.array(tokenSchema).max(16),
+    /**
+     * Whether this note reports a value for each requested attribute class: one key per class,
+     * **keyed by the id**.
+     *
+     * A list of ids is a list the model composes, and this application has now paid for that twice.
+     * A plan's ids became keys because the Router restated a whole criterion line as one
+     * (SUP-1278); these are keys because, asked for a list, it answered ids formed by analogy —
+     * `dx.c34` and `dx.c61` beside the requested `dx.c50` — and, once every note of the corpus was
+     * being read one note to a prompt, it answered the requested list almost verbatim: `dx.c50` on
+     * all 120 notes including the 41 coded otherwise, and `biomarker.x.presence` on 83 of them, a
+     * class the corpus never mentions. Asked for one key per id with a boolean it answered
+     * `dx.c50` on exactly the 79 notes that carry the code and the biomarker `false` on all 120
+     * (SUP-1280, measured before and after).
+     */
+    attributeClassesPresent: z.record(tokenSchema, z.boolean()),
   })
   .strict();
 
-export type NoteFinding = z.infer<typeof noteFindingSchema>;
+export type ExtractedFinding = z.infer<typeof extractedFindingSchema>;
 
-export const noteFindingsSchema = z.object({ findings: z.array(noteFindingSchema).max(20) }).strict();
+export const extractedFindingsSchema = z.object({ findings: z.array(extractedFindingSchema).max(20) }).strict();
+
+/**
+ * What the agent keeps from one note, after checking the answer against what it asked.
+ *
+ * The presence record becomes the list of classes this note reports, which is what coverage is
+ * computed over. A list and not the record, so that reading it cannot answer `constructor` with a
+ * function the way indexing an object with a boundary token can (`domainOf`).
+ */
+export interface NoteFinding {
+  readonly noteId: string;
+  readonly values: readonly { readonly criterionId: string; readonly value: string | null }[];
+  readonly attributeClassesPresent: readonly string[];
+}
 
 /** Coverage of one requested attribute class across the notes that were read. */
 export interface AttributeClassCoverage {
