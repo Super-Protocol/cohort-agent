@@ -12,9 +12,10 @@ import {
 } from '@cohort-agent/peer-attestation';
 import {
   AppendOnlyViolation,
-  type ExportResult,
+  type BundleManifest,
   exportBundle,
   jcs,
+  MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
@@ -44,8 +45,8 @@ import { RECEIPT_RECORDER } from './receipts.port.js';
 @Injectable()
 export class SessionBundleService {
   readonly #logger = new Logger(SessionBundleService.name);
-  #exported: Promise<ExportResult> | null = null;
-  #exportedAt = 0;
+  #snapshot: Promise<BundleSnapshot> | null = null;
+  #snapshotAt = 0;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -203,23 +204,44 @@ export class SessionBundleService {
   }
 
   /**
-   * Regenerate the spans file, the signature file and the manifest, and answer where they are.
+   * The bundle as one consistent set of bytes: the manifest and every file it covers.
    *
-   * Called before the bundle is served, so a reader always gets a manifest that covers the
-   * directory as it is now; throttled, because the hash tree is recomputed each time and a
-   * dashboard polling the gate must not turn into a hashing loop.
+   * A **snapshot**, not a path, and that is the point. The spans file and its signatures are
+   * re-derived from the append-only journal on every export, so a session that is still running
+   * moves them; a reader that fetched the manifest and then read a file off disk a moment later
+   * would be handed a newer span file under an older hash, and would report a bundle that does not
+   * match its own manifest. Serving both from one capture makes that impossible inside the window.
+   *
+   * Throttled because the hash tree is recomputed each time, and a dashboard polling the gate must
+   * not turn into a hashing loop.
    */
-  async export(): Promise<ExportResult> {
-    const now = Date.now();
-    if (this.#exported !== null && now - this.#exportedAt < EXPORT_THROTTLE_MS) {
-      return this.#exported;
+  async export(): Promise<BundleSnapshot> {
+    const cached = this.#snapshot;
+    if (cached !== null && Date.now() - this.#snapshotAt < EXPORT_THROTTLE_MS) {
+      return cached;
     }
-    this.#exportedAt = now;
-    this.#exported = (async () => {
+    const taken = (async () => {
       await this.recorder.flush();
-      return exportBundle(this.recorder.store, { participants: [this.config.organization] });
+      const result = await exportBundle(this.recorder.store, { participants: [this.config.organization] });
+      // The manifest's own bytes come off disk too, so what a reader hashes is what `exportBundle`
+      // wrote rather than this process's idea of how to serialise it.
+      const files = new Map<string, Buffer>();
+      for (const key of [MANIFEST_FILE, ...Object.keys(result.manifest.files)]) {
+        files.set(key, await readFile(join(result.bundleDir, ...key.split('/'))));
+      }
+      return { manifest: result.manifest, files } satisfies BundleSnapshot;
     })();
-    return this.#exported;
+    this.#snapshot = taken;
+    try {
+      const snapshot = await taken;
+      this.#snapshotAt = Date.now();
+      return snapshot;
+    } catch (cause) {
+      // A failed export is not cached: the next request tries again rather than being handed the
+      // same rejection for the rest of the window.
+      if (this.#snapshot === taken) this.#snapshot = null;
+      throw cause;
+    }
   }
 
   /** The bundle names a peer by the organization the signed pack gives it, never by a guess. */
@@ -263,7 +285,13 @@ export class SessionBundleService {
   }
 }
 
-/** How often the bundle is re-exported while it is being served. */
+/** The bundle as one capture: the manifest and the bytes its hashes were taken over. */
+export interface BundleSnapshot {
+  manifest: BundleManifest;
+  files: ReadonlyMap<string, Buffer>;
+}
+
+/** How long one capture of the bundle is served before another is taken. */
 const EXPORT_THROTTLE_MS = 2_000;
 
 /** The `jti` of a passport, read from its payload without verifying it: this only names a file. */

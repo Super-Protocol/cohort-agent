@@ -73,6 +73,16 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
         problems.push(`${host} names ${JSON.stringify(key)}, which is not a path inside a bundle`);
         continue;
       }
+
+      // The host's own entry goes into the merged manifest **before** the file is fetched, and it
+      // stays there whatever happens next. That is what makes a dropped part a FAILED verdict
+      // rather than a quiet absence: a file this host said it has and did not deliver comes out of
+      // step 1 as "in the manifest and not in the bundle", in this run and in every later run over
+      // the saved directory. Recording only what arrived would leave the directory perfectly
+      // self-consistent and the verdict VERIFIED.
+      const first = files.get(key);
+      if (first === undefined) files.set(key, expected);
+
       const body = await readBytes(
         `${base}/${key.split('/').map(encodeURIComponent).join('/')}`,
         fetcher,
@@ -80,21 +90,36 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
         problems,
       );
       if (body === undefined) continue;
-      const actual = sha256Hex(body);
+      let bytes = body;
+      let actual = sha256Hex(body);
+
       if (actual !== expected) {
-        problems.push(`${host} served ${key} as ${actual} where its own manifest records ${expected}`);
-        continue;
+        // A session still running re-derives `spans/<node>.otlp.json` and its signatures from the
+        // append-only journal, so a manifest fetched a moment earlier can name the previous
+        // export. One re-read against a fresh manifest settles that; anything still mismatched is
+        // a host serving bytes it does not stand behind.
+        const retried = await refetch({ host, base, key, fetcher, timeoutMs, problems });
+        if (retried === undefined) continue;
+        if (retried.digest !== retried.expected) {
+          problems.push(
+            `${host} served ${key} as ${retried.digest} where its own manifest records ${retried.expected}`,
+          );
+          continue;
+        }
+        bytes = retried.body;
+        actual = retried.digest;
+        if (first === undefined) files.set(key, actual);
       }
-      const existing = files.get(key);
-      if (existing !== undefined && existing !== actual) {
-        // Two nodes contributing different bytes for one path is a merge nobody can resolve.
+
+      if (first !== undefined && first !== actual) {
+        // Two nodes contributing different bytes for one path is a merge nobody can resolve. The
+        // first entry stands, so step 1 reports a directory that does not match its manifest.
         problems.push(`${key} is published by more than one host with different bytes`);
         continue;
       }
       const target = join(params.out, ...key.split('/'));
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, body);
-      files.set(key, actual);
+      await writeFile(target, bytes);
       written += 1;
     }
 
@@ -125,6 +150,38 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
   await writeFile(join(params.out, MANIFEST_FILE), `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
 
   return { bundleDir: params.out, sessionId, parts, problems };
+}
+
+/**
+ * One re-read of a file whose hash did not match, against a freshly fetched manifest.
+ *
+ * Only the two derived files of a live session can legitimately move — the spans file and its
+ * signatures, both regenerated from the append-only journal — so this is one retry and not a loop.
+ * A second mismatch is the host, not the clock.
+ */
+async function refetch(args: {
+  host: string;
+  base: string;
+  key: string;
+  fetcher: typeof fetch;
+  timeoutMs: number;
+  problems: string[];
+}): Promise<{ body: Buffer; digest: string; expected: string } | undefined> {
+  const { host, base, key, fetcher, timeoutMs, problems } = args;
+  const manifest = await readJson<BundleManifest>(`${base}/${MANIFEST_FILE}`, fetcher, timeoutMs, problems);
+  const expected = manifest?.files?.[key];
+  if (expected === undefined) {
+    problems.push(`${host} no longer names ${key} in its manifest`);
+    return undefined;
+  }
+  const body = await readBytes(
+    `${base}/${key.split('/').map(encodeURIComponent).join('/')}`,
+    fetcher,
+    timeoutMs,
+    problems,
+  );
+  if (body === undefined) return undefined;
+  return { body, digest: sha256Hex(body), expected };
 }
 
 /** The sessions a host publishes, when the caller did not name one. */

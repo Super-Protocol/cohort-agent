@@ -1,7 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { MANIFEST_FILE } from '@cohort-agent/receipts';
-import { Controller, Get, Header, HttpException, HttpStatus, Inject, Logger, Param } from '@nestjs/common';
+import { Controller, Get, Header, HttpException, HttpStatus, Inject, Param } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
@@ -17,15 +14,14 @@ import { SessionBundleService } from '../receipts/session-bundle.service.js';
  * (ADR-006 decision 4).
  *
  * Localhost-only like the rest of `/internal`, because the gate is what faces the network. What is
- * served is only ever a file the manifest lists: the manifest is regenerated from the append-only
- * journal on each read, and a path it does not name is a 404 rather than a filesystem lookup.
- * That is the whole of the path discipline here — there is no normalisation to get wrong, because
- * the key has to be in a map the node itself wrote.
+ * served is only ever a file of one capture of the bundle: the manifest and the bytes its hashes
+ * were taken over come from the same `export()`, so a reader cannot be handed a span file that is
+ * newer than the manifest it checked it against. A path the capture does not hold is a 404 rather
+ * than a filesystem lookup — which is the whole of the path discipline here, because the key has to
+ * be in a map the node itself wrote.
  */
 @Controller('internal/receipts')
 export class ReceiptsController {
-  readonly #logger = new Logger(ReceiptsController.name);
-
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
@@ -47,16 +43,10 @@ export class ReceiptsController {
     }
 
     const key = (Array.isArray(path) ? path : [path]).join('/');
-    const { manifest, bundleDir } = await this.bundle.export();
-    if (key !== MANIFEST_FILE && manifest.files[key] === undefined) {
+    const bytes = (await this.bundle.export()).files.get(key);
+    if (bytes === undefined) {
       throw new HttpException({ status: 'not-in-manifest' }, HttpStatus.NOT_FOUND);
     }
-
-    try {
-      return await readFile(join(bundleDir, ...key.split('/')), 'utf8');
-    } catch (cause) {
-      this.#logger.warn(`${key} is in the manifest and could not be read: ${(cause as Error).message}`);
-      throw new HttpException({ status: 'unreadable' }, HttpStatus.NOT_FOUND);
-    }
+    return bytes.toString('utf8');
   }
 }

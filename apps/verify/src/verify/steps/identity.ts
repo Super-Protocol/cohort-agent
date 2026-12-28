@@ -79,6 +79,10 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
     await checkObservation({ ...params, node, hostname, document, identityHash: checked.identityHash });
   }
 
+  if (params.hosts.size === 0) {
+    step.absent('the bundle names no node whose identity document could be checked');
+  }
+
   return { documents };
 }
 

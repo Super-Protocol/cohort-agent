@@ -174,12 +174,28 @@ function sessionWindow(bundle: Bundle, receipts: readonly Receipt[]): { startedA
   let start: number | undefined;
   let end: number | undefined;
   for (const receipt of receipts) {
-    const span = receipt.payload.span as { startTimeUnixNano?: string; endTimeUnixNano?: string };
-    const from = span.startTimeUnixNano === undefined ? undefined : Number(BigInt(span.startTimeUnixNano) / 1_000_000n);
-    const to = span.endTimeUnixNano === undefined ? undefined : Number(BigInt(span.endTimeUnixNano) / 1_000_000n);
+    const span = receipt.payload.span as { startTimeUnixNano?: unknown; endTimeUnixNano?: unknown };
+    const from = millisecondsOf(span.startTimeUnixNano);
+    const to = millisecondsOf(span.endTimeUnixNano);
     if (from !== undefined && (start === undefined || from < start)) start = from;
     if (to !== undefined && (end === undefined || to > end)) end = to;
   }
   const fallback = Date.now();
   return { startedAt: start ?? fallback, endedAt: end ?? start ?? fallback };
+}
+
+/**
+ * An OTLP nanosecond timestamp in milliseconds, or `undefined` for anything that is not one.
+ *
+ * `BigInt('not-a-number')` throws, and a bundle is a document a stranger hands you: a span with an
+ * edited timestamp must come out as a finding of some step, not as a `SyntaxError` that takes the
+ * whole run down before a single line has been printed.
+ */
+function millisecondsOf(value: unknown): number | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  try {
+    return Number(BigInt(value) / 1_000_000n);
+  } catch {
+    return undefined;
+  }
 }

@@ -146,15 +146,23 @@ async function replayEndpointEvidence(args: ModelCheckParams & { host: string })
     }
   }
 
-  const result = await verifyHostname({
-    hostname: host,
-    ...(observedTlsFingerprint === undefined ? {} : { observedTlsFingerprint }),
-    trustedRoots: roots,
-    // Waived here and nowhere else; the observed binding is printed above.
-    requireHardwareBoundSigner: false,
-    fetcher: async () => new Response(evidenceText, { status: 200, headers: { 'content-type': 'application/json' } }),
-    now: new Date(args.window.endedAt),
-  });
+  let result: Awaited<ReturnType<typeof verifyHostname>>;
+  try {
+    result = await verifyHostname({
+      hostname: host,
+      ...(observedTlsFingerprint === undefined ? {} : { observedTlsFingerprint }),
+      trustedRoots: roots,
+      // Waived here and nowhere else; the observed binding is printed above.
+      requireHardwareBoundSigner: false,
+      fetcher: async () => new Response(evidenceText, { status: 200, headers: { 'content-type': 'application/json' } }),
+      now: new Date(args.window.endedAt),
+    });
+  } catch (cause) {
+    // A finding, like the same call in step 2: a bundle that makes the platform verifier throw
+    // must not cost the reader the nine steps that already ran.
+    step.fail(`${file}: the platform verifier threw: ${messageOf(cause)}`);
+    return;
+  }
   if (!result.ok) {
     step.fail(`${file}: the model endpoint's evidence does not verify (${result.stage}): ${result.reason}`);
     return;

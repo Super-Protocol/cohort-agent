@@ -188,7 +188,13 @@ export const BUNDLE = {
   policySet: (organization: string) => `policies/${organization}`,
   request: (exchangeHashHex: string) => `requests/${exchangeHashHex}.json`,
   entities: (organization: string, exchangeHashHex: string) => `entities/${organization}/${exchangeHashHex}.json`,
-  proof: (peer: string) => `handshake/${peer}.prove.jws`,
+  /**
+   * A `HandshakeProve`, named after the peer it concerns **and** a digest of the proof itself: one
+   * peer proves itself once per round and a counter-proposal is a second round, so a name without
+   * the digest would keep only the first. `readProofs` reads every `*.prove.jws` under `handshake/`
+   * rather than composing a name, because the digest is not a value a reader has.
+   */
+  proof: (peer: string, jwsDigest12: string) => `handshake/${peer}-${jwsDigest12}.prove.jws`,
   message: (hash: string) => `messages/${hash}.json`,
   token: (jti: string) => `tokens/${jti}.jwt`,
 } as const;

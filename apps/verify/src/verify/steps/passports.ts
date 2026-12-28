@@ -48,9 +48,25 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
 
   const proofs = await readProofs(params);
 
-  for (const chain of chainsOf(tokens)) {
+  const chains = chainsOf(tokens);
+  for (const chain of chains) {
     await checkChain({ ...params, chain, proofs });
   }
+
+  // A ring of links has no leaf — every one of them is somebody's parent — so it yields no chain
+  // at all. Reported rather than left out: a passport in the bundle that no chain reaches is a
+  // token nothing in this step ever looked at.
+  const walked = new Set(chains.flat().map((link) => link.jti));
+  for (const token of tokens) {
+    if (!walked.has(token.jti)) {
+      step.fail(`${BUNDLE.token(token.jti)} is part of no chain that ends anywhere; its links name each other`);
+    }
+  }
+}
+
+/** The links of one assembled chain, by `jti`, so a cycle can be named rather than only stopped. */
+function byJtiOf(chain: readonly ArchivedToken[]): Set<string> {
+  return new Set(chain.map((link) => link.jti));
 }
 
 function readTokens(params: PassportCheckParams): ArchivedToken[] {
@@ -106,10 +122,16 @@ function chainsOf(tokens: readonly ArchivedToken[]): ArchivedToken[][] {
   for (const leaf of tokens) {
     if (parents.has(leaf.jti)) continue;
     const chain: ArchivedToken[] = [leaf];
+    // A bundle is a document a stranger hands you and nothing has verified a signature yet, so
+    // `task.parentJti` is whatever the tokens say: three links naming each other in a ring would
+    // walk forever. The seen set stops at the first repeat and `verifyPassportChain` reports the
+    // result as the broken chain it is.
+    const seen = new Set<string>([leaf.jti]);
     let current = leaf;
     while (current.claims.task.parentJti !== undefined) {
       const parent = byJti.get(current.claims.task.parentJti);
-      if (parent === undefined) break;
+      if (parent === undefined || seen.has(parent.jti)) break;
+      seen.add(parent.jti);
       chain.unshift(parent);
       current = parent;
     }
@@ -191,8 +213,13 @@ async function checkChain(
   const where = `task ${leaf.claims.task.id} (${chain.map((link) => link.jti).join(' -> ')})`;
 
   if (chain[0]?.claims.task.depth !== 0) {
+    const first = chain[0];
     step.absent(
-      `${where}: the chain's root is not in the bundle, so narrowing cannot be checked back to the originating request`,
+      first !== undefined &&
+        first.claims.task.parentJti !== undefined &&
+        byJtiOf(chain).has(first.claims.task.parentJti)
+        ? `${where}: the links name each other in a cycle, so there is no chain to walk back`
+        : `${where}: the chain's root is not in the bundle, so narrowing cannot be checked back to the originating request`,
     );
     return;
   }
