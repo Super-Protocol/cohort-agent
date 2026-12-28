@@ -186,7 +186,7 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.1.1"
-    # Built from `main` at ae30ef12e2cb6aa6f0b9d18b58e2bd5a4e9b8e1f by the Images
+    # Built from `main` at ae30ef12e2cbbe871347a633f59651d3ac3b995a by the Images
     # workflow, run 52211046083, and copied from the digest table that run
     # printed (ADR-007 item 4) rather than read back from a local pull — a
     # digest resolved on a developer's machine is a digest of whatever that
@@ -293,24 +293,26 @@ evidence:
   # `matchesExpected: null`), which is the whole reason this comment exists
   # (SUP-1269).
   #
-  # What it takes to fill in, and why none of it is done here:
+  # The pins above are final: both changes the stage-4 order put ahead of this
+  # definition are in them — SUP-1274, the PSI run behind a Cedar `RunPsi`
+  # decision (`321cc72`), and SUP-1275, the node image's dependency trim
+  # (`b3826df`), both ancestors of the commit these digests were built from. So
+  # what is left is not an engineering change:
   #
-  #   1. The four images above have to be the ones the version ships. One change
-  #      to them is still in flight — SUP-1275 trims the PSI library's phantom
-  #      code generators out of the node image — and it lands in `node`, so it
-  #      moves the number. (SUP-1274, the PSI run behind a Cedar `RunPsi`
-  #      decision, is in the pins above: it merged as 321cc72.) A number measured
-  #      before the pins are final is a published claim about software this
-  #      version does not ship, which is worse than no claim: the marketplace
-  #      shows it beside the digest a deployment actually published.
-  #   2. The deployment has to pull these images. The GHCR packages are private
-  #      while the repository is (SUP-1260), and a deployment that pulls the
-  #      same code from another registry renders a different image reference and
-  #      therefore a different digest — the registry host is in the Pod spec. So
-  #      the number measured against a mirror would not be this listing's number.
-  #   3. Then two real deployments, on `cohort-rec-a` and `cohort-rec-b`, which
+  #   1. A deployment has to be able to pull these images, and the GHCR packages
+  #      are private while the repository is (SUP-1260). This is a registry
+  #      question rather than a code one, and it cannot be worked around from
+  #      here: the image reference is in the Pod spec, registry host included, so
+  #      a deployment pulling the same code from a mirror renders a different
+  #      reference and publishes a different digest. A number measured against a
+  #      mirror is not this listing's number.
+  #   2. Then two real deployments, on `cohort-rec-a` and `cohort-rec-b`, which
   #      run the same cloud API build (SUP-1258) and so owe one value rather
   #      than two. `listing/README.md` holds the runbook.
+  #
+  # Declaring the number is a version bump: the catalog refuses a definition that
+  # keeps a measured digest across a changed render, and a marketplace that
+  # already published this version would never see the edit.
   #
   # The exclusions below are a property of the chart rather than of a
   # measurement, so they are declared now: they are what the marketplace reads to

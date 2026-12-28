@@ -67,13 +67,26 @@ Every image the `Images` workflow pushes carries a software bill of materials:
 the release the tag drafts. The workflow fails if `oras discover` cannot find it
 again, so an image without its SBOM is not a state this repository publishes.
 
-```bash
-# What is attached to an image, by digest — the digest the listing declares.
-oras discover ghcr.io/super-protocol/cohort-agent/node@sha256:<digest> --format tree
+The SBOM is a **referrer** of the image rather than a layer of it: it has a
+manifest and a digest of its own, and the image's digest — the one the listing
+declares and the evidence names — is unchanged by attaching it. So reading it is
+two steps, and pulling the image's own digest is not one of them.
 
-# Pull it and read it.
-oras pull ghcr.io/super-protocol/cohort-agent/node@sha256:<digest> -o .
-#   or, for a release: gh release download v<semver> -p 'sbom-*.spdx.json'
+```bash
+repo=ghcr.io/super-protocol/cohort-agent/node
+image=sha256:<the digest the listing declares>
+
+# 1. What is attached to that image.
+oras discover "$repo@$image" --format tree
+
+# 2. The SBOM's own digest, then the SBOM.
+sbom=$(oras discover "$repo@$image" \
+         --artifact-type application/spdx+json --format json \
+       | jq -r '.referrers[0].digest')
+oras pull "$repo@$sbom" -o .        # writes sbom-<app>.spdx.json
+
+# Or, off the release, with no registry access at all:
+gh release download v<semver> -p 'sbom-*.spdx.json'
 ```
 
 The point of it is one question: **the video names four standards — are they

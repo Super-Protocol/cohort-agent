@@ -38,17 +38,18 @@ Not declared yet, and the comment in `app.yaml` says what it takes. In short:
   never from the marketplace's pre-apply render. The two were measured side by
   side on `cohort-dev` and disagreed — `d4c540a9…` rendered against `bba21bbf…`
   published, with `matchesExpected: null` (SUP-1269);
-- it is **a property of the pinned image set**, so it cannot be measured before
-  SUP-1275 (the node image's dependency trim) has landed; SUP-1274, the other
-  change the promotion note put ahead of this one, merged as `321cc72` and is in
-  the pins;
+- it is **a property of the pinned image set**, and that set is final: both
+  changes the stage-4 order put ahead of this definition are in it — SUP-1274
+  (`321cc72`) and SUP-1275 (`b3826df`), both ancestors of
+  `ae30ef12e2cbbe871347a633f59651d3ac3b995a`, the commit these digests were
+  built from;
 - it is **a property of the image reference**, registry host included, so a
   deployment pulling the same code from a mirror produces a different number.
-  The GHCR packages are private while the repository is (SUP-1260), and that —
-  not the clouds, which are up and connected — is what stands between this
-  listing and a measured digest.
+  The GHCR packages are private while the repository is (SUP-1260), and that is
+  the one thing left standing between this listing and a measured digest — not
+  the code, and not the clouds, which are up, connected and empty.
 
-### The runbook, when those three are true
+### The runbook, once a recording cloud can pull the images
 
 ```
 # 1. Seed this one app as a slice. The chart may come from the stand's own
