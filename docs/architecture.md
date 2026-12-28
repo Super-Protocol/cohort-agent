@@ -566,6 +566,36 @@ state for the conclusion, the typed assessment and the sponsor's verdict, and it
 what they count. The exact cohort count is in that document and in no other — the status a gate
 publishes is the reduced one.
 
+### 5.2b The laboratory leg reaches every laboratory, and one of them runs
+
+When the Clinic's agent concludes `needs-lab`, the Clinic puts the **same** proposal to **every**
+laboratory its pack names, in pack order, one handshake at a time (`CohortDriverService`,
+SUP-1282). The outcome of each is a `handshake.outcome` receipt carrying that peer's hostname and
+this exchange's hash, so the three scenes of section 9 are three records of one question being
+answered by three boundaries — Lab A ADMITTED, Lab B DECLINED at the counter-proposal, Lab C
+BLOCKED at the digest — and `verify` step 10 reads all three with their reasons out of one
+recording. Until SUP-1282 the driver stopped at the first laboratory that completed a run, so with
+Lab A first in the pack the other two were never contacted and those scenes would have had to be
+driven by hand.
+
+**Sequential, not concurrent.** Each laboratory is a separate handshake over its own pinned
+channel, so concurrency would buy latency and nothing else, while it would cost the one thing the
+recording needs: outcomes that appear in the pack's order, which is the order the storyboard
+narrates them in. A failure against one peer does not stop the others either way. Concurrency is
+reconsidered only if a cohort's pack ever names enough laboratories for the wall clock to matter;
+at five organizations it does not.
+
+**One data leg, and one result.** The `LabRequest` and the two `PsiRound` messages go to the first
+laboratory that is ADMITTED *and* completes a run, and to no other. A second ADMITTED laboratory is
+handshaked, gets its outcome receipt, and is sent nothing: the cohort is the one thing in the run
+derived from the Clinic's own record references, and a blinded copy of it to a laboratory that
+cannot change the answer would be an exchange with no question behind it. Its admitted session is
+left to expire with the gate's session TTL. A laboratory that admits the exchange and then fails —
+a refused `LabRequest`, a responder that does not stand up, a run that does not complete — is not
+the one that answered, so the leg is offered to the next ADMITTED laboratory instead. Exactly one
+`CohortResult` therefore reaches Pharma per exchange, which is what the session budget above and a
+sponsor's one-verdict expectation both assume.
+
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
 `records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
