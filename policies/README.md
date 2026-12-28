@@ -45,6 +45,16 @@ re-signs with the committed demonstration officer key.
 The evidence digests are placeholders derived from a label that says what they
 are. A real one can only be read from a real deployment (ADR-007, consequences).
 
+## A deployed pack is not publishable as it stands
+
+A deployment with a model dependency gets `trust.model` in its pack — the
+Confidential Router's base path, model name, sampling settings and **API key**,
+because the key travels in the pack and nowhere else (architecture 1, ADR-004
+item 6). A recording publishes the packs its clouds were deployed with, so that
+`verify` has the per-cloud roots; what it publishes is the **anchor pack**, which
+is the deployed pack minus `trust.model`. `loadTrustAnchor` refuses one that still
+carries it, by name (`recordings/README.md`, SUP-1295).
+
 ## Two hashes, two jobs
 
 The officer signs the **file manifest**, because a human should sign what they

@@ -11,6 +11,7 @@
       "!**/*.cedar",
       "!**/*.cedarschema",
       "!policies",
+      "!recordings",
       "!data/synthetic/**/*.json"
     ],
     "ignoreUnknown": true

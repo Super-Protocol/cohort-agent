@@ -47,12 +47,145 @@ interface AnchorPack {
   trust?: { roots?: unknown };
 }
 
+/** Key material found in a pack: where it is, and what it is, both for the refusal message. */
+export interface KeyMaterial {
+  /** Dotted path from the pack's root, e.g. `trust.model.apiKey`. */
+  path: string;
+  what: string;
+}
+
+/**
+ * Property names that are a credential wherever they appear, compared with `-` and `_` removed.
+ *
+ * A denylist rather than an allowlist of the three parts the anchor reads, because an anchor pack
+ * *is* the deployed pack minus `trust.model`: it keeps the peers, the approved digests and the
+ * boundary, and refusing everything the anchor does not read would refuse every real pack.
+ */
+const CREDENTIAL_NAMES = new Set([
+  'accesstoken',
+  'apikey',
+  'authorization',
+  'clientsecret',
+  'credential',
+  'credentials',
+  'passphrase',
+  'password',
+  'privatekey',
+  'refreshtoken',
+  'secret',
+  'secretkey',
+  'token',
+]);
+
+/** The private members of a JWK, by the names RFC 7517 and RFC 7518 give them. */
+const JWK_PRIVATE_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'k'] as const;
+
+/**
+ * Key material anywhere in a pack, named by its path, or `undefined` for a pack fit to publish.
+ *
+ * The anchor reads three parts of a pack — `organization`, `officer.{kid,jwk}` and `trust.roots` —
+ * and a deployed pack carries more. One of those parts is a live credential: `trust.model` holds
+ * the Confidential Router API key, which travels in the organization pack "and nowhere else"
+ * (architecture 1, ADR-004 item 6). A recording commits the deployed packs beside it so that a
+ * sceptic has the per-cloud roots the templates under `policies/` cannot carry
+ * (`recordings/<date>/anchor/<organization>/pack.json`, SUP-1252), so a pack committed verbatim
+ * would publish that key in a public repository.
+ *
+ * Exported because the same rule is what the recordings gate asserts over everything committed
+ * under `recordings/` (ADR-007 item 3): the loader stops a key from being *read* as an anchor, and
+ * the gate stops one from *landing* by PR.
+ */
+export function keyMaterialIn(pack: unknown): KeyMaterial | undefined {
+  const trust = objectAt(pack, 'trust');
+  if (trust !== undefined && trust.model !== undefined) {
+    return { path: 'trust.model', what: 'the Confidential Router API key' };
+  }
+
+  const jwk = objectAt(objectAt(pack, 'officer'), 'jwk');
+  if (jwk !== undefined) {
+    if (jwk.kty === 'oct')
+      return { path: 'officer.jwk.kty', what: "a symmetric key where the officer's public key belongs" };
+    for (const member of JWK_PRIVATE_MEMBERS) {
+      if (jwk[member] !== undefined) {
+        return { path: `officer.jwk.${member}`, what: "a private member of the officer's signing key" };
+      }
+    }
+  }
+
+  return namedCredentialIn(pack, '');
+}
+
+/**
+ * The anchor pack a deployed pack is published as: the deployed pack minus `trust.model`.
+ *
+ * The one transformation a recording applies before committing its packs beside the bundle
+ * (SUP-1252), here rather than in a README step, so that the thing that produces a recording's
+ * anchor and the thing that refuses a bad one cannot drift apart. It refuses rather than redacts
+ * if anything else in the pack is a credential: a stripper that returned a pack it could not
+ * promise was clean would be the hole this exists to close.
+ *
+ * What it leaves behind is the whole of the rest, `trustSignature` included. The anchor itself
+ * never verifies that signature — the signed trust section travels in the bundle, in
+ * `trust/<organization>.approved-digests.json`, and `verify` checks it there against the officer
+ * key published here. That comparison is the whole job of an anchor.
+ */
+export function anchorPackFrom(pack: unknown): unknown {
+  if (pack === null || typeof pack !== 'object' || Array.isArray(pack)) {
+    throw new TrustAnchorError('an anchor pack is built from an organization pack object');
+  }
+  const { trust, ...rest } = pack as Record<string, unknown> & { trust?: Record<string, unknown> };
+  const stripped =
+    trust === undefined || trust === null || typeof trust !== 'object'
+      ? pack
+      : { ...rest, trust: Object.fromEntries(Object.entries(trust).filter(([key]) => key !== 'model')) };
+
+  const secret = keyMaterialIn(stripped);
+  if (secret !== undefined) {
+    throw new TrustAnchorError(
+      `this pack carries ${secret.path} — ${secret.what}. Removing trust.model is not enough to make ` +
+        'it publishable; take the credential out of the pack at the source.',
+    );
+  }
+  return stripped;
+}
+
+function objectAt(value: unknown, key: string): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const nested = (value as Record<string, unknown>)[key];
+  if (nested === null || typeof nested !== 'object' || Array.isArray(nested)) return undefined;
+  return nested as Record<string, unknown>;
+}
+
+/** The first property whose *name* says it is a credential, wherever it is nested. */
+function namedCredentialIn(value: unknown, path: string): KeyMaterial | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      const found = namedCredentialIn(item, `${path}[${index}]`);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    const here = path === '' ? key : `${path}.${key}`;
+    if (CREDENTIAL_NAMES.has(key.toLowerCase().replaceAll(/[-_]/g, ''))) {
+      return { path: here, what: 'key material, by the name it is under' };
+    }
+    const found = namedCredentialIn(nested, here);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 /**
  * Read `<dir>/<organization>/pack.json` for every organization the anchor publishes.
  *
  * A directory with no readable pack at all is refused rather than treated as an empty anchor: an
  * anchor that knows nothing would silently anchor nothing, and "verified against the roots that
  * came with the bundle" is the one sentence this tool must not be able to say.
+ *
+ * A pack that carries key material is refused for the other reason: an anchor is published, and
+ * `keyMaterialIn` says which field makes this one unpublishable (SUP-1295).
  */
 export async function loadTrustAnchor(directory: string): Promise<TrustAnchor> {
   if (!(await isDirectory(directory))) {
@@ -71,6 +204,17 @@ export async function loadTrustAnchor(directory: string): Promise<TrustAnchor> {
       // officer's own signing material.
       continue;
     }
+    // Refused by name rather than read past: a loader that quietly ignored the field would leave
+    // a live Router key in the repository and still print VERIFIED over the recording carrying it.
+    const secret = keyMaterialIn(pack);
+    if (secret !== undefined) {
+      throw new TrustAnchorError(
+        `${path} carries ${secret.path} — ${secret.what}. An anchor pack is the deployed pack minus ` +
+          'trust.model: the anchor reads organization, officer.kid, officer.jwk and trust.roots, and ' +
+          'nothing else in it may be a credential. Strip the field before committing the pack.',
+      );
+    }
+
     const anchored = anchoredFrom(pack);
     if (anchored === undefined) {
       throw new TrustAnchorError(`${path} declares no organization and officer key`);
