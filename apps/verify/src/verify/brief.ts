@@ -202,3 +202,67 @@ export function evidenceLine(args: {
   if (widthOf(spelled) <= columns) return spelled;
   return `${args.address}  ${args.hardwareBound ? 'hardware-bound' : 'not hardware-bound'}, ${digest}`;
 }
+
+/**
+ * The enumerations of the pass block, in the order they give way to a frame (SUP-1290).
+ *
+ * A pass line is one of two things. A **single claim** — the pinned roots, the span signatures,
+ * Cedar, the passport chains, the PSI hash — is already a count and a whole category of check: lose
+ * it and the frame carries no trace that the category was ever run. An **enumeration** is a set of
+ * instances, and there the instances are cheap while the *set* is the information: four node lines,
+ * seven pair-of-parties lines.
+ *
+ * Cutting an enumeration from the end is the one thing a frame must not do. Drop the last three of
+ * the Clinic's seven exchanges and what is left is four, every one of them Clinic sending — so a
+ * sceptic counts them, sees nobody answering, and reads "the return direction was never checked" off
+ * a frame where it holds. A partial enumeration reads as a complete one (Design Engineer, review of
+ * PR #37).
+ *
+ * So an enumeration folds **whole**, to its own count, before any single claim gives way: the
+ * exchanges first, then the nodes, and only once both have folded does the counted line appear — by
+ * which point it is standing in for whole categories of check, which is exactly the case a reader
+ * has to be told about.
+ */
+export const FOLD_ORDER = ['exchanges', 'nodes'] as const;
+
+export type Enumeration = (typeof FOLD_ORDER)[number];
+
+/** The verdicts an exchange ends on, in the order the collapsed line counts them out. */
+const VERDICTS = ['ADMITTED', 'DECLINED', 'BLOCKED'] as const;
+
+/**
+ * The seven pair-of-parties lines as one: `7 exchanges replayed: 4 ADMITTED, 2 DECLINED, 1 BLOCKED`.
+ *
+ * A claim rather than an ellipsis, and the claim the enumeration was making: every exchange the
+ * session recorded was replayed, and these are the answers it came out with. Which pair said what is
+ * one `--verbose` away. A verdict no exchange ended on is not listed — `0 BLOCKED` on a frame reads
+ * as a column heading rather than as a count.
+ */
+export function exchangesLine(verdicts: readonly string[]): string {
+  const seen = [...VERDICTS, ...verdicts.filter((verdict) => !VERDICTS.includes(verdict as (typeof VERDICTS)[number]))];
+  const counted = [...new Set(seen)]
+    .map((verdict) => [verdict, verdicts.filter((candidate) => candidate === verdict).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([verdict, count]) => `${count} ${verdict}`);
+  return `${plural(verdicts.length, 'exchange')} replayed: ${counted.join(', ')}`;
+}
+
+/**
+ * The per-node evidence lines as one: `4 nodes, hardware-bound signers, one digest 45ef61b52212`.
+ *
+ * The same three facts the lines it stands for carry — how many nodes, whether their signers are
+ * bound to measured hardware, and which digest was approved — said of the set instead of of each
+ * node. A bundle whose nodes disagree says so: a signer that is not hardware-bound and a second
+ * approved digest are both the kind of thing a collapsed line may not round off.
+ */
+export function nodesLine(nodes: readonly { hardwareBound: boolean; digest: string }[]): string {
+  const bound = nodes.filter((node) => node.hardwareBound).length;
+  const signers =
+    bound === nodes.length ? 'hardware-bound signers' : `${bound} of ${nodes.length} signers hardware-bound`;
+  const digests = [...new Set(nodes.map((node) => node.digest))];
+  const approved =
+    digests.length === 1
+      ? `one digest ${digestHandle(digests[0] as string)}`
+      : plural(digests.length, 'approved digest');
+  return `${plural(nodes.length, 'node')}, ${signers}, ${approved}`;
+}

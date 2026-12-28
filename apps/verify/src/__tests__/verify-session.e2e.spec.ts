@@ -205,6 +205,10 @@ describe('verify over a session the cohort produced', () => {
       expect(foldedClaimsCarried(report)).toEqual([]);
     });
 
+    it('keeps a line of every step that reached a verdict on the frame', () => {
+      expect(stepsOffTheFrame(report)).toEqual([]);
+    });
+
     it('states the root pinning once rather than on every node', () => {
       const pinning = camera().filter((line) => line.includes('pinned by their officers'));
       expect(pinning).toHaveLength(1);
@@ -491,6 +495,21 @@ describe('verify over a session the cohort produced', () => {
       });
 
       /**
+       * Every step that reached a verdict keeps at least one line on the frame (SUP-1290).
+       *
+       * The swapped-policy-set frame says `Clinic: no archived policy set of it travels in the
+       * bundle` once for eleven refused decisions, and what carries the blast radius of that swap —
+       * eleven of twenty-four decisions gone — is the Cedar aggregate line standing next to it. That
+       * line is a pass, so the abridger is allowed to drop it; today it survives because step 5 runs
+       * before step 10 and the cut landed further down. An accident of step order, which this turns
+       * into a rule: a step whose whole contribution is one aggregate pass may not vanish off a
+       * frame with nothing noticing.
+       */
+      it('keeps a line of every step that reached a verdict on the frame', () => {
+        expect(stepsOffTheFrame(edited(name))).toEqual([]);
+      });
+
+      /**
        * What the frame gives up when it runs out, said rather than hidden.
        *
        * The passes are abridged and counted; a `×` and a `!` line are not abridged at all. This is
@@ -563,6 +582,32 @@ describe('verify over a session the cohort produced', () => {
       expect(result.notProven.join('\n')).toContain('lab-c: evidence/lab-c.bundle.json is not in the bundle');
     });
 
+    /**
+     * The frame that showed four exchanges and no answers (SUP-1290).
+     *
+     * Cut from the end, the three lines the mismatched-digest frame gave up were `Lab A -> Clinic`,
+     * `Lab B -> Clinic` and `Pharma -> Clinic` — all and only the inbound direction. What a sceptic
+     * read off it was four exchanges, every one of them the Clinic sending and nobody answering, so
+     * a partial enumeration read as a complete one. The seven now fold whole, to their own count,
+     * and the count recovers six lines against the three the frame was short.
+     */
+    it('shows the mismatched-digest frame all seven exchanges, as one counted line', () => {
+      const frame = renderText(edited('a mismatched digest'), { columns: CAMERA_COLUMNS }).trimEnd().split('\n');
+
+      const exchanges = frame.filter((line) => line.includes(' -> '));
+      expect(exchanges, frame.join('\n')).toHaveLength(0);
+      const folded = frame.filter((line) => /exchanges replayed:/.test(line));
+      expect(folded, frame.join('\n')).toHaveLength(1);
+      expect(folded[0]).toMatch(/^✓ 7 exchanges replayed: \d+ ADMITTED, \d+ DECLINED, \d+ BLOCKED$/);
+      // And nothing is standing in for a pass nobody can read: the fold recovered the room, so the
+      // counted line of last resort is not on this frame at all.
+      expect(frame.filter((line) => line.includes('more passing check'))).toEqual([]);
+      // Every exchange is still checked and still printed in full, one flag away.
+      const verbose = renderText(edited('a mismatched digest'), { verbose: true }).split('\n');
+      expect(verbose.filter((line) => /clinic -> lab-a\.conf-apps/.test(line)).length).toBeGreaterThan(0);
+      expect(verbose.filter((line) => /lab-a -> clinic\.conf-apps/.test(line)).length).toBeGreaterThan(0);
+    });
+
     it('reports a mismatched digest where the digest is compared, not later', () => {
       const result = edited('a mismatched digest');
 
@@ -602,6 +647,31 @@ function foldedClaimsCarried(report: VerifyReport): string[] {
       );
     })
     .map((claim) => claim.line);
+}
+
+/**
+ * The steps that reached a verdict and have **no** line on the default frame, which must be none.
+ *
+ * A step's contribution to the frame is its findings' camera lines, plus the one line its
+ * enumeration folds to where it declared one — a laboratories step whose seven pair lines folded is
+ * still on the frame, as `7 exchanges replayed: …`. A step that printed nothing on the frame to
+ * begin with is not counted: step 1 and step 7 are passes `--verbose` carries, and a frame was never
+ * going to show them.
+ *
+ * What this rules out is the other case: a step that did have something to say about this bundle and
+ * whose every word of it was abridged away, so the frame carries no trace that the category was run
+ * (Design Engineer, review of PR #37).
+ */
+function stepsOffTheFrame(report: VerifyReport): StepId[] {
+  const onTheFrame = new Set(transcriptOf(report).map((line) => line.text));
+  return report.steps
+    .filter((step) => {
+      const said = step.findings
+        .flatMap((finding) => [cameraTextOf(finding), finding.collapsed])
+        .filter((text): text is string => text !== undefined && text.length > 0);
+      return said.length > 0 && !said.some((text) => onTheFrame.has(text));
+    })
+    .map((step) => step.id);
 }
 
 /** The repository root, from `apps/verify/src/__tests__`. */

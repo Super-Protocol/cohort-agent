@@ -9,7 +9,16 @@ import {
 } from '@super-protocol/swarm-attestation';
 import { verifyRootCertificate } from '../../pin-root/root-quote.js';
 import { sameKey, type TrustAnchor } from '../anchor.js';
-import { type DisplayNames, digestHandle, evidenceLine, fit, handle, nothingRechecked, plural } from '../brief.js';
+import {
+  type DisplayNames,
+  digestHandle,
+  evidenceLine,
+  fit,
+  handle,
+  nodesLine,
+  nothingRechecked,
+  plural,
+} from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
@@ -37,6 +46,12 @@ export interface EvidenceCheckParams {
   /** `false` keeps the TCB, revocation, registry and MAA clauses unevaluated (ADR-006, SUP-1268). */
   collateral: boolean;
   window: { startedAt: number; endedAt: number };
+}
+
+/** What a node's own line on the frame claims, kept so the four of them can fold to one. */
+interface NodeOnFrame {
+  hardwareBound: boolean;
+  digest: string;
 }
 
 export interface VerifiedNode {
@@ -97,9 +112,20 @@ export async function checkEvidence(params: EvidenceCheckParams): Promise<Eviden
   }
 
   const chains = { pinned: 0, unpinned: 0 };
+  const onFrame: NodeOnFrame[] = [];
   for (const [node, hostname] of params.hosts) {
-    await checkNode({ ...params, node, hostname, roots, verified, chains });
+    await checkNode({ ...params, node, hostname, roots, verified, chains, onFrame });
   }
+
+  // The four node lines as one, for the frame that cannot hold four.
+  //
+  // Second to fold, after the exchanges: these four are what the closing scene is actually about,
+  // so they are the last enumeration to give up its instances and the first thing a reader looks
+  // for. The collapsed line keeps all three facts of the lines it stands for — how many nodes,
+  // whether their signers are bound to measured hardware, which digest was approved — because a
+  // bundle whose nodes disagree about any of them is a bundle a collapsed line may not round off
+  // (SUP-1290).
+  if (onFrame.length > 0) step.collapse('nodes', nodesLine(onFrame));
 
   // The clause the per-node lines no longer repeat: a root is pinned per cloud, four nodes of two
   // clouds said it four times, and the camera has better uses for those characters. Said once, over
@@ -355,6 +381,8 @@ async function checkNode(
     verified: EvidenceOutcome['verified'];
     /** Counted for the one line that states the root pinning for the run. */
     chains: { pinned: number; unpinned: number };
+    /** Collected for the one line the per-node lines fold to (SUP-1290). */
+    onFrame: NodeOnFrame[];
   },
 ): Promise<void> {
   const { bundle, step, node, hostname, roots } = args;
@@ -547,7 +575,9 @@ async function checkNode(
             hardwareBound: result.signerBinding.hardwareBound,
             digest,
           }),
+          'nodes',
         );
+        args.onFrame.push({ hardwareBound: result.signerBinding.hardwareBound, digest });
       }
       approvedAnywhere = true;
     } else {

@@ -1,4 +1,4 @@
-import { column, type DisplayNames, fit, plural, refusalWords, widthOf } from '../brief.js';
+import { column, type DisplayNames, exchangesLine, fit, plural, refusalWords, widthOf } from '../brief.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
 import type { LoadedTrust } from '../trust.js';
@@ -71,9 +71,11 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
   }
 
   const pairWidth = Math.max(0, ...[...exchanges.keys()].map((pair) => widthOf(pairWords(params, pair))));
+  const finals: string[] = [];
   for (const [pair, rounds] of exchanges) {
     const last = rounds[rounds.length - 1] as Receipt;
     const verdict = text(last.attributes.outcome) ?? '<no outcome>';
+    finals.push(verdict);
     // Among the rounds that ended the same way, the one that says so in the fewest words: the same
     // refusal is recorded once as the clause that refused it and once with the whole comparison
     // behind it, and a frame has room for the clause.
@@ -88,12 +90,21 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     for (const round of rounds) {
       const line = `${round.node} -> ${text(round.attributes['peer.hostname']) ?? '<no peer>'}: ${text(round.attributes.outcome)} at ${text(round.attributes.stage)} — ${text(round.attributes.reason)}`;
       if (round === briefest) {
-        step.headline(line, undefined, cameraLine({ params, pair, pairWidth, verdict, round }));
+        step.headline(line, undefined, cameraLine({ params, pair, pairWidth, verdict, round }), 'exchanges');
       } else {
         step.pass(line);
       }
     }
   }
+
+  // And the one line the seven of them fold to, where a frame cannot hold seven.
+  //
+  // Written here rather than in the renderer, and written after the loop, because it is a claim
+  // about the set: how the exchanges came out is not something the third one's line could say. The
+  // exchanges are the first enumeration to fold, because they are the longest and because what a
+  // reader needs off a frame too small for them is that all of them were replayed and how they came
+  // out — not four of the seven, every one of them the Clinic sending (SUP-1290).
+  if (finals.length > 0) step.collapse('exchanges', exchangesLine(finals));
 
   // Every peer each pack approves, against the peers that organization's receipts account for.
   //
