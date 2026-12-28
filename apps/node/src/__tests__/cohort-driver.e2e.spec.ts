@@ -53,12 +53,17 @@ describe('the node starts its own session', () => {
    * it is answering. Standing in for one attempt is also what makes the case deterministic: what is
    * under test is which refusals the driver asks again about, and the retry has to land on the real
    * gate for the arc to be able to finish at all.
+   *
+   * `addressedTo` narrows it to the first handshake made to one organization, for a case about a
+   * peer that is not the first this node asks.
    */
-  function refuseFirstHandshakeOf(peer: Peer, refusal: HandshakeDecision): void {
+  function refuseFirstHandshakeOf(peer: Peer, refusal: HandshakeDecision, addressedTo?: string): void {
     const initiate = peer.handshake.initiate.bind(peer.handshake);
     let refused = false;
     vi.spyOn(peer.handshake, 'initiate').mockImplementation(async (args) => {
-      if (refused) return await initiate(args);
+      if (refused || (addressedTo !== undefined && args.peerOrganization !== addressedTo)) {
+        return await initiate(args);
+      }
       refused = true;
       return refusal;
     });
@@ -455,6 +460,58 @@ describe('the node starts its own session', () => {
     // result's own — all of them the Clinic's, on one `CohortCriteria`.
     expect(clinic.driver.handshakeAttempts).toBeGreaterThan(2);
     expect(pharma.driver.handshakeAttempts).toBe(1);
+  }, 240_000);
+
+  /**
+   * And so is a laboratory asked after another has already admitted the exchange (SUP-1288).
+   *
+   * SUP-1285 gave that one a single attempt, on the shape the driver had then: the data leg ran
+   * inside the peer loop, so by the time a later laboratory was handshaked a result was already
+   * owed and holding its handshake open only delayed it. SUP-1277 moved every handshake ahead of
+   * the leg, and with it the reason: while this pass is on nothing has been reported and nothing
+   * can be, so a retry delays no result — and the outcome is still worth having twice over. It is
+   * one of the three scenes the recording is built around, and it is a candidate for the leg, which
+   * falls to the next ADMITTED laboratory when the first does not complete its run.
+   *
+   * So the transient lands on Lab B, which Lab A has already been admitted ahead of. The stand-in
+   * writes no receipt of its own — a single attempt would leave the Clinic with no outcome for Lab
+   * B at all — so Lab B's own answer being on the session is the driver having asked again.
+   */
+  it('asks again when a laboratory after an admitted one is refused by the environment', async () => {
+    cohort = await Cohort.start(['pharma', 'clinic', 'lab-a', 'lab-b'], {
+      datasets: { clinic: CLINIC_DATASET, 'lab-a': LAB_A_DATASET },
+      studyBriefs: { pharma: PHARMA_BRIEF },
+      models: { clinic: new DeterministicModel() },
+    });
+    const pharma = cohort.peer('pharma');
+    const clinic = cohort.peer('clinic');
+    const labA = cohort.peer('lab-a');
+    const labB = cohort.peer('lab-b');
+    refuseFirstHandshakeOf(
+      clinic,
+      {
+        outcome: 'BLOCKED',
+        stage: 'attestation.tls-pin',
+        reason: `pin.transport: https://${clinic.hostname}/.well-known/swarm-evidence could not be read: fetch failed`,
+        exchangeHash: `sha256/${'A'.repeat(43)}`,
+      },
+      'lab-b',
+    );
+
+    const [outcome] = await pharma.driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+    await clinic.sessionState.quiet();
+
+    // Lab B's scene, as the pack's own floor of 50 decides it and not as the transient coded it.
+    const outcomes = (clinic.receipts as RecordingReceipts)
+      .named(SPAN.handshakeOutcome)
+      .filter((span) => span.attributes.side === 'requester' && span.attributes['peer.hostname'] === labB.hostname);
+    expect(outcomes.map((span) => [span.attributes.outcome, span.attributes.stage])).toEqual([
+      ['DECLINED', 'boundary.counter-proposal'],
+    ]);
+    // And the arc the handshake pass was holding up still finished, over Lab A.
+    expect((labA.receipts as RecordingReceipts).named(SPAN.psiRun)).toHaveLength(1);
+    expect(pharma.sessionState.verdicts.at(-1)).toMatchObject({ verdict: 'feasible' });
   }, 240_000);
 
   /**

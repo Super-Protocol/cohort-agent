@@ -68,9 +68,16 @@ The mid-arc window is `COHORT_DRIVER_EXCHANGE_TIMEOUT_MS`, two minutes by defaul
 opening act's half hour: by then every deployment of the arc has been handshaked at least once, so
 what is being waited out is a transient inside the cluster and not a human publishing a space — and
 something *is* waiting on this one, which is the next laboratory of the pack and a sponsor's screen
-that shows nothing until the result arrives. For the same reason a laboratory handshaked after one
-has already answered gets a single attempt: its outcome is a receipt the storyboard wants and
-nothing downstream waits on it, so holding it open would only delay a result that is already owed.
+that shows nothing until the result arrives. Every laboratory of the pack gets that window, and not
+only the ones asked before another has admitted the exchange: the handshakes all run ahead of the
+data leg (SUP-1277), so while the pass is on there is no result for a retry to delay, and each
+outcome in it is both a scene of the recording and a candidate for the leg — which falls to the next
+ADMITTED laboratory if the first does not complete its run. The pass is bounded by one window per
+peer, which is what the opening act spends on a pack of the same size.
+
+The data leg has no window of its own, because nothing in it is a handshake: a `LabRequest` or a
+`PsiRound` that does not get through over an already admitted session is that laboratory not
+answering, and the leg moves to the next one that admitted the exchange.
 
 Nobody then waits on the agent. A `CohortCriteria` is acknowledged as soon as it is validated and
 bound, and the reading happens off the request: a run is one planning call plus a model call per
