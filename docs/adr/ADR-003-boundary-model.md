@@ -63,8 +63,10 @@ set that never dereferences `principal.*` **allows** a request from an unknown p
    in one cloud share one digest per listing version; the attested code states which policy it
    loaded in a signed receipt. Platform attests code; code attests configuration.
 8. **Storyboard policies.** Clinic: permit `Exchange` on `clinic-records` for `aggregate|range`
-   when `minSampleSize >= 10` and requested attribute classes ⊆ the dataset's; forbid `rawRecords`;
-   forbid `freeText`; plus the two passport forbids. Lab B: same with `>= 50`. Pharma's passport
+   when `minSampleSize >= 10` and requested attribute classes ⊆ the dataset's; permit `RunPsi` on
+   the same dataset for `psi-cardinality` under the same floor and classes (`clinic-psi-run`, added
+   in SUP-1274, so that running the protocol is a decision and not a caller's assertion); forbid
+   `rawRecords`; forbid `freeText`; plus the two passport forbids. Lab B: same with `>= 50`. Pharma's passport
    carries `kMax: 20`. Leg 1: Clinic proposes 10, Lab B's engine returns no matching permit (the
    on-screen line). Leg 2: Lab B counters with 50, Clinic's engine forbids through
    `within-passport-ceiling`, diagnostics name it. DECLINED on both legs is an engine decision.

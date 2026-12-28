@@ -124,6 +124,11 @@ export interface CohortOptions {
   /** Organization to the Confidential Router its pack declares. */
   readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel }>>;
   /**
+   * Organization to policy-set directory, where a suite needs a boundary the repository does not
+   * commit (`policySetWithout`). The committed set of `policies/<org>` otherwise.
+   */
+  readonly policySets?: Readonly<Record<string, string>>;
+  /**
    * Let the opening act start itself on bootstrap.
    *
    * Off by default: a suite that asserts on an outcome has to be holding the promise, and a
@@ -213,6 +218,7 @@ export class Cohort {
         // set out of it (SUP-1246).
         datasetDirectory: datasetDirectory ?? null,
         studyBriefFile: options.studyBriefs?.[organization] ?? null,
+        policyDirectory: options.policySets?.[organization] ?? join(repoRoot, 'policies', organization),
         model: endpoint?.model ?? null,
         autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
@@ -418,6 +424,7 @@ async function startNode(args: {
   recordsMcpUrl: string | null;
   datasetDirectory: string | null;
   studyBriefFile: string | null;
+  policyDirectory: string;
   model: PackModel | null;
   autostartDriver: boolean;
   modelPort?: ModelPort;
@@ -430,7 +437,7 @@ async function startNode(args: {
     peers: args.pack.trust.peers,
     hostname: hostnameOf(args.organization),
     instance: 'i-01',
-    policyDirectory: join(repoRoot, 'policies', args.organization),
+    policyDirectory: args.policyDirectory,
     port: 0,
     sessionId: `s-${args.organization}`,
     receiptsDirectory: args.receiptsDirectory,
@@ -441,7 +448,9 @@ async function startNode(args: {
     studyBriefFile: args.studyBriefFile,
     driver: { autostart: args.autostartDriver, readinessIntervalMs: 25, readinessTimeoutMs: 1_500 },
     attributeClasses: attributeClassesOf(
-      JSON.parse(readFileSync(join(repoRoot, 'policies', args.organization, 'entities.json'), 'utf8')) as unknown[],
+      // The entity store of the set this node actually loads, not of the committed one: a suite
+      // that points an organization at another policy set points it at that set's entities too.
+      JSON.parse(readFileSync(join(args.policyDirectory, 'entities.json'), 'utf8')) as unknown[],
     ),
   };
 
