@@ -37,28 +37,39 @@ plane, so it enters a pack at deploy time and a committed template cannot carry
 one. A recording therefore commits the packs its own clouds were deployed with,
 as `anchor/<organization>/pack.json`, and `verify` reads the roots from there.
 
-## An anchor pack is the deployed pack minus `trust.model`
+## An anchor pack is the deployed pack minus `credentials`
 
 That is the whole definition, and it is one subtraction for one reason. The
 anchor reads four things out of a pack — `organization`, `officer.kid`,
 `officer.jwk` and `trust.roots` — and a deployed pack carries more, including, for
-an organization with a model dependency, `trust.model`: the Confidential Router's
-base path, the model name, the sampling settings and **the Router API key**. The
-key travels in the organization pack and nowhere else (architecture 1, ADR-004
-item 6). This repository is public.
+an organization with a model dependency, `credentials.modelApiKey`: the Router API
+key, which travels in the organization pack and nowhere else (architecture 1,
+ADR-004 item 6). This repository is public.
 
 So the field comes out before the pack is committed. `anchorPackFrom`
 (`apps/verify/src/verify/anchor.ts`) is the transformation, the end-to-end suite
 produces its anchor with it, and `loadTrustAnchor` refuses a pack that still
-carries `trust.model` — or any other credential — naming the field rather than
-reading past it. The recordings gate above asserts the same over everything
-committed here, so a pack somebody forgot to strip fails the PR rather than
-publishing a live key (SUP-1295).
+carries `credentials` — or any other credential, wherever it is nested — naming
+the field rather than reading past it. The recordings gate above asserts the same
+over everything committed here, so a pack somebody forgot to strip fails the PR
+rather than publishing a live key (SUP-1295).
 
-Everything else in the pack stays, `trustSignature` included. The anchor never
-verifies that signature: the signed trust section travels in the bundle, in
-`trust/<organization>.approved-digests.json`, and `verify` checks it there against
-the officer key published here. Comparing the two is the whole job of an anchor.
+The subtraction is a **top-level** one, and that is the point of SUP-1296. Until
+then the key lived in `trust.model` and the subtraction took that section out of
+the signed object — which published a trust section that no longer matched its own
+signature, and left the key in the receipt bundle regardless, because a node
+archives the signed section verbatim into
+`trust/<organization>.approved-digests.json` and `verify` re-checks the officer's
+signature over those bytes. A credential inside the signature is a credential
+nothing downstream can remove. So the key moved out of `trust` instead.
+
+Everything else in the pack stays, `trust.model` and `trustSignature` included.
+`trust.model` is the base path, the model name and the sampling settings — the
+reproducibility claim, which the recording publishes on purpose. The anchor never
+verifies the signature itself: the signed trust section travels in the bundle and
+`verify` checks it there against the officer key published here, which is why the
+published section has to be the bytes the officer signed rather than a subset of
+them. Comparing the two is the whole job of an anchor.
 
 ## Nothing here is formatted or regenerated
 

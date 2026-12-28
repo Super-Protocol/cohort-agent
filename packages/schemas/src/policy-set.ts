@@ -92,9 +92,17 @@ export const packBoundarySchema = z
  * It lives inside `trust` beside `modelEndpoint`, which carries the hostname,
  * cloud and cloud build the endpoint is verified against: those three are what a
  * verification needs, and these are what a request needs. Both halves are under
- * the officer's `trustSignature`, the API key included — architecture 1 puts the
- * key in the pack "and nowhere else", so there is no listing parameter for it and
- * no second signature to keep in step (ADR-007 item 6).
+ * the officer's `trustSignature`, because the reproducibility claim is about the
+ * base path, the model name and the sampling settings, and a claim worth making
+ * is a claim worth signing (ADR-007 item 6).
+ *
+ * The API key is **not** here and no longer under that signature: the signed
+ * trust section is copied verbatim into the session bundle
+ * (`trust/<organization>.approved-digests.json`) and that bundle is published, so
+ * a credential inside it is a credential nothing downstream can strip — `verify`
+ * re-checks the officer's signature over the section as it stands. It moved to
+ * the pack's unsigned `credentials` sibling, where it still travels in the pack
+ * Secret and nowhere else (SUP-1296).
  *
  * The Router is a **model dependency, not a peer**: `requireHardwareBoundSigner`
  * is waived for this endpoint alone and the observed binding is recorded in every
@@ -106,8 +114,6 @@ export const packModelSchema = z
     basePath: z.string().regex(/^\/[a-z0-9/_-]*$/, 'must be an absolute path'),
     /** The model to ask for, as the Router names it, e.g. `qwen/qwen3-coder-next`. */
     name: z.string().min(1),
-    /** The Router API key. One per deployment, minted by a human (SUP-1241). */
-    apiKey: z.string().min(1),
     /** Sampling settings the recording is reproducible under (docs/local-agent.md). */
     sampling: z
       .object({
@@ -121,9 +127,41 @@ export const packModelSchema = z
   .strict();
 
 /**
+ * The credentials half of the pack: everything that is a secret rather than a claim.
+ *
+ * An **unsigned sibling** of `trust`, which is the whole point of it. The officer signs what the
+ * deployment asserts about itself and about its peers, and that signed section is published — the
+ * node archives it verbatim into its session bundle and a recording commits it beside the video.
+ * A credential under that signature is a credential that travels wherever the evidence travels and
+ * that nothing downstream may remove, because removing it would break the very signature `verify`
+ * re-checks (`packages/peer-attestation/src/trust-pack.ts`, SUP-1296).
+ *
+ * Leaving it unsigned costs nothing it was buying: a forged key does not open the Router, and a
+ * key swapped by whoever can already write this Secret is a compromise of the Secret itself. What
+ * the officer approves about the model — the endpoint, the model name and the sampling settings —
+ * stays signed in `trust.model`.
+ *
+ * `strict`, so a second credential has to be declared here rather than smuggled in beside this
+ * one: `keyMaterialIn` refuses the whole object by name, and a reader of this schema should be
+ * able to tell what the pack can carry.
+ */
+export const packCredentialsSchema = z
+  .object({
+    /** The Router API key. One per deployment, minted by a human (SUP-1241). */
+    modelApiKey: z.string().min(1),
+  })
+  .strict();
+
+/**
  * As much of the pack as the node reads. `TrustStore.load` has already verified
  * the officer's signature over `trust` by the time this parses, so everything
- * here is signed; nothing in this schema may be read before that.
+ * under `trust` is signed; nothing in that section may be read before that.
+ *
+ * `credentials` is the exception and is read without a signature, because that is what it is: the
+ * key is a bearer secret in a Secret this deployment alone can read, and a signature over it would
+ * put it in the published bundle (see `packCredentialsSchema`). It is required exactly when
+ * `trust.model` is present — a model dependency with no key cannot make a single call, and a key
+ * with no model dependency is a credential this deployment has no use for.
  */
 export const organizationPackSchema = z
   .object({
@@ -170,10 +208,32 @@ export const organizationPackSchema = z
       })
       .loose(),
     trustSignature: z.string().min(1),
+    /** Absent in a deployment with no model dependency; present in exactly those that have one. */
+    credentials: packCredentialsSchema.optional(),
   })
-  .loose();
+  .loose()
+  .superRefine((pack, ctx) => {
+    const declaresModel = pack.trust.model !== undefined;
+    if (declaresModel && pack.credentials === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['credentials', 'modelApiKey'],
+        message:
+          'is required: trust.model declares a model dependency, and the Router API key travels ' +
+          'beside the signed trust section rather than inside it (SUP-1296)',
+      });
+    }
+    if (!declaresModel && pack.credentials !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['credentials'],
+        message: 'is refused: this pack declares no trust.model, so there is nothing the key would be used for',
+      });
+    }
+  });
 
 export type PolicySetManifest = z.infer<typeof policySetManifestSchema>;
 export type PackModel = z.infer<typeof packModelSchema>;
+export type PackCredentials = z.infer<typeof packCredentialsSchema>;
 export type PackBoundary = z.infer<typeof packBoundarySchema>;
 export type OrganizationPack = z.infer<typeof organizationPackSchema>;

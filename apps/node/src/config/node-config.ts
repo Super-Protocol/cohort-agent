@@ -56,8 +56,22 @@ export interface NodeConfig {
   /**
    * The Confidential Router, from the signed pack. `null` in a deployment with no
    * model dependency — the laboratories have none and must not be given one.
+   *
+   * The endpoint, the model name and the sampling settings only: the API key is not in the signed
+   * section and therefore not in this type (SUP-1296).
    */
   readonly model: PackModel | null;
+  /**
+   * The Router API key, from the pack's unsigned `credentials` sibling.
+   *
+   * Read without a signature and kept apart from `model` on purpose. `trust` is archived verbatim
+   * into the session bundle and published with it, so a key inside it would be published too and
+   * could not be taken out again without breaking the officer's signature over the section
+   * (`SessionBundleService.recordTrust`, SUP-1296). The pack schema requires this exactly when
+   * `trust.model` is present, so `null` here and a model dependency cannot both hold on a pack the
+   * node started with.
+   */
+  readonly modelApiKey: string | null;
   /**
    * Where `records-mcp` answers, inside this Pod. `null` where the pack carries no
    * dataset pointer, which is every organization but the Clinic
@@ -167,6 +181,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     trust,
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
+    modelApiKey: pack.credentials?.modelApiKey ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
     datasetDirectory: datasetDirectoryOf(env, pack.trust.boundary.datasetId ?? null),
     study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,

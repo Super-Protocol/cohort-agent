@@ -248,6 +248,80 @@ describe('the policy-set manifest and the organization pack', () => {
     };
     expect(organizationPackSchema.safeParse(pack).success).toBe(true);
   });
+
+  /**
+   * The Router API key is an unsigned sibling of `trust`, not a field inside it (SUP-1296).
+   *
+   * It sat in `trust.model` until the review of SUP-1295: the node copies the signed trust section
+   * into its session bundle verbatim and `verify` re-checks the officer's signature over those
+   * bytes, so a credential in there is published with the recording and nothing downstream may take
+   * it out. The pair below is the whole rule — a model dependency needs a key, and a key with no
+   * model dependency is a credential this deployment has no use for.
+   */
+  describe('the Router API key beside the signed trust section', () => {
+    const packWith = (extra: { model?: unknown; credentials?: unknown }) => ({
+      version: '1',
+      organization: 'clinic',
+      officer: { kid: 'k', jwk: {} },
+      trust: {
+        organization: 'clinic',
+        roots: [],
+        approvedDigests: [],
+        peers: [],
+        ...(extra.model === undefined ? {} : { model: extra.model }),
+        boundary: {
+          role: 'clinic',
+          displayName: 'Clinic',
+          evidenceDigest: 'a'.repeat(64),
+          cloud: 'recording-cloud-2',
+          cloudBuild: 'api-6d36444',
+          datasetId: 'clinic-records',
+          passportScope: { depth: 1, kMin: 10, kMax: 20 },
+        },
+      },
+      trustSignature: 'aaa.bbb.ccc',
+      ...(extra.credentials === undefined ? {} : { credentials: extra.credentials }),
+    });
+
+    const MODEL = {
+      basePath: '/v1',
+      name: 'qwen/qwen3-coder-next',
+      sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 2048 },
+    };
+
+    it('refuses a model dependency with the key inside the signed section', () => {
+      const parsed = organizationPackSchema.safeParse(packWith({ model: { ...MODEL, apiKey: 'sk-live' } }));
+      expect(parsed.success).toBe(false);
+      // Named as the unknown field it now is, and by its path rather than by its value.
+      expect(JSON.stringify(parsed.error?.issues)).toContain('trust');
+      expect(JSON.stringify(parsed.error?.issues)).not.toContain('sk-live');
+    });
+
+    it('accepts a model dependency with the key beside it', () => {
+      expect(
+        organizationPackSchema.safeParse(packWith({ model: MODEL, credentials: { modelApiKey: 'sk-live' } })).success,
+      ).toBe(true);
+    });
+
+    it('refuses a model dependency with no key anywhere', () => {
+      const parsed = organizationPackSchema.safeParse(packWith({ model: MODEL }));
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials.modelApiKey');
+    });
+
+    it('refuses a key in a pack that declares no model dependency', () => {
+      const parsed = organizationPackSchema.safeParse(packWith({ credentials: { modelApiKey: 'sk-live' } }));
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials');
+    });
+
+    it('refuses a second credential smuggled in beside the key', () => {
+      const parsed = organizationPackSchema.safeParse(
+        packWith({ model: MODEL, credentials: { modelApiKey: 'sk-live', registryToken: 'shhh' } }),
+      );
+      expect(parsed.success).toBe(false);
+    });
+  });
 });
 
 describe('the session documents the dashboard reads', () => {

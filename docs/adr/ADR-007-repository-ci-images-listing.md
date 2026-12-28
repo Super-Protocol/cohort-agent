@@ -60,8 +60,9 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    chart with every image declared by digest; parameters `hostname` (widget `hostname`; chosen
    explicitly at deploy time, never generated, frozen for the recording window because the packs
    name peer hostnames and a park or rename changes the trust domain) and `organizationPack`
-   (sensitive; the signed pack JSON, which carries the Router key — there is no separate
-   `routerApiKey` parameter); `resources.min` sized for all four containers; `evidence.exclude`
+   (sensitive; the pack JSON, which carries the Router key in its unsigned `credentials` sibling —
+   there is no separate `routerApiKey` parameter; amended by SUP-1296, item 6);
+   `resources.min` sized for all four containers; `evidence.exclude`
    for the Ingress host and the public ConfigMap `data`, mirrored by
    `swarm.io/exclude-evidence-fields` in the chart; the chart serves `/.well-known/cohort-agent/`
    and the Agent Card unauthenticated and excludes them from any auth proxy;
@@ -74,6 +75,16 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    deployments except the excluded hostname fields, so one listing version has **one digest per
    collecting-cloud API build**; both recording clouds run the same API build (SUP-1258), so in
    practice it is one value.
+
+   **Amended by SUP-1296 (2026-12-28):** one Secret, two halves. Everything above stays in the pack
+   and under the officer's signature except the Router API key, which is now
+   `credentials.modelApiKey`, an unsigned top-level sibling of `trust`. The signed section is
+   published — a node copies it verbatim into its session bundle and a recording commits it beside
+   the video — so a credential in there is a credential in a public artefact. Nothing about the
+   Secret, the chart or the listing parameter changes: the chart treats `organizationPack` as
+   opaque JSON, and `tools/make-pack.mjs` writes the key outside `trust` and signs `trust` without
+   it. An **anchor pack** is accordingly the deployed pack minus `credentials` rather than minus
+   `trust.model`, and the CI gate of item 3 is what holds it (`recordings/README.md`).
 7. **Lab C version**: branch `demo/lab-c-patch` from the release tag; one line changed in
    `packages/egress/src/rules/k-threshold.ts`; tag `v<semver>-labc.1` (valid prerelease semver;
    adoption never offers it as an upgrade); the same `image.yml` builds images and SBOM;

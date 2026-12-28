@@ -47,12 +47,19 @@ are. A real one can only be read from a real deployment (ADR-007, consequences).
 
 ## A deployed pack is not publishable as it stands
 
-A deployment with a model dependency gets `trust.model` in its pack — the
-Confidential Router's base path, model name, sampling settings and **API key**,
-because the key travels in the pack and nowhere else (architecture 1, ADR-004
-item 6). A recording publishes the packs its clouds were deployed with, so that
-`verify` has the per-cloud roots; what it publishes is the **anchor pack**, which
-is the deployed pack minus `trust.model`. `loadTrustAnchor` refuses one that still
+A deployment with a model dependency gets two things its template has not.
+`trust.model`, inside the signed section: the Confidential Router's base path,
+model name and sampling settings — the reproducibility claim, which is published
+on purpose. And `credentials.modelApiKey`, an **unsigned top-level sibling** of
+`trust`: the Router API key, which travels in the pack and nowhere else
+(architecture 1, ADR-004 item 6). The key is outside the signature because the
+signed section is copied verbatim into the node's session bundle and published
+with the recording, and `verify` re-checks the officer's signature over those
+bytes — so a credential in there is one nothing downstream may strip (SUP-1296).
+
+A recording publishes the packs its clouds were deployed with, so that `verify`
+has the per-cloud roots; what it publishes is the **anchor pack**, which is the
+deployed pack minus `credentials`. `loadTrustAnchor` refuses one that still
 carries it, by name (`recordings/README.md`, SUP-1295).
 
 ## Two hashes, two jobs

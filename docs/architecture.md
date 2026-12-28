@@ -61,8 +61,13 @@ between organizations is the **organization pack**, a Kubernetes Secret holding:
   pack**, because a lab verifies Pharma's root passport token by attesting Pharma (section 6);
 - the approved digests, as a list keyed by (collecting-cloud API build, listing version), with
   the officer's signature over the list;
-- the Confidential Router endpoint, its pinned root and approved digest, and the Router API key.
-  The key lives here and nowhere else; there is no separate listing parameter for it.
+- the Confidential Router endpoint, its pinned root and approved digest, with the base path, the
+  model name and the sampling settings;
+- the Router API key, in the pack's **unsigned `credentials` sibling** rather than inside the
+  signed `trust` section. The key lives in the pack and nowhere else — there is no separate
+  listing parameter for it — but it is not under the officer's signature, because that section is
+  archived verbatim into the session bundle and published with the recording, and a credential
+  there is one nothing downstream may remove (SUP-1296, section 7.1).
 
 Secrets enter Deployment Evidence as metadata only, so deployments in one cloud attest to one
 digest per listing version, exactly as the marketplace gatekeeper expects
@@ -657,9 +662,16 @@ signer is not hardware-bound today, and a production roll is not requested for a
 observed `signerBinding` goes into every `agent.model.call` span and `verify` prints
 `model endpoint signer: not hardware-bound` for it. The voice-over may say the model is reached
 over a verified confidential endpoint; it may not say the model endpoint is attested like the
-labs (section 9). Five Router API keys, one per deployment, are minted by a human under a normal
-Router account (SUP-1241) and travel only in the organization pack, in its signed `trust.model`
-section together with the endpoint's base path, the model name and the sampling settings.
+labs (section 9). The endpoint's base path, the model name and the sampling settings are in the
+pack's signed `trust.model` section, because the reproducibility claim is about them. Five Router
+API keys, one per deployment, are minted by a human under a normal Router account (SUP-1241) and
+travel only in the organization pack — in `credentials.modelApiKey`, an unsigned sibling of `trust`
+and not inside it. They sat inside `trust.model` until SUP-1296: `SessionBundleService.recordTrust`
+copies the signed trust section into `trust/<organization>.approved-digests.json` verbatim and
+`verify` re-checks the officer's signature over those bytes, so the receipt bundle of any node with
+a model dependency carried the live key and nothing downstream could strip it. Leaving the key
+unsigned costs nothing it was buying: whoever can rewrite that Secret has already compromised the
+deployment, and what the officer approves about the model is the endpoint and the sampling.
 
 A second difference came out of building it (SUP-1248), and it is a difference in kind rather
 than a second waiver: **the Router serves no identity document**.
@@ -1003,7 +1015,8 @@ Listing (`swarm.cloud/v1alpha1 AppDefinition`): one component `cohort-agent` fro
 images declared by digest, parameters `hostname` (widget `hostname`; chosen explicitly at deploy
 time, never generated, and frozen for the recording window, because the packs name peer hostnames
 and a rename changes the trust domain) and `organizationPack` (sensitive, textarea: the signed
-pack JSON, which carries the Router key). The chart serves `/.well-known/cohort-agent/` and the
+pack JSON, which carries the Router key in `credentials`). The chart serves
+`/.well-known/cohort-agent/` and the
 Agent Card unauthenticated and excludes them from any auth proxy. The hostname-derived fields are
 excluded from evidence exactly as `apps/confidential-router/app.yaml` does (`/spec/rules/0/host`
 on the Ingress and the public ConfigMap `data`); nothing else varies between deployments outside
@@ -1055,7 +1068,7 @@ Residual risks and their owners are in ADR-008.
 | Q7 | Voice-over wording: "SPIFFE identity" with no SPIRE; "compatible with the IETF WIMSE draft"; "verified confidential endpoint" for the model, not "attested like the labs"; "zero bytes of data" for Lab C | CEO | stage 5 | Open. |
 | Q8 | PSI library, measured | Developer (SUP-1239) | stage 3 | Answered 2026-12-27 (`spikes/psi/FINDINGS.md`, merged `f5ecdd5`): `@openmined/psi.js` 2.0.6, `DataStructure::Raw`, cardinality mode, fresh client key per session — section 5.4. Left open, not blocking: speed and build reproducibility of a native binding, needed only if a live 100k × 100k run is ever wanted. Two upstream defect reports are pending Denis's go-ahead (outbound action). |
 | Q9 | Cedar WASM expressiveness, determinism and policy-set hash stability | Developer (SUP-1240) | stage 2 | Answered yes on all three; the meaning hash in 4.5 is the spike's. |
-| Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). SUP-1248 added two things the implementation needed: the endpoint serves no `identity.json`, so `verifyModelEndpoint` answers with a `VerifiedEndpoint` and stops at the platform's evidence (5.3); and the sampling settings are part of the signed `trust.model` section, because the determinism claim is about them (`docs/local-agent.md` section 5). |
+| Q10 | Confidential Router endpoint, model, keys | DevOps (SUP-1241) | stage 3 | Answered: `https://api.router.superprotocol.com/v1`, `qwen/qwen3-coder-next`, five keys minted by a human, key in the pack only, hardware-bound check waived for this endpoint (5.3). SUP-1248 added two things the implementation needed: the endpoint serves no `identity.json`, so `verifyModelEndpoint` answers with a `VerifiedEndpoint` and stops at the platform's evidence (5.3); and the sampling settings are part of the signed `trust.model` section, because the determinism claim is about them (`docs/local-agent.md` section 5). SUP-1296 moved the key one level out, to the pack's unsigned `credentials` sibling: still the pack and nowhere else, but no longer inside the section the node archives into its published receipt bundle. |
 | Q11 | Hostnames and trust domains | CTO, DevOps | stage 4 | Answered: marketplace-managed `conf-apps.superprotocol.dev`, no zone conflict; hostnames chosen explicitly and frozen for the recording window (SUP-1258 carries it). |
 | Q12 | Platform `quoteVerifier` injection in `verifyHostname`; node-local attestation API | CTO | — | Roadmap, not blocking. The `quoteVerifier` issue is filed in the swarm-cloud tracker by the CTO. |
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Settled 2026-12-27 (SUP-1244, PR #6): 3 `CohortResult` messages per passport chain and 10 per requester and dataset per day, the defaults ADR-004 decision 7 proposed. The counters live in `apps/node`; the gateway refuses when the budget is spent and records it in the `egress.message` receipt (`budget.remaining`). |

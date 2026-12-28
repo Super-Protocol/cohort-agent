@@ -49,25 +49,32 @@ describe('verify over the committed recordings', () => {
 });
 
 /**
- * Nothing committed under `recordings/` is a credential (SUP-1295).
+ * Nothing committed under `recordings/` is a credential (SUP-1295, SUP-1296).
  *
  * The same CI gate, for the other thing a recording carries. A recording commits the deployed packs
  * beside its bundle so that `verify` has the per-cloud roots, and a deployed pack with a model
- * dependency carries `trust.model` — the Confidential Router's base path, model name, sampling
- * settings and **API key**, which travels in the organization pack and nowhere else (architecture
- * 1, ADR-004 item 6). This repository is public. An anchor pack is therefore the deployed pack
- * minus `trust.model`, `loadTrustAnchor` refuses one that still has it, and this is what stops such
- * a pack from landing by PR in the first place.
+ * dependency carries `credentials.modelApiKey` — the Confidential Router key, which travels in the
+ * organization pack and nowhere else (architecture 1, ADR-004 item 6). This repository is public.
+ * An anchor pack is therefore the deployed pack minus `credentials`, `loadTrustAnchor` refuses one
+ * that still has it, and this is what stops such a pack from landing by PR in the first place.
+ *
+ * The second case is the wider one and the reason this gate exists at all: a recording commits a
+ * receipt bundle too, and the bundle carries the officer-signed trust section verbatim. While the
+ * key lived inside that section no stripping could have helped — `verify` re-checks the signature
+ * over those bytes. The key moved out of `trust` for that reason (SUP-1296), and this case is what
+ * holds the result.
  *
  * Like the suite above it passes with no recordings at all: the artefact arrives with SUP-1252 and
  * this is what it has to satisfy when it does.
  */
 describe('the recordings carry no key material', () => {
-  it('publishes anchor packs, which are the deployed packs minus trust.model', async () => {
+  it('publishes anchor packs, which are the deployed packs minus credentials', async () => {
     for (const directory of await anchorDirectories()) {
       for (const [path, pack] of await packsIn(directory)) {
-        const trust = (pack as { trust?: Record<string, unknown> }).trust;
-        expect(trust?.model, `${path} carries trust.model — the Confidential Router API key`).toBeUndefined();
+        expect(
+          (pack as { credentials?: unknown }).credentials,
+          `${path} carries credentials — the Confidential Router API key`,
+        ).toBeUndefined();
       }
       // And the stripped packs are still an anchor: an organization, its officer key, its roots.
       const anchor = await loadTrustAnchor(directory);
