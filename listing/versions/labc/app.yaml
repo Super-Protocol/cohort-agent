@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.1.0-labc.1"
+  version: "0.1.2-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -177,11 +177,11 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.1.1"
-    # Built from `demo/lab-c-patch` at 7c377e050478737648464fcd92e45a323799617f
+    # Built from `demo/lab-c-patch` at a9a812da66a340d3200e6047ea0f2dbf6c7308ff
     # by the Images workflow, run
-    # 52211843958, under the `:labc-<sha>` tags that branch publishes, and copied
+    # 52304760553, under the `:labc-<sha>` tags that branch publishes, and copied
     # from the digest table that run printed. That commit is the trunk at
-    # ae30ef12e2cbbe871347a633f59651d3ac3b995a — the same commit the honest
+    # 3cd989d1f034d39cf1712337ff513672e1742466 — the same commit the honest
     # version above pins — plus the one line, so the only difference between
     # these two image sets is the difference the scene is about.
     #
@@ -199,13 +199,13 @@ components:
     # tree this version was built from.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:1249affa303462eed5d4cc34f60b9bd7e0259a989e7f54d32595581282808478
+        digest: sha256:4866c0ad608f273576307895a4845bc7d13ba48803eadbac5c0ebe88558805dd
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:f5c2d55fd1cc701333b805dcc52c2f4814db0a501a9a64093ecf681f46d3d852
+        digest: sha256:5f8f251f5c6a1f035439c2f6d01a10e3ff8eaf0f9a51ad0cca04c061781cf16c
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:65bae860231513f9c105b3a099f785433cc21c8342ddd955ee1df793f73ef0a4
+        digest: sha256:c5fab35366dbc30d13c436d3173ae52d389bc9a3445dfa13a14851cfb49de246
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:ab6a9dc13f51523e0e8e181eca4ca42eb73496e1a7cb3198da6242c0a6a2fdb5
+        digest: sha256:e3463f8fe8769364a43ffce099f72b49a015fe42f01db0f28a9a2281555d5aa5
     deployment:
       values:
         base:
@@ -234,16 +234,16 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:1249affa303462eed5d4cc34f60b9bd7e0259a989e7f54d32595581282808478
+              digest: sha256:4866c0ad608f273576307895a4845bc7d13ba48803eadbac5c0ebe88558805dd
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:f5c2d55fd1cc701333b805dcc52c2f4814db0a501a9a64093ecf681f46d3d852
+              digest: sha256:5f8f251f5c6a1f035439c2f6d01a10e3ff8eaf0f9a51ad0cca04c061781cf16c
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:65bae860231513f9c105b3a099f785433cc21c8342ddd955ee1df793f73ef0a4
+              digest: sha256:c5fab35366dbc30d13c436d3173ae52d389bc9a3445dfa13a14851cfb49de246
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:ab6a9dc13f51523e0e8e181eca4ca42eb73496e1a7cb3198da6242c0a6a2fdb5
+              digest: sha256:e3463f8fe8769364a43ffce099f72b49a015fe42f01db0f28a9a2281555d5aa5
 
 outputs:
   - id: identityDocument
@@ -278,49 +278,55 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # `expectedDigest` is not declared yet, and its absence is deliberate rather
-  # than an omission to be filled in by whoever notices.
+  # Measured on the recording stand, like the honest version's, and deliberately
+  # a different number: one deployment of this version on `cohort-rec-b` on
+  # 2026-12-28 (1c8ee6df-7ee9-47ca-a303-2101bbd06546) published
+  # `abc21bdbf9f4fa34…`, where the honest version publishes
+  # `7b69b70f2bd7cc73…`. That difference is the whole scene — the two renders are
+  # identical except for four image references, and a peer refuses this version
+  # on that alone, before any question is asked.
   #
-  # It cannot be derived. A cluster defaults fields no template writes, so the
-  # only honest source is a real deployment's published evidence —
-  # `GET <cloud>/api/v1/deployments/<id>/evidence`, never the marketplace's own
-  # pre-apply render. On `cohort-dev` those two numbers were measured side by
-  # side and disagreed (`d4c540a9…` rendered, `bba21bbf…` published, with
-  # `matchesExpected: null`), which is the whole reason this comment exists
-  # (SUP-1269).
+  # One deployment rather than two, on purpose. The property "one listing version
+  # has one digest" is the honest version's to carry and it was measured there, on
+  # two clouds, two organizations and two packs; this version renders from the
+  # same chart with the same values and inherits it. What this number is for is
+  # being *refused*, and that was witnessed rather than argued — the Clinic,
+  # whose officer approved the honest digest for every laboratory in its pack,
+  # read this deployment's evidence and answered:
   #
-  # The pins above are final: both changes the stage-4 order put ahead of this
-  # definition are in them — SUP-1274, the PSI run behind a Cedar `RunPsi`
-  # decision (`321cc72`), and SUP-1275, the node image's dependency trim
-  # (`b3826df`), both ancestors of the commit these digests were built from. So
-  # what is left is not an engineering change:
+  #   outcome BLOCKED  stage attestation.digest
+  #   digest.not-approved: cohort-rec-m-lab-c… attests to abc21bdbf9f4…, which
+  #   this organization has not approved for cloud build api-pin-077ba74c
   #
-  #   1. A deployment has to be able to pull these images, and the GHCR packages
-  #      are private while the repository is (SUP-1260). This is a registry
-  #      question rather than a code one, and it cannot be worked around from
-  #      here: the image reference is in the Pod spec, registry host included, so
-  #      a deployment pulling the same code from a mirror renders a different
-  #      reference and publishes a different digest. A number measured against a
-  #      mirror is not this listing's number.
-  #   2. Then two real deployments, on `cohort-rec-a` and `cohort-rec-b`, which
-  #      run the same cloud API build (SUP-1258) and so owe one value rather
-  #      than two. `listing/README.md` holds the runbook.
+  # in the same run in which it admitted the other laboratory, same cloud build,
+  # same hardware-bound signer, digest on the list.
   #
-  # Declaring the number is a version bump: the catalog refuses a definition that
-  # keeps a measured digest across a changed render, and a marketplace that
-  # already published this version would never see the edit.
-  #
-  # The exclusions below are a property of the chart rather than of a
-  # measurement, so they are declared now: they are what the marketplace reads to
-  # show beside the digest, and a digest displayed next to "no exclusions"
-  # answers the only question worth asking about it wrongly.
+  # Swapping this deployment's whole organization pack and re-rendering left the
+  # number unchanged, which is the Secret placement witnessed once more.
+  expectedDigest: "abc21bdbf9f4fa348c46ffec1f799d437607d9516393961d948012ae9f8dca4d"
   # ---------------------------------------------------------------------------
+  # The exclusions are a property of the chart rather than of the measurement:
+  # they name the fields that carry the hostnames the operator chose, which is
+  # everything that differs between two deployments of this version outside the
+  # Secrets. The chart carries each of them as a `swarm.io/exclude-evidence-fields`
+  # annotation on the object that holds it; they are repeated here because this is
+  # what the marketplace reads to show them beside the digest, and a digest
+  # displayed next to "no exclusions" answers the only question worth asking about
+  # it wrongly.
+  #
+  # The object names are `<app>-<component>-…`, which is what the release name
+  # makes them: the marketplace names a component's Helm release
+  # `<app name>-<component name>`, so this chart's `fullname` is
+  # `cohort-agent-cohort-agent`. Taken from the published snapshot above rather
+  # than from a local render under a guessed release name — the first draft of
+  # this block guessed `cohort-agent` and would have matched nothing, which is a
+  # mistake no render and no schema can catch.
   exclude:
     # The two hostnames the operator chose, which is everything that differs
     # between two deployments of this version outside the Secrets. Rule 0 is the
     # node, rule 1 the board; the chart carries the same pointers as a
     # `swarm.io/exclude-evidence-fields` annotation on the Ingress itself.
-    - match: { kind: Ingress, name: cohort-agent }
+    - match: { kind: Ingress, name: cohort-agent-cohort-agent }
       fields:
         - "/spec/rules/0/host"
         - "/spec/rules/1/host"
@@ -329,6 +335,6 @@ evidence:
     # order from here rather than from their own env, so that there is one
     # pointer to exclude instead of an index per container that moves the next
     # time an entry is added.
-    - match: { kind: ConfigMap, name: cohort-agent-public }
+    - match: { kind: ConfigMap, name: cohort-agent-cohort-agent-public }
       fields:
         - "/data"

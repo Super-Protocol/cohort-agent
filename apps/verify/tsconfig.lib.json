@@ -25,9 +25,6 @@
     },
     {
       "path": "../../packages/schemas/tsconfig.lib.json"
-    },
-    {
-      "path": "../../packages/vendor/swarm-attestation/tsconfig.lib.json"
     }
   ]
 }

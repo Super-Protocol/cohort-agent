@@ -38,8 +38,7 @@ rendered as a boundary decision: a configuration bug must not look like a privac
 
 ```
 apps/        node, gate, records-mcp, dashboard, verify
-packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas,
-             vendor/swarm-attestation
+packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas
 policies/    one signed Cedar policy set per organization
 data/        synthetic notes and laboratory identifier sets, marked as synthetic
 listing/     the marketplace listing, the Helm chart, the Lab C version

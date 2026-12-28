@@ -7,7 +7,9 @@ Status: accepted after review (SUP-1238). Date: 2026-12-27.
 Before a node sends anything to a peer it must know the peer is the approved application running
 in a genuine confidential cloud, and before a node serves anything it must know the same about the
 caller. The platform publishes signed Deployment Evidence at `/.well-known/swarm-evidence` and
-ships a verifier, `@swarm-cloud/swarm-attestation`. The marketplace gatekeeper
+ships a verifier — `@swarm-cloud/swarm-attestation` inside the monorepo when this decision was
+taken, published on npm as `@super-protocol/swarm-attestation` since 2026-12-28 (SUP-1259) and
+consumed from there (SUP-1271). The marketplace gatekeeper
 (`apps/marketplace-gatekeeper`) is the existing consumer of that verifier and the closest thing to
 a reference.
 
