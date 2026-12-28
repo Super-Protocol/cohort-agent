@@ -36,17 +36,23 @@ Measured on 2026-12-28, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.1.2 | `7b69b70f2bd7cc733afba6ac0b34d49100b2b17538fe52f2c3269ad4b16d37fd` |
-| `cohort-agent` 0.1.2-labc.1 | `abc21bdbf9f4fa348c46ffec1f799d437607d9516393961d948012ae9f8dca4d` |
+| `cohort-agent` 0.1.3 | `4e1ac523646e303596d105c13aa9b008333069337090a9184f8bcd10bd0906fd` |
+| `cohort-agent` 0.1.3-labc.1 | `944883bf802695ebac6db1f24a85108e8671c2f55097a75bbb06cd817dbe9de5` |
 
-The honest number comes from **two** deployments — a Clinic on `cohort-rec-a` and
-a Laboratory on `cohort-rec-b`, two organizations, two clouds, two namespaces, two
-pairs of hostnames, two officer keys, two signed packs and two policy sets. Their
-published snapshots are **byte-identical**: 9 resources, 9,929 bytes, and
-`sha256(snapshot)` is the digest itself. Two further deployments created from
-0.1.2 after the number was declared both report `matchesExpected: true`.
+0.1.2 measured `7b69b70f…` and `abc21bdb…` on the images built from `3cd989d`.
+SUP-1271 moved all four of them — the platform verifier comes from npm now — so
+those two numbers describe software this listing no longer pins, and 0.1.2 is the
+dry-run version rather than the recorded one.
 
-Three things that are worth knowing before anybody measures this again.
+The honest number comes from **three** deployments — a Pharma and a Clinic on
+`cohort-rec-a` and a Laboratory on `cohort-rec-b`: three organizations, two
+clouds, three namespaces, three pairs of hostnames, three officer keys, three
+signed packs and three policy sets. Their published snapshots are
+**byte-identical**: 9 resources, 9,929 bytes. The demonstration version's comes
+from two, and the whole difference between its snapshot and the honest one is
+**four lines** — the four image references, and nothing else.
+
+Four things that are worth knowing before anybody measures this again.
 
 - **Read it from the cloud, not from the render.** `GET
   …/deployments/<id>/evidence` answered `7b69b70f…`; the marketplace's own
@@ -54,11 +60,25 @@ Three things that are worth knowing before anybody measures this again.
   deployment's `expectedEvidenceDigest` field is that render value, not the
   listing's declared one. Only the published evidence's `matchesExpected` compares
   against what the listing declares.
-- **Declaring the number is a version bump.** The seeder leaves a version that is
-  already published alone (`[seed] cohort-agent is already published at this
-  version, left as it is`), so a digest added in place never reaches a
-  marketplace that already holds that version (SUP-108). 0.1.1 is the version
-  that was measured; 0.1.2 is the identical render that declares it.
+- **Declaring the number is a version bump — measure under a prerelease label.**
+  The seeder leaves a version that is already published alone (`[seed]
+  cohort-agent is already published at this version, left as it is`), so a digest
+  added in place never reaches a marketplace that already holds that version
+  (SUP-108). The version that is measured therefore cannot be the version that
+  declares the number. 0.1.2 paid for that with a patch bump, which left two
+  public versions for one pin set; 0.1.3 measures under `0.1.3-rc.1` and
+  `0.1.3-labc.0` instead — stand-only labels, generated from these definitions at
+  seed time with `metadata.version` rewritten and `expectedDigest` dropped, never
+  committed. The render is what the digest is a property of, and a version label
+  is not in the render, so the number a prerelease publishes is the real version's
+  number. One version reaches the public catalog, which is what the recording and
+  the catalog shipping the same listing version requires.
+- **Nothing in the pack moves the number.** All five measurement deployments had
+  their whole organization pack and policy set re-signed and swapped in
+  afterwards — `unpublish → reconfigure → publish`, a full re-render — and every
+  digest was unchanged. Role, dataset, peers, approved digests and officer all
+  differed between them to begin with. That is what `evidence.exclude` claims for
+  the hostname, witnessed for the whole of the pack.
 - **The exclusion entries name `cohort-agent-cohort-agent…`, not
   `cohort-agent…`.** The marketplace names a component's Helm release `<app
   name>-<component name>`, so this chart's `fullname` is
@@ -145,8 +165,15 @@ therefore here rather than in the ADR:
 
   ```bash
   git diff origin/main -- packages/egress/src/rules/k-threshold.ts   # the scene
-  git diff origin/main --stat   # that file, and image.yml until this PR lands
+  git diff origin/main --stat   # that one file, and nothing else
   ```
+
+  **Re-cut it whenever the trunk's images move, before measuring either version.**
+  The two listing versions have to differ in the one line and in nothing else, or
+  the refusal on screen is a refusal of some other difference. SUP-1292 re-cut it
+  onto `5574899c` with `git merge`, which is conflict-free as long as the trunk
+  does not touch `k-threshold.ts`, and `git diff <trunk> --stat` naming that one
+  file is the check that it worked.
 - **How its images are built.** `image.yml` publishes that branch under
   `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
   reach it, and `:main-<sha>` is unreachable from any branch but `main`. Its
