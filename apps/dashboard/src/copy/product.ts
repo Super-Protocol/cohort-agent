@@ -119,6 +119,8 @@ export const product = {
     readingDetail: 'model calls over a verified confidential endpoint, inside this perimeter',
     askingTitle: 'Asking every laboratory in its pack',
     askingDetail: 'Three separate handshakes, in the order of its own pack.',
+    exchangingTitle: 'Counting the overlap',
+    exchangingDetail: 'Sealed, in both directions. Neither side sees the other\u2019s list.',
     answeredTitle: 'Answered',
     answeredDetail: 'What left this perimeter was a range, and nothing else.',
     waitingTitle: 'Waiting for an answer',

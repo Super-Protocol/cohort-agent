@@ -345,6 +345,7 @@ function activityOf(act: ActId, calls?: number): { title: string; detail: string
     };
   }
   if (act === 'laboratories') return { title: product.agent.askingTitle, detail: product.agent.askingDetail };
+  if (act === 'exchange') return { title: product.agent.exchangingTitle, detail: product.agent.exchangingDetail };
   return { title: product.agent.answeredTitle, detail: product.agent.answeredDetail };
 }
 
