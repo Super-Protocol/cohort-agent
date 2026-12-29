@@ -98,7 +98,9 @@ describe('the three outcomes on a live board', () => {
   }, 120_000);
 
   it('shows no organization card before anything has been verified', async () => {
-    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    /* `/audit` since SUP-1312: the board this suite is about is the audit panel,
+       and `/` is the product surface now. Same node, same stream. */
+    await page.goto(`${stand.url}/audit`, { waitUntil: 'domcontentloaded' });
 
     // The session exists — the node wrote `policy.loaded` at start-up — so the
     // header is on screen with the node's own clock.

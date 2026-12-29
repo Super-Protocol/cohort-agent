@@ -699,4 +699,67 @@ describe('composing the board from node documents', () => {
       expect(board.header.speedFactor).toBeUndefined();
     });
   });
+
+  /**
+   * The node's own pack, which is the one thing a node may state about itself
+   * (SUP-1312). It is not an organization card: a card's claims are a peer's
+   * verification of this node, and those three fields are not in this type at
+   * all. It exists because a session has a first moment — before anyone has
+   * verified anyone, the Session Room still draws this node's own perimeter and
+   * the console still has a header.
+   */
+  describe('this node, out of its own pack', () => {
+    it('is on the board before any organization has been verified', () => {
+      const board = composeBoard({ own: session(clinicStatus), peers: [], order: [] });
+
+      expect(board.organizations).toEqual([]);
+      expect(board.self?.name).toBe('Clinic');
+      expect(board.self?.role).toBe('clinic');
+      expect(board.self?.hostname).toBe(host('clinic'));
+      expect(board.self?.policyApprovedBy).toBeTruthy();
+      expect(board.self?.rules?.length).toBeGreaterThan(0);
+    });
+
+    it('makes no claim a peer has to make for it', () => {
+      const board = composeBoard({ own: session(clinicStatus), peers: [], order: [] });
+
+      expect(board.self).not.toHaveProperty('signerHardwareBound');
+      expect(board.self).not.toHaveProperty('evidenceFresh');
+      expect(board.self).not.toHaveProperty('channelEstablished');
+    });
+  });
+
+  /**
+   * The organization that asked, as its own party (SUP-1312).
+   *
+   * The Session Room draws it as a perimeter of its own, which the audit board
+   * never did — and it is the one party a node can place without knowing a
+   * peer's role: a pack names its peers' hostnames and display names and
+   * nothing about what they are.
+   */
+  describe('the organization that asked', () => {
+    it('is the inbound handshake, and is not in the laboratory panel', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('pharma', { direction: 'inbound' })],
+        handshakes: [
+          handshake('pharma', { direction: 'inbound' }),
+          handshake('lab-a'),
+          handshake('lab-b', { outcome: 'DECLINED', stage: 'boundary.counter-proposal' }),
+        ],
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      expect(board.requester?.peer.name).toBe('Pharma');
+      expect(board.requester?.outcome).toBe('ADMITTED');
+      // The panel is the laboratories this node asked, and the sponsor is not one.
+      expect(board.peers.map((peer) => peer.peer.name)).toEqual(['Lab A', 'Lab B']);
+    });
+
+    it('is absent on a node nobody has asked', () => {
+      const own = session({ ...clinicStatus, handshakes: [handshake('lab-a')] });
+      expect(composeBoard({ own, peers: [] }).requester).toBeUndefined();
+    });
+  });
 });

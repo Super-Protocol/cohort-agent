@@ -26,8 +26,10 @@ export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' |
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;
 
   const { board, boundary, sessions, receipts } = read.product;
-  const organization =
-    board.organizations.find((node) => node.name === board.perimeter?.nodeName) ?? board.organizations[0];
+  /* The node's own pack, not a card about it: a console is a screen about the
+     organization running it, and that organization is known from the first
+     moment of a session rather than from the first peer that verifies it. */
+  const organization = board.self ?? board.organizations.find((node) => node.name === board.perimeter?.nodeName);
   if (organization === undefined) return <ProductUnavailable reason="unreachable" />;
 
   return (

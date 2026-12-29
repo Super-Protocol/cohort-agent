@@ -10,7 +10,7 @@ import { cn } from '@/lib/cn';
  * width, or "no records"); `sealed` is a message whose payload is bytes neither
  * side can read, and it is the one variant that never gets a stamp.
  */
-const envelope = cva('flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5', {
+const envelope = cva('flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border px-3 py-2.5', {
   variants: {
     tone: {
       crossed: 'border-primary-border bg-primary-surface',
@@ -37,10 +37,14 @@ export function EnvelopeChip({ direction, schema, note, stamp, tone, className }
       <Arrow direction={direction} />
       <span className="shrink-0 font-mono text-sm font-semibold">{schema}</span>
       {note ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{note}</span> : null}
+      {/* The stamp gives way before the schema does: the schema is the claim —
+          a message with no field for a record cannot carry one — and a stamp
+          that ran past the perimeter's own wall is the cropped frame this
+          design exists to remove (SUP-1312). */}
       {stamp ? (
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 rounded-full border border-primary-border bg-surface-1 px-2 py-0.5 text-xs font-semibold text-primary">
+        <span className="ml-auto flex min-w-0 items-center gap-1.5 rounded-full border border-primary-border bg-surface-1 px-2 py-0.5 text-xs font-semibold text-primary">
           <Tick />
-          {stamp}
+          <span className="min-w-0 truncate">{stamp}</span>
         </span>
       ) : null}
     </div>

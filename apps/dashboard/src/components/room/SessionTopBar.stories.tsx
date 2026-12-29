@@ -71,3 +71,13 @@ export const TwoParties: Story = {
     </div>
   ),
 };
+
+/** Both actions, as the live room carries them: the receipts, and the verdict. */
+export const BothActions: Story = {
+  args: { onReceipts: () => {}, onVerify: () => {} },
+  render: (args) => (
+    <div className="w-[1600px]">
+      <SessionTopBar {...args} />
+    </div>
+  ),
+};

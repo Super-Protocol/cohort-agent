@@ -14,6 +14,7 @@
 import {
   type ActId,
   type BoundarySlot,
+  isLaboratory,
   type ReceiptGroup,
   type SessionEvent,
   type SessionReceipt,
@@ -81,9 +82,18 @@ export const blockedAtChain: PeerHandshake = {
   spanId: '31b9e740',
 };
 
+/**
+ * The clinic's own screen: the sponsor as the organization that **asked**, and
+ * the laboratories as the ones it asked.
+ *
+ * That split is the board's own (`BoardState.requester` / `BoardState.peers`)
+ * and it is the protocol's: a node knows who asked it and who it asked, and
+ * knows a peer's role only if that peer published one.
+ */
 const withRequester = (board: BoardState): BoardState => ({
   ...board,
-  peers: [requesterPeer, ...board.peers.filter((peer) => peer.peer.role === 'lab')],
+  requester: requesterPeer,
+  peers: board.peers.filter((peer) => isLaboratory(peer.peer.role)),
 });
 
 /** The clinic's own screen, act by act. */

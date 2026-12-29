@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { Identifier } from '@/components/primitives/Identifier';
+import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
@@ -11,9 +11,10 @@ import {
   markOf,
   partiesOf,
   reasonOf,
+  roleOf,
   type SessionEvent,
 } from '@/lib/room';
-import type { BoardState, CrossingMessage, NodeSummary, PeerHandshake } from '@/lib/session';
+import type { BoardState, CrossingMessage, PeerHandshake, SelfSummary } from '@/lib/session';
 import { ActHeader } from './ActHeader';
 import { Agent } from './AgentOrb';
 import { AnswerCard } from './AnswerCard';
@@ -88,60 +89,73 @@ export function SessionRoom({
   className,
 }: SessionRoomProps) {
   const act = actIdOf(board.act);
-  const requester = board.peers.find((peer) => peer.peer.role === 'pharma');
-  const laboratories = board.peers.filter((peer) => peer.peer.role === 'lab');
-  const self = board.organizations.find((node) => node.name === board.perimeter?.nodeName) ?? board.organizations[0];
+  /* Who asked, and who was asked: both are protocol facts the node holds, and
+     neither depends on knowing a peer's role — which a node does not. A pack
+     names its peers' hostnames and display names and nothing about what they
+     are, so selecting these columns by role left every one of them empty
+     against a real node (SUP-1312). */
+  const requester = board.requester;
+  const laboratories = board.peers;
+  /* This node's own pack first: a session has a first moment, and before anyone
+     has verified anyone the node still knows its own name and its own rule. */
+  const self =
+    board.self ?? board.organizations.find((node) => node.name === board.perimeter?.nodeName) ?? board.organizations[0];
   /* Once the answer exists the laboratories stop being the subject: the one
      that answered keeps its card, the other two keep their outcome and a line. */
   const compactPeers = act === 'exchange' || act === 'answer' || act === 'proof';
 
   return (
-    <div className={cn('@container/room canvas-plane flex h-full min-h-0 flex-col', className)}>
-      <SessionTopBar
-        title={title}
-        subtitle={subtitle}
-        parties={partiesOf(board)}
-        elapsed={elapsed}
-        running={running}
-        onReceipts={onReceipts}
-        onVerify={onVerify}
-      />
-      <ActHeader act={act} />
-      {/* A laptop keeps the composition and gives the room the space back: a
+    /* Every `Identifier` on this screen is a Radix tooltip trigger, and one
+       outside a provider throws — which the stories cannot catch, because the
+       Storybook decorator supplies one for them (SUP-1312). */
+    <IdentifierProvider>
+      <div className={cn('@container/room canvas-plane flex h-full min-h-0 flex-col', className)}>
+        <SessionTopBar
+          title={title}
+          subtitle={subtitle}
+          parties={partiesOf(board)}
+          elapsed={elapsed}
+          running={running}
+          onReceipts={onReceipts}
+          onVerify={onVerify}
+        />
+        <ActHeader act={act} />
+        {/* A laptop keeps the composition and gives the room the space back: a
           shorter rail and tighter padding, never a smaller type scale. */}
-      <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
-        <div className={band({ act })}>
-          <RequesterColumn peer={requester} board={board} act={act} />
-          <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
-          <SelfColumn self={self} board={board} act={act} />
-          <div className="flex flex-col gap-4">
-            {laboratories.map((peer) => (
-              <Channel
-                key={peer.peer.hostname}
-                state={channelStateOf(peer.outcome)}
-                showLabel={act === 'laboratories' || peer.outcome === 'ADMITTED'}
-                className={compactPeers && peer.outcome !== 'ADMITTED' ? 'h-14 shrink-0' : 'flex-1'}
-              />
-            ))}
+        <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
+          <div className={band({ act })}>
+            <RequesterColumn peer={requester} board={board} act={act} />
+            <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
+            <SelfColumn self={self} board={board} act={act} />
+            <div className="flex flex-col gap-4">
+              {laboratories.map((peer) => (
+                <Channel
+                  key={peer.peer.hostname}
+                  state={channelStateOf(peer.outcome)}
+                  showLabel={act === 'laboratories' || peer.outcome === 'ADMITTED'}
+                  className={compactPeers && peer.outcome !== 'ADMITTED' ? 'h-14 shrink-0' : 'flex-1'}
+                />
+              ))}
+            </div>
+            <div className="flex flex-col gap-4">
+              {laboratories.map((peer, index) => (
+                <PeerPerimeter
+                  key={peer.peer.hostname}
+                  peer={peer}
+                  reason={reasonOf(peer, board.passport?.scope)}
+                  showIntro={index === 0}
+                  details={<PeerDetails peer={peer} />}
+                  footnote={compactPeers && peer.outcome === 'ADMITTED' ? product.sealed.responderNote : undefined}
+                  variant={compactPeers && peer.outcome !== 'ADMITTED' ? 'compact' : 'full'}
+                  className={compactPeers && peer.outcome !== 'ADMITTED' ? undefined : 'flex-1'}
+                />
+              ))}
+            </div>
           </div>
-          <div className="flex flex-col gap-4">
-            {laboratories.map((peer, index) => (
-              <PeerPerimeter
-                key={peer.peer.hostname}
-                peer={peer}
-                reason={reasonOf(peer, board.passport?.scope)}
-                showIntro={index === 0}
-                details={<PeerDetails peer={peer} />}
-                footnote={compactPeers && peer.outcome === 'ADMITTED' ? product.sealed.responderNote : undefined}
-                variant={compactPeers && peer.outcome !== 'ADMITTED' ? 'compact' : 'full'}
-                className={compactPeers && peer.outcome !== 'ADMITTED' ? undefined : 'flex-1'}
-              />
-            ))}
-          </div>
+          <SessionTimeline events={events} />
         </div>
-        <SessionTimeline events={events} />
       </div>
-    </div>
+    </IdentifierProvider>
   );
 }
 
@@ -159,11 +173,7 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
       tone={answered ? 'live' : 'neutral'}
       state={act === 'laboratories' ? 'quiet' : 'normal'}
     >
-      <PerimeterHead
-        mark={markOf(peer.peer.name)}
-        name={peer.peer.name}
-        subtitle={product.roles[peer.peer.role] ?? peer.peer.role}
-      >
+      <PerimeterHead mark={markOf(peer.peer.name)} name={peer.peer.name} subtitle={roleOf(peer.peer.role, 'asked-us')}>
         {/* On a laptop the badge gives the name back its room; the four-check
             strip below carries the same outcome. */}
         {peer.outcome ? <OutcomeBadge outcome={peer.outcome} className="@max-stage/room:hidden" /> : null}
@@ -220,7 +230,7 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
 }
 
 /** This node's own perimeter — the only one shown from the inside. */
-function SelfColumn({ self, board, act }: { self?: NodeSummary; board: BoardState; act: ActId }) {
+function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardState; act: ActId }) {
   const perimeter = board.perimeter;
   if (!self) return <div />;
   const thinking = act === 'question';
@@ -233,7 +243,7 @@ function SelfColumn({ self, board, act }: { self?: NodeSummary; board: BoardStat
 
   return (
     <Perimeter label={product.room.perimeterTabLive} tone="live">
-      <PerimeterHead mark={markOf(self.name)} name={self.name} subtitle={product.roles[self.role] ?? self.role} />
+      <PerimeterHead mark={markOf(self.name)} name={self.name} subtitle={roleOf(self.role, 'self')} />
       <PerimeterBody label={self.name}>
         <Agent
           state={board.result ? 'settled' : 'thinking'}
@@ -355,7 +365,7 @@ function PeerDetails({ peer }: { peer: PeerHandshake }) {
   );
 }
 
-function ruleOf(node: NodeSummary): string {
+function ruleOf(node: SelfSummary): string {
   return node.rules?.[0]?.text ?? product.room.boundaryHint;
 }
 

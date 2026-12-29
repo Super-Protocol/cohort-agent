@@ -1,11 +1,19 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
+import { product } from '@/copy/product';
 import {
   channelStateOf,
   checkStatesOf,
   failedCheckOf,
+  isLaboratory,
+  isRequester,
   markOf,
   NOT_STARTED,
+  ROLE,
   reasonOf,
   type SessionReceipt,
   sessionEventsOf,
@@ -280,5 +288,44 @@ describe('sessionEventsOf', () => {
   it('reads the time off the receipt and never off the browser', () => {
     const events = sessionEventsOf([receipt('7', 'policy.loaded')], 'opening');
     expect(events[0].at).toBe('20:39:07');
+  });
+});
+
+/**
+ * The roles, checked against the packs that produce them.
+ *
+ * The Session Room selected its columns by `pharma` and `lab`, which no
+ * organization pack has ever held: against a real node the sponsor's column and
+ * all three laboratory columns were empty, and every story passed (SUP-1312).
+ * A spelling can only be checked against the thing that writes it, so this reads
+ * the committed packs rather than a constant of ours.
+ */
+describe('the roles a pack carries', () => {
+  const policies = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../policies');
+
+  const roles = readdirSync(policies, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(policies, entry.name, 'pack.json'))
+    .map((path) => JSON.parse(readFileSync(path, 'utf8')) as { trust?: { boundary?: { role?: string } } })
+    .map((pack) => pack.trust?.boundary?.role)
+    .filter((role): role is string => role !== undefined);
+
+  it('has something to check', () => {
+    expect(roles.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('is the vocabulary the screen selects its columns by', () => {
+    for (const role of roles) expect(Object.values(ROLE)).toContain(role);
+  });
+
+  it('is the vocabulary the screen has a word for', () => {
+    for (const role of roles) expect(product.roles[role]).toBeTruthy();
+  });
+
+  it('tells the requester and the laboratories apart', () => {
+    expect(isRequester('sponsor')).toBe(true);
+    expect(isLaboratory('laboratory')).toBe(true);
+    expect(isRequester('laboratory')).toBe(false);
+    expect(isLaboratory('clinic')).toBe(false);
   });
 });

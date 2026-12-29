@@ -1,4 +1,4 @@
-import { Identifier } from '@/components/primitives/Identifier';
+import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { FourChecks } from '@/components/room/FourChecks';
 import { product } from '@/copy/product';
@@ -70,86 +70,105 @@ export function ReceiptsScreen({
   const selected = groups.flatMap((group) => group.spans).find((span) => span.id === selectedId);
 
   return (
-    <div className={cn('flex h-full min-h-0 flex-col bg-background', className)}>
-      <header className="flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7">
-        <span className="text-base font-semibold">{product.app.name}</span>
-        <span className="min-w-0 border-l border-border pl-6">
-          <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
-          <span className="block truncate text-xs text-muted-foreground">{anchorNote ?? product.receipts.noRun}</span>
-        </span>
-        <div className="ml-auto flex items-center gap-3">
-          {transcriptHref ? (
-            <a
-              href={transcriptHref}
-              className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+    /* Identifiers are the content of the third column, and every one of them is
+       a Radix tooltip trigger: one outside a provider throws (SUP-1312). */
+    <IdentifierProvider>
+      <div className={cn('flex h-full min-h-0 flex-col bg-background', className)}>
+        <header className="flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7">
+          <span className="text-base font-semibold">{product.app.name}</span>
+          <span className="min-w-0 border-l border-border pl-6">
+            <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
+            <span className="block truncate text-xs text-muted-foreground">{anchorNote ?? product.receipts.noRun}</span>
+          </span>
+          <div className="ml-auto flex items-center gap-3">
+            {transcriptHref ? (
+              <a
+                href={transcriptHref}
+                className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+              >
+                {product.receipts.verdict.transcript}
+              </a>
+            ) : null}
+            <button
+              type="button"
+              disabled={downloadNote !== undefined}
+              title={downloadNote}
+              className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
             >
-              {product.receipts.verdict.transcript}
-            </a>
-          ) : null}
-          <button
-            type="button"
-            disabled={downloadNote !== undefined}
-            title={downloadNote}
-            className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
-          >
-            {product.receipts.verdict.download}
-          </button>
-          <button
-            type="button"
-            disabled={rerunNote !== undefined}
-            title={rerunNote}
-            className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground disabled:border-border-strong disabled:bg-surface-1 disabled:text-muted-foreground"
-          >
-            {product.receipts.verdict.rerun}
-          </button>
-        </div>
-      </header>
+              {product.receipts.verdict.download}
+            </button>
+            <button
+              type="button"
+              disabled={rerunNote !== undefined}
+              title={rerunNote}
+              className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground disabled:border-border-strong disabled:bg-surface-1 disabled:text-muted-foreground"
+            >
+              {product.receipts.verdict.rerun}
+            </button>
+          </div>
+        </header>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
-        {verdict === undefined || anchor === undefined ? (
-          <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
-            <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
-            <p className="mt-1.5 max-w-[86ch] text-base text-muted-foreground">{product.receipts.noRunNote}</p>
-          </section>
-        ) : (
-          <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
-        )}
-        <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
-          <Column label={product.receipts.checksTitle}>
-            <CheckList checks={checks} className="min-h-0" />
-            <div className="mt-auto rounded-xl border border-border bg-surface-1 p-4">
-              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
-                {product.receipts.notCheckedTitle}
-              </p>
-              <p className="mt-2 text-sm text-muted-foreground">{product.receipts.notCheckedNote}</p>
-            </div>
-          </Column>
+        <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
+          {verdict === undefined || anchor === undefined ? (
+            <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
+              <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
+              <p className="mt-1.5 max-w-[86ch] text-base text-muted-foreground">{product.receipts.noRunNote}</p>
+            </section>
+          ) : (
+            <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
+          )}
+          <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
+            <Column label={product.receipts.checksTitle}>
+              {/* No run, no steps: the list of what verify checked is the run's, and
+                  an empty list of ten ticks would be a screen inventing one. */}
+              {checks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6">
+                  <p className="text-base font-semibold">{product.receipts.checksTitle}</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.noRunNote}</p>
+                </div>
+              ) : (
+                <CheckList checks={checks} className="min-h-0" />
+              )}
+              <div className="mt-auto rounded-xl border border-border bg-surface-1 p-4">
+                <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                  {product.receipts.notCheckedTitle}
+                </p>
+                <p className="mt-2 text-sm text-muted-foreground">{product.receipts.notCheckedNote}</p>
+              </div>
+            </Column>
 
-          <Column scrolls label={product.receipts.spansTitle}>
-            <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">
-              {product.receipts.spansTitle}
-            </h2>
-            {groups.map((group) => (
-              <section key={group.title} className="grid gap-1.5">
-                <h3 className="text-eyebrow font-semibold uppercase text-muted-foreground">{group.title}</h3>
-                {group.spans.map((span) => (
-                  <SpanRow
-                    key={span.id}
-                    span={span}
-                    selected={span.id === selectedId}
-                    onSelect={onSelect === undefined ? undefined : () => onSelect(span.id)}
-                  />
-                ))}
-              </section>
-            ))}
-          </Column>
+            <Column scrolls label={product.receipts.spansTitle}>
+              <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                {product.receipts.spansTitle}
+              </h2>
+              {groups.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6 text-center">
+                  <p className="text-base font-semibold">{product.receipts.empty}</p>
+                  <p className="mx-auto mt-2 max-w-96 text-sm text-muted-foreground">{product.receipts.emptyNote}</p>
+                </div>
+              ) : null}
+              {groups.map((group) => (
+                <section key={group.title} className="grid gap-1.5">
+                  <h3 className="text-eyebrow font-semibold uppercase text-muted-foreground">{group.title}</h3>
+                  {group.spans.map((span) => (
+                    <SpanRow
+                      key={span.id}
+                      span={span}
+                      selected={span.id === selectedId}
+                      onSelect={onSelect === undefined ? undefined : () => onSelect(span.id)}
+                    />
+                  ))}
+                </section>
+              ))}
+            </Column>
 
-          <Column scrolls label={product.receipts.selected}>
-            <SpanDetail span={selected} />
-          </Column>
+            <Column scrolls label={product.receipts.selected}>
+              <SpanDetail span={selected} />
+            </Column>
+          </div>
         </div>
       </div>
-    </div>
+    </IdentifierProvider>
   );
 }
 

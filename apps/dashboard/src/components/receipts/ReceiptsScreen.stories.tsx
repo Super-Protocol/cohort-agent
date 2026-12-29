@@ -25,7 +25,7 @@ const meta = {
   component: ReceiptsScreen,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Verified', 'Incomplete', 'Laptop1440', 'NothingSelected'] },
+    review: { order: ['Verified', 'Incomplete', 'NoVerifyRun', 'Laptop1440', 'NothingSelected', 'NothingYet'] },
     docs: {
       description: {
         component:
@@ -76,6 +76,33 @@ export const Laptop1440: Story = {
 /** Nothing selected: the detail column says what will fill it. */
 export const NothingSelected: Story = {
   args: { selectedId: 'none' },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+};
+
+/**
+ * Every receipt, and no verdict (SUP-1312).
+ *
+ * Verify runs on a machine that was not part of the session, so a session can
+ * hold every receipt it will ever hold and still have no verdict. The receipts
+ * are shown either way and the banner says which of the two this is — the one
+ * thing this screen must never do is draw a verdict nobody produced.
+ */
+export const NoVerifyRun: Story = {
+  args: { verdict: undefined, anchor: undefined, anchorNote: undefined, pinnedNote: undefined, checks: [] },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+};
+
+/** A session before its first receipt: three columns, three absences, no blanks. */
+export const NothingYet: Story = {
+  args: { verdict: undefined, anchor: undefined, anchorNote: undefined, pinnedNote: undefined, checks: [], groups: [] },
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />

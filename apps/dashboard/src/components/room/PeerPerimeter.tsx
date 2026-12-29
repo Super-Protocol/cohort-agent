@@ -1,7 +1,7 @@
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import { checkStatesOf, markOf, NOT_STARTED } from '@/lib/room';
+import { checkStatesOf, markOf, NOT_STARTED, roleOf } from '@/lib/room';
 import type { PeerHandshake } from '@/lib/session';
 import { FourChecks } from './FourChecks';
 import { Perimeter, PerimeterBody, PerimeterHead } from './Perimeter';
@@ -78,11 +78,7 @@ export function PeerPerimeter({
       state={contacted ? 'normal' : 'quiet'}
       className={className}
     >
-      <PerimeterHead
-        mark={markOf(peer.peer.name)}
-        name={peer.peer.name}
-        subtitle={product.roles[peer.peer.role] ?? peer.peer.role}
-      >
+      <PerimeterHead mark={markOf(peer.peer.name)} name={peer.peer.name} subtitle={roleOf(peer.peer.role, 'we-asked')}>
         {peer.outcome ? (
           <OutcomeBadge outcome={peer.outcome} />
         ) : (

@@ -79,9 +79,9 @@ export const product = {
    * 2026-12-29), and the demo is about the shape of the collaboration.
    */
   roles: {
-    pharma: 'Sponsor',
+    sponsor: 'Sponsor',
     clinic: 'Holds the records',
-    lab: 'Laboratory',
+    laboratory: 'Laboratory',
   } as Record<string, string>,
 
   room: {
@@ -96,6 +96,9 @@ export const product = {
     insideOnly: 'inside only',
     timelineTitle: 'What has happened in this session',
     timelineHint: 'Every step is one receipt.',
+    /** No receipt has reached this screen, so there is nothing to lay out yet. */
+    timelineEmpty: 'No receipts on this screen yet',
+    timelineEmptyNote: 'Each step appears here as the node writes its receipt for it.',
     channelIdle: 'no contact',
     channelLive: 'channel open',
     channelDeclined: 'no exchange',
@@ -120,6 +123,14 @@ export const product = {
      * subtitle carries only facts the node served: its session id, how many
      * organizations are in it, and the start time off its own clock.
      */
+    /**
+     * What an organization is, when nobody has published what it is.
+     *
+     * A node learns a peer's role only from that peer's own status page; what
+     * it always knows is the relation, because the handshake is what told it.
+     */
+    roleAskedUs: 'They asked us',
+    roleWeAsked: 'We asked them',
     sessionTitle: 'Cohort feasibility',
     sessionSubtitle: 'Session {session} · {parties} organizations · opened {time} UTC',
     sessionSubtitleOne: 'Session {session} · one organization · opened {time} UTC',
@@ -365,6 +376,16 @@ export const product = {
     boundaryEmpty: 'No boundary loaded',
     boundaryEmptyNote:
       'A node serves nothing before a signed policy set is loaded. Nothing is filled in here in the meantime.',
+    /**
+     * The boundary as the officer wrote it, when the sentence's own values are
+     * not on this screen. The rules are `@summary` annotations of the signed
+     * set — the officer's words under the meaning hash, not a summary of ours.
+     */
+    boundaryRulesTitle: 'The boundary, as the officer wrote it',
+    boundaryRulesNote:
+      'Each line is a rule of the signed set, under the meaning hash beside it. Every peer sees that hash in the handshake.',
+    sourceEmpty: 'The policy text is not on this screen',
+    sourceEmptyNote: 'The node serves the signed set itself; the hash below is what every peer checks it by.',
   },
 
   receipts: {
