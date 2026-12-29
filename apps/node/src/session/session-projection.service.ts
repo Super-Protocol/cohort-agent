@@ -36,6 +36,21 @@ export class SessionProjection {
   readonly #evaluations = new Map<string, CedarDecisionView[]>();
   readonly #outcomes = new Map<string, ObservedOutcome>();
   readonly #crossings: CrossingView[] = [];
+  /**
+   * Every receipt this node wrote, in the order it wrote them (SUP-1313).
+   *
+   * The other fields of this class are a projection *of* the receipts onto the
+   * facts a screen needs; this is the receipts themselves, which is what the
+   * Session Room animates. It is kept here rather than derived from the bundle
+   * because the bundle is signed and exported in batches — a session that is
+   * still running has receipts the exported spans file does not carry yet, and a
+   * rail that lagged a flush behind would animate the session late.
+   *
+   * Unbounded on purpose, like `#crossings`: one process is one session, a
+   * session is minutes long, and dropping the oldest entries would make the
+   * stream say that the session started later than it did.
+   */
+  readonly #receipts: ObservedReceipt[] = [];
   readonly #inside = new Map<InsideKind, number>();
   #psi: ObservedPsiRun | null = null;
   #psiMatches: number | null = null;
@@ -53,6 +68,7 @@ export class SessionProjection {
     const attributes = span.attributes;
     // Every span that names a peer, including the outcome spans handled below.
     this.#peers.observe(span, at);
+    this.#receipts.push(receiptOf(span, spanId, at));
 
     switch (span.name) {
       case 'policy.loaded':
@@ -199,6 +215,25 @@ export class SessionProjection {
     return this.#crossings;
   }
 
+  /**
+   * Every receipt of this session, ordered by the time it was written and then
+   * by span id.
+   *
+   * The second key is what makes the order *stable* rather than merely sorted:
+   * several receipts of one step land in the same millisecond — a handshake
+   * writes four peer checks and an outcome in a few of them — and a rail that
+   * reshuffled equal timestamps between two reads would re-enter rows mid
+   * transition. The span id is unique per receipt and does not move, so one
+   * session has one order.
+   */
+  get receipts(): readonly ObservedReceipt[] {
+    return [...this.#receipts].sort(
+      (left, right) =>
+        left.at.getTime() - right.at.getTime() ||
+        (left.spanId < right.spanId ? -1 : left.spanId > right.spanId ? 1 : 0),
+    );
+  }
+
   get inside(): ReadonlyMap<InsideKind, number> {
     return this.#inside;
   }
@@ -251,6 +286,57 @@ export interface ObservedPsiRun {
   side?: 'client' | 'server' | undefined;
   selfSizeBucket?: string | undefined;
   resultHash?: string | undefined;
+}
+
+/**
+ * One receipt, as the projection kept it.
+ *
+ * The span name verbatim and the three attributes a sentence template may
+ * interpolate, with `peer` still a hostname: the display name is the pack's, and
+ * the pack is read by the view above this (`SessionViewService`), which is also
+ * where a hostname the pack does not approve correctly yields no name at all.
+ *
+ * Nothing else off the span is kept. The receipt is in the bundle and the
+ * Receipts view reads it whole; what is here is what the rail needs, and a copy
+ * of the attributes beside it would be a second answer to what the receipt says.
+ */
+export interface ObservedReceipt {
+  spanId: string;
+  name: string;
+  at: Date;
+  /** `peer.hostname`, where the span names one. */
+  hostname?: string;
+  /** `outcome`, on `handshake.outcome`. */
+  outcome?: string;
+  /** `message.schema` of a message that actually crossed. */
+  schema?: string;
+  direction?: 'in' | 'out';
+}
+
+/**
+ * What one span contributes to the stream.
+ *
+ * `schema` and `direction` are set only for an `egress.message` the gateway
+ * **allowed**, because that span is also written for a refusal and a refused
+ * message did not cross — it carries `message.hash: ''` by construction. The
+ * receipt stays in the stream either way: it is a receipt this node wrote, and
+ * the rail that leaves out a refusal is a rail that cannot show one.
+ */
+function receiptOf(span: NodeReceiptSpan, spanId: string, at: Date): ObservedReceipt {
+  const attributes = span.attributes;
+  const crossed = span.name === 'egress.message' && text(attributes['egress.decision']) === 'allow';
+  return {
+    spanId,
+    name: span.name,
+    at,
+    ...pick('hostname', text(attributes['peer.hostname'])),
+    ...pick('outcome', span.name === 'handshake.outcome' ? text(attributes.outcome) : undefined),
+    ...pick('schema', crossed ? text(attributes['message.schema']) : undefined),
+    // Outbound, and only outbound: `egress.message` is what the gateway writes
+    // when something leaves. An arriving message is bounded by the sender's own
+    // gateway and reaches this node through its gate.
+    ...pick('direction', crossed ? ('out' as const) : undefined),
+  };
 }
 
 export interface ObservedPolicy {

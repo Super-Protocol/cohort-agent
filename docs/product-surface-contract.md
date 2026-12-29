@@ -1,0 +1,225 @@
+# The product surface contract — what a node serves its own console
+
+Status: implemented (SUP-1313, stage 7 of SUP-1237). Author: Developer.
+Date: 2026-12-29. Design of record: [`apps/dashboard/docs/product-ux.md`](../apps/dashboard/docs/product-ux.md)
+(SUP-1309). Frontend: SUP-1312.
+
+The application designed in SUP-1309 — the **Session Room**, the **Organization Console**, and
+**Receipts and Verify** — needs four things from a node that the audit board of SUP-1249 did not:
+the session as a stream of receipts, the sessions a node has taken part in, the boundary as a
+sentence a person can edit, and the approved versions of its peers. This document is what the node
+serves for each, where every value comes from, and the two rules that decide what is **not** in any
+of it.
+
+Everything here is on the node's loopback surface (`/internal/*`), reachable by the dashboard
+container of the same Pod and by nothing on the network. The chart's Ingress routes the gate and
+the dashboard and never this; `apps/node/src/__tests__/console-endpoints.e2e.spec.ts` asserts the
+gate answers 404 for every path below.
+
+## Rule 1 — the node serves receipts; the glossary serves sentences
+
+Decided by the CTO on 2026-12-29, in the review of PR #53.
+
+No document below carries a sentence, a label, a state name or a rendered duration. It carries span
+names, typed attributes, Cedar values and numbers; `apps/dashboard/src/copy/product.ts` is where
+each becomes English, and `sessionEventsOf` in `apps/dashboard/src/lib/room.ts` is what renders a
+rail out of them.
+
+Two reasons it is that way round:
+
+- **The copy stays in one file** — the one the Videographer also works from (SUP-1310), so the line
+  on screen and the voice-over are one sentence rather than two descriptions of one picture.
+- **No English goes into the measured node image.** A copy edit inside `apps/node` changes the image
+  digest, which re-measures the listing and re-pins it on every recording cloud (SUP-1292). A
+  wording change must not cost that.
+
+The one node-authored sentence in the product is the agent's own conclusion, which is session state
+and already on `nodeSessionSchema`.
+
+Three consequences a reader of the code will meet:
+
+- `SessionReceipt.name` is the span name **verbatim**. A span name the frontend has no template for
+  renders raw, so a node that starts writing a new span never needs a frontend release first.
+- The two `forbid` slots of the boundary sentence carry the Cedar context attribute they are keyed
+  on (`rawRecords`, `freeText`), not a noun. The console reads the noun for those two slot ids out
+  of `product.ts`, the same way it reads every other word on that screen.
+- `SessionSummary` on the wire carries `startedAt` (ISO 8601) and `durationMs`. The
+  `startedAt` / `duration` of `SessionSummary` in `room.ts` are the *rendered* forms the frontend
+  derives from them.
+
+## Rule 2 — a console write cannot change a signed document
+
+The three things the Organization Console is about are two documents a privacy officer signs: the
+Cedar **policy set** (the boundary) and the `trust` section of the **organization pack** (the peers
+and the versions approved for them). A node verifies both before it serves anything, archives them
+verbatim into every session bundle, and `verify` replays every Cedar decision against the set it
+finds there.
+
+So there is no runtime mutation of either, and there must never be: a node that could edit them
+would be a node whose receipts prove nothing about the rule they were taken under. The console's
+write path over a boundary or an approval therefore **records a proposal** — what was asked for,
+against the meaning hash this deployment is running — serves it back, and applies it to nothing.
+Applying it is a human act: the officer signs a new set and the deployment is rolled onto it, which
+is what the design's "Propose a change" and "Download the signed set" are for.
+
+A proposal lives as long as the process. That is deliberate: the durable record of a boundary is the
+signed set, and a node that persisted its own pending changes would be keeping organizational state
+outside anything an officer signed.
+
+The one console write that changes something now is **starting a session**, and it changes nothing
+about what may happen: it runs the opening act the node already runs at bootstrap, every step of
+which is still decided by the signed pack, the boundary and the egress gateway.
+
+## The endpoints
+
+| Method and path | Document | Where every value comes from |
+|---|---|---|
+| `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | this node's own receipts |
+| `GET /internal/console/sessions` | `sessionListSchema` | the receipts, plus the result that crossed |
+| `POST /internal/console/sessions` | `sessionStartSchema` | runs `CohortDriverService.openingAct` |
+| `GET /internal/console/boundary` | `consoleBoundarySchema` | the signed Cedar set |
+| `POST /internal/console/boundary/proposals` | `boundaryProposalSchema` | records a change; applies none |
+| `GET /internal/console/peers` | `consolePeersSchema` | the officer-signed pack, plus this session |
+| `POST /internal/console/peers/proposals` | `peerApprovalProposalSchema` | records a change; applies none |
+
+Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
+way in: a document this node cannot compose is a 500 here rather than a field the screen renders
+wrong.
+
+### `GET /internal/session/receipts` — the session as a stream
+
+One entry per receipt **this node wrote**, ordered by receipt end time and then by span id, with
+`spanId`, `name`, `at`, and `peer` / `outcome` / `schema` / `direction` where the span carries them.
+
+- **Why the span id is the second key.** Equal timestamps are the normal case, not the edge one: a
+  handshake writes four peer checks and an outcome inside the same millisecond. A rail that
+  reshuffled them between two polls would re-enter rows in the middle of a transition. The span id
+  is unique per receipt and does not move, so one session has one order.
+- **`peer` is the display name the officer-signed pack gives the hostname**, and is absent for a
+  hostname the pack does not approve — this organization has no name for it, and a bare host on
+  that surface would read as the content (Denis, 2026-12-29: identifiers are secondary).
+- **`outcome` is on `handshake.outcome` and on nothing else.** The attestation spans of the same
+  handshake carry an `outcome` of their own — `VERIFIED` is a verdict about a proof — and reading it
+  here would put it in a column of three boundary decisions.
+- **`schema` and `direction` are only on an `egress.message` the gateway allowed.** The same span is
+  written for a refusal, which carries `message.hash: ''` by construction, and a schema on it would
+  let the rail say the message left the perimeter. The receipt stays in the stream either way: a rail
+  that dropped a refusal is a rail that cannot show one.
+- **`direction` is only ever `out` today.** That is a fact about the receipts and not a
+  simplification: `egress.message` is what the gateway writes when something leaves. An arriving
+  message is bounded by the *sender's* gateway and reaches this node through its gate, which holds
+  the inbound half; `in` is served the day a node writes that receipt.
+- **It does not refuse before the first receipt**, unlike `GET /internal/session`. An empty stream is
+  the honest answer to "what has happened so far", and the rail renders the acts still ahead from it.
+  A node that has loaded its boundary has written `policy.loaded`, so in practice it is never empty.
+
+Known nit for SUP-1312, not a node change: `sentenceOf` in `room.ts` folds an `egress.message` group
+with no agreed `schema` into `timeline.messageMany` ("{count} messages crossed the boundary"), which
+reads wrong for a single refused message. The wire is right; the template needs a case.
+
+### `GET /internal/console/sessions` — the sessions list
+
+One row per session this node holds, which is one today: one process is one session
+(`COHORT_SESSION_ID`). It is a list anyway — the receipt store is keyed by session, and a surface
+built around a single row would have to be rebuilt the first time a node outlives one.
+
+- `end` is **what the session produced**: `range`, `suppressed` or `none`, copied from the
+  `cohortSize.kind` of the `CohortResult` that crossed. Nothing is re-bounded; the gateway produced
+  that framing once.
+- `outcomes` counts the handshake decisions that got it there, in both directions. A session with
+  three laboratories has three outcomes and one result, which is why the two are separate columns
+  (CTO, 2026-12-29). `ERROR` is in no bucket: a configuration fault is not a privacy decision
+  (ADR-003).
+- `participants` is this organization plus every peer a handshake of this session reached, in pack
+  order — not the peers the pack approves. A row naming an organization that was never asked would
+  say it took part in a collaboration it knows nothing about.
+- **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
+  that reported its own session VERIFIED would be asserting the one thing the whole proof surface
+  exists not to take on trust. The console fills that column from a `verify` run.
+
+### `GET /internal/console/boundary` — the sentence and the Cedar beside it
+
+`policy` is the same `nodePolicyViewSchema` the board reads, so the console and the board cannot
+disagree about which set is loaded; `source` is the officer's own `.cedar` text, comments included,
+read from the directory the node loaded; `slots` is the sentence.
+
+The slots are read off **Cedar's own JSON form of each policy** — the form the meaning hash is taken
+over (`boundarySlotsOf` in `packages/boundary/src/boundary-slots.ts`). Reading the text with a
+regular expression would have been shorter and would have been a second parser: a comment, a line
+break or a redundant parenthesis would move what the screen says without moving what the officer
+signed. The AST moves exactly when the meaning hash does.
+
+| Slot | Read from | Attributed to |
+|---|---|---|
+| `aggregate`, `range` | `context.outputKind == "<kind>"` in a `permit` | that policy's `@id` |
+| `classes` | the `Cohort::AttributeClass` entities of the signed set | the `permit` requiring `resource.attributeClasses.containsAll(context.attributeClasses)` |
+| `minimum` | the **lowest** `context.minSampleSize >= n` of any `permit` | the policy carrying it |
+| `raw`, `free-text` | a `forbid` whose condition *is* `context.rawRecords` / `context.freeText` | that policy's `@id` |
+
+What it deliberately does not do is interpret. A set whose shape it has no slot for yields fewer
+slots and the console renders the sentence with the parts it has — which is exactly why the Cedar
+text sits beside the sentence on that screen. Two shapes it is explicitly careful about: a floor a
+`forbid` sets is no floor at all (`within-passport-floor` is a ceiling on the delegation, not a
+permission), and a `context.rawRecords` that is an operand of a comparison is a value being compared
+and forbids nothing.
+
+### `POST /internal/console/boundary/proposals`
+
+202, because nothing was applied. The answer carries `applied: false`, the `basePolicyHash` the
+change was composed against, and the officer whose signature would turn it into a boundary.
+
+What it checks is what the signed set makes checkable: an output kind has to be one the published
+vocabulary names, and an attribute class has to be one this organization's own signed entity set
+declares — the rule is `containsAll`, so a class with no entity behind it is one no officer could
+sign. Narrowing the list is a change like any other and is recorded. The floor is not range-checked
+beyond being a positive whole number: what is too low is a judgement the officer makes, and a node
+that refused a number on its own behalf would be making it for them.
+
+### `GET /internal/console/peers` and `POST /internal/console/peers/proposals`
+
+"Who may ask, and under which version" — both halves the pack's. `approvedDigests` is what the
+officer approved for that peer on the build that collects its evidence; `observedDigest` and
+`outcome` are this node's own observations and are absent until it has one; `lastRequest` is the
+proposal of this peer's last admitted request as **this node recorded it**
+(`AdmittedExchangeStore`), never a value read off a message.
+
+A proposal is only ever about a peer the pack already names. Adding an organization is not a digest
+approval — it needs a hostname, a cloud and a pinned root for that cloud, each established out of
+band — so a console that let a reader name a new one here would produce a proposal nobody could sign.
+
+### `POST /internal/console/sessions`
+
+Starts the opening act: a handshake with each organization the signed study brief addresses and, on
+ADMITTED, the criteria. Nothing in the body chooses any of that — whom to ask is the brief's, where
+they are is the pack's, what may be asked is the boundary's — so the body carries `requestedBy` and
+nothing else.
+
+202 and not 200: the act runs off the request, because a handshake per laboratory plus a model call
+per note is minutes of work and a console must not hold a connection open for it. The console reads
+what happened off the receipt stream. Two answers carry `accepted: false` and a reason rather than a
+status code: `no-study-brief` (this deployment asks nothing, which is three of the five
+organizations and is not a fault) and `already-running` (one act at a time, so the same brief is not
+driven against the same laboratories twice — `CohortDriverService.acting`).
+
+## What the frontend reads somewhere else
+
+Two rows of the SUP-1309 hand-off table are not endpoints of this node, and
+deliberately so. They are listed here because a reader of that table will come looking.
+
+| Row | Where it comes from | Why not from the node |
+|---|---|---|
+| `VerifyCheck[]` — the ten steps and their state | `cohort-agent verify --json`, which already emits every check of every step | A verdict is what a reader concluded over a published bundle. A node that served its own would be asserting the one thing the proof surface exists not to take on trust — the same reason the sessions list has no `verdict` column of the node's own. |
+| `ReceiptGroup[]` — receipts grouped by act, attributes verbatim | the session bundle: `GET /internal/receipts/:sessionId/*path` on the node, or `/.well-known/cohort-agent/receipts/:sessionId/*path` on the gate (SUP-1269) | The attributes have to be the signed bytes a reader can re-hash, which is the bundle; a second copy of them shaped for a screen would be a document whose attributes nobody can check. Grouping them by act is the frontend's own act machine. |
+
+The receipt stream is deliberately *not* those attributes: it carries the four a
+sentence may interpolate, and the Receipts view reads the bundle for the rest.
+
+## What is unchanged
+
+- **The receipt format.** No new span name, no new attribute. Everything above is a projection of
+  receipts the node already writes (ADR-006).
+- **`verify`.** Its output and its ten steps are untouched.
+- **The boundary.** Nothing in this work can change a policy set or a pack at runtime, by
+  construction and not by discipline.
+- **Nothing new crosses an organization boundary.** The stream and the console are local to the
+  organization's own node; the gate relays none of it.

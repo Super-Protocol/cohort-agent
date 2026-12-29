@@ -4,6 +4,8 @@ import { AgentModule } from './agent/agent.module.js';
 import { CohortDriverService } from './agent/cohort-driver.service.js';
 import { BoundaryService } from './boundary/boundary.service.js';
 import { ConfigModule } from './config/config.module.js';
+import { ConsoleController } from './console/console.controller.js';
+import { ConsoleService } from './console/console.service.js';
 import { EgressService } from './egress/egress.service.js';
 import { AdmittedExchangeStore } from './handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from './handshake/inbound-handshake.service.js';
@@ -37,7 +39,7 @@ import { TrustModule } from './trust/trust.module.js';
  */
 @Module({
   imports: [ConfigModule, ReceiptsModule, TrustModule, AgentModule],
-  controllers: [HealthController, InternalController, ReceiptsController],
+  controllers: [HealthController, InternalController, ReceiptsController, ConsoleController],
   providers: [
     BoundaryService,
     NodeIdentityService,
@@ -52,6 +54,7 @@ import { TrustModule } from './trust/trust.module.js';
     PsiSessionService,
     CohortDriverService,
     SessionViewService,
+    ConsoleService,
   ],
   exports: [
     BoundaryService,
@@ -66,6 +69,7 @@ import { TrustModule } from './trust/trust.module.js';
     PsiSessionService,
     CohortDriverService,
     SessionViewService,
+    ConsoleService,
   ],
 })
 export class AppModule {}

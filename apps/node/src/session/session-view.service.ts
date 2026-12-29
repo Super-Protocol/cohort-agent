@@ -5,6 +5,7 @@ import {
   type CedarRuleView,
   type CohortResultView,
   type FeasibilityVerdictView,
+  type HandshakeOutcome,
   type HandshakeView,
   type NodeIdentityView,
   type NodePolicyView,
@@ -16,6 +17,12 @@ import {
   type PublicNodeStatus,
   publicNodeStatusSchema,
   type SchemaName,
+  type SessionList,
+  type SessionReceipt,
+  type SessionReceiptStream,
+  type SessionSummary,
+  sessionListSchema,
+  sessionReceiptStreamSchema,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable } from '@nestjs/common';
 import type { CohortAssessment } from '../agent/contracts.js';
@@ -23,6 +30,7 @@ import { SessionStateService } from '../agent/session-state.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
+import type { ObservedReceipt } from './session-projection.service.js';
 import { SessionProjection } from './session-projection.service.js';
 
 export class NoSessionYet extends Error {
@@ -76,7 +84,7 @@ export class SessionViewService {
       startedAt: startedAt.toISOString(),
       observedAt: now.toISOString(),
       identity: this.#identity(),
-      ...optional('policy', this.#policy()),
+      ...optional('policy', this.policyView()),
       approvedPeers: this.config.peers.map((peer) => ({
         organization: peer.organization,
         displayName: peer.displayName,
@@ -98,6 +106,114 @@ export class SessionViewService {
     });
   }
 
+  /**
+   * Every receipt of this session, for the Session Room to animate (SUP-1313).
+   *
+   * A projection and nothing more: one entry per receipt the node wrote, the span
+   * name verbatim, and the typed attributes a sentence template may interpolate.
+   * No sentence is composed here and none can be — the glossary that turns a span
+   * name into English is `apps/dashboard/src/copy/product.ts`, and keeping it
+   * there is what lets a wording change ship without moving the node image's
+   * digest (SUP-1292).
+   *
+   * Served whether or not the session has anything else to say, and unlike the two
+   * documents above it does **not** refuse before the first receipt: a stream of
+   * no receipts is the honest answer to "what has happened", and the rail renders
+   * the acts still ahead from it. A node with no session has no receipts, so the
+   * two answers coincide without this having to raise.
+   */
+  receiptStream(now: Date = new Date()): SessionReceiptStream {
+    return sessionReceiptStreamSchema.parse({
+      version: '1',
+      sessionId: this.config.sessionId,
+      observedAt: now.toISOString(),
+      receipts: this.projection.receipts.map((receipt) => this.#receipt(receipt)),
+    });
+  }
+
+  /**
+   * The sessions this node holds — the page a person lands on.
+   *
+   * One today, because one process is one session (`COHORT_SESSION_ID`), and a
+   * list anyway: the receipt store is keyed by session and a surface built around
+   * a single row would have to be rebuilt the first time a node outlives one.
+   *
+   * A node that has written no receipt reports no session rather than a session
+   * with nothing in it, which is the same distinction `publicStatus` makes with a
+   * status code: the console's empty state says what will put a row here, and a row
+   * of zeroes would be a different claim.
+   */
+  sessions(now: Date = new Date()): SessionList {
+    const startedAt = this.projection.startedAt;
+    return sessionListSchema.parse({
+      version: '1',
+      observedAt: now.toISOString(),
+      sessions: startedAt === null ? [] : [this.#summary(startedAt, now)],
+    });
+  }
+
+  /** One receipt, with the peer named as the officer-signed pack names it. */
+  #receipt(receipt: ObservedReceipt): SessionReceipt {
+    const peer = this.config.peers.find((candidate) => candidate.hostname === receipt.hostname);
+    return {
+      spanId: receipt.spanId,
+      name: receipt.name,
+      at: receipt.at.toISOString(),
+      // Absent for a hostname the pack does not approve: this organization has no
+      // name for it, and the hostname is not one — identifiers are secondary on
+      // this surface, and a row with a bare host in it would read as the content.
+      ...optional('peer', peer?.displayName),
+      ...optional('outcome', outcomeOf(receipt.outcome)),
+      ...optional('schema', receipt.schema),
+      ...optional('direction', receipt.direction),
+    };
+  }
+
+  /**
+   * This session, as a row of the sessions list.
+   *
+   * `end` is what the session produced and the counts are how its handshakes went,
+   * which are two different facts: a session with three laboratories has three
+   * outcomes and one result (CTO, 2026-12-29). The result is read off the message
+   * that crossed, in the framing the egress gateway produced it in — a `range` or a
+   * suppression marker — so nothing here re-bounds anything.
+   */
+  #summary(startedAt: Date, now: Date): SessionSummary {
+    const crossed = this.agent.latestCohortResult();
+    const outcomes = { admitted: 0, declined: 0, blocked: 0 };
+    for (const outcome of this.projection.outcomes) {
+      if (outcome.outcome === 'ADMITTED') outcomes.admitted += 1;
+      else if (outcome.outcome === 'DECLINED') outcomes.declined += 1;
+      else if (outcome.outcome === 'BLOCKED') outcomes.blocked += 1;
+      // ERROR is deliberately in no bucket: a configuration fault is not a privacy
+      // decision, and a column of three decisions must not report one (ADR-003).
+    }
+    return {
+      id: this.config.sessionId,
+      participants: this.#participants(),
+      end: crossed === null ? 'none' : crossed.result.cohortSize.kind,
+      outcomes,
+      startedAt: startedAt.toISOString(),
+      durationMs: Math.max(0, now.getTime() - startedAt.getTime()),
+    };
+  }
+
+  /**
+   * Who took part: this organization, and every peer a handshake of this session
+   * reached — in the order the signed pack lists them.
+   *
+   * Not the approved peers: a pack approves organizations this session never
+   * contacted, and a row that named them would say a laboratory took part in a
+   * collaboration it was never asked about.
+   */
+  #participants(): string[] {
+    const contacted = new Set(this.projection.outcomes.map((outcome) => outcome.hostname));
+    return [
+      this.config.boundary.displayName,
+      ...this.config.peers.filter((peer) => contacted.has(peer.hostname)).map((peer) => peer.displayName),
+    ];
+  }
+
   #identity(): NodeIdentityView {
     const { boundary } = this.config;
     return {
@@ -115,12 +231,17 @@ export class SessionViewService {
   /**
    * The boundary, from the signed set the engine holds.
    *
+   * Public because the Organization Console serves the same document on its
+   * boundary page (SUP-1313): one reading of "which set is loaded" for the board
+   * and the console, so the two cannot disagree about the meaning hash a peer
+   * sees in the handshake.
+   *
    * The rules are the `@summary` annotations the privacy officer signed, read off
    * the policies themselves, so the line on screen and the rule it describes
    * travel under one meaning hash. A policy with no annotation does not load, so
    * there is no case where a rule is on screen without one.
    */
-  #policy(): NodePolicyView | undefined {
+  policyView(): NodePolicyView | undefined {
     const observed = this.projection.policy;
     if (observed === null) return undefined;
     const set = this.boundary.engine.policySet;
@@ -370,6 +491,22 @@ const INSIDE_LABEL = {
   'candidate-table': 'Candidate tables',
   'psi-round': 'PSI rounds',
 } as const;
+
+/**
+ * The outcome a `handshake.outcome` receipt carries, as the published vocabulary
+ * spells it, or `undefined`.
+ *
+ * Checked rather than cast: the span attribute is a string, and a value the
+ * handshake vocabulary does not name would otherwise reach a screen keyed on it
+ * as if the protocol had produced it.
+ */
+function outcomeOf(value: string | undefined): HandshakeOutcome | undefined {
+  return value !== undefined && (HANDSHAKE_OUTCOMES as readonly string[]).includes(value)
+    ? (value as HandshakeOutcome)
+    : undefined;
+}
+
+const HANDSHAKE_OUTCOMES = ['ADMITTED', 'DECLINED', 'BLOCKED', 'ERROR'] as const;
 
 /** A field is present or absent. `exactOptionalPropertyTypes` is off, so this is explicit. */
 function optional<K extends string, V>(key: K, value: V | null | undefined): Record<K, V> | Record<string, never> {

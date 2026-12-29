@@ -1,0 +1,264 @@
+import type {
+  BoundaryProposal,
+  ConsoleBoundary,
+  ConsolePeers,
+  SessionList,
+  SessionReceiptStream,
+} from '@cohort-agent/schemas';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
+import { ConsoleService } from '../console/console.service.js';
+import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
+
+/**
+ * The surface the product frontend reads and writes (SUP-1313).
+ *
+ * One suite over a real pair of containers, because what is under test is not the
+ * shape of a document — the schemas in `@cohort-agent/schemas` are what hold that
+ * — but three claims that only hold end to end:
+ *
+ * 1. **The stream is the receipts.** Every entry comes from a span this node
+ *    wrote, with the span name verbatim and no sentence anywhere in it.
+ * 2. **A console write changes no boundary.** The two proposal endpoints record
+ *    what was asked for and the boundary served afterwards is the one the officer
+ *    signed, byte for byte.
+ * 3. **None of it is on the network.** `/internal/*` is reachable inside the Pod
+ *    and from nowhere else, which the chart's Ingress states and this asserts
+ *    against the gate that is actually serving.
+ */
+describe('the console and the receipt stream a product frontend reads', () => {
+  let cohort: Cohort;
+
+  beforeAll(async () => {
+    cohort = await Cohort.start(['pharma', 'clinic', 'lab-c'], { studyBriefs: { pharma: PHARMA_BRIEF } });
+  }, 120_000);
+
+  afterAll(async () => {
+    await cohort?.stop();
+  });
+
+  const get = async <T>(organization: string, path: string): Promise<T> => {
+    const response = await fetch(`${cohort.peer(organization).nodeOrigin}${path}`);
+    expect(response.status, `${organization} ${path}`).toBe(200);
+    return (await response.json()) as T;
+  };
+
+  const post = (organization: string, path: string, body: unknown) =>
+    fetch(`${cohort.peer(organization).nodeOrigin}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  describe('the session receipt stream', () => {
+    it('carries every receipt the node wrote, in a stable order, and no sentence', async () => {
+      const stream = await get<SessionReceiptStream>('clinic', '/internal/session/receipts');
+
+      expect(stream.version).toBe('1');
+      expect(stream.sessionId).toBe('s-clinic');
+      // Every node writes `policy.loaded` before it serves anything: the boundary
+      // is loaded, checked and recorded at start-up.
+      expect(stream.receipts.map((receipt) => receipt.name)).toContain('policy.loaded');
+      // The one thing the wire must not carry. The glossary is the frontend's.
+      for (const receipt of stream.receipts) {
+        expect(Object.keys(receipt).sort()).toEqual(expect.arrayContaining(['at', 'name', 'spanId']));
+        expect(receipt).not.toHaveProperty('text');
+        expect(receipt).not.toHaveProperty('state');
+        expect(Date.parse(receipt.at)).not.toBeNaN();
+      }
+
+      const again = await get<SessionReceiptStream>('clinic', '/internal/session/receipts');
+      expect(again.receipts.map((receipt) => receipt.spanId)).toEqual(stream.receipts.map((receipt) => receipt.spanId));
+    });
+
+    it('names the peer as the signed pack names it, and the outcome the handshake reached', async () => {
+      const decision = await cohort.peer('clinic').handshake.initiate({
+        peerOrganization: 'lab-c',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL },
+      });
+      // Lab C attests to a digest nobody approved, so this is BLOCKED — and a
+      // blocked peer is exactly the case where a hostname must not become content.
+      expect(decision.outcome).toBe('BLOCKED');
+
+      const stream = await get<SessionReceiptStream>('clinic', '/internal/session/receipts');
+      const outcome = stream.receipts.filter((receipt) => receipt.name === 'handshake.outcome').at(-1);
+
+      expect(outcome).toMatchObject({ outcome: 'BLOCKED', peer: 'Lab C' });
+      // The attestation spans of the same handshake name the peer too, and carry
+      // no boundary outcome: VERIFIED is a verdict about a proof, not a decision.
+      const proof = stream.receipts.find((receipt) => receipt.name === 'handshake.peer.digest');
+      expect(proof?.peer).toBe('Lab C');
+      expect(proof?.outcome).toBeUndefined();
+    });
+  });
+
+  describe('the boundary page', () => {
+    it('serves the sentence, the Cedar beside it and the set the board reports', async () => {
+      const page = await get<ConsoleBoundary>('clinic', '/internal/console/boundary');
+
+      expect(page.policy.approvedBy).toMatch(/\S/);
+      expect(page.slots).toEqual([
+        { id: 'aggregate', value: 'aggregate', effect: 'permit', source: 'clinic-aggregates' },
+        { id: 'range', value: 'range', effect: 'permit', source: 'clinic-aggregates' },
+        {
+          id: 'classes',
+          value: 'age.band, biomarker.x.presence, dx.c50',
+          effect: 'permit',
+          source: 'clinic-aggregates',
+        },
+        { id: 'minimum', value: '10', effect: 'permit', source: 'clinic-aggregates' },
+        { id: 'raw', value: 'rawRecords', effect: 'forbid', source: 'clinic-no-raw-records' },
+        { id: 'free-text', value: 'freeText', effect: 'forbid', source: 'clinic-no-free-text' },
+      ]);
+      // The officer's own text, comments included: the sentence above it is read
+      // off the AST, and a reviewer reads the file.
+      expect(page.source.map((file) => file.file)).toEqual(['boundary.cedar']);
+      expect(page.source.at(0)?.text).toContain('@id("clinic-aggregates")');
+
+      // One reading of "which set is loaded", for the console and for the board.
+      const session = await get<{ policy?: { hash: string } }>('clinic', '/internal/session');
+      expect(page.policy.hash).toBe(session.policy?.hash);
+    });
+
+    it('records a proposed change and applies it to nothing', async () => {
+      const before = await get<ConsoleBoundary>('clinic', '/internal/console/boundary');
+
+      const response = await post('clinic', '/internal/console/boundary/proposals', {
+        requestedBy: 'privacy.officer@clinic.example',
+        note: 'the ethics board asked for a higher floor',
+        minimum: 25,
+      });
+      expect(response.status).toBe(202);
+      const proposal = (await response.json()) as BoundaryProposal;
+      expect(proposal).toMatchObject({
+        applied: false,
+        basePolicyHash: before.policy.hash,
+        change: { minimum: 25 },
+        requestedBy: 'privacy.officer@clinic.example',
+      });
+      // The officer whose signature would turn it into a boundary, named on it.
+      expect(proposal.signatureRequiredBy).toBe(before.policy.signerKid);
+
+      const after = await get<ConsoleBoundary>('clinic', '/internal/console/boundary');
+      expect(after.policy).toEqual(before.policy);
+      expect(after.slots).toEqual(before.slots);
+      expect(after.source).toEqual(before.source);
+      expect(after.proposals[0]).toEqual(proposal);
+    });
+
+    it('refuses a class this organization’s signed entity set does not declare', async () => {
+      const response = await post('clinic', '/internal/console/boundary/proposals', {
+        requestedBy: 'someone',
+        attributeClasses: ['patient.name'],
+      });
+
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(await response.json())).toContain('patient.name');
+    });
+
+    it('refuses a proposal that asks for no change at all', async () => {
+      const response = await post('clinic', '/internal/console/boundary/proposals', { requestedBy: 'someone' });
+
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(await response.json())).toContain('minimum');
+    });
+  });
+
+  describe('the peers page', () => {
+    it('lists the pack’s peers with the versions the officer approved for them', async () => {
+      const page = await get<ConsolePeers>('clinic', '/internal/console/peers');
+
+      const labC = page.peers.find((peer) => peer.organization === 'lab-c');
+      expect(labC).toMatchObject({ displayName: 'Lab C', hostname: 'lab-c.conf-apps.superprotocol.dev' });
+      expect(labC?.approvedDigests.length).toBeGreaterThan(0);
+      // The digest it was observed running is not one of them, which is the fact
+      // that produced the BLOCKED above — and it is named here before any session.
+      expect(labC?.approvedDigests).not.toContain(labC?.observedDigest);
+      expect(labC?.outcome).toBe('BLOCKED');
+    });
+
+    it('records a proposed approval and applies it to nothing', async () => {
+      const before = await get<ConsolePeers>('clinic', '/internal/console/peers');
+      const digest = 'a'.repeat(64);
+
+      const response = await post('clinic', '/internal/console/peers/proposals', {
+        requestedBy: 'privacy.officer@clinic.example',
+        organization: 'lab-c',
+        change: 'approve',
+        cloudBuild: before.peers.find((peer) => peer.organization === 'lab-c')?.cloudBuild,
+        digest,
+      });
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ applied: false, organization: 'lab-c', digest });
+
+      const after = await get<ConsolePeers>('clinic', '/internal/console/peers');
+      expect(after.peers.find((peer) => peer.organization === 'lab-c')?.approvedDigests).toEqual(
+        before.peers.find((peer) => peer.organization === 'lab-c')?.approvedDigests,
+      );
+    });
+
+    it('refuses a proposal about an organization the pack does not approve', async () => {
+      const response = await post('clinic', '/internal/console/peers/proposals', {
+        requestedBy: 'someone',
+        organization: 'lab-z',
+        change: 'approve',
+        cloudBuild: 'api-6d36444',
+        digest: 'b'.repeat(64),
+      });
+
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(await response.json())).toContain('lab-z');
+    });
+  });
+
+  describe('the sessions page', () => {
+    it('reports one row, with what the session produced apart from how its handshakes went', async () => {
+      const list = await get<SessionList>('clinic', '/internal/console/sessions');
+
+      expect(list.sessions).toHaveLength(1);
+      const session = list.sessions.at(0);
+      expect(session?.id).toBe('s-clinic');
+      // The Clinic and the one laboratory it contacted, in pack order; not every
+      // organization the pack approves.
+      expect(session?.participants).toEqual(['Clinic', 'Lab C']);
+      expect(session?.outcomes).toEqual({ admitted: 0, declined: 0, blocked: 1 });
+      // Nothing crossed, so the session has produced no answer — which is a state
+      // and not a failure.
+      expect(session?.end).toBe('none');
+      expect(session?.durationMs ?? -1).toBeGreaterThanOrEqual(0);
+    });
+
+    it('answers a start on a node that asks nothing with the reason, not an error', async () => {
+      const response = await post('clinic', '/internal/console/sessions', { requestedBy: 'operator' });
+
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ accepted: false, reason: 'no-study-brief' });
+    });
+
+    it('starts the opening act on the node whose signed brief asks the question', async () => {
+      const response = await post('pharma', '/internal/console/sessions', { requestedBy: 'operator' });
+
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ accepted: true, asking: ['Clinic'] });
+      // The act runs off the request; the suite waits for it so the node is not
+      // torn down mid-handshake.
+      await cohort.peer('pharma').node.get(ConsoleService).opening;
+    });
+
+    it('refuses a body that is not a start request, naming the field', async () => {
+      const response = await post('pharma', '/internal/console/sessions', { by: 'operator' });
+
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(await response.json())).toContain('requestedBy');
+    });
+  });
+
+  it('is not reachable through the gate, which is the one thing on the network', async () => {
+    for (const path of ['/internal/session/receipts', '/internal/console/boundary', '/internal/console/sessions']) {
+      const response = await fetch(`${cohort.peer('clinic').gateOrigin}${path}`);
+      expect(response.status, path).toBe(404);
+    }
+  });
+});

@@ -53,6 +53,7 @@ import { SessionStateService } from './session-state.service.js';
 export class CohortDriverService implements OnApplicationBootstrap, OnApplicationShutdown {
   readonly #logger = new Logger(CohortDriverService.name);
   #opening: Promise<void> | null = null;
+  #acting = false;
   #stopped = false;
   #readinessAttempts = 0;
   #handshakeAttempts = 0;
@@ -135,17 +136,36 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * one peer must not stop the others, and each one's outcome is logged under its own name.
    */
   async openingAct(): Promise<readonly OpeningOutcome[]> {
-    const outcomes: OpeningOutcome[] = [];
-    for (const organization of this.pharma.brief.peerOrganizations) {
-      if (this.#stopped) break;
-      try {
-        outcomes.push(await this.open(organization));
-      } catch (cause) {
-        this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
-        outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
+    this.#acting = true;
+    try {
+      const outcomes: OpeningOutcome[] = [];
+      for (const organization of this.pharma.brief.peerOrganizations) {
+        if (this.#stopped) break;
+        try {
+          outcomes.push(await this.open(organization));
+        } catch (cause) {
+          this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
+          outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
+        }
       }
+      return outcomes;
+    } finally {
+      this.#acting = false;
     }
-    return outcomes;
+  }
+
+  /**
+   * Whether an opening act is running right now.
+   *
+   * One flag for both ways in — the bootstrap's and the console's (SUP-1313) — so
+   * a console that offers "start a session" refuses a second act over the top of a
+   * running one instead of driving the same brief against the same laboratories
+   * twice. Read rather than derived from {@link opening}: a promise does not
+   * report whether it has settled, and a caller that attached a handler to find
+   * out would be told "running" for a tick after it had finished.
+   */
+  get acting(): boolean {
+    return this.#acting;
   }
 
   /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
