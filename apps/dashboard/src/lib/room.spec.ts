@@ -147,6 +147,28 @@ describe('reasonOf', () => {
     expect(reasonOf(odd, SCOPE)).toBe('policy set unavailable');
   });
 
+  /**
+   * A BLOCKED peer with no failed check on record (SUP-1312, carry-over from the
+   * review of PR #53). There is no check to name, so the only thing the outcome
+   * itself says is that it stopped — naming the version would be the screen
+   * picking a reason the receipts do not carry.
+   */
+  it('says only that it stopped when no check is on record for a BLOCKED peer', () => {
+    const blocked = peerOf({ outcome: 'BLOCKED', steps: [] });
+    expect(reasonOf(blocked, SCOPE)).toBe('Stopped before any data moved.');
+    expect(reasonOf(blocked, SCOPE)).not.toMatch(/version/i);
+  });
+
+  /** The engine's own line still wins over a sentence of ours when there is one. */
+  it('renders the engine line for a BLOCKED peer that recorded one', () => {
+    const blocked = peerOf({
+      outcome: 'BLOCKED',
+      steps: [],
+      diagnostic: { decision: false, reason: 'evidence bundle unavailable', policyIds: [], engineVersion: '4.5.1' },
+    });
+    expect(reasonOf(blocked, SCOPE)).toBe('evidence bundle unavailable');
+  });
+
   it('says only that a peer has a boundary before it has been contacted', () => {
     expect(reasonOf(peerOf({}))).toMatch(/boundary/i);
   });

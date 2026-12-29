@@ -273,7 +273,10 @@ export function reasonOf(peer: PeerHandshake, scope?: PassportScopeState['scope'
   }
 
   if (failed !== undefined && failed !== 'boundary') return product.outcome.blocked[failed];
-  return peer.diagnostic?.reason ?? product.outcome.blocked.digest;
+  /* No failed check on record, so there is no check to name. The one thing the
+     outcome itself says is that it stopped before anything moved — the version
+     line would be this screen picking a reason the receipts do not carry. */
+  return peer.diagnostic?.reason ?? product.outcome.blocked.boundary;
 }
 
 /* ----------------------------------------------------------------- display */
