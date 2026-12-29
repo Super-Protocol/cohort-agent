@@ -1,0 +1,374 @@
+import { cva } from 'class-variance-authority';
+import { Identifier } from '@/components/primitives/Identifier';
+import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
+import { product } from '@/copy/product';
+import { cn } from '@/lib/cn';
+import { type ActId, channelStateOf, checkStatesOf, markOf, reasonOf, type SessionEvent } from '@/lib/room';
+import type { BoardState, CrossingMessage, NodeSummary, PeerHandshake } from '@/lib/session';
+import { ActHeader } from './ActHeader';
+import { Agent } from './AgentOrb';
+import { AnswerCard } from './AnswerCard';
+import { Channel } from './Channel';
+import { EnvelopeChip } from './EnvelopeChip';
+import { FourChecks } from './FourChecks';
+import { PeerPerimeter } from './PeerPerimeter';
+import { Perimeter, PerimeterBody, PerimeterBoundary, PerimeterHead } from './Perimeter';
+import { SealedExchange } from './SealedExchange';
+import { SealedTile } from './SealedTile';
+import { SessionTimeline } from './SessionTimeline';
+import { SessionTopBar } from './SessionTopBar';
+
+/**
+ * One organization's view of one session.
+ *
+ * ## The thing to understand before changing this file
+ *
+ * A node knows its **own** inside and nothing of anyone else's. So this screen
+ * shows one perimeter from the inside — the node running it — and every peer
+ * from the outside: who they are, the four checks they passed, the channel, and
+ * the envelopes that crossed between the two. A frame that drew the sponsor's
+ * own records would be inventing them, and the concept's first draft did.
+ * The screen that gets filmed is the clinic's, because the clinic is the hub.
+ *
+ * ## The composition
+ *
+ * One grid for the whole session: `requester | channel | this node | channel |
+ * peers`, with the timeline underneath. Acts never swap the frame out — only
+ * the column widths change, and they animate (`act-transition`). That is what
+ * removes the "cropped fragments" reading: nothing appears or disappears, the
+ * attention moves.
+ */
+const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
+  variants: {
+    act: {
+      opening: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
+      question: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
+      laboratories: 'grid-cols-[minmax(0,22fr)_8rem_minmax(0,32fr)_8rem_minmax(0,49fr)]',
+      exchange: 'grid-cols-[minmax(0,30fr)_8rem_minmax(0,48fr)_8rem_minmax(0,25fr)]',
+      answer: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
+      proof: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
+    },
+  },
+  defaultVariants: { act: 'question' },
+});
+
+const ACT_OF: Record<BoardState['act'], ActId> = {
+  organizations: 'opening',
+  question: 'question',
+  labs: 'laboratories',
+  exchange: 'exchange',
+  result: 'answer',
+  proof: 'proof',
+};
+
+export interface SessionRoomProps {
+  board: BoardState;
+  events: readonly SessionEvent[];
+  /** The study this session answers, from the brief the requester sent. */
+  title: string;
+  subtitle: string;
+  elapsed: string;
+  running?: boolean;
+  className?: string;
+}
+
+export function SessionRoom({ board, events, title, subtitle, elapsed, running = true, className }: SessionRoomProps) {
+  const act = ACT_OF[board.act];
+  const requester = board.peers.find((peer) => peer.peer.role === 'pharma');
+  const laboratories = board.peers.filter((peer) => peer.peer.role === 'lab');
+  const self = board.organizations.find((node) => node.name === board.perimeter?.nodeName) ?? board.organizations[0];
+  /* Once the answer exists the laboratories stop being the subject: the one
+     that answered keeps its card, the other two keep their outcome and a line. */
+  const compactPeers = act === 'exchange' || act === 'answer' || act === 'proof';
+
+  return (
+    <div className={cn('@container/room canvas-plane flex h-full min-h-0 flex-col', className)}>
+      <SessionTopBar title={title} subtitle={subtitle} parties={partiesOf(board)} elapsed={elapsed} running={running} />
+      <ActHeader act={act} />
+      {/* A laptop keeps the composition and gives the room the space back: a
+          shorter rail and tighter padding, never a smaller type scale. */}
+      <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
+        <div className={band({ act })}>
+          <RequesterColumn peer={requester} board={board} act={act} />
+          <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
+          <SelfColumn self={self} board={board} act={act} />
+          <div className="flex flex-col gap-4">
+            {laboratories.map((peer) => (
+              <Channel
+                key={peer.peer.hostname}
+                state={channelStateOf(peer.outcome)}
+                showLabel={act === 'laboratories' || peer.outcome === 'ADMITTED'}
+                className={compactPeers && peer.outcome !== 'ADMITTED' ? 'h-14 shrink-0' : 'flex-1'}
+              />
+            ))}
+          </div>
+          <div className="flex flex-col gap-4">
+            {laboratories.map((peer, index) => (
+              <PeerPerimeter
+                key={peer.peer.hostname}
+                peer={peer}
+                reason={reasonOf(peer, board.passport?.scope)}
+                showIntro={index === 0}
+                details={<PeerDetails peer={peer} />}
+                footnote={compactPeers && peer.outcome === 'ADMITTED' ? product.sealed.responderNote : undefined}
+                variant={compactPeers && peer.outcome !== 'ADMITTED' ? 'compact' : 'full'}
+                className={compactPeers && peer.outcome !== 'ADMITTED' ? undefined : 'flex-1'}
+              />
+            ))}
+          </div>
+        </div>
+        <SessionTimeline events={events} />
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ columns */
+
+/** The organization that asked. Seen from outside, plus what it sent and got. */
+function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: BoardState; act: ActId }) {
+  if (!peer) return <div />;
+  const answered = board.result !== undefined;
+  const question = board.perimeter?.crossing.find((message) => message.direction === 'in');
+
+  return (
+    <Perimeter
+      label={product.room.perimeterTab}
+      tone={answered ? 'live' : 'neutral'}
+      state={act === 'laboratories' ? 'quiet' : 'normal'}
+    >
+      <PerimeterHead
+        mark={markOf(peer.peer.name)}
+        name={peer.peer.name}
+        subtitle={product.roles[peer.peer.role] ?? peer.peer.role}
+      >
+        {/* On a laptop the badge gives the name back its room; the four-check
+            strip below carries the same outcome. */}
+        {peer.outcome ? <OutcomeBadge outcome={peer.outcome} className="@max-stage/room:hidden" /> : null}
+      </PerimeterHead>
+      <PerimeterBody label={peer.peer.name}>
+        {answered ? (
+          <>
+            <AnswerCard result={board.result} />
+            <div className="@max-stage/room:hidden rounded-xl border border-border bg-surface-1 p-4">
+              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                {product.answer.verifyPrompt}
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground">{product.answer.verifyNote}</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <Agent
+              state="waiting"
+              size="sm"
+              name={peer.peer.name}
+              title={product.agent.waitingTitle}
+              detail={product.agent.waitingDetail}
+            />
+            {question ? (
+              <div
+                className={cn(
+                  'grid gap-2.5 rounded-xl border border-border bg-surface-1 p-4',
+                  /* While the laboratories are the subject, the question that
+                     started the session is the first thing a laptop gives up. */
+                  act === 'laboratories' && '@max-stage/room:hidden',
+                )}
+              >
+                <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                  {product.room.questionAsked}
+                </p>
+                <p className="text-base">{question.summary}</p>
+                <EnvelopeChip direction="in" schema={question.schema} note={product.room.exchanged} stamp="admitted" />
+              </div>
+            ) : null}
+            <AnswerCard />
+          </>
+        )}
+        {act === 'laboratories' ? null : (
+          <div className="@max-stage/room:hidden grid gap-2">
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.checks.title}</p>
+            <FourChecks states={checkStatesOf(peer.steps, peer.outcome)} />
+          </div>
+        )}
+      </PerimeterBody>
+      <PerimeterBoundary label={product.room.boundaryLabel} hint={product.room.boundaryHint} rule={ruleOf(peer.peer)} />
+    </Perimeter>
+  );
+}
+
+/** This node's own perimeter — the only one shown from the inside. */
+function SelfColumn({ self, board, act }: { self?: NodeSummary; board: BoardState; act: ActId }) {
+  const perimeter = board.perimeter;
+  if (!self) return <div />;
+  const thinking = act === 'question';
+  const working = act === 'question' || act === 'laboratories';
+  const crossing = perimeter?.crossing ?? [];
+  /* The sealed exchange states the round it is on, so the same count as a tile
+     would be the screen saying one thing twice. */
+  const showingExchange = board.psi !== undefined && act !== 'question';
+  const inside = (perimeter?.inside ?? []).filter((item) => !(showingExchange && item.kind === 'psi-round'));
+
+  return (
+    <Perimeter label={product.room.perimeterTabLive} tone="live">
+      <PerimeterHead mark={markOf(self.name)} name={self.name} subtitle={product.roles[self.role] ?? self.role} />
+      <PerimeterBody label={self.name}>
+        <Agent
+          state={board.result ? 'settled' : 'thinking'}
+          size={thinking ? 'lg' : 'md'}
+          name={self.name}
+          {...activityOf(act, perimeter?.modelCall?.calls)}
+          titleClassName={thinking ? 'text-xl' : undefined}
+        />
+
+        {thinking && perimeter?.agentConclusion ? (
+          <div className="grid gap-2 border-l-[3px] border-primary pl-4">
+            <p className="text-eyebrow font-semibold uppercase text-primary">{product.agent.concluded}</p>
+            <p className="text-3xl leading-tight font-semibold tracking-tight">{perimeter.agentConclusion}</p>
+            <p className="text-xs text-faint-foreground">{product.agent.conclusionCaveat}</p>
+          </div>
+        ) : null}
+
+        {showingExchange && board.psi ? (
+          <SealedExchange psi={board.psi} selfLabel={product.sealed.selfLabel} peerLabel={product.sealed.peerLabel} />
+        ) : null}
+
+        {/* Two columns while the clinic is the widest thing on the frame; one
+            while the laboratories are, because a truncated count is worse than
+            a taller list. */}
+        <div className={cn('grid gap-4 *:min-w-0', act === 'laboratories' ? 'grid-cols-1' : 'grid-cols-2')}>
+          <div className="grid min-w-0 content-start gap-2 *:min-w-0">
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.staysInside}</p>
+            {inside.map((item) => (
+              <SealedTile key={item.kind} label={item.label} count={String(item.count)} />
+            ))}
+          </div>
+          <div className="grid min-w-0 content-start gap-2 *:min-w-0">
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.crosses}</p>
+            {crossing.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{product.room.nothingCrossed}</p>
+            ) : (
+              crossing.map((message) => (
+                <EnvelopeChip
+                  key={`${message.schema}-${message.hash}`}
+                  direction={message.direction}
+                  schema={message.schema}
+                  note={message.summary}
+                  stamp={stampOf(message)}
+                  tone={message.schema === 'PsiRound' ? 'sealed' : 'crossed'}
+                />
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* What the agent works *with*, shown while it is actually working with
+            it: by the laboratory act the question is who answers, and by the
+            answer act the frame has the answer to carry. */}
+        {thinking ? (
+          <div className="@max-stage/room:hidden grid grid-cols-2 gap-4 *:min-w-0">
+            {/* Verified because the node made the call, not because the screen
+                says so: `agent.model.call` carries the endpoint's digest and
+                signer binding, and without the span there is nothing to claim. */}
+            <Dependency
+              title={product.agent.modelEndpoint}
+              note={product.agent.modelEndpointNote}
+              verified={perimeter?.modelCall !== undefined}
+            />
+            <Dependency title={product.agent.recordsService} note={product.agent.recordsServiceNote} />
+          </div>
+        ) : null}
+
+        {board.passport && working ? (
+          <div className="@max-stage/room:hidden flex items-start gap-3 rounded-xl border border-border bg-surface-1 px-3.5 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">{product.agent.passportTitle}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {board.passport.scope.kMin}–{board.passport.scope.kMax} · {product.agent.passportNote}
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </PerimeterBody>
+      <PerimeterBoundary label={product.room.boundaryLabel} hint={product.room.boundaryHint} rule={ruleOf(self)} />
+    </Perimeter>
+  );
+}
+
+function Dependency({ title, note, verified }: { title: string; note: string; verified?: boolean }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-1 px-3.5 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">{title}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{note}</p>
+      </div>
+      {verified ? (
+        <span className="shrink-0 rounded-full border border-admitted-border bg-admitted-surface px-2 py-0.5 text-xs font-semibold text-admitted">
+          {product.checks.state.pass}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------- derivations */
+
+function PeerDetails({ peer }: { peer: PeerHandshake }) {
+  return (
+    <div className="grid gap-1.5 text-xs text-muted-foreground">
+      {peer.diagnostic ? (
+        <p>
+          {peer.diagnostic.reason}
+          {peer.diagnostic.policyIds.length > 0 ? ` · ${peer.diagnostic.policyIds.join(', ')}` : ''}
+        </p>
+      ) : null}
+      {peer.digestMismatch ? (
+        <p className="flex flex-wrap items-center gap-1.5">
+          <Identifier value={peer.digestMismatch.observed} kind="digest" size="sm" tone="blocked" />
+          <Identifier value={peer.digestMismatch.approved} kind="digest" size="sm" tone="muted" />
+        </p>
+      ) : null}
+      {peer.spanId ? <Identifier value={peer.spanId} kind="spanId" size="sm" tone="muted" /> : null}
+    </div>
+  );
+}
+
+function ruleOf(node: NodeSummary): string {
+  return node.rules?.[0]?.text ?? product.room.boundaryHint;
+}
+
+function activityOf(act: ActId, calls?: number): { title: string; detail: string } {
+  if (act === 'question') {
+    return {
+      title: product.agent.readingTitle,
+      detail: calls === undefined ? product.agent.readingDetail : `${calls} ${product.agent.readingDetail}`,
+    };
+  }
+  if (act === 'laboratories') return { title: product.agent.askingTitle, detail: product.agent.askingDetail };
+  if (act === 'exchange') return { title: product.agent.exchangingTitle, detail: product.agent.exchangingDetail };
+  return { title: product.agent.answeredTitle, detail: product.agent.answeredDetail };
+}
+
+function stampOf(message: CrossingMessage): string | undefined {
+  if (message.k === undefined) return undefined;
+  return `k ≥ ${message.k}${message.width ? `, width ${message.width}` : ''}`;
+}
+
+function carryingOf(board: BoardState): string | undefined {
+  if (board.act !== 'result') return undefined;
+  return board.perimeter?.crossing.find((message) => message.direction === 'out')?.schema;
+}
+
+/**
+ * Everyone in the session: the organizations this node holds a pack entry for,
+ * plus every peer it has actually spoken to. `live` is an open channel, which is
+ * the only "is something happening with them" a node can honestly assert.
+ */
+function partiesOf(board: BoardState) {
+  const seen = new Map<string, { name: string; live: boolean }>();
+  for (const node of board.organizations) seen.set(node.name, { name: node.name, live: node.channelEstablished });
+  for (const peer of board.peers) {
+    seen.set(peer.peer.name, { name: peer.peer.name, live: peer.outcome === 'ADMITTED' });
+  }
+  return [...seen.values()];
+}

@@ -32,8 +32,10 @@
   --n-850: oklch(0.232 0.012 255);
   --n-900: oklch(0.208 0.012 255);
   --n-950: oklch(0.168 0.01 255);
+  --n-980: oklch(0.138 0.009 255);
 
   /* brand blue — the only non-semantic accent on screen */
+  --blue-300: oklch(0.812 0.092 250);
   --blue-400: oklch(0.723 0.138 250);
   --blue-500: oklch(0.606 0.158 250);
   --blue-600: oklch(0.516 0.162 250);
@@ -75,6 +77,23 @@
   --violet-border-dark: oklch(0.442 0.086 300);
 
   --radius: 0.5rem;
+  /* The wall of a perimeter is a structural line, not a hairline border: at
+     camera distance a 1px border reads as a card edge, which is exactly the
+     reading SUP-1309 exists to remove. */
+  --wall-width: 2px;
+  --wall-width-strong: 3px;
+  /* A channel is as thick as a wall is: the two are the same kind of line. */
+  --channel-width: 3px;
+
+  /* Motion. One scale for the product and for the explainer video (SUP-1310),
+     so a shape that crosses a boundary moves at the same speed in both. */
+  --motion-fast: 160ms;
+  --motion: 240ms;
+  --motion-slow: 420ms;
+  --motion-travel: 520ms;
+  --motion-breath: 2200ms;
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
   --stage-width: 1920px;
   --stage-height: 1080px;
 }
@@ -124,6 +143,28 @@
   /* PSI: bytes that neither side can read */
   --sealed: var(--n-600);
 
+  /* ---- SUP-1309: the room a session happens in ----------------------------
+     The Session Room is a plane with perimeters standing on it, not a page with
+     cards on it. `canvas` is that plane; `floor` and `wall` are the room. */
+  --canvas: var(--n-100);
+  --canvas-grid: var(--n-200);
+  --floor: var(--n-0);
+  --floor-2: var(--n-50);
+  --wall: var(--n-400);
+  --wall-live: var(--blue-500);
+  --wall-declined: var(--amber-600);
+  --wall-blocked: var(--red-600);
+  /* The halo is the only glow in the system and it means exactly one thing:
+     this perimeter has an open, verified channel to another one. */
+  --halo: color-mix(in oklab, var(--blue-500) 14%, transparent);
+  --channel-idle: var(--n-300);
+  --channel-glow: color-mix(in oklab, var(--blue-500) 28%, transparent);
+  --agent-core: var(--blue-500);
+  --agent-core-2: var(--blue-300);
+  --agent-ring: color-mix(in oklab, var(--blue-500) 22%, transparent);
+  --sealed-surface: var(--n-100);
+  --sealed-token: var(--n-300);
+
   /* the verify terminal keeps one appearance in both themes: it is a terminal */
   --terminal-background: var(--n-950);
   --terminal-foreground: var(--n-100);
@@ -170,6 +211,23 @@
   --perimeter-surface: var(--n-850);
   --channel: var(--blue-400);
   --sealed: oklch(0.702 0.012 255);
+
+  --canvas: var(--n-980);
+  --canvas-grid: var(--n-800);
+  --floor: var(--n-900);
+  --floor-2: var(--n-850);
+  --wall: var(--n-600);
+  --wall-live: var(--blue-400);
+  --wall-declined: var(--amber-400);
+  --wall-blocked: var(--red-400);
+  --halo: color-mix(in oklab, var(--blue-400) 18%, transparent);
+  --channel-idle: var(--n-700);
+  --channel-glow: color-mix(in oklab, var(--blue-400) 35%, transparent);
+  --agent-core: var(--blue-400);
+  --agent-core-2: var(--blue-300);
+  --agent-ring: color-mix(in oklab, var(--blue-400) 28%, transparent);
+  --sealed-surface: var(--n-850);
+  --sealed-token: var(--n-700);
 
   --terminal-background: oklch(0.128 0.01 255);
   --terminal-foreground: var(--n-100);
@@ -218,6 +276,19 @@
   --color-synthetic-surface: var(--synthetic-surface);
   --color-synthetic-border: var(--synthetic-border);
 
+  --color-canvas: var(--canvas);
+  --color-canvas-grid: var(--canvas-grid);
+  --color-floor: var(--floor);
+  --color-floor-2: var(--floor-2);
+  --color-wall: var(--wall);
+  --color-wall-live: var(--wall-live);
+  --color-wall-declined: var(--wall-declined);
+  --color-wall-blocked: var(--wall-blocked);
+  --color-channel-idle: var(--channel-idle);
+  --color-agent-core: var(--agent-core);
+  --color-agent-core-2: var(--agent-core-2);
+  --color-sealed-surface: var(--sealed-surface);
+  --color-sealed-token: var(--sealed-token);
   --color-perimeter: var(--perimeter);
   --color-perimeter-surface: var(--perimeter-surface);
   --color-channel: var(--channel);
@@ -237,6 +308,10 @@
   --text-eyebrow: 0.6875rem;
   --text-eyebrow--line-height: 1rem;
   --text-eyebrow--letter-spacing: 0.08em;
+
+  /* Container-query width at which the Session Room folds its third tier of
+     detail. 1600px: a 1920 frame is above it, a 1440 laptop is below it. */
+  --container-stage: 100rem;
 
   --spacing-stage-w: var(--stage-width);
   --spacing-stage-h: var(--stage-height);
@@ -317,5 +392,136 @@
 
   .animate-channel-flow {
     animation: channel-flow 1.2s linear infinite;
+  }
+
+  /* --- SUP-1309 ---------------------------------------------------------- */
+
+  /* A wall is a structural line. Its width is a token so the whole product can
+     be thickened or thinned in one place when it is seen at camera distance. */
+  .wall {
+    border-width: var(--wall-width);
+  }
+
+  .wall-strong {
+    border-width: var(--wall-width-strong);
+  }
+
+  /* The act only changes the column widths; nothing unmounts, nothing is
+     replaced. The frame is the same frame for the whole session. */
+  .act-transition {
+    transition: grid-template-columns var(--motion-slow) var(--ease-inout);
+  }
+
+  .channel-line {
+    height: var(--channel-width);
+  }
+
+  /* Bytes neither side can read. A pattern, never glyphs: it must not resolve
+     into anything readable at any zoom, because that is the whole claim. */
+  .sealed-tokens {
+    background-image: repeating-linear-gradient(90deg, var(--sealed-token) 0 6px, transparent 6px 10px);
+  }
+
+  .channel-cut-mark {
+    border-top-width: var(--channel-width);
+    border-left-width: var(--channel-width);
+  }
+
+  /* The plane the perimeters stand on. The grid is what makes it a place rather
+     than an empty page.
+     The grid lives on a pseudo-element on purpose: `mask-image` on the element
+     itself masks its children too, and the first version of this faded the whole
+     screen out instead of the lines on its floor. */
+  .canvas-plane {
+    position: relative;
+    background-color: var(--canvas);
+  }
+
+  .canvas-plane::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(var(--canvas-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--canvas-grid) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(120% 90% at 50% 32%, #000 8%, transparent 76%);
+  }
+
+  .canvas-plane > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* The agent is thinking: the only element on the frame that moves on its own. */
+  @keyframes agent-breath {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.045);
+    }
+  }
+
+  .animate-agent-breath {
+    animation: agent-breath var(--motion-breath) var(--ease-inout) infinite;
+  }
+
+  @keyframes agent-pulse {
+    from {
+      opacity: 0.75;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(1.6);
+    }
+  }
+
+  .animate-agent-pulse {
+    animation: agent-pulse var(--motion-breath) var(--ease-out) infinite;
+  }
+
+  /* An envelope crossing a channel. The element is positioned on the line and
+     moves along it; the distance is the line's own width, so one keyframe set
+     serves every channel length. */
+  @keyframes envelope-travel {
+    from {
+      left: 0;
+      opacity: 0;
+    }
+    12% {
+      opacity: 1;
+    }
+    88% {
+      opacity: 1;
+    }
+    to {
+      left: 100%;
+      opacity: 0;
+    }
+  }
+
+  .animate-envelope-travel {
+    animation: envelope-travel var(--motion-travel) var(--ease-out) infinite;
+  }
+
+  /* The answer landing in the sponsor's perimeter. Once, never looping. */
+  @keyframes answer-land {
+    from {
+      opacity: 0;
+      transform: translateY(0.75rem) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .animate-answer-land {
+    animation: answer-land var(--motion) var(--ease-out) both;
   }
 }

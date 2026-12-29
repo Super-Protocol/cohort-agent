@@ -1,0 +1,242 @@
+# Cohort Agent — product UX (SUP-1309)
+
+The hi-fi design of the three areas a person uses: the **Session Room**, the **Organization
+Console**, and **Receipts and Verify**. It replaces the audit panel in `docs/visual-language.md`
+as the design of record for the screens; the token architecture, the shortening rules and the
+three outcome colours in that note are unchanged and still apply.
+
+The artefact is the code in this directory: the tokens in `src/app/globals.css`, the components
+under `src/components/room|console|receipts`, the copy in `src/copy/product.ts`, and the stories
+that show every state. This file says what was decided and why.
+
+## Why it was redesigned
+
+Denis rejected pitch video v2 on 2026-12-29: *"nothing is understandable, what are we showing"*;
+the application looked like *"placeholder cards, not a real application, cropped fragments"*.
+Three things were true of the audit board and are not true of this one:
+
+1. **The identifiers were the content.** Hostnames and digests in the largest type; what happened
+   underneath them, or missing.
+2. **Nothing was drawn between the cards,** so nothing on screen said that two organizations are
+   separate, or that something crossed from one to the other.
+3. **One act at a time.** Each scene replaced the last, so the shape of the session was never
+   visible and two thirds of every frame was empty.
+
+## The five shapes
+
+The whole model is carried by five shapes, and the 3D explainer (SUP-1310) uses the same five.
+
+| Shape | Means | Rule |
+|---|---|---|
+| **Perimeter** | One organization's enclave; the room its agent works in | Everything an organization owns is drawn inside its wall. Nothing is drawn in the gaps. |
+| **Channel** | The verified connection between two perimeters | Dotted grey until both sides have verified each other, solid and flowing after, cut in red when a handshake stopped. |
+| **Envelope** | A typed A2A message — the only thing that can cross a wall | Born inside, stamped at the wall, carried on the channel. It names its schema, always. |
+| **Four checks** | The handshake | In order. A check that never ran is neutral, never red. |
+| **Sealed tokens** | Bytes nobody can read — PSI rounds, blinded identifiers | They never resolve into glyphs, at any zoom, in any frame. |
+
+## The glossary — eight terms, locked
+
+Decided by Denis and the CEO on 2026-12-29 and enforced in `src/copy/product.ts`:
+
+**perimeter · boundary · channel · envelope · four checks · sealed · passport · receipt**
+
+Nothing goes on screen that is not on that list without the list changing first. Two rules travel
+with it: *bolts* is a design metaphor and never reaches a reader, and business-facing copy says
+"confidential hardware" and "cryptographic proof", never TEE or attestation. That is why the four
+checks read **Fresh proof · Genuine confidential hardware · Approved version · Both rules agree**
+on the product surface while `src/copy/dashboard.ts` keeps the engineering wording for the audit
+board.
+
+## A node knows its own inside and nothing of anyone else's
+
+The one structural decision behind the Session Room. A node holds its own records, its own agent
+and its own boundary; of every peer it knows only what the protocol told it — identity, the four
+checks, the channel, and the envelopes that crossed. So the screen shows **one perimeter from the
+inside and every other from the outside**, and the screen that gets filmed is the clinic's, because
+the clinic is the hub of the storyboard.
+
+The first concept draft drew the sponsor's own records inside the sponsor's wall. It would have
+been a prettier frame and an invented one.
+
+## The composition
+
+```
+┌ top bar ─────────────────────────────────────────────────────────────┐
+├ act header — one narration-ready sentence ───────────────────────────┤
+│  requester  │ channel │   this node   │ channel │      peers         │
+├──────────────────────────────────────────────────────────────────────┤
+│  session timeline — one entry per receipt, the whole session at once │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**The act never swaps the frame out.** Only the column widths change between acts, and they
+animate (`.act-transition`). Nothing unmounts, nothing is replaced: that is what removes the
+"cropped fragments" reading — the attention moves, the frame does not.
+
+| Act | requester / node / peers | What the frame is about |
+|---|---|---|
+| `opening`, `question` | 26 / 52 / 25 | The agent working inside its own perimeter |
+| `laboratories` | 22 / 32 / 49 | One question, three boundaries, three outcomes |
+| `exchange` | 30 / 48 / 25 | The sealed count |
+| `answer`, `proof` | 39 / 42 / 23 | The range that reached the sponsor |
+
+The act header is written to be *said*: SUP-1311 narrates the video from exactly these sentences,
+so the line on screen and the voice-over are one sentence rather than two descriptions of one
+picture (Denis, 2026-12-29).
+
+## Breakpoints
+
+1920 × 1080 is the recording. 1440 × 900 is a laptop, and it keeps the same composition and the
+same type scale — it folds the third tier of detail (`@max-stage/room:hidden`, container query at
+`--container-stage: 100rem`) instead of shrinking anything:
+
+- the requester's four-check strip and the question that started the session,
+- the laboratory details disclosure and the four check *names* (the row keeps its order and colours),
+- the model endpoint, the records service and the passport row.
+
+The Session Room is the only fixed stage, because it is filmed. The console and the receipts view
+are documents: on a laptop they scroll, every scroll region is reachable by keyboard
+(`role="group"` + `tabIndex`), and nothing is cropped without a way to reach it.
+
+## Motion
+
+Motion is used for exactly one purpose: to show that something crossed a boundary. Nothing
+decorative moves. Every duration and easing is a token in `globals.css`, shared with SUP-1310 so
+that a shape crossing a boundary moves at the same speed in the product and in the video.
+
+| Token | Value | Used by |
+|---|---|---|
+| `--motion-fast` | 160ms | an envelope appearing, the gate stamping it |
+| `--motion` | 240ms | a conclusion arriving, a perimeter lighting up, the answer landing |
+| `--motion-slow` | 420ms | the act change (column widths only) |
+| `--motion-travel` | 520ms | an envelope crossing a channel |
+| `--motion-breath` | 2200ms | the agent thinking |
+| `--ease-out` | `cubic-bezier(.22,.61,.36,1)` | anything that arrives |
+| `--ease-inout` | `cubic-bezier(.4,0,.2,1)` | anything that is continuous |
+
+| Moment | What moves |
+|---|---|
+| Agent is thinking | `.animate-agent-breath` on the core, `.animate-agent-pulse` on the ring. The only thing on the frame moving on its own. |
+| Agent concludes | The conclusion rises into place; the orb settles (`settled`, no breath). |
+| A message is born | The envelope fades in **inside** the perimeter, at the wall it will cross. |
+| The gate stamps it | The stamp appears on the chip; the wall flashes to the channel colour once. |
+| It crosses | `.animate-envelope-travel` carries the chip along the channel; only a live channel ever carries one. |
+| A handshake runs | Four checks resolve in order, 180ms each, 90ms apart. A check that fails turns red; the ones after it stay neutral. |
+| ADMITTED | The peer wall turns to the channel colour, the halo fades in, the channel goes solid. |
+| DECLINED | The wall turns amber; the channel stays dotted — the two **did** verify each other. |
+| BLOCKED | The channel is cut: the red cap draws outward from the centre. The peer perimeter never lights. |
+| The sealed exchange | Both token columns stream; the centre tile counts up to the cardinality. Tokens never resolve into anything readable. |
+| The answer lands | `.animate-answer-land` — once, never looping. |
+| The act changes | `.act-transition` on the band's `grid-template-columns`. Nothing else. |
+| Reduced motion | Every animation above collapses to its end state (`globals.css`, unchanged since SUP-1245). |
+
+## The node serves receipts; the glossary serves sentences
+
+Decided by the CTO on 2026-12-29, and it is why `src/lib/room.ts` has two kinds of type in it.
+
+`SessionReceipt` is the **wire**: one entry per receipt this node wrote, ordered by receipt end
+time then span id, carrying the span name verbatim and only the typed attributes a sentence may
+interpolate — `peer`, `outcome`, `schema`, `direction`. No English, no state, and no entry for
+anything that has not happened.
+
+`SessionEvent` is the **view model**: what `sessionEventsOf` rendered out of those receipts using
+the templates in `src/copy/product.ts`. It folds consecutive receipts of one span name into
+`× n`, interpolates an attribute only when every receipt in the group agrees on it (three
+outcomes fold into "3 peers answered" and never into one peer's verdict), marks the last row `now`
+and the acts still ahead `next`, and renders a span name it has no template for **raw** rather
+than guessing.
+
+Two reasons it is that way round: the copy stays in the one file the Videographer works from
+(SUP-1310), and no English goes into the measured node image, where a copy edit would change the
+image digest and re-pin the listing (SUP-1292). The agent's own conclusion stays the one
+node-authored sentence in the product.
+
+The rail is a **window** onto the end of a session — a real session writes more receipts than a
+rail has room for — and it says how many it left behind (`4 earlier receipts`) rather than
+dropping them quietly. The whole list is the Receipts view's job.
+
+## Receipt-truth
+
+Every value on these screens is a field of `src/lib/session.ts` — the contract SUP-1249 already
+built — with the additions in `src/lib/room.ts`, each of which is a projection of receipts a node
+already writes. The rules that constrain the screens:
+
+- **The pre-rounding count (47) is rendered inside the requester's own wall and nowhere else.**
+  The clinic is the PSI client and legitimately knows it; the sponsor never sees it, and the tile
+  says so on its face (`product.sealed.insideThisPerimeter`).
+- **The agent's conclusion keeps its caveat in every state.** It is node session state, not a
+  receipt attribute: receipts carry the hash of each model call and never its text, so `verify`
+  does not check the sentence.
+- **A peer's boundary is never shown before its handshake.** Before contact a laboratory shows
+  only the four checks that are about to run.
+- **The outcome sentence is keyed on the check that stopped the handshake** (`reasonOf`), never a
+  constant per outcome: a peer blocked at the proof does not read "running an unapproved version",
+  and a DECLINED peer's line interpolates its own counter-proposal against the passport's ceiling.
+  Where there is no template for the case, the engine's own `diagnostic.reason` is rendered
+  instead of a sentence of ours.
+- **The model endpoint is "verified" because the node called it.** `agent.model.call` carries the
+  endpoint's digest and signer binding; with no such span there is no claim to make.
+- **Span names are the ones in `packages/receipts/src/attributes.ts`**, in the fixtures too. There
+  is no `psi.round` receipt (a round is an `egress.message` carrying a `PsiRound`; `psi.run` is
+  written once, when the run is over) and no `agent.records.read` (what was read is the
+  `agent.notes_read` attribute on `agent.model.call`).
+- **BLOCKED says what crossed.** "Stopped before any data moved", never "nothing crossed": the
+  handshake metadata did cross (ADR-008).
+- **The answer is never re-bounded.** `AnswerCard` renders the gateway's own band or its
+  suppression marker, and computes neither.
+- **`ERROR` is never a channel state.** A configuration fault must not look like a privacy
+  decision (ADR-003).
+- **Receipts and Verify states what it does not check.** A proof surface that only listed its
+  successes would be the one screen where a reader could not tell how far the proof reaches.
+
+## Hand-off
+
+### New on the contract — for SUP-1313
+
+`src/lib/room.ts`, each one a projection of receipts the node already writes, none of them a new
+fact:
+
+| Type | What the node must serve | Source |
+|---|---|---|
+| `SessionReceipt[]` | one entry per receipt this node wrote, ordered by end time then span id: `spanId`, `name` verbatim, `at` (ISO 8601 UTC), and `peer` / `outcome` / `schema` / `direction` where the span has them. **No text, no state.** | the receipt bundle |
+| `SessionSummary[]` | the sessions list: `end` (`range` / `suppressed` / `none`) and the `outcomes` counts, because a session with three laboratories has three outcomes and one result | session bundle manifests |
+| `VerifyCheck[]` | the ten steps and their state | `verify`'s own step ids |
+| `ReceiptGroup[]` | receipts grouped by act, attributes verbatim | the receipt bundle |
+| `BoundarySlot[]` | the values in the boundary sentence | the signed Cedar set |
+
+The sentences are this frontend's (`sessionEventsOf` + `src/copy/product.ts`), not the node's. A
+span name the frontend has no template for is rendered raw — a node that starts writing a new span
+never needs a frontend release before it can tell the truth.
+
+### Components — for SUP-1312
+
+| Component | File | Data |
+|---|---|---|
+| `SessionRoom` | `components/room/SessionRoom.tsx` | `BoardState` + `SessionEvent[]` (from `sessionEventsOf(receipts, act)`) |
+| `Perimeter`, `PerimeterHead/Body/Boundary` | `components/room/Perimeter.tsx` | tone, state, label |
+| `AgentOrb`, `Agent` | `components/room/AgentOrb.tsx` | `waiting | thinking | settled` |
+| `SealedTile` | `components/room/SealedTile.tsx` | `PerimeterItem` |
+| `EnvelopeChip` | `components/room/EnvelopeChip.tsx` | `CrossingMessage` |
+| `FourChecks` | `components/room/FourChecks.tsx` | `HandshakeStep[]` via `checkStatesOf` |
+| `Channel` | `components/room/Channel.tsx` | derived by `channelStateOf` |
+| `PeerPerimeter` | `components/room/PeerPerimeter.tsx` | `PeerHandshake` + `reasonOf(peer, passport.scope)` |
+| `SealedExchange` | `components/room/SealedExchange.tsx` | `PsiState` |
+| `AnswerCard` | `components/room/AnswerCard.tsx` | `CohortResultState` |
+| `SessionTimeline` | `components/room/SessionTimeline.tsx` | `SessionEvent[]` — rows with no `text` render their span name raw |
+| `ActHeader`, `SessionTopBar` | `components/room/…` | `ActId`, `SessionHeaderState` |
+| `OrganizationConsole` | `components/console/OrganizationConsole.tsx` | `NodeSummary`, `BoundarySlot[]`, Cedar text, peers |
+| `BoundarySentence`, `PolicySource`, `PeerTable`, `SessionsList` | `components/console/…` | as above |
+| `ReceiptsScreen`, `VerifyVerdict`, `CheckList` | `components/receipts/…` | verdict, `VerifyCheck[]`, `ReceiptGroup[]` |
+
+Every one of them has a story next to it covering the states that carry risk — empty, loading,
+error, long text, overflowing number, and the laptop width. The design check (`pnpm design-check`)
+mounts all of them in Chromium in both themes with axe as an error, and the contrast gate checks
+112 token pairs.
+
+### What this PR deliberately does not do
+
+- **It does not swap the running dashboard.** `src/app/page.tsx` still renders the audit board, so
+  the screen that is filmed today keeps working until SUP-1312 replaces it. The new components sit
+  beside the old ones and are driven by stories.
+- **No node changes.** `SessionEvent` and the console's write path are SUP-1313's.
+- **No mobile layout.** 1920 and 1440 are the two sizes.
