@@ -67,7 +67,7 @@ export const product = {
     },
     proof: {
       lead: 'Anyone can check all of it afterwards.',
-      tail: 'Every step was signed inside the enclave that took it.',
+      tail: 'Every step was signed inside the perimeter that took it.',
     },
     stepLabel: 'Step',
     stepOf: 'of',
@@ -89,7 +89,7 @@ export const product = {
     perimeterTabLive: 'Perimeter · live',
     laboratoryTab: 'Laboratory',
     boundaryLabel: 'Boundary',
-    boundaryHint: 'Enforced inside the enclave, on both sides of every exchange',
+    boundaryHint: 'Enforced inside the perimeter, on both sides of every exchange',
     staysInside: 'Stays inside',
     crosses: 'Crosses the boundary',
     neverLeaves: 'never leaves',
@@ -171,6 +171,17 @@ export const product = {
    * frame for ten seconds reads one line per card and no more (CEO, 2026-12-29).
    * Everything longer sits behind `detailsAction`.
    */
+  /**
+   * One sentence per outcome, twelve words at most, because a person reading a
+   * frame for ten seconds reads one line per card and no more (CEO,
+   * 2026-12-29). Everything longer sits behind `detailsAction`.
+   *
+   * They are **templates keyed on the check that stopped the handshake**, not
+   * one constant per outcome: a BLOCKED peer that failed the chain check did not
+   * fail the version check, and `reasonOf` picks the line from this peer's own
+   * steps. `{to}`, `{kMin}` and `{kMax}` come from the counter-proposal and the
+   * passport the agent acts under.
+   */
   outcome: {
     admitted: {
       label: 'ADMITTED',
@@ -178,13 +189,72 @@ export const product = {
     },
     declined: {
       label: 'DECLINED',
-      line: 'Wants groups of 50+. The clinic allows 10–20. No overlap.',
+      /** The single counter-proposal, against the passport's own ceiling. */
+      counter: 'Wants groups of {to}+. We allow {kMin}\u2013{kMax}. No overlap.',
+      /** Refused at the boundary with no counter-proposal to name. */
+      rules: 'Its rules and ours permit no version of this request.',
+      engineLabel: 'What the engine said',
     },
     blocked: {
       label: 'BLOCKED',
-      line: 'Running an unapproved version. Stopped before any data moved.',
+      /** Keyed by the check that failed; `boundary` cannot BLOCK. */
+      evidence: 'Its proof is missing or stale. Nothing was sent.',
+      chain: 'Its proof does not chain to a root we pinned.',
+      digest: 'Running an unapproved version. Stopped before any data moved.',
+      boundary: 'Stopped before any data moved.',
     },
     waiting: { label: 'NOT CONTACTED', line: 'Its own boundary will decide.' },
+  },
+
+  /**
+   * The session timeline, rendered from span names and their typed attributes.
+   *
+   * The node serves receipts and this file serves the sentences (CTO,
+   * 2026-12-29): no English travels in the node image, and the Videographer
+   * works from this one glossary. A span name with no entry here is rendered
+   * raw, never guessed at.
+   */
+  timeline: {
+    /** Appended to a template when repeats were folded into one row. */
+    timesSuffix: '\u00d7 {count}',
+    /** The rail is a window onto the end of a session, and says so. */
+    earlier: '{count} earlier receipts',
+    handshakeOutcome: {
+      ADMITTED: '{peer} was admitted',
+      DECLINED: '{peer} declined the request',
+      BLOCKED: '{peer} was blocked',
+      ERROR: 'A handshake could not finish',
+    } as Record<string, string>,
+    handshakeOutcomeOne: 'A handshake finished',
+    handshakeOutcomeMany: '{count} peers answered',
+    messageIn: '{schema} arrived',
+    messageOut: '{schema} left this perimeter',
+    messageMany: '{count} messages crossed the boundary',
+    /** One line per span name this release knows how to say. */
+    spans: {
+      'policy.loaded': 'The boundary was loaded and checked',
+      'handshake.peer.tls': 'The channel to a peer was pinned',
+      'handshake.peer.evidence': 'A peer\u2019s proof was fetched and verified',
+      'handshake.peer.digest': 'A peer\u2019s version was compared with the approved one',
+      'handshake.peer.identity': 'A peer was confirmed to be who it claimed',
+      'handshake.policy.evaluate': 'Our own rules evaluated the request',
+      'passport.issue': 'A passport was issued',
+      'passport.verify': 'A passport chain was checked',
+      'psi.run': 'The overlap was counted, sealed on both sides',
+      'agent.plan': 'The agent planned what to look for',
+      'agent.tool.call': 'The agent read its own records',
+      'agent.model.call': 'The agent called the model',
+      'agent.conclusion': 'The agent reached a conclusion',
+    } as Record<string, string>,
+    /** What has not happened yet, one line per act still ahead. */
+    ahead: {
+      opening: 'Two organizations verify each other',
+      question: 'The agent reads its own records',
+      laboratories: 'Every laboratory gets the same question',
+      exchange: 'The overlap is counted, sealed',
+      answer: 'The sponsor receives a range',
+      proof: 'Anyone can check all of it afterwards',
+    } as Record<string, string>,
   },
 
   sealed: {
@@ -209,7 +279,7 @@ export const product = {
     notYetNote: 'The sponsor learns only whether an answer arrives, and what it is.',
     provenance: 'Where this number comes from',
     verifyPrompt: 'You do not have to take the clinic’s word for it',
-    verifyNote: 'Every step is signed inside the enclave that took it. Verify replays all of them elsewhere.',
+    verifyNote: 'Every step is signed inside the perimeter that took it. Verify replays all of them elsewhere.',
   },
 
   console: {
@@ -256,10 +326,17 @@ export const product = {
     sessionColumns: {
       session: 'Session',
       participants: 'Who took part',
-      outcome: 'Outcome',
+      result: 'What it produced',
+      outcome: 'Admitted · declined · blocked',
       verdict: 'Verdict',
       when: 'When',
     },
+    /** What the session itself produced, as distinct from how its handshakes went. */
+    sessionEnd: {
+      range: 'A range',
+      suppressed: 'Suppressed',
+      none: 'No answer',
+    } as Record<string, string>,
     sessionsEmpty: 'No sessions yet',
     sessionsEmptyNote: 'A session appears here the moment a peer completes the four checks with this node.',
   },
@@ -286,7 +363,7 @@ export const product = {
       'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
     spansTitle: 'Every receipt in this session',
     selected: 'Selected receipt',
-    selectedNote: 'Written inside the enclave that took the decision, signed with a key nothing outside it can use.',
+    selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
     worthTitle: 'What this receipt is worth',
     worthNote: 'An operator with root on the host can delete it, and cannot write a different one.',
     rawAttributes: 'Raw attributes',

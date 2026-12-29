@@ -1,8 +1,9 @@
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
+import { checkStatesOf, markOf, NOT_STARTED } from '@/lib/room';
 import type { PeerHandshake } from '@/lib/session';
-import { checkStatesOf, FourChecks, NOT_STARTED } from './FourChecks';
+import { FourChecks } from './FourChecks';
 import { Perimeter, PerimeterBody, PerimeterHead } from './Perimeter';
 
 /**
@@ -111,11 +112,4 @@ export function PeerPerimeter({
       </PerimeterBody>
     </Perimeter>
   );
-}
-
-/** Two letters: `Laboratory A` → `LA`, `Clinic` → `CL`. Roles, never brands. */
-export function markOf(name: string): string {
-  const words = name.trim().split(/\s+/);
-  if (words.length > 1) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
 }

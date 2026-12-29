@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import {
+  eventsAt,
   eventsEarly,
   roomAnswer,
   roomAnswerSuppressed,
@@ -7,7 +8,6 @@ import {
   roomLaboratories,
   roomLongText,
   roomQuestion,
-  sessionEvents,
 } from '../../fixtures/product';
 import { SessionRoom } from './SessionRoom';
 
@@ -55,7 +55,7 @@ type Story = StoryObj<typeof meta>;
 
 /** Act 2: the agent is reading its own records and nothing has left. */
 export const Question: Story = {
-  args: { board: roomQuestion, events: sessionEvents(2) },
+  args: { board: roomQuestion, events: eventsAt('question') },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />
@@ -65,7 +65,7 @@ export const Question: Story = {
 
 /** Act 3: one question, three boundaries, three outcomes in one frame. */
 export const Laboratories: Story = {
-  args: { board: roomLaboratories, events: sessionEvents(3), elapsed: '03:10' },
+  args: { board: roomLaboratories, events: eventsAt('laboratories'), elapsed: '03:10' },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />
@@ -75,7 +75,7 @@ export const Laboratories: Story = {
 
 /** Act 4: the sealed exchange, with the count inside the clinic's wall only. */
 export const Exchange: Story = {
-  args: { board: roomExchange, events: sessionEvents(4), elapsed: '04:02' },
+  args: { board: roomExchange, events: eventsAt('exchange'), elapsed: '04:02' },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />
@@ -85,7 +85,7 @@ export const Exchange: Story = {
 
 /** Act 5: the answer, in the sponsor's perimeter. */
 export const Answer: Story = {
-  args: { board: roomAnswer, events: sessionEvents(5), elapsed: '04:38', running: false },
+  args: { board: roomAnswer, events: eventsAt('answer'), elapsed: '04:38', running: false },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />
@@ -95,7 +95,7 @@ export const Answer: Story = {
 
 /** The laptop breakpoint: same composition, third tier of detail folded away. */
 export const Laptop1440: Story = {
-  args: { board: roomLaboratories, events: sessionEvents(3), elapsed: '03:10' },
+  args: { board: roomLaboratories, events: eventsAt('laboratories'), elapsed: '03:10' },
   render: (args) => (
     <Stage width={1440} height={900}>
       <SessionRoom {...args} />
@@ -105,7 +105,7 @@ export const Laptop1440: Story = {
 
 /** Below the agreed minimum: a legitimate answer, not an error. */
 export const Suppressed: Story = {
-  args: { board: roomAnswerSuppressed, events: sessionEvents(5), elapsed: '04:38', running: false },
+  args: { board: roomAnswerSuppressed, events: eventsAt('answer'), elapsed: '04:38', running: false },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />
@@ -115,7 +115,7 @@ export const Suppressed: Story = {
 
 /** The longest plausible string in every slot that takes one. */
 export const LongText: Story = {
-  args: { board: roomLongText, events: sessionEvents(5), elapsed: '04:38', running: false },
+  args: { board: roomLongText, events: eventsAt('answer'), elapsed: '04:38', running: false },
   render: (args) => (
     <Stage>
       <SessionRoom {...args} />

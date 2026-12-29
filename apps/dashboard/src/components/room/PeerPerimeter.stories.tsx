@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { product } from '@/copy/product';
-import { admittedPeer, blockedPeer, declinedPeer, pendingPeer } from '../../fixtures/session';
+import { reasonOf } from '@/lib/room';
+import { blockedAtChain, blockedAtEvidence } from '../../fixtures/product';
+import { admittedPeer, blockedPeer, declinedPeer, passport, pendingPeer } from '../../fixtures/session';
 import { PeerPerimeter } from './PeerPerimeter';
 
 const meta = {
@@ -14,7 +15,7 @@ const meta = {
       },
     },
   },
-  args: { peer: admittedPeer, reason: product.outcome.admitted.line },
+  args: { peer: admittedPeer, reason: reasonOf(admittedPeer) },
 } satisfies Meta<typeof PeerPerimeter>;
 
 export default meta;
@@ -24,10 +25,10 @@ type Story = StoryObj<typeof meta>;
 export const EveryState: Story = {
   render: () => (
     <div className="canvas-plane grid grid-cols-4 gap-5 p-7">
-      <PeerPerimeter peer={admittedPeer} reason={product.outcome.admitted.line} />
-      <PeerPerimeter peer={declinedPeer} reason={product.outcome.declined.line} />
-      <PeerPerimeter peer={blockedPeer} reason={product.outcome.blocked.line} />
-      <PeerPerimeter peer={pendingPeer} reason={product.outcome.waiting.line} showIntro />
+      <PeerPerimeter peer={admittedPeer} reason={reasonOf(admittedPeer, passport.scope)} />
+      <PeerPerimeter peer={declinedPeer} reason={reasonOf(declinedPeer, passport.scope)} />
+      <PeerPerimeter peer={blockedPeer} reason={reasonOf(blockedPeer, passport.scope)} />
+      <PeerPerimeter peer={pendingPeer} reason={reasonOf(pendingPeer, passport.scope)} showIntro />
     </div>
   ),
 };
@@ -38,7 +39,7 @@ export const WithDetails: Story = {
     <div className="canvas-plane grid w-[28rem] p-7">
       <PeerPerimeter
         peer={declinedPeer}
-        reason={product.outcome.declined.line}
+        reason={reasonOf(declinedPeer, passport.scope)}
         details={
           <p className="text-xs text-muted-foreground">
             {declinedPeer.diagnostic?.reason} · {declinedPeer.diagnostic?.policyIds.join(', ')}
@@ -53,8 +54,25 @@ export const WithDetails: Story = {
 export const Compact: Story = {
   render: () => (
     <div className="canvas-plane grid w-80 gap-3 p-7">
-      <PeerPerimeter peer={declinedPeer} reason={product.outcome.declined.line} variant="compact" />
-      <PeerPerimeter peer={blockedPeer} reason={product.outcome.blocked.line} variant="compact" />
+      <PeerPerimeter peer={declinedPeer} reason={reasonOf(declinedPeer, passport.scope)} variant="compact" />
+      <PeerPerimeter peer={blockedPeer} reason={reasonOf(blockedPeer, passport.scope)} variant="compact" />
+    </div>
+  ),
+};
+
+/**
+ * The same outcome for three different reasons.
+ *
+ * The sentence is keyed on the check that stopped the handshake, so a peer
+ * blocked at the proof does not read "running an unapproved version" — the
+ * failure this release exists to prevent.
+ */
+export const BlockedForThreeReasons: Story = {
+  render: () => (
+    <div className="canvas-plane grid grid-cols-3 gap-5 p-7">
+      <PeerPerimeter peer={blockedAtEvidence} reason={reasonOf(blockedAtEvidence)} />
+      <PeerPerimeter peer={blockedAtChain} reason={reasonOf(blockedAtChain)} />
+      <PeerPerimeter peer={blockedPeer} reason={reasonOf(blockedPeer)} />
     </div>
   ),
 };

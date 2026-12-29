@@ -1,6 +1,6 @@
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import { markOf } from './PeerPerimeter';
+import { markOf } from '@/lib/room';
 
 export interface PartyChip {
   name: string;

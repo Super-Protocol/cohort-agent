@@ -34,9 +34,18 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
         {events.map((event) => (
           <li key={event.id} className="relative flex min-w-0 flex-col gap-1.5 pr-3.5">
             <span className={pin(event.state)} aria-hidden="true" />
-            <p className="text-xs text-muted-foreground tabular-nums">{event.at}</p>
-            <p className={cn('text-sm leading-snug', event.state === 'next' ? 'text-muted-foreground' : 'font-medium')}>
-              {event.text}
+            {/* A future step has no receipt and no time, because it has not
+                happened; a span this release has no sentence for is shown by
+                name rather than guessed at. */}
+            <p className="h-4 text-xs text-muted-foreground tabular-nums">{event.at ?? ''}</p>
+            <p
+              className={cn(
+                'text-sm leading-snug',
+                event.text === undefined && 'font-mono text-xs',
+                event.state === 'next' ? 'text-muted-foreground' : 'font-medium',
+              )}
+            >
+              {event.text ?? event.name}
             </p>
             {event.receipt ? (
               <p className="w-max max-w-full truncate rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">

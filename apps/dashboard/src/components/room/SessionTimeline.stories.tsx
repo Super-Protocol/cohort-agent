@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { sessionEvents } from '../../fixtures/product';
+import { eventsAt, eventsEarly, eventsUnknownSpan } from '../../fixtures/product';
 import { SessionTimeline } from './SessionTimeline';
 
 const meta = {
@@ -13,7 +13,7 @@ const meta = {
       },
     },
   },
-  args: { events: sessionEvents(3) },
+  args: { events: eventsAt('laboratories') },
 } satisfies Meta<typeof SessionTimeline>;
 
 export default meta;
@@ -27,9 +27,9 @@ export const MidSession: Story = {
   ),
 };
 
-/** One entry done, five ahead: most of a session is still in the future. */
+/** One receipt written, five acts ahead: most of a session is in the future. */
 export const JustOpened: Story = {
-  args: { events: sessionEvents(0) },
+  args: { events: eventsEarly },
   render: (args) => (
     <div className="h-44 w-[1600px]">
       <SessionTimeline {...args} />
@@ -38,7 +38,7 @@ export const JustOpened: Story = {
 };
 
 export const Finished: Story = {
-  args: { events: sessionEvents(5) },
+  args: { events: eventsAt('answer') },
   render: (args) => (
     <div className="h-44 w-[1600px]">
       <SessionTimeline {...args} />
@@ -49,6 +49,22 @@ export const Finished: Story = {
 /** A session with nothing in it yet. */
 export const Empty: Story = {
   args: { events: [] },
+  render: (args) => (
+    <div className="h-44 w-[1600px]">
+      <SessionTimeline {...args} />
+    </div>
+  ),
+};
+
+/**
+ * A span name this release has no sentence for.
+ *
+ * It is rendered raw — the row says which receipt it is and claims nothing
+ * about what it means. A node that starts writing a new span does not need a
+ * frontend release to stop telling the truth.
+ */
+export const UnknownSpan: Story = {
+  args: { events: eventsUnknownSpan },
   render: (args) => (
     <div className="h-44 w-[1600px]">
       <SessionTimeline {...args} />

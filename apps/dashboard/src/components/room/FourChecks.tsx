@@ -1,7 +1,7 @@
 import { cva } from 'class-variance-authority';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import type { HandshakeStep, HandshakeStepId, StepState } from '@/lib/session';
+import { CHECK_ORDER, type CheckState } from '@/lib/room';
 
 /**
  * The handshake, as four checks in the order they run.
@@ -30,11 +30,6 @@ const bar = cva('h-2 rounded-full transition-colors', {
   defaultVariants: { state: 'pending' },
 });
 
-const ORDER: HandshakeStepId[] = ['evidence', 'chain', 'digest', 'boundary'];
-
-/** `declined` is a rendering state, not a protocol one: the engine said no. */
-export type CheckState = StepState | 'declined';
-
 export interface FourChecksProps {
   /** Four states, in protocol order. Shorter input is padded with `pending`. */
   states: CheckState[];
@@ -44,19 +39,19 @@ export interface FourChecksProps {
 }
 
 export function FourChecks({ states, variant = 'labelled', className }: FourChecksProps) {
-  const resolved = ORDER.map((_, index) => states[index] ?? 'pending');
+  const resolved = CHECK_ORDER.map((_, index) => states[index] ?? 'pending');
   if (variant === 'bare') {
     return (
       <div className={cn('flex gap-1.5', className)} role="img" aria-label={describe(resolved)}>
         {resolved.map((state, index) => (
-          <span key={ORDER[index]} className={cn(bar({ state }), 'flex-1')} />
+          <span key={CHECK_ORDER[index]} className={cn(bar({ state }), 'flex-1')} />
         ))}
       </div>
     );
   }
   return (
     <ul className={cn('grid grid-cols-4 gap-2.5', className)}>
-      {ORDER.map((id, index) => (
+      {CHECK_ORDER.map((id, index) => (
         <li key={id} className="grid gap-1.5">
           <span className={bar({ state: resolved[index] })} />
           {/* On a laptop the four names fold away: the row keeps its order and
@@ -76,25 +71,12 @@ export function FourChecks({ states, variant = 'labelled', className }: FourChec
   );
 }
 
-/** The states of a handshake that has not been attempted: four, all pending. */
-export const NOT_STARTED: CheckState[] = ['pending', 'pending', 'pending', 'pending'];
-
-/** Project the protocol's own step list onto the four the screen draws. */
-export function checkStatesOf(steps: readonly HandshakeStep[], outcome?: string): CheckState[] {
-  return ORDER.map((id) => {
-    const step = steps.find((candidate) => candidate.id === id);
-    if (!step) return 'pending';
-    if (step.state === 'fail' && outcome === 'DECLINED') return 'declined';
-    return step.state;
-  });
-}
-
 function stateWord(state: CheckState): keyof typeof product.checks.state {
   return state === 'declined' ? 'fail' : state;
 }
 
 function describe(states: CheckState[]): string {
-  return ORDER.map(
+  return CHECK_ORDER.map(
     (id, index) => `${product.checks.labels[id]}: ${product.checks.state[stateWord(states[index])]}`,
   ).join(', ');
 }

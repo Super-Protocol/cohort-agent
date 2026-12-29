@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { product } from '@/copy/product';
-import { FourChecks, NOT_STARTED } from './FourChecks';
+import { NOT_STARTED } from '@/lib/room';
+import { FourChecks } from './FourChecks';
 
 const meta = {
   title: 'Room/Four checks',

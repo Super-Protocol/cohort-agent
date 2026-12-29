@@ -130,6 +130,31 @@ that a shape crossing a boundary moves at the same speed in the product and in t
 | The act changes | `.act-transition` on the band's `grid-template-columns`. Nothing else. |
 | Reduced motion | Every animation above collapses to its end state (`globals.css`, unchanged since SUP-1245). |
 
+## The node serves receipts; the glossary serves sentences
+
+Decided by the CTO on 2026-12-29, and it is why `src/lib/room.ts` has two kinds of type in it.
+
+`SessionReceipt` is the **wire**: one entry per receipt this node wrote, ordered by receipt end
+time then span id, carrying the span name verbatim and only the typed attributes a sentence may
+interpolate — `peer`, `outcome`, `schema`, `direction`. No English, no state, and no entry for
+anything that has not happened.
+
+`SessionEvent` is the **view model**: what `sessionEventsOf` rendered out of those receipts using
+the templates in `src/copy/product.ts`. It folds consecutive receipts of one span name into
+`× n`, interpolates an attribute only when every receipt in the group agrees on it (three
+outcomes fold into "3 peers answered" and never into one peer's verdict), marks the last row `now`
+and the acts still ahead `next`, and renders a span name it has no template for **raw** rather
+than guessing.
+
+Two reasons it is that way round: the copy stays in the one file the Videographer works from
+(SUP-1310), and no English goes into the measured node image, where a copy edit would change the
+image digest and re-pin the listing (SUP-1292). The agent's own conclusion stays the one
+node-authored sentence in the product.
+
+The rail is a **window** onto the end of a session — a real session writes more receipts than a
+rail has room for — and it says how many it left behind (`4 earlier receipts`) rather than
+dropping them quietly. The whole list is the Receipts view's job.
+
 ## Receipt-truth
 
 Every value on these screens is a field of `src/lib/session.ts` — the contract SUP-1249 already
@@ -144,6 +169,17 @@ already writes. The rules that constrain the screens:
   does not check the sentence.
 - **A peer's boundary is never shown before its handshake.** Before contact a laboratory shows
   only the four checks that are about to run.
+- **The outcome sentence is keyed on the check that stopped the handshake** (`reasonOf`), never a
+  constant per outcome: a peer blocked at the proof does not read "running an unapproved version",
+  and a DECLINED peer's line interpolates its own counter-proposal against the passport's ceiling.
+  Where there is no template for the case, the engine's own `diagnostic.reason` is rendered
+  instead of a sentence of ours.
+- **The model endpoint is "verified" because the node called it.** `agent.model.call` carries the
+  endpoint's digest and signer binding; with no such span there is no claim to make.
+- **Span names are the ones in `packages/receipts/src/attributes.ts`**, in the fixtures too. There
+  is no `psi.round` receipt (a round is an `egress.message` carrying a `PsiRound`; `psi.run` is
+  written once, when the run is over) and no `agent.records.read` (what was read is the
+  `agent.notes_read` attribute on `agent.model.call`).
 - **BLOCKED says what crossed.** "Stopped before any data moved", never "nothing crossed": the
   handshake metadata did cross (ADR-008).
 - **The answer is never re-bounded.** `AnswerCard` renders the gateway's own band or its
@@ -162,30 +198,31 @@ fact:
 
 | Type | What the node must serve | Source |
 |---|---|---|
-| `SessionEvent[]` | the session timeline, one entry per receipt, ordered, with a plain-language summary **the node derives** | every receipt's timestamp + span name |
-| `SessionSummary[]` | the sessions list | session bundle manifests |
+| `SessionReceipt[]` | one entry per receipt this node wrote, ordered by end time then span id: `spanId`, `name` verbatim, `at` (ISO 8601 UTC), and `peer` / `outcome` / `schema` / `direction` where the span has them. **No text, no state.** | the receipt bundle |
+| `SessionSummary[]` | the sessions list: `end` (`range` / `suppressed` / `none`) and the `outcomes` counts, because a session with three laboratories has three outcomes and one result | session bundle manifests |
 | `VerifyCheck[]` | the ten steps and their state | `verify`'s own step ids |
 | `ReceiptGroup[]` | receipts grouped by act, attributes verbatim | the receipt bundle |
 | `BoundarySlot[]` | the values in the boundary sentence | the signed Cedar set |
 
-The frontend never composes a summary sentence itself. If the node cannot supply one, the
-component renders its absence — the same rule the audit board was built on.
+The sentences are this frontend's (`sessionEventsOf` + `src/copy/product.ts`), not the node's. A
+span name the frontend has no template for is rendered raw — a node that starts writing a new span
+never needs a frontend release before it can tell the truth.
 
 ### Components — for SUP-1312
 
 | Component | File | Data |
 |---|---|---|
-| `SessionRoom` | `components/room/SessionRoom.tsx` | `BoardState` + `SessionEvent[]` |
+| `SessionRoom` | `components/room/SessionRoom.tsx` | `BoardState` + `SessionEvent[]` (from `sessionEventsOf(receipts, act)`) |
 | `Perimeter`, `PerimeterHead/Body/Boundary` | `components/room/Perimeter.tsx` | tone, state, label |
 | `AgentOrb`, `Agent` | `components/room/AgentOrb.tsx` | `waiting | thinking | settled` |
 | `SealedTile` | `components/room/SealedTile.tsx` | `PerimeterItem` |
 | `EnvelopeChip` | `components/room/EnvelopeChip.tsx` | `CrossingMessage` |
 | `FourChecks` | `components/room/FourChecks.tsx` | `HandshakeStep[]` via `checkStatesOf` |
 | `Channel` | `components/room/Channel.tsx` | derived by `channelStateOf` |
-| `PeerPerimeter` | `components/room/PeerPerimeter.tsx` | `PeerHandshake` |
+| `PeerPerimeter` | `components/room/PeerPerimeter.tsx` | `PeerHandshake` + `reasonOf(peer, passport.scope)` |
 | `SealedExchange` | `components/room/SealedExchange.tsx` | `PsiState` |
 | `AnswerCard` | `components/room/AnswerCard.tsx` | `CohortResultState` |
-| `SessionTimeline` | `components/room/SessionTimeline.tsx` | `SessionEvent[]` |
+| `SessionTimeline` | `components/room/SessionTimeline.tsx` | `SessionEvent[]` — rows with no `text` render their span name raw |
 | `ActHeader`, `SessionTopBar` | `components/room/…` | `ActId`, `SessionHeaderState` |
 | `OrganizationConsole` | `components/console/OrganizationConsole.tsx` | `NodeSummary`, `BoundarySlot[]`, Cedar text, peers |
 | `BoundarySentence`, `PolicySource`, `PeerTable`, `SessionsList` | `components/console/…` | as above |

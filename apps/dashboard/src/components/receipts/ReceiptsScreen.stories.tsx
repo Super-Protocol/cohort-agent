@@ -40,7 +40,7 @@ const meta = {
     pinnedNote: 'pinned 26 Dec, before the session opened',
     checks: verifyChecks,
     groups: receiptGroups,
-    selectedId: 's3',
+    selectedId: 's6',
   },
 } satisfies Meta<typeof ReceiptsScreen>;
 

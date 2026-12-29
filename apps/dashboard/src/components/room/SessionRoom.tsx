@@ -3,15 +3,15 @@ import { Identifier } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import { type ActId, channelStateOf, type SessionEvent } from '@/lib/room';
+import { type ActId, channelStateOf, checkStatesOf, markOf, reasonOf, type SessionEvent } from '@/lib/room';
 import type { BoardState, CrossingMessage, NodeSummary, PeerHandshake } from '@/lib/session';
 import { ActHeader } from './ActHeader';
 import { Agent } from './AgentOrb';
 import { AnswerCard } from './AnswerCard';
 import { Channel } from './Channel';
 import { EnvelopeChip } from './EnvelopeChip';
-import { checkStatesOf, FourChecks } from './FourChecks';
-import { markOf, PeerPerimeter } from './PeerPerimeter';
+import { FourChecks } from './FourChecks';
+import { PeerPerimeter } from './PeerPerimeter';
 import { Perimeter, PerimeterBody, PerimeterBoundary, PerimeterHead } from './Perimeter';
 import { SealedExchange } from './SealedExchange';
 import { SealedTile } from './SealedTile';
@@ -107,7 +107,7 @@ export function SessionRoom({ board, events, title, subtitle, elapsed, running =
               <PeerPerimeter
                 key={peer.peer.hostname}
                 peer={peer}
-                reason={reasonOf(peer)}
+                reason={reasonOf(peer, board.passport?.scope)}
                 showIntro={index === 0}
                 details={<PeerDetails peer={peer} />}
                 footnote={compactPeers && peer.outcome === 'ADMITTED' ? product.sealed.responderNote : undefined}
@@ -267,7 +267,14 @@ function SelfColumn({ self, board, act }: { self?: NodeSummary; board: BoardStat
             answer act the frame has the answer to carry. */}
         {thinking ? (
           <div className="@max-stage/room:hidden grid grid-cols-2 gap-4 *:min-w-0">
-            <Dependency title={product.agent.modelEndpoint} note={product.agent.modelEndpointNote} verified />
+            {/* Verified because the node made the call, not because the screen
+                says so: `agent.model.call` carries the endpoint's digest and
+                signer binding, and without the span there is nothing to claim. */}
+            <Dependency
+              title={product.agent.modelEndpoint}
+              note={product.agent.modelEndpointNote}
+              verified={perimeter?.modelCall !== undefined}
+            />
             <Dependency title={product.agent.recordsService} note={product.agent.recordsServiceNote} />
           </div>
         ) : null}
@@ -324,13 +331,6 @@ function PeerDetails({ peer }: { peer: PeerHandshake }) {
       {peer.spanId ? <Identifier value={peer.spanId} kind="spanId" size="sm" tone="muted" /> : null}
     </div>
   );
-}
-
-function reasonOf(peer: PeerHandshake): string {
-  if (peer.outcome === 'ADMITTED') return product.outcome.admitted.line;
-  if (peer.outcome === 'DECLINED') return product.outcome.declined.line;
-  if (peer.outcome === 'BLOCKED') return product.outcome.blocked.line;
-  return product.outcome.waiting.line;
 }
 
 function ruleOf(node: NodeSummary): string {

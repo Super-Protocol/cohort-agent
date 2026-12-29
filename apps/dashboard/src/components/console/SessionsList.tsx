@@ -1,4 +1,3 @@
-import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { SessionSummary } from '@/lib/room';
@@ -30,6 +29,7 @@ export function SessionsList({ sessions, className }: { sessions: readonly Sessi
               <tr className="bg-surface-2 text-eyebrow uppercase text-faint-foreground">
                 <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.session}</th>
                 <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.participants}</th>
+                <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.result}</th>
                 <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.outcome}</th>
                 <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.verdict}</th>
                 <th className="px-4 py-3 text-left font-semibold">{product.console.sessionColumns.when}</th>
@@ -43,7 +43,10 @@ export function SessionsList({ sessions, className }: { sessions: readonly Sessi
                   </th>
                   <td className="px-4 py-3 text-muted-foreground">{session.participants.join(' · ')}</td>
                   <td className="px-4 py-3">
-                    <OutcomeBadge outcome={session.outcome} />
+                    <SessionEnd end={session.end} />
+                  </td>
+                  <td className="px-4 py-3 text-muted-foreground tabular-nums">
+                    {session.outcomes.admitted} · {session.outcomes.declined} · {session.outcomes.blocked}
                   </td>
                   <td className="px-4 py-3">
                     {session.verdict ? (
@@ -73,5 +76,29 @@ export function SessionsList({ sessions, className }: { sessions: readonly Sessi
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * What the session itself produced.
+ *
+ * A session with three laboratories has three handshake outcomes and one
+ * result, so this column is the session's own end state and the outcomes live
+ * in the column beside it as counts (CTO, 2026-12-29).
+ */
+function SessionEnd({ end }: { end: SessionSummary['end'] }) {
+  return (
+    <span
+      className={cn(
+        'rounded-md border px-2 py-1 text-xs font-semibold',
+        end === 'range'
+          ? 'border-admitted-border bg-admitted-surface text-admitted'
+          : end === 'suppressed'
+            ? 'border-declined-border bg-declined-surface text-declined'
+            : 'border-border bg-surface-2 text-muted-foreground',
+      )}
+    >
+      {product.console.sessionEnd[end]}
+    </span>
   );
 }

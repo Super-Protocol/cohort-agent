@@ -11,7 +11,16 @@
  * drew the sponsor as a perimeter.
  */
 
-import type { BoundarySlot, ReceiptGroup, SessionEvent, SessionSummary, VerifyCheck } from '@/lib/room';
+import {
+  type ActId,
+  type BoundarySlot,
+  type ReceiptGroup,
+  type SessionEvent,
+  type SessionReceipt,
+  type SessionSummary,
+  sessionEventsOf,
+  type VerifyCheck,
+} from '@/lib/room';
 import type { BoardState, PeerHandshake } from '@/lib/session';
 import {
   admittedPeer,
@@ -21,6 +30,7 @@ import {
   boardQuestion,
   boardResult,
   declinedPeer,
+  labC,
   longTextClinic,
   passport,
   pharma,
@@ -38,6 +48,37 @@ export const requesterPeer: PeerHandshake = {
   ],
   outcome: 'ADMITTED',
   spanId: '0b77c412',
+};
+
+/**
+ * The two BLOCKED cases that are not a version mismatch.
+ *
+ * They exist because the outcome sentence is keyed on the check that stopped
+ * the handshake: without them the story could not show that a peer blocked at
+ * the proof does not read "running an unapproved version".
+ */
+export const blockedAtEvidence: PeerHandshake = {
+  peer: labC,
+  steps: [
+    { id: 'evidence', state: 'fail', detail: 'bundle older than the maximum age' },
+    { id: 'chain', state: 'skipped' },
+    { id: 'digest', state: 'skipped' },
+    { id: 'boundary', state: 'skipped' },
+  ],
+  outcome: 'BLOCKED',
+  spanId: '7d02ac19',
+};
+
+export const blockedAtChain: PeerHandshake = {
+  peer: labC,
+  steps: [
+    { id: 'evidence', state: 'pass' },
+    { id: 'chain', state: 'fail', detail: 'no path to a pinned root' },
+    { id: 'digest', state: 'skipped' },
+    { id: 'boundary', state: 'skipped' },
+  ],
+  outcome: 'BLOCKED',
+  spanId: '31b9e740',
 };
 
 const withRequester = (board: BoardState): BoardState => ({
@@ -105,30 +146,99 @@ export const roomLongText: BoardState = {
 
 /* ------------------------------------------------------------------ timeline */
 
-const EVENTS: Omit<SessionEvent, 'state'>[] = [
-  { id: 'e1', at: '20:39:04', text: 'Pharma and the clinic verified each other', receipt: 'handshake.outcome' },
-  { id: 'e2', at: '20:39:12', text: 'Pharma asked for a cohort count', receipt: 'egress.message · CohortCriteria' },
-  { id: 'e3', at: '20:41:03', text: 'The clinic’s agent read its own notes', receipt: 'agent.model.call × 86' },
-  { id: 'e4', at: '20:41:50', text: 'Three laboratories answered', receipt: 'handshake.outcome × 3' },
-  { id: 'e5', at: '20:43:18', text: 'The clinic and Lab A counted the overlap', receipt: 'psi.round × 2' },
+/**
+ * The clinic's own receipts, in the order it wrote them.
+ *
+ * Span names are the ones in `packages/receipts/src/attributes.ts` and nothing
+ * else: there is no `psi.round` receipt (a round is an `egress.message` carrying
+ * a `PsiRound`, and `psi.run` is written once when the run is over), and no
+ * `agent.records.read` (what the agent read is the `agent.notes_read` attribute
+ * on `agent.model.call`). A fixture that invented a span would be a story
+ * rehearsing a screen the node cannot drive.
+ */
+const repeat = (times: number, make: (index: number) => SessionReceipt): SessionReceipt[] =>
+  Array.from({ length: times }, (_, index) => make(index));
+
+export const sessionReceipts: SessionReceipt[] = [
+  { spanId: 'a1', name: 'policy.loaded', at: '2026-12-28T20:39:01Z' },
+  { spanId: 'a2', name: 'handshake.peer.tls', at: '2026-12-28T20:39:02Z', peer: 'Pharma' },
+  { spanId: 'a3', name: 'handshake.peer.evidence', at: '2026-12-28T20:39:03Z', peer: 'Pharma' },
+  { spanId: 'a4', name: 'handshake.outcome', at: '2026-12-28T20:39:04Z', peer: 'Pharma', outcome: 'ADMITTED' },
   {
-    id: 'e6',
-    at: '20:43:40',
-    text: 'Pharma received a range, and nothing else',
-    receipt: 'egress.message · CohortResult',
+    spanId: 'a5',
+    name: 'egress.message',
+    at: '2026-12-28T20:39:12Z',
+    peer: 'Pharma',
+    schema: 'CohortCriteria',
+    direction: 'in',
+  },
+  { spanId: 'a6', name: 'agent.plan', at: '2026-12-28T20:40:58Z' },
+  ...repeat(3, (index) => ({ spanId: `b${index}`, name: 'agent.tool.call', at: `2026-12-28T20:41:0${index}Z` })),
+  ...repeat(86, (index) => ({ spanId: `c${index}`, name: 'agent.model.call', at: '2026-12-28T20:41:02Z' })),
+  { spanId: 'a7', name: 'agent.conclusion', at: '2026-12-28T20:41:03Z' },
+  { spanId: 'a8', name: 'handshake.outcome', at: '2026-12-28T20:41:48Z', peer: 'Lab A', outcome: 'ADMITTED' },
+  { spanId: 'a9', name: 'handshake.outcome', at: '2026-12-28T20:41:49Z', peer: 'Lab B', outcome: 'DECLINED' },
+  { spanId: 'a10', name: 'handshake.outcome', at: '2026-12-28T20:41:50Z', peer: 'Lab C', outcome: 'BLOCKED' },
+  {
+    spanId: 'a11',
+    name: 'egress.message',
+    at: '2026-12-28T20:42:10Z',
+    peer: 'Lab A',
+    schema: 'LabRequest',
+    direction: 'out',
+  },
+  {
+    spanId: 'a12',
+    name: 'egress.message',
+    at: '2026-12-28T20:43:10Z',
+    peer: 'Lab A',
+    schema: 'PsiRound',
+    direction: 'out',
+  },
+  {
+    spanId: 'a13',
+    name: 'egress.message',
+    at: '2026-12-28T20:43:14Z',
+    peer: 'Lab A',
+    schema: 'PsiRound',
+    direction: 'out',
+  },
+  { spanId: 'a14', name: 'psi.run', at: '2026-12-28T20:43:18Z', peer: 'Lab A' },
+  {
+    spanId: 'a15',
+    name: 'egress.message',
+    at: '2026-12-28T20:43:40Z',
+    peer: 'Pharma',
+    schema: 'CohortResult',
+    direction: 'out',
   },
 ];
 
-/** The rail with `now` on the nth entry (0-based). */
-export function sessionEvents(now: number): SessionEvent[] {
-  return EVENTS.map((event, index) => ({
-    ...event,
-    state: index < now ? 'done' : index === now ? 'now' : 'next',
-  }));
+/** The receipts a session had written by the time it reached `act`. */
+export function receiptsAt(act: ActId): SessionReceipt[] {
+  const last: Record<ActId, string> = {
+    opening: 'a4',
+    question: 'a7',
+    laboratories: 'a10',
+    exchange: 'a14',
+    answer: 'a15',
+    proof: 'a15',
+  };
+  const index = sessionReceipts.findIndex((receipt) => receipt.spanId === last[act]);
+  return sessionReceipts.slice(0, index + 1);
 }
 
-/** A session that has only just opened: one entry done, five ahead. */
-export const eventsEarly = sessionEvents(1);
+/** The rail as the Session Room renders it, at the act the board is in. */
+export const eventsAt = (act: ActId): SessionEvent[] => sessionEventsOf(receiptsAt(act), act);
+
+/** A session that has only just opened: one receipt written, five acts ahead. */
+export const eventsEarly = sessionEventsOf(sessionReceipts.slice(0, 1), 'opening');
+
+/** A span name this release has no sentence for: rendered raw, never guessed. */
+export const eventsUnknownSpan = sessionEventsOf(
+  [...receiptsAt('question'), { spanId: 'z1', name: 'agent.rehearsal', at: '2026-12-28T20:41:05Z' }],
+  'question',
+);
 
 /* ------------------------------------------------------------------- console */
 
@@ -167,7 +277,8 @@ export const sessions: SessionSummary[] = [
   {
     id: '3f1c7a9b4e2d6058',
     participants: ['Pharma', 'Clinic', 'Lab A', 'Lab B', 'Lab C'],
-    outcome: 'ADMITTED',
+    end: 'range',
+    outcomes: { admitted: 2, declined: 1, blocked: 1 },
     verdict: 'VERIFIED',
     startedAt: '28 Dec 2026, 20:39 UTC',
     duration: '4 m 38 s',
@@ -175,7 +286,8 @@ export const sessions: SessionSummary[] = [
   {
     id: '9d04b1c62e7a3f85',
     participants: ['Pharma', 'Clinic', 'Lab B'],
-    outcome: 'DECLINED',
+    end: 'suppressed',
+    outcomes: { admitted: 2, declined: 0, blocked: 0 },
     verdict: 'VERIFIED',
     startedAt: '27 Dec 2026, 11:02 UTC',
     duration: '1 m 12 s',
@@ -183,7 +295,8 @@ export const sessions: SessionSummary[] = [
   {
     id: 'c7e2a05b93d16f4a',
     participants: ['Pharma', 'Clinic', 'Lab C'],
-    outcome: 'BLOCKED',
+    end: 'none',
+    outcomes: { admitted: 1, declined: 0, blocked: 1 },
     verdict: 'INCOMPLETE',
     startedAt: '27 Dec 2026, 09:48 UTC',
     duration: '0 m 41 s',
@@ -213,52 +326,58 @@ export const receiptGroups: ReceiptGroup[] = [
   {
     title: 'The four checks',
     spans: [
-      { id: 's1', name: 'handshake.peer.evidence', detail: 'Clinic → Pharma', duration: '312 ms' },
-      { id: 's2', name: 'handshake.policy.evaluate', detail: 'Clinic', duration: '8 ms' },
+      { id: 's1', name: 'handshake.peer.tls', detail: 'Clinic → Lab A · channel pinned', duration: '41 ms' },
+      { id: 's2', name: 'handshake.peer.evidence', detail: 'Clinic → Lab A · proof verified', duration: '312 ms' },
+      { id: 's3', name: 'handshake.peer.digest', detail: 'Clinic → Lab A · version approved', duration: '2 ms' },
+      { id: 's4', name: 'handshake.peer.identity', detail: 'Clinic → Lab A · identity confirmed', duration: '6 ms' },
+      { id: 's5', name: 'handshake.policy.evaluate', detail: 'Clinic · requester side', duration: '8 ms' },
       {
-        id: 's3',
+        id: 's6',
         name: 'handshake.outcome',
         detail: 'Clinic → Lab A · ADMITTED',
         duration: '4 ms',
+        /* The attributes `handshake.outcome` actually carries
+           (apps/node/src/handshake/outbound-handshake.service.ts). There is no
+           "decided by" attribute, and a screen that showed one would be
+           inventing a field. */
         attributes: [
-          { label: 'Peer', value: 'Lab A' },
-          { label: 'Outcome', value: 'ADMITTED', kind: 'outcome' },
-          { label: 'Decided by', value: 'Both engines, same request' },
+          { label: 'outcome', value: 'ADMITTED', kind: 'outcome' },
+          { label: 'stage', value: 'boundary' },
+          { label: 'reason', value: 'both boundaries permit' },
+          { label: 'side', value: 'requester' },
+          { label: 'peer.hostname', value: 'lab-a.conf-apps.superprotocol.dev' },
           {
-            label: 'Approved version',
-            value: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+            label: 'exchange.hash',
+            value: 'c0a81f47b29d6e35a7140b8c2d9e6f3148a05b7c2e9d4f61038a5b2c7d9e0f41',
             kind: 'identifier',
           },
-          { label: 'Boundary', value: 'c41d9a77e2b35f08a6d1c4b2e9f70a35', kind: 'identifier' },
-          { label: 'Span', value: '4c1a7e93', kind: 'identifier' },
-          { label: 'At', value: '20:41:50.184 UTC' },
+          { label: 'span', value: '4c1a7e93', kind: 'identifier' },
         ],
       },
-      { id: 's4', name: 'handshake.outcome', detail: 'Clinic → Lab B · DECLINED', duration: '6 ms' },
-      { id: 's5', name: 'handshake.outcome', detail: 'Clinic → Lab C · BLOCKED', duration: '3 ms' },
+      { id: 's7', name: 'handshake.outcome', detail: 'Clinic → Lab B · DECLINED', duration: '6 ms' },
+      { id: 's8', name: 'handshake.outcome', detail: 'Clinic → Lab C · BLOCKED', duration: '3 ms' },
     ],
   },
   {
     title: 'The agent, inside the perimeter',
     spans: [
-      { id: 's6', name: 'agent.model.call', detail: 'Clinic · 86 calls · hashes only', duration: '1 m 42 s' },
-      { id: 's7', name: 'agent.records.read', detail: 'Clinic · 2140 notes · over MCP', duration: '12 s' },
+      { id: 's9', name: 'agent.plan', detail: 'Clinic · plan hash only', duration: '2 s' },
+      { id: 's10', name: 'agent.tool.call', detail: 'Clinic · 3 calls · argument and result hashes', duration: '12 s' },
+      { id: 's11', name: 'agent.model.call', detail: 'Clinic · 86 calls · notes read: 2140', duration: '1 m 42 s' },
+      { id: 's12', name: 'agent.conclusion', detail: 'Clinic · conclusion hash · needs-lab', duration: '1 ms' },
     ],
   },
   {
     title: 'The sealed exchange',
-    spans: [
-      { id: 's8', name: 'psi.round', detail: 'Clinic ↔ Lab A · round 1', duration: '420 ms' },
-      { id: 's9', name: 'psi.round', detail: 'Clinic ↔ Lab A · round 2', duration: '390 ms' },
-      { id: 's10', name: 'psi.result', detail: 'Clinic · cardinality only', duration: '2 ms' },
-    ],
+    spans: [{ id: 's13', name: 'psi.run', detail: 'Clinic · client side · cardinality only', duration: '2 s' }],
   },
   {
     title: 'What crossed',
     spans: [
-      { id: 's11', name: 'egress.message', detail: 'CohortCriteria · Pharma → Clinic', duration: '—' },
-      { id: 's12', name: 'egress.message', detail: 'LabRequest · Clinic → Lab A', duration: '—' },
-      { id: 's13', name: 'egress.message', detail: 'CohortResult · Clinic → Pharma', duration: '—' },
+      { id: 's14', name: 'egress.message', detail: 'CohortCriteria · Pharma → Clinic', duration: '—' },
+      { id: 's15', name: 'egress.message', detail: 'LabRequest · Clinic → Lab A', duration: '—' },
+      { id: 's16', name: 'egress.message', detail: 'PsiRound · Clinic ↔ Lab A · 2 messages', duration: '—' },
+      { id: 's17', name: 'egress.message', detail: 'CohortResult · Clinic → Pharma', duration: '—' },
     ],
   },
 ];
