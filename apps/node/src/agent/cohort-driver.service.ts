@@ -53,6 +53,7 @@ import { SessionStateService } from './session-state.service.js';
 export class CohortDriverService implements OnApplicationBootstrap, OnApplicationShutdown {
   readonly #logger = new Logger(CohortDriverService.name);
   #opening: Promise<void> | null = null;
+  #acting = false;
   #stopped = false;
   #readinessAttempts = 0;
   #handshakeAttempts = 0;
@@ -81,12 +82,30 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   onApplicationBootstrap(): void {
     if (!this.pharma.hasBrief) return;
     if (this.config.driver.autostart === false) return;
+    void this.startOpeningAct();
+  }
+
+  /**
+   * Start the opening act and keep the promise where shutdown can wait for it.
+   *
+   * The one way an act is started, so that every act is one shutdown waits on.
+   * The console starts one too (SUP-1313), and a promise it held itself would be
+   * a session abandoned mid-handshake when the Pod goes down — with the last
+   * receipts of it never reaching the signed bundle, which is the one failure a
+   * reader of that bundle could not account for.
+   *
+   * Overwriting the previous promise is safe because {@link acting} is what a
+   * caller checks first: an act is in flight or it is not, and the settled one it
+   * replaces has nothing left to wait for.
+   */
+  startOpeningAct(): Promise<void> {
     this.#opening = this.openingAct().then(
       () => undefined,
       (cause: unknown) => {
         this.#logger.error(`the opening act did not complete: ${messageOf(cause)}`);
       },
     );
+    return this.#opening;
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -94,7 +113,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     await this.#opening;
   }
 
-  /** Whatever the bootstrap started, for a suite that wants to wait for it. */
+  /** The act in flight, whoever started it; what shutdown waits on. */
   get opening(): Promise<void> | null {
     return this.#opening;
   }
@@ -135,17 +154,36 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * one peer must not stop the others, and each one's outcome is logged under its own name.
    */
   async openingAct(): Promise<readonly OpeningOutcome[]> {
-    const outcomes: OpeningOutcome[] = [];
-    for (const organization of this.pharma.brief.peerOrganizations) {
-      if (this.#stopped) break;
-      try {
-        outcomes.push(await this.open(organization));
-      } catch (cause) {
-        this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
-        outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
+    this.#acting = true;
+    try {
+      const outcomes: OpeningOutcome[] = [];
+      for (const organization of this.pharma.brief.peerOrganizations) {
+        if (this.#stopped) break;
+        try {
+          outcomes.push(await this.open(organization));
+        } catch (cause) {
+          this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
+          outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
+        }
       }
+      return outcomes;
+    } finally {
+      this.#acting = false;
     }
-    return outcomes;
+  }
+
+  /**
+   * Whether an opening act is running right now.
+   *
+   * One flag for both ways in — the bootstrap's and the console's (SUP-1313) — so
+   * a console that offers "start a session" refuses a second act over the top of a
+   * running one instead of driving the same brief against the same laboratories
+   * twice. Read rather than derived from {@link opening}: a promise does not
+   * report whether it has settled, and a caller that attached a handler to find
+   * out would be told "running" for a tick after it had finished.
+   */
+  get acting(): boolean {
+    return this.#acting;
   }
 
   /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
