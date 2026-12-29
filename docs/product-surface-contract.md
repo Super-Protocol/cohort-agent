@@ -43,9 +43,10 @@ Three consequences a reader of the code will meet:
 - The two `forbid` slots of the boundary sentence carry the Cedar context attribute they are keyed
   on (`rawRecords`, `freeText`), not a noun. The console reads the noun for those two slot ids out
   of `product.ts`, the same way it reads every other word on that screen.
-- `SessionSummary` on the wire carries `startedAt` (ISO 8601) and `durationMs`. The
-  `startedAt` / `duration` of `SessionSummary` in `room.ts` are the *rendered* forms the frontend
-  derives from them.
+- `SessionSummary` on the wire carries the session's window as two instants, `startedAt` and an
+  optional `endedAt`. The `startedAt` / `duration` of `SessionSummary` in `room.ts` are the
+  *rendered* forms the frontend derives: elapsed-so-far is `observedAt - startedAt`, and a finished
+  session's length is `endedAt - startedAt`.
 
 ## Rule 2 — a console write cannot change a signed document
 
@@ -133,6 +134,13 @@ built around a single row would have to be rebuilt the first time a node outlive
 - `participants` is this organization plus every peer a handshake of this session reached, in pack
   order — not the peers the pack approves. A row naming an organization that was never asked would
   say it took part in a collaboration it knows nothing about.
+- `endedAt` is the `at` of the `egress.message` receipt that carried the result out — read off the
+  receipts like everything else, not timed. Absent on a session that has produced no result, and
+  absent on the side that **received** one: a receipt is written when something leaves, so the
+  sponsor's node times the arrival of nothing, and serving its own last receipt instead would be a
+  window this node measured rather than observed. There is deliberately no `durationMs`: one
+  computed from the node's clock kept growing after the session had produced its answer, so a
+  finished row read a longer duration on every poll.
 - **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
   that reported its own session VERIFIED would be asserting the one thing the whole proof surface
   exists not to take on trust. The console fills that column from a `verify` run.
@@ -141,7 +149,8 @@ built around a single row would have to be rebuilt the first time a node outlive
 
 `policy` is the same `nodePolicyViewSchema` the board reads, so the console and the board cannot
 disagree about which set is loaded; `source` is the officer's own `.cedar` text, comments included,
-read from the directory the node loaded; `slots` is the sentence.
+read from the directory the node loaded, one entry per file in file-name order; `slots` is the
+sentence.
 
 The slots are read off **Cedar's own JSON form of each policy** — the form the meaning hash is taken
 over (`boundarySlotsOf` in `packages/boundary/src/boundary-slots.ts`). Reading the text with a
@@ -158,10 +167,12 @@ signed. The AST moves exactly when the meaning hash does.
 
 What it deliberately does not do is interpret. A set whose shape it has no slot for yields fewer
 slots and the console renders the sentence with the parts it has — which is exactly why the Cedar
-text sits beside the sentence on that screen. Two shapes it is explicitly careful about: a floor a
+text sits beside the sentence on that screen. Three shapes it is explicitly careful about: a floor a
 `forbid` sets is no floor at all (`within-passport-floor` is a ceiling on the delegation, not a
-permission), and a `context.rawRecords` that is an operand of a comparison is a value being compared
-and forbids nothing.
+permission); a `context.rawRecords` that is an operand of a comparison is a value being compared and
+forbids nothing; and neither of Cedar's two negations is read — an `unless { … }` condition is
+skipped and a `!` node is not descended into, because a fact read out of either says the opposite of
+what the policy means. No committed set uses `!`; the officer writes these files.
 
 ### `POST /internal/console/boundary/proposals`
 
@@ -213,6 +224,22 @@ deliberately so. They are listed here because a reader of that table will come l
 
 The receipt stream is deliberately *not* those attributes: it carries the four a
 sentence may interpolate, and the Receipts view reads the bundle for the rest.
+
+## Where SUP-1312 aligns to this
+
+`packages/schemas/src/console.ts` is the node contract; the frontend aligns to it, not the other way
+round (CTO, 2026-12-29). The points where the `feature/SUP-1312-product-frontend` branch's own
+`product.ts` differs, and what wins:
+
+| The frontend branch has | This contract | Why |
+|---|---|---|
+| `GET /internal/session/verify` | no such endpoint | A node does not report its own verdict; `cohort-agent verify --json` does. |
+| a per-receipt `attributes` and `durationMs` on the stream | the four attributes a sentence may interpolate | The attributes a reader can re-hash are the signed bytes of the bundle, which is what the Receipts view reads. |
+| `cedarSource` | `source[]`, one entry per file | A policy set is several files and a reviewer reads each under its own name. |
+| a peer's last request off an `egress.message` | `lastRequest` on `GET /internal/console/peers` | It is what *this node admitted*, not a value read off a message. |
+| `durationMs` on a sessions row | `endedAt?` | A duration from the node's clock grows after the session has ended. |
+
+Only one of the two schema files reaches `main`.
 
 ## What is unchanged
 

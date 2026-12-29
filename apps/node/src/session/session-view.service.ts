@@ -148,7 +148,7 @@ export class SessionViewService {
     return sessionListSchema.parse({
       version: '1',
       observedAt: now.toISOString(),
-      sessions: startedAt === null ? [] : [this.#summary(startedAt, now)],
+      sessions: startedAt === null ? [] : [this.#summary(startedAt)],
     });
   }
 
@@ -177,8 +177,12 @@ export class SessionViewService {
    * outcomes and one result (CTO, 2026-12-29). The result is read off the message
    * that crossed, in the framing the egress gateway produced it in — a `range` or a
    * suppression marker — so nothing here re-bounds anything.
+   *
+   * The window is `startedAt` / `endedAt`, both read off receipts. How long the
+   * session has been running is `observedAt - startedAt`, which the reader of this
+   * document already has, so no duration is served.
    */
-  #summary(startedAt: Date, now: Date): SessionSummary {
+  #summary(startedAt: Date): SessionSummary {
     const crossed = this.agent.latestCohortResult();
     const outcomes = { admitted: 0, declined: 0, blocked: 0 };
     for (const outcome of this.projection.outcomes) {
@@ -194,8 +198,25 @@ export class SessionViewService {
       end: crossed === null ? 'none' : crossed.result.cohortSize.kind,
       outcomes,
       startedAt: startedAt.toISOString(),
-      durationMs: Math.max(0, now.getTime() - startedAt.getTime()),
+      ...optional('endedAt', this.#endedAt()),
     };
+  }
+
+  /**
+   * When this session reached its end: the `at` of the `egress.message` receipt
+   * that carried the result out.
+   *
+   * Read off the receipt log rather than timed, like everything else on this
+   * surface. Absent on a session that has produced no result, and absent on the
+   * side that **received** one — a receipt is written when something leaves, so
+   * the sponsor's node has nothing that times the arrival. The alternative, its
+   * own last receipt, would be a window this node measured instead of observed.
+   */
+  #endedAt(): string | undefined {
+    return this.projection.receipts
+      .filter((receipt) => receipt.name === 'egress.message' && receipt.schema === COHORT_RESULT)
+      .at(-1)
+      ?.at.toISOString();
   }
 
   /**
@@ -484,6 +505,9 @@ function assessmentViewOf(assessment: CohortAssessment): AgentAssessmentView {
 
 /** The A2A message that carries one round, as `message.schema` names it. */
 const PSI_ROUND: SchemaName = 'PsiRound';
+
+/** The A2A message a session's answer crosses in, which is what ends the session. */
+const COHORT_RESULT: SchemaName = 'CohortResult';
 
 const INSIDE_LABEL = {
   note: 'Clinical notes read',

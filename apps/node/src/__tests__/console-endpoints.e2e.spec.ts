@@ -225,9 +225,11 @@ describe('the console and the receipt stream a product frontend reads', () => {
       expect(session?.participants).toEqual(['Clinic', 'Lab C']);
       expect(session?.outcomes).toEqual({ admitted: 0, declined: 0, blocked: 1 });
       // Nothing crossed, so the session has produced no answer — which is a state
-      // and not a failure.
+      // and not a failure — and the window has no end yet. How long it has been
+      // running is `observedAt - startedAt`, which the reader already has.
       expect(session?.end).toBe('none');
-      expect(session?.durationMs ?? -1).toBeGreaterThanOrEqual(0);
+      expect(session).not.toHaveProperty('endedAt');
+      expect(Date.parse(session?.startedAt ?? '')).not.toBeNaN();
     });
 
     it('answers a start on a node that asks nothing with the reason, not an error', async () => {

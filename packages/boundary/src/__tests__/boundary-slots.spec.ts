@@ -155,6 +155,23 @@ describe('the boundary slots', () => {
     expect(slots).toEqual([{ id: 'aggregate', value: 'aggregate', effect: 'permit', source: 'aggregates-not-ranges' }]);
   });
 
+  it('reads nothing out of a negated condition, the other way Cedar says the opposite', () => {
+    // The mirror of the `unless` case, inside one `when`. `!` is the shape no
+    // committed set uses, which is exactly why a reader has to refuse it: the
+    // officer writes these files, and a chip read out of a negation would name what
+    // the boundary excludes.
+    const slots = from(
+      `@id("not-ranges")
+       @summary("s")
+       permit (principal, action, resource)
+       when { context.outputKind == "aggregate" }
+       when { !(context.outputKind == "range") }
+       when { !(context.minSampleSize >= 1000) };`,
+    );
+
+    expect(slots).toEqual([{ id: 'aggregate', value: 'aggregate', effect: 'permit', source: 'not-ranges' }]);
+  });
+
   it('reads nothing out of a `forbid` that excludes its own condition', () => {
     // `forbid … unless { context.rawRecords }` forbids everything *but* raw
     // records. A sentence saying they never leave would be the exact inverse.

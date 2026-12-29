@@ -146,8 +146,22 @@ export const sessionSummarySchema = z
       })
       .strict(),
     startedAt: z.iso.datetime(),
-    /** Session start to the node's clock now, in milliseconds. */
-    durationMs: z.int().min(0),
+    /**
+     * When the session reached its end: the `at` of the `egress.message` receipt
+     * that carried the result out.
+     *
+     * The one fact about the window only this node holds, and the reason it is here
+     * rather than a duration: elapsed time is `observedAt - startedAt`, which the
+     * reader of this document already has, while a `durationMs` computed from the
+     * node's clock kept growing after the session had produced its answer — a row
+     * reading a longer duration on every poll of a session that ended minutes ago.
+     *
+     * Absent on a session that has produced no result, and absent on the side that
+     * **received** one: a receipt is written when something leaves, so the sponsor's
+     * node times the arrival of nothing. Serving the sponsor its own last receipt
+     * instead would be a window this node measured and did not observe.
+     */
+    endedAt: z.iso.datetime().optional(),
   })
   .strict();
 
@@ -276,7 +290,7 @@ export const consoleBoundarySchema = z
     observedAt: z.iso.datetime(),
     policy: nodePolicyViewSchema,
     slots: z.array(boundarySlotSchema),
-    /** The whole signed set, file by file, in the manifest's order. */
+    /** The whole signed set, file by file, in file-name order. */
     source: z.array(policySourceFileSchema),
     /** Changes asked for on this deployment and not yet signed, newest first. */
     proposals: z.array(boundaryProposalSchema),

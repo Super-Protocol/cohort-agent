@@ -202,18 +202,30 @@ function conditions(policy: LoadedPolicy): unknown[] {
     .filter((body) => body !== undefined);
 }
 
-/** Every expression node of every condition, the condition bodies included. */
+/**
+ * Every positively asserted expression node of every `when` condition.
+ *
+ * `!` is not descended into, for the reason `conditions` skips `unless`: those are
+ * Cedar's two ways of negating, and a fact read out of either says the opposite of
+ * what the policy means. `permit … when { !(context.outputKind == "range") }`
+ * would otherwise put a `range` chip on the screen of a boundary that excludes
+ * exactly that. No committed set uses `!`, and the officer writes these files.
+ */
 function walk(policy: LoadedPolicy, visit: (node: unknown) => void): void {
   const pending: unknown[] = [...conditions(policy)];
   while (pending.length > 0) {
     const node = pending.pop();
     if (node === null || typeof node !== 'object') continue;
+    if (NOT in (node as Record<string, unknown>)) continue;
     visit(node);
     for (const value of Object.values(node as Record<string, unknown>)) {
       if (value !== null && typeof value === 'object') pending.push(value);
     }
   }
 }
+
+/** Cedar's JSON form of `!expr`: `{"!": {"arg": … }}`. */
+const NOT = '!';
 
 /** `{ "<op>": { left, right } }`, Cedar's shape for every binary operator. */
 function binary(node: unknown, operator: string): { left: unknown; right: unknown } | undefined {

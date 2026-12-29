@@ -344,7 +344,23 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
     // Pharma asked and three laboratories answered: every organization a handshake
     // of this session reached, in pack order, and none it did not.
     expect(session?.participants).toEqual(['Clinic', 'Pharma', 'Lab A', 'Lab B', 'Lab C']);
-    expect(session?.durationMs ?? -1).toBeGreaterThan(0);
+    // The window the row reports: when the session started and when it reached its
+    // end, both read off receipts rather than timed. `endedAt` is the `at` of the
+    // receipt that carried the result out, so it is the Clinic's own last crossing.
+    const released = clinic.node
+      .get(SessionViewService)
+      .receiptStream()
+      .receipts.filter((receipt) => receipt.schema === 'CohortResult')
+      .at(-1);
+    expect(session?.endedAt).toBe(released?.at);
+    expect(Date.parse(session?.endedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(session?.startedAt ?? ''));
+
+    // The sponsor received that same result, and times the arrival of nothing: a
+    // receipt is written when something leaves. Its row says the session produced a
+    // range and leaves the end of the window absent rather than inventing one.
+    const [sponsor] = pharma.node.get(SessionViewService).sessions().sessions;
+    expect(sponsor?.end).toBe('range');
+    expect(sponsor).not.toHaveProperty('endedAt');
   });
 
   it('serves the Clinic the answer it released and the count it is allowed to hold', () => {
