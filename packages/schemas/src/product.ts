@@ -72,9 +72,7 @@ export const sessionReceiptViewSchema = z
      * it. Values are strings because that is what a reader checks them as; the
      * screen decides how to render each label, and the node does not.
      */
-    attributes: z
-      .array(z.object({ label: z.string().min(1), value: z.string() }).strict())
-      .optional(),
+    attributes: z.array(z.object({ label: z.string().min(1), value: z.string() }).strict()).optional(),
   })
   .strict();
 
@@ -142,9 +140,7 @@ export const sessionSummaryViewSchema = z
     participants: z.array(z.string().min(1)),
     /** What the session produced: a band, a suppression, or nothing at all. */
     end: z.enum(['range', 'suppressed', 'none']),
-    outcomes: z
-      .object({ admitted: z.int().min(0), declined: z.int().min(0), blocked: z.int().min(0) })
-      .strict(),
+    outcomes: z.object({ admitted: z.int().min(0), declined: z.int().min(0), blocked: z.int().min(0) }).strict(),
     /** The verdict of the last `verify` over this session, when one has run. */
     verdict: z.enum(['VERIFIED', 'INCOMPLETE', 'NOT VERIFIED']).optional(),
     startedAt: z.iso.datetime(),
@@ -207,11 +203,17 @@ export const verifyRunSchema = z
      * run's own identification of what it trusted; nothing re-frames it for the
      * screen, which would make it a value the transcript beside it disagrees with.
      */
-    anchor: z
-      .object({ digest: z.string().min(1), pinnedAt: z.iso.datetime().optional() })
-      .strict(),
+    anchor: z.object({ digest: z.string().min(1), pinnedAt: z.iso.datetime().optional() }).strict(),
     /** What the bundle holds, for the line under the title. */
     counts: z.object({ receipts: z.int().min(0), nodes: z.int().min(0) }).strict(),
+    /**
+     * The bundle the run was given, as the command named it.
+     *
+     * It is in the transcript's prompt, so it is the run's own string rather
+     * than a path this screen composes: a prompt showing a directory the command
+     * did not read would be a transcript of something else.
+     */
+    bundlePath: z.string().min(1),
     checks: z.array(verifyCheckViewSchema),
     /** The transcript, in the camera form the CLI prints (SUP-1287). */
     transcript: z.array(verifyLineViewSchema),

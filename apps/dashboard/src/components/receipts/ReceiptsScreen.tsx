@@ -29,18 +29,42 @@ export function ReceiptsScreen({
   groups,
   selectedId,
   pinnedNote,
+  onSelect,
+  transcriptHref,
+  rerunNote,
+  downloadNote,
   className,
 }: {
-  verdict: Verdict;
-  anchor: string;
+  /**
+   * What `verify` concluded, or nothing at all.
+   *
+   * Absent until a run has happened: verify runs on a machine that was not part
+   * of the session, so a session can hold every receipt it will ever hold and
+   * still have no verdict. The receipts are shown either way; the banner says
+   * which of the two this is, and never draws a verdict nobody produced.
+   */
+  verdict?: Verdict;
+  anchor?: string;
   /** What this bundle is: receipts, nodes, when. Shown next to the title. */
-  anchorNote: string;
+  anchorNote?: string;
   /** When the anchor was pinned, which is the fact that makes it an anchor. */
-  pinnedNote: string;
+  pinnedNote?: string;
   checks: readonly VerifyCheck[];
   groups: readonly ReceiptGroup[];
   /** Which receipt is open in the third column. */
   selectedId: string;
+  /** Opens a receipt in the third column. Absent where the screen is a picture. */
+  onSelect?: (id: string) => void;
+  /** Where the run's own transcript is, in the camera form the CLI printed it. */
+  transcriptHref?: string;
+  /**
+   * Why this screen cannot re-run verify. Its presence disables the action, and
+   * it is the honest answer: verify runs on a machine that was not part of the
+   * session, which is what makes its verdict worth anything.
+   */
+  rerunNote?: string;
+  /** Why the bundle is downloaded from the node. Its presence disables the action. */
+  downloadNote?: string;
   className?: string;
 }) {
   const selected = groups.flatMap((group) => group.spans).find((span) => span.id === selectedId);
@@ -51,18 +75,30 @@ export function ReceiptsScreen({
         <span className="text-base font-semibold">{product.app.name}</span>
         <span className="min-w-0 border-l border-border pl-6">
           <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
-          <span className="block truncate text-xs text-muted-foreground">{anchorNote}</span>
+          <span className="block truncate text-xs text-muted-foreground">{anchorNote ?? product.receipts.noRun}</span>
         </span>
         <div className="ml-auto flex items-center gap-3">
+          {transcriptHref ? (
+            <a
+              href={transcriptHref}
+              className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+            >
+              {product.receipts.verdict.transcript}
+            </a>
+          ) : null}
           <button
             type="button"
-            className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+            disabled={downloadNote !== undefined}
+            title={downloadNote}
+            className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
           >
             {product.receipts.verdict.download}
           </button>
           <button
             type="button"
-            className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground"
+            disabled={rerunNote !== undefined}
+            title={rerunNote}
+            className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground disabled:border-border-strong disabled:bg-surface-1 disabled:text-muted-foreground"
           >
             {product.receipts.verdict.rerun}
           </button>
@@ -70,7 +106,14 @@ export function ReceiptsScreen({
       </header>
 
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
-        <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote} />
+        {verdict === undefined || anchor === undefined ? (
+          <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
+            <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
+            <p className="mt-1.5 max-w-[86ch] text-base text-muted-foreground">{product.receipts.noRunNote}</p>
+          </section>
+        ) : (
+          <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
+        )}
         <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
           <Column label={product.receipts.checksTitle}>
             <CheckList checks={checks} className="min-h-0" />
@@ -90,7 +133,12 @@ export function ReceiptsScreen({
               <section key={group.title} className="grid gap-1.5">
                 <h3 className="text-eyebrow font-semibold uppercase text-muted-foreground">{group.title}</h3>
                 {group.spans.map((span) => (
-                  <SpanRow key={span.id} span={span} selected={span.id === selectedId} />
+                  <SpanRow
+                    key={span.id}
+                    span={span}
+                    selected={span.id === selectedId}
+                    onSelect={onSelect === undefined ? undefined : () => onSelect(span.id)}
+                  />
                 ))}
               </section>
             ))}
@@ -120,19 +168,37 @@ function Column({ children, scrolls, label }: { children: React.ReactNode; scrol
   );
 }
 
-function SpanRow({ span, selected }: { span: ReceiptSpan; selected: boolean }) {
-  return (
-    <div
-      aria-current={selected ? 'true' : undefined}
-      className={cn(
-        'flex items-center gap-2.5 rounded-[0.5625rem] border px-3 py-2.5',
-        selected ? 'border-primary-border bg-primary-surface' : 'border-border bg-surface-1',
-      )}
-    >
+/**
+ * One receipt in the list.
+ *
+ * A row that can open its receipt is a button; a row on a screen that is a
+ * picture of this one stays a `div`, so the stories and the design check render
+ * exactly what the design signed off and the live screen is the one that is
+ * operable.
+ */
+function SpanRow({ span, selected, onSelect }: { span: ReceiptSpan; selected: boolean; onSelect?: () => void }) {
+  const className = cn(
+    'flex w-full items-center gap-2.5 rounded-[0.5625rem] border px-3 py-2.5 text-left',
+    selected ? 'border-primary-border bg-primary-surface' : 'border-border bg-surface-1',
+  );
+  const content = (
+    <>
       <span className="shrink-0 font-mono text-sm font-semibold">{span.name}</span>
       <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{span.detail}</span>
       <span className="shrink-0 text-xs text-faint-foreground tabular-nums">{span.duration}</span>
-    </div>
+    </>
+  );
+  if (onSelect === undefined) {
+    return (
+      <div aria-current={selected ? 'true' : undefined} className={className}>
+        {content}
+      </div>
+    );
+  }
+  return (
+    <button type="button" aria-current={selected ? 'true' : undefined} onClick={onSelect} className={className}>
+      {content}
+    </button>
   );
 }
 
@@ -153,7 +219,10 @@ function SpanDetail({ span }: { span?: ReceiptSpan }) {
         <p className="mt-1.5 font-mono text-base font-semibold">{span.name}</p>
         <p className="mt-1.5 text-sm text-muted-foreground">{product.receipts.selectedNote}</p>
       </div>
-      {span.name === 'handshake.outcome' ? <FourChecks states={['pass', 'pass', 'pass', 'pass']} /> : null}
+      {/* This peer's own four checks, or nothing: the strip is drawn from the
+          board's handshake for the peer the receipt names, and a receipt the
+          screen has no peer for gets no strip rather than four passes. */}
+      {span.checks ? <FourChecks states={span.checks} /> : null}
       <dl className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-x-3.5 gap-y-2.5 text-sm">
         {(span.attributes ?? []).map((attribute) => (
           <div key={attribute.label} className="contents">

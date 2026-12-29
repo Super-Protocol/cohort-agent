@@ -112,6 +112,17 @@ export const product = {
     peerView: 'What this node knows about this peer',
     verifyAction: 'Verify this session',
     receiptsAction: 'Receipts',
+    /**
+     * What the live Session Room is a session *of*.
+     *
+     * The node holds no study title — the sponsor's brief stays inside the
+     * sponsor's perimeter — so the title names what the application does and the
+     * subtitle carries only facts the node served: its session id, how many
+     * organizations are in it, and the start time off its own clock.
+     */
+    sessionTitle: 'Cohort feasibility',
+    sessionSubtitle: 'Session {session} · {parties} organizations · opened {time} UTC',
+    sessionSubtitleOne: 'Session {session} · one organization · opened {time} UTC',
   },
 
   agent: {
@@ -339,6 +350,21 @@ export const product = {
     } as Record<string, string>,
     sessionsEmpty: 'No sessions yet',
     sessionsEmptyNote: 'A session appears here the moment a peer completes the four checks with this node.',
+    /**
+     * Why the sentence on this page cannot be edited here.
+     *
+     * A boundary change is a newly signed policy set the organization's privacy
+     * officer produces and the node loads. A console that could edit the sentence
+     * would be claiming the authority the signature exists to deny, so the two
+     * actions that would write say where the writing happens instead.
+     */
+    proposeNote:
+      'A change is a new policy set, signed by the privacy officer and loaded by the node. It is not an edit made here.',
+    downloadNote: 'The signed set is served by the node, with the signature that covers its exact text.',
+    /** No signed set is loaded, so there is no sentence and no text to show. */
+    boundaryEmpty: 'No boundary loaded',
+    boundaryEmptyNote:
+      'A node serves nothing before a signed policy set is loaded. Nothing is filled in here in the meantime.',
   },
 
   receipts: {
@@ -370,6 +396,47 @@ export const product = {
     showInSession: 'Show in the session',
     empty: 'No receipts yet',
     emptyNote: 'The first receipt appears when the first check runs.',
+    /**
+     * The acts the receipts are grouped under, in the narration's words. The
+     * grouping is this frontend's, from the span name of each receipt: the node
+     * serves receipts in the order it wrote them and names no act.
+     */
+    groups: {
+      handshake: 'The four checks',
+      agent: 'The agent, inside the perimeter',
+      sealed: 'The sealed exchange',
+      crossed: 'What crossed',
+      other: 'Everything else this node wrote',
+    } as Record<string, string>,
+    /**
+     * The ten steps `verify` runs, keyed by the CLI's own step id. A step id with
+     * no sentence here is rendered by its id, for the same reason a span name
+     * with no sentence is rendered raw: a release of the CLI that gains a step
+     * must be able to report it before this file has a line for it.
+     */
+    checks: {
+      manifest: 'Every file in the bundle is the one the manifest names',
+      evidence: 'Each node’s proof chains to a root pinned before the session',
+      identity: 'Each node is the identity its peers observed, not the one it claimed',
+      signatures: 'Every receipt is signed by the node that produced it',
+      cedar: 'Every boundary decision replays to the same answer',
+      passports: 'Each passport chain narrows and never widens',
+      messages: 'Every message that crossed carries no record and matches its schema',
+      psi: 'The sealed count came out of the protocol it names',
+      model: 'The model endpoint was verified before the first call',
+      laboratories: 'All three laboratory outcomes are present, each with its reason',
+    } as Record<string, string>,
+    /** What the bundle under the verdict holds: receipts, nodes, when. */
+    anchorNote: '{receipts} receipts · {nodes} nodes · session opened {opened} UTC',
+    anchorPinned: 'pinned {pinned}, before the session opened',
+    anchorUnpinned: 'the anchor this run was given',
+    /** No verify has run over this session yet, so there is no verdict to draw. */
+    noRun: 'No verify run yet',
+    noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
+    /** Both actions name something that deliberately happens elsewhere. */
+    rerunNote:
+      'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This node cannot run it.',
+    downloadNote: 'The bundle is served by the node, one file per receipt, under the session it belongs to.',
   },
 
   state: {

@@ -3,7 +3,16 @@ import { Identifier } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import { type ActId, channelStateOf, checkStatesOf, markOf, reasonOf, type SessionEvent } from '@/lib/room';
+import {
+  type ActId,
+  actIdOf,
+  channelStateOf,
+  checkStatesOf,
+  markOf,
+  partiesOf,
+  reasonOf,
+  type SessionEvent,
+} from '@/lib/room';
 import type { BoardState, CrossingMessage, NodeSummary, PeerHandshake } from '@/lib/session';
 import { ActHeader } from './ActHeader';
 import { Agent } from './AgentOrb';
@@ -52,15 +61,6 @@ const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
   defaultVariants: { act: 'question' },
 });
 
-const ACT_OF: Record<BoardState['act'], ActId> = {
-  organizations: 'opening',
-  question: 'question',
-  labs: 'laboratories',
-  exchange: 'exchange',
-  result: 'answer',
-  proof: 'proof',
-};
-
 export interface SessionRoomProps {
   board: BoardState;
   events: readonly SessionEvent[];
@@ -69,11 +69,25 @@ export interface SessionRoomProps {
   subtitle: string;
   elapsed: string;
   running?: boolean;
+  /** Opens this session's receipts. Absent in the stories, where there are none. */
+  onReceipts?: () => void;
+  /** Opens the verdict over this session. Absent where there is nowhere to go. */
+  onVerify?: () => void;
   className?: string;
 }
 
-export function SessionRoom({ board, events, title, subtitle, elapsed, running = true, className }: SessionRoomProps) {
-  const act = ACT_OF[board.act];
+export function SessionRoom({
+  board,
+  events,
+  title,
+  subtitle,
+  elapsed,
+  running = true,
+  onReceipts,
+  onVerify,
+  className,
+}: SessionRoomProps) {
+  const act = actIdOf(board.act);
   const requester = board.peers.find((peer) => peer.peer.role === 'pharma');
   const laboratories = board.peers.filter((peer) => peer.peer.role === 'lab');
   const self = board.organizations.find((node) => node.name === board.perimeter?.nodeName) ?? board.organizations[0];
@@ -83,7 +97,15 @@ export function SessionRoom({ board, events, title, subtitle, elapsed, running =
 
   return (
     <div className={cn('@container/room canvas-plane flex h-full min-h-0 flex-col', className)}>
-      <SessionTopBar title={title} subtitle={subtitle} parties={partiesOf(board)} elapsed={elapsed} running={running} />
+      <SessionTopBar
+        title={title}
+        subtitle={subtitle}
+        parties={partiesOf(board)}
+        elapsed={elapsed}
+        running={running}
+        onReceipts={onReceipts}
+        onVerify={onVerify}
+      />
       <ActHeader act={act} />
       {/* A laptop keeps the composition and gives the room the space back: a
           shorter rail and tighter padding, never a smaller type scale. */}
@@ -357,18 +379,4 @@ function stampOf(message: CrossingMessage): string | undefined {
 function carryingOf(board: BoardState): string | undefined {
   if (board.act !== 'result') return undefined;
   return board.perimeter?.crossing.find((message) => message.direction === 'out')?.schema;
-}
-
-/**
- * Everyone in the session: the organizations this node holds a pack entry for,
- * plus every peer it has actually spoken to. `live` is an open channel, which is
- * the only "is something happening with them" a node can honestly assert.
- */
-function partiesOf(board: BoardState) {
-  const seen = new Map<string, { name: string; live: boolean }>();
-  for (const node of board.organizations) seen.set(node.name, { name: node.name, live: node.channelEstablished });
-  for (const peer of board.peers) {
-    seen.set(peer.peer.name, { name: peer.peer.name, live: peer.outcome === 'ADMITTED' });
-  }
-  return [...seen.values()];
 }

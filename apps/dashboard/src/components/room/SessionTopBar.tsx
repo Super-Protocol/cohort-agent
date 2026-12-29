@@ -22,6 +22,7 @@ export function SessionTopBar({
   parties,
   elapsed,
   running,
+  onReceipts,
   onVerify,
   className,
 }: {
@@ -30,6 +31,12 @@ export function SessionTopBar({
   parties: readonly PartyChip[];
   elapsed: string;
   running: boolean;
+  /**
+   * The other of the two things a person can do with a session: read its
+   * receipts. Rendered only where there is somewhere to go — the stories show
+   * the bar, the live room carries the link.
+   */
+  onReceipts?: () => void;
   onVerify?: () => void;
   className?: string;
 }) {
@@ -78,6 +85,15 @@ export function SessionTopBar({
           {running ? <span className="size-1.5 rounded-full bg-current" aria-hidden="true" /> : null}
           {elapsed} {running ? product.room.running : product.room.finished}
         </span>
+        {onReceipts ? (
+          <button
+            type="button"
+            onClick={onReceipts}
+            className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+          >
+            {product.room.receiptsAction}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onVerify}

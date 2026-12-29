@@ -336,6 +336,9 @@ export const receiptGroups: ReceiptGroup[] = [
         name: 'handshake.outcome',
         detail: 'Clinic → Lab A · ADMITTED',
         duration: '4 ms',
+        /* This peer's own states, from the board's handshake for it. An
+           ADMITTED outcome is the only one that draws four passes. */
+        checks: ['pass', 'pass', 'pass', 'pass'],
         /* The attributes `handshake.outcome` actually carries
            (apps/node/src/handshake/outbound-handshake.service.ts). There is no
            "decided by" attribute, and a screen that showed one would be

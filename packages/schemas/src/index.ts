@@ -23,6 +23,8 @@ export * from './json-schema.js';
 // SUP-1247 — the agent passport.
 export * from './passport.js';
 export * from './policy-set.js';
+// SUP-1312 — what the product surface reads from a node, served by SUP-1313.
+export * from './product.js';
 export {
   allMessageSchemas,
   commonSchema,
@@ -31,8 +33,6 @@ export {
   SCHEMA_DIR,
   SCHEMA_FILES,
 } from './registry.js';
-// SUP-1312 — what the product surface reads from a node, served by SUP-1313.
-export * from './product.js';
 // SUP-1249 — what a node says about its own session, for the dashboard.
 export * from './session.js';
 export * from './types.js';

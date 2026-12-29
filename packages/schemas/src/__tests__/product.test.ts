@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  consoleBoundarySchema,
-  consoleSessionsSchema,
-  sessionReceiptsSchema,
-  verifyRunSchema,
-} from '../product.js';
+import { consoleBoundarySchema, consoleSessionsSchema, sessionReceiptsSchema, verifyRunSchema } from '../product.js';
 
 /**
  * The documents the product surface reads (SUP-1312), served by SUP-1313.
@@ -53,8 +48,9 @@ describe('the session receipt stream', () => {
 
   /** A span written as one point in time has no duration, and says so by absence. */
   it('leaves a duration out rather than reporting a zero', () => {
-    expect(sessionReceiptsSchema.parse({ version: '1', sessionId: 's', receipts: [receipt] }).receipts[0].durationMs)
-      .toBeUndefined();
+    expect(
+      sessionReceiptsSchema.parse({ version: '1', sessionId: 's', receipts: [receipt] }).receipts[0].durationMs,
+    ).toBeUndefined();
   });
 });
 
@@ -109,6 +105,7 @@ describe('the verify run', () => {
     ranAt: '2026-12-28T20:50:00.000Z',
     anchor: { digest: 'sha256:4b18e2c7', pinnedAt: '2026-12-26T09:00:00.000Z' },
     counts: { receipts: 68, nodes: 5 },
+    bundlePath: 'recordings/2026-12-28/s-cohort',
     checks: [{ id: 'manifest', state: 'pass' as const }],
     transcript: [{ kind: 'headline' as const, text: 'VERIFIED', tone: 'ok' as const }],
   };

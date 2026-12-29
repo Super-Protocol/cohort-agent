@@ -19,6 +19,8 @@
  */
 import { product } from '@/copy/product';
 import type {
+  BoardAct,
+  BoardState,
   HandshakeStep,
   HandshakeStepId,
   Outcome,
@@ -36,6 +38,26 @@ export type ActId = 'opening' | 'question' | 'laboratories' | 'exchange' | 'answ
 
 /** The acts in order. The source of the future entries on the timeline. */
 export const ACTS: readonly ActId[] = ['opening', 'question', 'laboratories', 'exchange', 'answer', 'proof'];
+
+/**
+ * The board's act, as the Session Room names it.
+ *
+ * `BoardAct` is the audit board's vocabulary (SUP-1249) and `ActId` is the
+ * narration's (SUP-1311); the session is in one act and the two names for it are
+ * one mapping, here, so the frame and the rail cannot be told different things.
+ */
+const ACT_OF: Record<BoardAct, ActId> = {
+  organizations: 'opening',
+  question: 'question',
+  labs: 'laboratories',
+  exchange: 'exchange',
+  result: 'answer',
+  proof: 'proof',
+};
+
+export function actIdOf(act: BoardAct): ActId {
+  return ACT_OF[act];
+}
 
 /* -------------------------------------------------------------------- wire */
 
@@ -336,6 +358,14 @@ export interface ReceiptSpan {
   /** Rendered duration, or an em dash for a span with no meaningful one. */
   duration: string;
   attributes?: { label: string; value: string; kind?: 'text' | 'identifier' | 'outcome' }[];
+  /**
+   * The four checks of the handshake this receipt is the outcome of.
+   *
+   * Only ever this peer's own states, and absent when the screen does not have
+   * them: a strip of four passes under a BLOCKED outcome would be this surface
+   * asserting the opposite of the receipt it is drawn on (SUP-1312).
+   */
+  checks?: CheckState[];
 }
 
 export interface ReceiptGroup {
@@ -358,4 +388,22 @@ export interface BoundarySlot {
   effect: 'permit' | 'forbid';
   /** Cedar `@id` of the rule this value lives in. */
   source: string;
+}
+
+/**
+ * Everyone in the session: the organizations this node holds a pack entry for,
+ * plus every peer it has actually spoken to. `live` is an open channel, which is
+ * the only "is something happening with them" a node can honestly assert.
+ *
+ * It lives here rather than in the Session Room because two things count the
+ * same people — the chips on the top bar and the subtitle under the title — and
+ * two counts of one session would be two answers to one question.
+ */
+export function partiesOf(board: BoardState): { name: string; live: boolean }[] {
+  const seen = new Map<string, { name: string; live: boolean }>();
+  for (const node of board.organizations) seen.set(node.name, { name: node.name, live: node.channelEstablished });
+  for (const peer of board.peers) {
+    seen.set(peer.peer.name, { name: peer.peer.name, live: peer.outcome === 'ADMITTED' });
+  }
+  return [...seen.values()];
 }
