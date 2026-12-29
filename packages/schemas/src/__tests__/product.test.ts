@@ -16,7 +16,7 @@ const receipt = { spanId: 'a1', name: 'policy.loaded', at: '2026-12-28T20:39:01.
 describe('the session receipt stream', () => {
   it('accepts one receipt per span, with the name verbatim', () => {
     const parsed = sessionReceiptsSchema.parse({ version: '1', sessionId: 's-cohort', receipts: [receipt] });
-    expect(parsed.receipts[0].name).toBe('policy.loaded');
+    expect(parsed.receipts[0]?.name).toBe('policy.loaded');
   });
 
   /** A node that starts writing a new span needs no frontend release first. */
@@ -43,13 +43,13 @@ describe('the session receipt stream', () => {
       sessionId: 's',
       receipts: [{ ...receipt, attributes: [{ label: 'policy.hash', value: 'sha256/abc' }] }],
     });
-    expect(parsed.receipts[0].attributes?.[0]).toEqual({ label: 'policy.hash', value: 'sha256/abc' });
+    expect(parsed.receipts[0]?.attributes?.[0]).toEqual({ label: 'policy.hash', value: 'sha256/abc' });
   });
 
   /** A span written as one point in time has no duration, and says so by absence. */
   it('leaves a duration out rather than reporting a zero', () => {
     expect(
-      sessionReceiptsSchema.parse({ version: '1', sessionId: 's', receipts: [receipt] }).receipts[0].durationMs,
+      sessionReceiptsSchema.parse({ version: '1', sessionId: 's', receipts: [receipt] }).receipts[0]?.durationMs,
     ).toBeUndefined();
   });
 });
@@ -62,7 +62,7 @@ describe('the console documents', () => {
       cedarSource: '@id("clinic-aggregates")\npermit (principal, action, resource);',
       policyHash: `sha256/${'a'.repeat(43)}`,
     });
-    expect(parsed.slots[0].source).toBe('clinic-aggregates');
+    expect(parsed.slots[0]?.source).toBe('clinic-aggregates');
   });
 
   /** Three laboratories are three outcomes and one result, never one outcome. */
@@ -80,8 +80,8 @@ describe('the console documents', () => {
         },
       ],
     });
-    expect(parsed.sessions[0].outcomes.blocked).toBe(1);
-    expect(parsed.sessions[0].verdict).toBeUndefined();
+    expect(parsed.sessions[0]?.outcomes.blocked).toBe(1);
+    expect(parsed.sessions[0]?.verdict).toBeUndefined();
   });
 
   /** An open session has no duration to render, and no field to invent one in. */
@@ -113,7 +113,7 @@ describe('the verify run', () => {
   it('carries the CLI’s own steps and its transcript verbatim', () => {
     const parsed = verifyRunSchema.parse(run);
     expect(parsed.checks[0]).toEqual({ id: 'manifest', state: 'pass' });
-    expect(parsed.transcript[0].text).toBe('VERIFIED');
+    expect(parsed.transcript[0]?.text).toBe('VERIFIED');
   });
 
   /** A claim that could not be checked either way is not a failure. */
