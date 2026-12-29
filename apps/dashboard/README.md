@@ -1,7 +1,19 @@
-# Cohort Agent — demo dashboard
+# Cohort Agent — the application
 
-Read-only view of one node's session state and receipts, and the screen the pitch video is filmed
-on. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002).
+The screens a person uses, and the screen the pitch video is filmed on, read-only against one
+organization's own node. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002).
+
+| Route | Screen |
+|---|---|
+| `/` | **Session Room** — one session as it happens: perimeters, channels, the four checks, the sealed exchange, the answer |
+| `/console` | **Organization console** — the boundary this organization signed, and who may ask it |
+| `/sessions` | every session this organization took part in |
+| `/receipts` | the verdict, the ten checks, and every receipt of this session |
+| `/receipts/transcript` | the `verify` run as the CLI printed it (SUP-1287) |
+| `/audit` | the audit board of SUP-1245/SUP-1249 — the panel an engineer reads, on the same node |
+
+`docs/product-ux.md` is the design of record for the first five (SUP-1309); `docs/node-contract.md`
+is what they read from a node.
 
 The design lives here as code: tokens in `src/app/globals.css`, components under
 `src/components/`, a story per component covering the states that carry risk. There is no mockup
@@ -27,10 +39,11 @@ pnpm build-storybook  # storybook-static/, the browsable component library
 pnpm build-review     # review-static/index.html, one self-contained file for review
 ```
 
-## Where the screen gets its state
+## Where the screens get their state
 
-The board subscribes to `/api/board`, which is a stream of composed board states. The server
-behind it reads three things and nothing else:
+The product surface subscribes to `/api/product` and the audit board to `/api/board`; both are
+streams of states the server composes from the node. The server reads three things for the board,
+and four documents more for the product surface (`docs/node-contract.md`, served by SUP-1313):
 
 | Source | Why |
 |---|---|
@@ -38,7 +51,9 @@ behind it reads three things and nothing else:
 | `GET /public/status` on this Pod's gate | the inbound half of its verdicts — a caller the gate blocked never reached the node |
 | `GET /public/status` on each other organization's gate | their identity, their boundary, and what they verified about others |
 
-`src/lib/board/compose.ts` turns those into the `BoardState` the components take. Two rules
+`src/lib/board/compose.ts` turns those into the `BoardState` every screen takes, and
+`src/lib/product/compose.ts` turns the four product documents into the rail, the receipts list,
+the sessions list and the verdict. Two rules
 decide everything it does:
 
 - **Every attestation claim is somebody else's verification.** A node cannot check its own
@@ -78,10 +93,18 @@ is synthetic; a node handling anything else must put an access control in front 
 ## The recording
 
 `pnpm test-e2e` stands up five real nodes in one process — real gates, real pinned channels, both
-Cedar engines, the committed officer-signed packs — serves this app against the Clinic, drives the
-storyboard's three outcomes and records the whole thing. It writes
-`test-results/video/three-outcomes.webm` and a screenshot per scene, and it is the template the
-stage-4 recording (SUP-1252) is built from.
+Cedar engines, the committed officer-signed packs — serves this app against the Clinic and records
+a browser against it:
+
+- `e2e/product-scenes.spec.ts` drives the whole arc from one `openingAct` and films the Session
+  Room through it, one scene per act (`test-results/product-video/product-scenes.webm`);
+- `e2e/three-outcomes.spec.ts` does the same for the audit board at `/audit`, and is the template
+  the stage-4 recording (SUP-1252) was built from.
+
+A story cannot catch what these do: the first run of the product scenes found that the Session
+Room selected its columns by roles no organization pack has ever carried, and that every
+identifier on the console threw outside the tooltip provider the Storybook decorator supplies
+(SUP-1312).
 
 Two rules this app is built on, and they are not style preferences:
 

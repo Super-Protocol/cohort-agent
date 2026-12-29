@@ -240,3 +240,36 @@ mounts all of them in Chromium in both themes with axe as an error, and the cont
   beside the old ones and are driven by stories.
 - **No node changes.** `SessionEvent` and the console's write path are SUP-1313's.
 - **No mobile layout.** 1920 and 1440 are the two sizes.
+
+## What SUP-1312 changed in the design (and why)
+
+The wiring is `docs/node-contract.md`; these are the four places where the design as built in
+SUP-1309 did not survive contact with a node, each found by `e2e/product-scenes.spec.ts` on its
+first run and none of them findable from a story.
+
+1. **The parties are placed by the protocol, not by role.** The Session Room selected the
+   requester and the laboratories by the roles `pharma` and `lab`; a pack's `trust.boundary.role`
+   says `sponsor`, `clinic` and `laboratory`, and a pack says nothing at all about what its
+   *peers* are. So the split is now `BoardState.requester` (the peer whose handshake came
+   inbound) and `BoardState.peers` (the ones this node asked), which is what the node actually
+   knows, and a role is only the line under a name — replaced by the relation where none was
+   published.
+2. **`BoardState.self`.** An organization card's claims are another node's verification, so there
+   are no cards until someone has verified someone. The node's own perimeter and the console's
+   header are drawn from its own signed pack instead, which carries none of the three fields only
+   a peer may assert.
+3. **The three screens mount `IdentifierProvider` themselves.** Every `Identifier` is a Radix
+   tooltip trigger, and the Storybook decorator supplies the provider — so the stories were green
+   while the console crashed to a blank page on its first digest.
+4. **A `handshake.outcome` receipt draws that peer's own four checks**, or none. The design code
+   drew four passes under every outcome, which under a BLOCKED one asserts the opposite of the
+   receipt it sits on.
+
+Three states the design had no frame for are now drawn rather than left blank — a rail with no
+receipts in it, a receipts view before any run, and a boundary whose sentence the node has not
+served — and two actions that would write say where the writing happens instead: a boundary
+change is a newly signed policy set, and `verify` runs on a machine that was not part of the
+session.
+
+Two things the Session Room gained, both from the copy this design already had: the second action
+on the top bar (`room.receiptsAction`), and the transcript screen behind `verdict.transcript`.

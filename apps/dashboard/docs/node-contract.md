@@ -77,6 +77,30 @@ officer produces and the node loads, so the sentence is rendered read-only
 that could edit the sentence would be claiming the authority the signature exists
 to deny.
 
+## The six slots of the boundary sentence
+
+`BoundarySentence` is one sentence with six values in it, and the ids are part of the contract:
+
+| `id` | the sentence reads | effect |
+|---|---|---|
+| `aggregate`, `range` | "Our records may answer … and … questions about …" | permit |
+| `classes` | the attribute classes | permit |
+| `minimum` | "for groups of at least … people" | permit |
+| `raw`, `free-text` | "… and … never leave this perimeter" | forbid |
+
+A node that serves a set of slots the sentence has no place for renders what it can; a node that
+serves none of them falls back to the officer's own `@summary` rules under the meaning hash, which
+`GET /internal/session` already carries. "No boundary loaded" is shown only when there is no
+signed policy set at all.
+
+## A peer's role is not in the pack
+
+Worth knowing for anything that reads these documents: an organization pack names its peers'
+hostnames, organizations, display names and cloud builds, and **not what they are**. A node learns
+a peer's role only from that peer's own `/public/status`. The screens therefore place the parties
+by the protocol — who asked this node, and who it asked — and use a role only as the line under a
+name when one was published (SUP-1312).
+
 ## Until SUP-1313 lands
 
 Each route is read independently and the absence of one does not take the others
