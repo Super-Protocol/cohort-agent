@@ -177,13 +177,29 @@ function containsAllOn(policy: LoadedPolicy, variable: string, attribute: string
   return found;
 }
 
-/** Cedar's JSON form writes every condition under `conditions[].body`. */
+/**
+ * The `when` conditions of a policy, under `conditions[].body` in Cedar's JSON
+ * form.
+ *
+ * `unless { … }` is deliberately skipped rather than read. A condition Cedar
+ * negates says the opposite of what it looks like, so
+ * `permit … when { context.outputKind == "aggregate" } unless { context.outputKind == "range" }`
+ * would otherwise put a `range` chip on a screen whose policy excludes exactly
+ * that, and `forbid … unless { context.rawRecords }` would say raw records never
+ * leave a perimeter whose policy forbids everything *but* them. Reading an
+ * `unless` properly means inverting every fact under it, which is a second
+ * meaning of each shape; leaving it out costs a slot, which the sentence renders
+ * as absent with the Cedar text beside it.
+ */
 function conditions(policy: LoadedPolicy): unknown[] {
   const ast = policy.ast;
   if (ast === null || typeof ast !== 'object') return [];
   const list = (ast as { conditions?: unknown }).conditions;
   if (!Array.isArray(list)) return [];
-  return list.map((entry) => (entry as { body?: unknown } | null)?.body).filter((body) => body !== undefined);
+  return list
+    .filter((entry) => (entry as { kind?: unknown } | null)?.kind === 'when')
+    .map((entry) => (entry as { body?: unknown }).body)
+    .filter((body) => body !== undefined);
 }
 
 /** Every expression node of every condition, the condition bodies included. */

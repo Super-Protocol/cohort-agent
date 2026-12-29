@@ -139,6 +139,34 @@ describe('the boundary slots', () => {
     expect(slots).toEqual([{ id: 'raw', value: 'rawRecords', effect: 'forbid', source: 'no-raw-on-exchange' }]);
   });
 
+  it('reads nothing out of an `unless`, which says the opposite of what it looks like', () => {
+    // The one shape that could put a false chip on the screen: a negated condition
+    // read as a positive one would say the boundary permits exactly what this set
+    // excludes. A slot left off renders as absent, with the Cedar text beside it.
+    const slots = from(
+      `@id("aggregates-not-ranges")
+       @summary("s")
+       permit (principal, action, resource)
+       when { context.outputKind == "aggregate" }
+       unless { context.outputKind == "range" }
+       unless { context.minSampleSize >= 1000 };`,
+    );
+
+    expect(slots).toEqual([{ id: 'aggregate', value: 'aggregate', effect: 'permit', source: 'aggregates-not-ranges' }]);
+  });
+
+  it('reads nothing out of a `forbid` that excludes its own condition', () => {
+    // `forbid … unless { context.rawRecords }` forbids everything *but* raw
+    // records. A sentence saying they never leave would be the exact inverse.
+    const slots = from(
+      `@id("everything-but-raw")
+       @summary("s")
+       forbid (principal, action, resource) unless { context.rawRecords };`,
+    );
+
+    expect(slots).toEqual([]);
+  });
+
   it('reads nothing out of a set whose shape it has no slot for', () => {
     const slots = from(
       `@id("opaque")

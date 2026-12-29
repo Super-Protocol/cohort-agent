@@ -277,16 +277,15 @@ export class ConsoleService {
       });
     }
 
-    // Tracked rather than fired and forgotten: a failed act has to reach a log,
-    // and the next start has to be able to see that this one is still going.
-    this.#opening = this.driver.openingAct().catch((cause) => {
-      this.#logger.error(`the opening act started from the console failed: ${messageOf(cause)}`);
-    });
+    // Started through the driver, which keeps the promise: a session this object
+    // held on its own would be abandoned mid-handshake when the Pod goes down,
+    // and its last receipts would never reach the signed bundle.
+    this.#opening = this.driver.startOpeningAct();
     this.#logger.log(`the console started the opening act at ${now.toISOString()}`);
     return sessionStartSchema.parse({ accepted: true, sessionId: this.config.sessionId, asking });
   }
 
-  /** Whatever the console started, for a suite that waits for it. */
+  /** The act this console started, which is also the one the driver holds. */
   get opening(): Promise<unknown> | null {
     return this.#opening;
   }

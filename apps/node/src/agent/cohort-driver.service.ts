@@ -82,12 +82,30 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   onApplicationBootstrap(): void {
     if (!this.pharma.hasBrief) return;
     if (this.config.driver.autostart === false) return;
+    void this.startOpeningAct();
+  }
+
+  /**
+   * Start the opening act and keep the promise where shutdown can wait for it.
+   *
+   * The one way an act is started, so that every act is one shutdown waits on.
+   * The console starts one too (SUP-1313), and a promise it held itself would be
+   * a session abandoned mid-handshake when the Pod goes down — with the last
+   * receipts of it never reaching the signed bundle, which is the one failure a
+   * reader of that bundle could not account for.
+   *
+   * Overwriting the previous promise is safe because {@link acting} is what a
+   * caller checks first: an act is in flight or it is not, and the settled one it
+   * replaces has nothing left to wait for.
+   */
+  startOpeningAct(): Promise<void> {
     this.#opening = this.openingAct().then(
       () => undefined,
       (cause: unknown) => {
         this.#logger.error(`the opening act did not complete: ${messageOf(cause)}`);
       },
     );
+    return this.#opening;
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -95,7 +113,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     await this.#opening;
   }
 
-  /** Whatever the bootstrap started, for a suite that wants to wait for it. */
+  /** The act in flight, whoever started it; what shutdown waits on. */
   get opening(): Promise<void> | null {
     return this.#opening;
   }
