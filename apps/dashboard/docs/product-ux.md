@@ -193,6 +193,13 @@ already writes. The rules that constrain the screens:
   decision (ADR-003).
 - **Receipts and Verify states what it does not check.** A proof surface that only listed its
   successes would be the one screen where a reader could not tell how far the proof reaches.
+- **No verdict is not an empty screen** (SUP-1355). A live node says what its session is doing —
+  `Session running · 47 receipts written so far`, `Session ended · 68 receipts written` — with the
+  count read off the receipt list beside it and every seal still grey. "No verify run yet" is the
+  picture of this screen with no node behind it, and nothing else. After the session, the verdict
+  arrives through `Load a verify report`: the JSON of a run on another machine, read in the browser
+  with no redeploy, and refused in one line if it is not a verdict over the session in front of the
+  reader.
 
 ## Hand-off
 
@@ -231,7 +238,7 @@ never needs a frontend release before it can tell the truth.
 | `ActHeader`, `SessionTopBar` | `components/room/…` | `ActId`, `SessionHeaderState` |
 | `OrganizationConsole` | `components/console/OrganizationConsole.tsx` | `NodeSummary`, `BoundarySlot[]`, Cedar text, peers |
 | `BoundarySentence`, `PolicySource`, `PeerTable`, `SessionsList` | `components/console/…` | as above |
-| `ReceiptsScreen`, `VerifyVerdict`, `CheckList` | `components/receipts/…` | verdict, `VerifyCheck[]`, `ReceiptGroup[]` |
+| `ReceiptsScreen`, `VerifyVerdict`, `VerifyClaim`, `CheckList`, `LoadReport` | `components/receipts/…` | verdict or the session's own claim, `VerifyCheck[]`, `ReceiptGroup[]` |
 
 Every one of them has a story next to it covering the states that carry risk — empty, loading,
 error, long text, overflowing number, and the laptop width. The design check (`pnpm design-check`)

@@ -8,6 +8,7 @@ import { cn } from '@/lib/cn';
 import type { ReceiptGroup, ReceiptSpan, VerifyCheck } from '@/lib/room';
 import type { Outcome } from '@/lib/session';
 import { CheckList } from './CheckList';
+import { VerifyClaim } from './VerifyClaim';
 import { type Verdict, VerifyVerdict } from './VerifyVerdict';
 
 /**
@@ -27,6 +28,8 @@ export function ReceiptsScreen({
   verdict,
   anchor,
   anchorNote,
+  claim,
+  load,
   checks,
   groups,
   selectedId,
@@ -49,6 +52,25 @@ export function ReceiptsScreen({
   anchor?: string;
   /** What this bundle is: receipts, nodes, when. Shown next to the title. */
   anchorNote?: string;
+  /**
+   * What the session is doing, for the banner and the header while there is no
+   * verdict — `Session running · 47 receipts written so far` and its sentence,
+   * composed from node state by `verifyClaimOf` (SUP-1355).
+   *
+   * Absent on a screen with no node behind it: a story, the design review, a
+   * picture of this screen. Those are the only places the old "No verify run yet"
+   * empty state is still drawn, because a deployment always knows which of the
+   * two sentences is true of it.
+   */
+  claim?: { headline: string; note: string; headerNote: string };
+  /**
+   * The control that loads a `verify` report into the browser, in the header.
+   *
+   * A node rather than a prop pair because it is the one stateful thing on this
+   * screen — a panel, a file, a URL, a refusal — and this component is a
+   * projection of what it is given (`LoadReport`, rendered by `LiveReceipts`).
+   */
+  load?: React.ReactNode;
   /** When the anchor was pinned, which is the fact that makes it an anchor. */
   pinnedNote?: string;
   checks: readonly VerifyCheck[];
@@ -91,9 +113,18 @@ export function ReceiptsScreen({
           <span className="text-base font-semibold">{product.app.name}</span>
           <span className="min-w-0 border-l border-border pl-6">
             <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
-            <span className="block truncate text-xs text-muted-foreground">{anchorNote ?? product.receipts.noRun}</span>
+            {/* The same shape in both states: what is in this bundle and when the
+                session opened. A header reading "No verify run yet" over a receipt
+                list filling up in front of the reader was half of SUP-1355 — and a
+                header repeating the banner's own sentence 100px below it was the
+                first fix for it (Design Engineer, 2026-12-30), which left the
+                reader with the one fact twice and the bundle's facts nowhere. */}
+            <span className="block truncate text-xs text-muted-foreground">
+              {anchorNote ?? claim?.headerNote ?? product.receipts.noRun}
+            </span>
           </span>
           <div className="ml-auto flex items-center gap-3">
+            {load}
             {transcriptHref ? (
               <a
                 href={transcriptHref}
@@ -125,10 +156,17 @@ export function ReceiptsScreen({
 
         <div className="@max-stage/screen:gap-4 @max-stage/screen:p-5 grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
           {verdict === undefined || anchor === undefined ? (
-            <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
-              <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
-              <p className="mt-1.5 max-w-[86ch] text-base text-muted-foreground">{product.receipts.noRunNote}</p>
-            </section>
+            /* No verdict, and three different screens: a live node says what its
+               session is doing, and a picture of this screen with no node behind
+               it keeps the empty state it was designed with (SUP-1355). */
+            claim === undefined ? (
+              <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
+                <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
+                <p className="mt-1.5 max-w-[86ch] text-base text-muted-foreground">{product.receipts.noRunNote}</p>
+              </section>
+            ) : (
+              <VerifyClaim headline={claim.headline} note={claim.note} />
+            )
           ) : (
             <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
           )}
@@ -156,8 +194,14 @@ export function ReceiptsScreen({
                 <CheckList checks={checks} className="shrink-0" />
               )}
               {/* What this screen does not do, and where it is done instead —
-                  the column that is already about the reach of the proof. */}
-              <div className="mt-auto grid shrink-0 gap-3.5">
+                  the column that is already about the reach of the proof.
+
+                  Pinned to the bottom only once the ten checks are above it: with
+                  no run the column was a card at the top, 550px of nothing, and
+                  three notes at the floor — on the screen that exists to stop
+                  looking unfinished mid-session, that gap was the last thing still
+                  saying "nothing here yet" (Design Engineer, 2026-12-30). */}
+              <div className={cn('grid shrink-0 gap-3.5', checks.length > 0 && 'mt-auto')}>
                 {rerunNote === undefined ? null : (
                   <ElsewhereNote title={product.receipts.rerunTitle} note={rerunNote} />
                 )}

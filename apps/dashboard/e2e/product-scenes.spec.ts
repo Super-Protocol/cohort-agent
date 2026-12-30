@@ -1,4 +1,6 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,8 +9,16 @@ import {
   CLINIC_PROPOSAL,
   DeterministicModel,
   LAB_A_DATASET,
+  type Peer,
   PHARMA_BRIEF,
 } from '@cohort-agent/node/testing';
+import { FakePeer } from '@cohort-agent/peer-attestation/testing';
+/* The CLI's own assembly and its own anchor reader, from the package that owns
+   both. A dev dependency: the BUSL gate is the production closure of a service
+   image (`.github/scripts/check-busl-closure.sh` runs `pnpm --prod list`), and a
+   test runner is not one — `e2e/screens-whole.spec.ts` already runs this CLI. */
+import { anchorPackFrom } from '@cohort-agent/verify/dist/verify/anchor.js';
+import { assembleBundle } from '@cohort-agent/verify/dist/verify/fetch.js';
 import { type Browser, type BrowserContext, chromium, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -32,19 +42,35 @@ import { type Stand, startStand } from './stand';
  *
  * ## The verdict
  *
- * The one thing on this surface that is not here is a `verify` verdict, and that
- * is a property of the deployment rather than of the suite: the dashboard renders
- * a report produced **outside** it (`src/server/verify-report.ts`), and nothing
- * hands one to this stand. So the Receipts screen is asserted with its receipts
- * and without a verdict, which is exactly what a deployment that has not been
- * checked yet shows. The verdict's own rendering is covered by the stories and by
- * `src/server/verify-report.spec.ts` against a real `verify --json` report.
+ * The dashboard never computes one: it renders a report produced **outside** it
+ * (`src/lib/verify-report.ts`), and nothing in this stand runs `verify` — the BUSL
+ * closure keeps `apps/verify` out of this image, and a verdict computed beside the
+ * node that wrote the receipts would make the sentence under it false.
+ *
+ * What the stand does drive is the path a reader takes after the session, which is
+ * the one the film takes: the JSON of a run that happened elsewhere, loaded into
+ * the browser and checked against the session on screen (SUP-1355). That report is
+ * **the CLI's**, produced the way an auditor produces one — `cohort-agent verify`
+ * in its own process, over the bundle the five nodes published, against the anchor
+ * this run itself published. Nothing in it is written by this file, which is what
+ * makes the count in the header, the ten steps and the window the screen matches
+ * on the run's own facts rather than a literal that cannot drift (CTO, 2026-12-30).
+ *
+ * The BUSL gate is about a service image's production closure, not about a test
+ * runner: `e2e/screens-whole.spec.ts` already runs this CLI, and the dashboard
+ * carries `@cohort-agent/verify` as a dev dependency alone.
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results');
 const videoDirectory = join(results, 'product-video');
 
 /** How long each scene stays on screen, for the video to be readable. */
 const DWELL_MS = 2_500;
+
+/** The session the whole cohort is in, as a chart sets it for a recording. */
+const SESSION_ID = 's-cohort';
+
+/** The organizations this stand stands up, in the order the cohort names them. */
+const ORGANIZATIONS = ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'] as const;
 
 /**
  * Where an element is on the frame.
@@ -67,6 +93,18 @@ function ownRoom(page: Page): { room: Locator; band: Locator } {
 
 describe('the product surface on a live node', () => {
   let stand: Stand;
+  /**
+   * The model endpoint the Clinic's own pack declares.
+   *
+   * The agent reasons with `DeterministicModel` and nothing ever connects to this
+   * host; what it is for is `verify`'s step 9, which checks that the host an
+   * `agent.model.call` names is the one this organization's officer approved. A
+   * deployment always has one — the Confidential Router — so a stand without it is
+   * a stand whose session cannot come out VERIFIED, and the report this suite
+   * loads is the CLI's (`apps/verify/src/__tests__/verify-session.e2e.spec.ts`
+   * stands the same host up for the same reason).
+   */
+  let router: FakePeer;
   let browser: Browser;
   let context: BrowserContext;
   let page: Page;
@@ -74,8 +112,9 @@ describe('the product surface on a live node', () => {
   beforeAll(async () => {
     rmSync(videoDirectory, { recursive: true, force: true });
     mkdirSync(videoDirectory, { recursive: true });
+    router = await FakePeer.create({ hostname: 'router.test' });
     stand = await startStand({
-      organizations: ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'],
+      organizations: [...ORGANIZATIONS],
       viewer: 'clinic',
       subscribeTo: ['pharma'],
       order: ['pharma.conf-apps.superprotocol.dev', 'clinic.conf-apps.superprotocol.dev'],
@@ -91,6 +130,30 @@ describe('the product surface on a live node', () => {
         // attributes and durations out of the signed bytes rather than showing
         // the stream's four fields and an em dash.
         signedReceipts: true,
+        /* One session across the cohort, which is what the chart does: `sessionId`
+           is set once for a whole recording. Without it each node names its own
+           session `s-<organization>` and there is no session to assemble a bundle
+           of — and therefore no run for the CLI to write a report about. */
+        sessionId: SESSION_ID,
+        modelEndpoints: {
+          clinic: {
+            trust: {
+              hostname: 'router.test',
+              cloud: 'router-cloud',
+              cloudBuild: 'router',
+              rootPem: router.rootPem,
+              evidenceDigest: 'f'.repeat(64),
+            },
+            model: {
+              basePath: '/v1',
+              name: 'deterministic/stand-in',
+              sampling: { temperature: 0, topP: 1, seed: 1, maxOutputTokens: 512 },
+            },
+            // Where a deployment carries it: the pack's unsigned `credentials`
+            // sibling, out of the signed section and out of the anchor (SUP-1296).
+            apiKey: 'test-key',
+          },
+        },
       },
     });
 
@@ -110,6 +173,7 @@ describe('the product surface on a live node', () => {
     await context?.close();
     await browser?.close();
     await stand?.close();
+    await router?.close();
 
     const latest = readdirSync(videoDirectory)
       .filter((file) => file.endsWith('.webm'))
@@ -196,6 +260,40 @@ describe('the product surface on a live node', () => {
     expect((await boxOf(verified.room)).x - (await boxOf(verified.band)).x).toBeGreaterThan(100);
 
     await page.screenshot({ path: join(results, 'product-2-verified.png') });
+  }, 120_000);
+
+  /**
+   * The Receipts screen mid-session: a present tense, never an empty state.
+   *
+   * It read "No verify run yet" here — on a live node, above a receipt list that
+   * was filling up in front of the reader — and on camera, in a film whose whole
+   * claim is *verify it yourself*, that is the one frame that reads as a product
+   * that cannot (SUP-1355, raised by Denis). The screen now says what the session
+   * is doing, with the count that is the list below it, and the seals stay grey:
+   * a node writing a receipt is a claim.
+   */
+  it('says what the session is doing, rather than that no verify has run', async () => {
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+    // The receipts of the handshake are already written, so there is a count.
+    await page
+      .getByText(/Session running · \d+ receipts written so far/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await expect.poll(() => page.getByText(product.receipts.noRun).count()).toBe(0);
+    // Nothing is sealed and nothing is verified: no run has read any of this.
+    await expect(page.getByRole('img', { name: product.receipts.document.verified }).count()).resolves.toBe(0);
+    await expect(
+      page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).count(),
+    ).resolves.toBe(0);
+    // And the action that will turn it into a verdict is on the frame.
+    await page.getByRole('button', { name: product.receipts.load.action }).waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-2b-receipts-running.png') });
+
+    // Back to the room, which is where the rest of the arc is filmed.
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.room.perimeterTabLive, { exact: true }).first().waitFor({ timeout: 60_000 });
   }, 120_000);
 
   /**
@@ -366,8 +464,14 @@ describe('the product surface on a live node', () => {
     const shown = (await evaluationId.locator('xpath=following-sibling::dd[1]').innerText()).trim();
     expect([...signed]).toContain(shown);
 
-    // No verify report was handed to this deployment, so there is no verdict.
-    await page.getByText(product.receipts.noRun).first().waitFor();
+    // No verify report was handed to this deployment, so there is no verdict —
+    // and the screen says what the session is instead of that nothing happened
+    // (SUP-1355). The clinic sent the answer out, so its node served an end.
+    await page
+      .getByText(/Session ended · \d+ receipts written/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await expect(page.getByText(product.receipts.noRun).count()).resolves.toBe(0);
     // Neither of the two actions happens here, so neither is drawn as a button
     // and both reasons are on the frame (SUP-1344).
     for (const [title, note] of [
@@ -380,6 +484,92 @@ describe('the product surface on a live node', () => {
       await expect(page.getByRole('button', { name: label }).count()).resolves.toBe(0);
     }
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
+  }, 180_000);
+
+  /**
+   * The verdict reaching the screen with no redeploy (SUP-1355).
+   *
+   * The report is a real `cohort-agent verify --json` run over the bundle these
+   * five nodes published, against the anchor this run itself published — the
+   * previous take's report, in the acceptance's words, produced the way an
+   * auditor produces one and not written by this file (`reportFromTheCli`). A
+   * reader loads its JSON into the browser; the screen checks it against the
+   * session in front of it and only then turns green and seals every receipt.
+   *
+   * The two refusals are derived from that same report by changing the one fact
+   * each is about, so neither can pass for a reason the screen did not have: a
+   * verdict over another session, and a verdict over a run of this very session
+   * that closed before its first receipt — the report of an earlier deployment of
+   * the same chart, which carries the same session id and the same organizations
+   * and is a verdict over none of this. They go first, because the refusal is what
+   * makes the action safe to offer at all.
+   */
+  it('turns VERIFIED on the report the CLI wrote, and refuses one of another run', async () => {
+    const report = await reportFromTheCli(stand);
+    // The CLI's own verdict over this stand, not a word this file chose.
+    expect({ verdict: report.verdict, failures: report.failures, missing: report.missing }).toEqual({
+      verdict: 'VERIFIED',
+      failures: [],
+      missing: [],
+    });
+    expect(report.sessionId).toBe(SESSION_ID);
+    expect(report.participants).toEqual(expect.arrayContaining(['clinic']));
+    expect(report.spans).toBeGreaterThan(0);
+    // The two facts `matchReport` compares, as the CLI reports them.
+    expect(typeof report.startedAt).toBe('string');
+    expect(typeof report.endedAt).toBe('string');
+    const camera = report.camera as { text: string }[];
+    expect(camera.length).toBeGreaterThan(2);
+
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.receipts.groups.handshake).first().waitFor({ timeout: 60_000 });
+    await page.getByRole('button', { name: product.receipts.load.action }).click();
+    const chooser = page.locator('input[type="file"]');
+
+    // A verdict over another session: refused, in one line, on the frame.
+    await chooser.setInputFiles(asFile({ ...report, sessionId: `${SESSION_ID}-other` }));
+    // Inside the panel: Next.js keeps a route announcer with the same role.
+    const refusal = page.getByLabel(product.receipts.load.title).getByRole('alert');
+    await refusal.waitFor({ timeout: 30_000 });
+    await expect(refusal.innerText()).resolves.toContain(SESSION_ID);
+    await expect(
+      page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).count(),
+    ).resolves.toBe(0);
+    await page.screenshot({ path: join(results, 'product-7b-report-refused.png') });
+
+    await chooser.setInputFiles(
+      asFile({ ...report, startedAt: '2020-01-01T00:00:00.000Z', endedAt: '2020-01-01T00:01:00.000Z' }),
+    );
+    await expect.poll(() => refusal.innerText(), { timeout: 30_000 }).toContain('2020-01-01');
+
+    // And the report of this session: the verdict, the ten steps, the seals.
+    await chooser.setInputFiles(asFile(report));
+    await page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).waitFor({
+      timeout: 30_000,
+    });
+    await expect
+      .poll(() => page.getByRole('img', { name: product.receipts.document.verified }).count())
+      .toBeGreaterThan(0);
+    await expect(page.getByRole('img', { name: product.receipts.document.claimed }).count()).resolves.toBe(0);
+    // Where the verdict came from, said on the screen that is showing it.
+    await page.getByText(product.receipts.load.loaded).first().waitFor();
+    // The transcript the CLI folded to the camera form, carried to its own route
+    // by the same loaded report rather than by a second read of it (SUP-1339).
+    const transcript = page.getByRole('link', { name: product.receipts.verdict.transcript });
+    await transcript.waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-7c-report-loaded.png') });
+
+    await transcript.click();
+    /* The whole camera form, after the terminal has finished revealing it:
+       `animate-reveal-step` staggers each line by 45ms, so a shot taken the
+       instant the last line's text node exists catches two lines in a 1080 frame
+       and reads as a transcript that is not arriving (Design Engineer, 2026-12-30). */
+    const last = camera.at(-1)?.text ?? '';
+    await page.getByText(last).waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-7d-transcript-loaded.png') });
   }, 180_000);
 
   /** The one failure a screen making verifiable claims must not have. */
@@ -396,6 +586,89 @@ describe('the product surface on a live node', () => {
     await page.screenshot({ path: join(results, 'product-8-unreachable.png') });
   }, 120_000);
 });
+
+/**
+ * A real `cohort-agent verify --json` report over the session this stand just ran.
+ *
+ * The recipe an auditor follows, and the one `apps/verify`'s own end-to-end suite
+ * follows: the five nodes publish their parts, the CLI's `assembleBundle` fetches
+ * them from the gates into one bundle, the run writes the anchor it published
+ * about itself out of each node's own signed pack, and the **CLI binary** verifies
+ * the bundle against that anchor. Nothing about the report is this file's: the
+ * verdict, the ten steps, the span count, the participants and the window are the
+ * run's (CTO, 2026-12-30).
+ *
+ * Two adaptations, and neither touches what is checked:
+ *
+ * - The gates of this stand listen on `http://127.0.0.1:<port>` while
+ *   `assembleBundle` addresses a node by hostname over https, as a deployment is
+ *   addressed. `gateFetcher` maps the one to the other, exactly as
+ *   `apps/verify/src/__tests__/verify-session.e2e.spec.ts` does — the transport is
+ *   not load-bearing, every file is checked against the manifest it travelled with
+ *   and every span against its signature.
+ * - The anchor is the run's own packs rather than the committed `policies/`,
+ *   because this cohort re-signs them with roots it generated. `anchorPackFrom`
+ *   takes the credential out before anything is written, which is the same
+ *   function the recording's anchor is written with.
+ */
+async function reportFromTheCli(stand: Stand): Promise<Record<string, unknown>> {
+  const peers = ORGANIZATIONS.map((organization) => stand.cohort.peer(organization));
+  for (const peer of peers) await peer.receipts.flush();
+
+  const bundleDir = mkdtempSync(join(tmpdir(), 'cohort-verify-'));
+  const assembled = await assembleBundle({
+    hosts: peers.map((peer) => peer.hostname),
+    sessionId: SESSION_ID,
+    out: bundleDir,
+    fetcher: gateFetcher(peers),
+  });
+  expect(assembled.problems).toEqual([]);
+  expect(assembled.parts).toHaveLength(peers.length);
+
+  const anchorDir = mkdtempSync(join(tmpdir(), 'cohort-anchor-'));
+  for (const peer of peers) {
+    mkdirSync(join(anchorDir, peer.organization), { recursive: true });
+    writeFileSync(
+      join(anchorDir, peer.organization, 'pack.json'),
+      `${JSON.stringify(anchorPackFrom(peer.packDocument), null, 2)}\n`,
+      'utf8',
+    );
+  }
+
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  /* `spawnSync`, because the CLI's exit code is its verdict — 0 VERIFIED, 1
+     FAILED, 3 INCOMPLETE — and a suite that threw on a non-zero exit would lose
+     the report that says *why*. The verdict is asserted by the caller, off the
+     report, which is where a reader of this suite would look for it. */
+  const run = spawnSync(
+    'node',
+    [join(repoRoot, 'apps/verify/dist/cli.js'), 'verify', bundleDir, '--trust', anchorDir, '--json'],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (run.stdout === null || run.stdout.trim() === '') {
+    throw new Error(`verify wrote no report (exit ${run.status}):\n${run.stderr ?? ''}`);
+  }
+  return JSON.parse(run.stdout) as Record<string, unknown>;
+}
+
+/** The stand's gates, where `assembleBundle` expects a deployment's hostnames. */
+function gateFetcher(peers: readonly Peer[]): typeof fetch {
+  return async (input, init) => {
+    const requested = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const peer = peers.find((candidate) => candidate.hostname === requested.hostname);
+    if (peer === undefined) throw new Error(`${requested.hostname} is not a node of this cohort`);
+    return await fetch(`${peer.gateOrigin}${requested.pathname}${requested.search}`, init);
+  };
+}
+
+/** The report as a file a reader picks, with no file ever touching the disk. */
+function asFile(report: unknown) {
+  return {
+    name: 'verify.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(report), 'utf8'),
+  };
+}
 
 /**
  * Every `cohort.evaluation.id` the session's signed bundle carries.

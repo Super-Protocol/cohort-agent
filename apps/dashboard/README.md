@@ -76,9 +76,13 @@ COHORT_PEER_STATUS_URLS=https://pharma.example/public/status,…
 COHORT_BOARD_ORDER=pharma.example,clinic.example # left to right, for the two-card frame
 COHORT_BOARD_POLL_MS=1000                        # how live the board is
 COHORT_BOARD_TIMEOUT_MS=2000                     # when a node counts as unreachable
-COHORT_VERIFY_REPORT_PATH=/anchor/verify.json    # a verify report, if one was produced
+COHORT_VERIFY_REPORT_PATH=/anchor/verify.json    # optional: a verify report, for a stand
 COHORT_VERIFY_REPORT_URL=https://…/verify.json   # …or where to read it from
 ```
+
+The last two are an operator's convenience — a stand that should always show the same verdict —
+and not the way a verdict usually arrives: a reader loads the report on the screen itself, with no
+redeploy (below).
 
 ## The verdict
 
@@ -99,11 +103,52 @@ Two reasons, and both are about the claim the screen makes:
   `@cohort-agent/dashboard` is on that list (`.github/scripts/check-busl-closure.sh`).
 
 So a run outside this deployment — the recording host, CI, an auditor's laptop — produces the
-report and the chart hands it over as a file or a URL. The screen states that it was checked
-elsewhere and names the anchor, and **a report about another session is not rendered**: a verdict
-is about one bundle, and a bundle is one session. Until a report arrives the banner says there is
-none, and the receipts are shown either way — the bundle they came from is served by the node, so a
-reader who does not want to take the report on trust runs the same command over it.
+report, and it reaches the screen one of two ways.
+
+### The reader loads it, here, with no redeploy
+
+**`Load a verify report`** on the Receipts screen takes that JSON — a file, or a URL it can be read
+from — and reads it in the browser. Nothing is uploaded, nothing is written to the node, and
+nothing is redeployed; the verdict is on screen for as long as the tab is open, and the
+`Raw transcript` link carries the same loaded report to `/receipts/transcript`.
+
+Before it renders anything, the screen checks the report is a verdict over the session in front of
+it (`src/lib/verify-report.ts`). Three facts, because they are the ones a browser can honestly
+check:
+
+- **the session id** the report names is the one the node is serving;
+- **the organizations the run anchored** include every organization this node's own published
+  bundle carries. An anchor is a directory of `<organization>/pack.json`, so those names *are* what
+  the run was anchored to; the anchor's path is printed and never compared, because the whole point
+  of it is that the reader chose it;
+- **the bundle it read was open when this node's receipts begin** — the report's window against the
+  `startedAt` of this node's manifest. A session id is a *name*, and `s-clinic` is what every
+  deployment of this chart calls its session, so this is the fact that tells two runs apart: a run
+  that closed before this node wrote anything read none of these receipts. A merged bundle's window
+  contains each node's own, so a verdict over all five organizations still passes.
+
+A report failing any of them is refused in one line naming both sides. This is what makes the action
+safe to offer at all: a verdict is about one bundle, and a screen that accepted somebody else's
+VERIFIED over this node's receipts would be a worse failure than showing none.
+
+`COHORT_VERIFY_REPORT_PATH` / `_URL` are the other way, and stay for an operator who wants a stand
+that always shows the same verdict. They were the only way until SUP-1355, which meant redeploying
+a container between a session ending and the Receipts screen saying anything — on camera, in a film
+whose whole claim is *verify it yourself*, the screen read "No verify run yet".
+
+That path checks the session id and **not** the other two facts, and the asymmetry is deliberate:
+an operator who puts a report in the chart is vouching for it, and `e2e/screens-whole.spec.ts`
+mounts a verdict over the *recorded* `s-cohort` onto a live stand session of the same name — which
+the browser path refuses, correctly, as a verdict over another run.
+
+### Until a report arrives
+
+The banner says what the session is doing — `Session running · 47 receipts written so far`, or
+`Session ended · 68 receipts written` once the node has served an end for it — with the count read
+off the receipt list beside it. Every seal stays grey: a node writing a receipt is a claim, and
+`verify` running elsewhere is what makes it a fact. The receipts are shown either way, and the
+bundle they came from is served by the node, so a reader who does not want to take the report on
+trust runs the same command over it.
 
 ### Two transcripts, and which one `/receipts/transcript` shows
 

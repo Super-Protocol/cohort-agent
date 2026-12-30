@@ -543,13 +543,101 @@ export const product = {
       model: 'The model endpoint was verified before the first call',
       laboratories: 'All three laboratory outcomes are present, each with its reason',
     } as Record<string, string>,
-    /** What the bundle under the verdict holds: receipts, nodes, when. */
-    anchorNote: '{receipts} receipts · {nodes} nodes · session opened {opened} UTC',
+    /**
+     * What the bundle under the verdict holds: receipts, nodes, when.
+     *
+     * Both counts arrive already in words (`plural`), because a session's first
+     * seconds and a node's own bundle are both counts of one — "1 receipts",
+     * "1 nodes" (Design Engineer, 2026-12-30).
+     */
+    anchorNote: '{receipts} · {nodes} · session opened {opened} UTC',
     anchorPinned: 'pinned {pinned}, before the session opened',
     anchorUnpinned: 'the anchor this run was given',
-    /** No verify has run over this session yet, so there is no verdict to draw. */
+    /**
+     * No verify has run over this session yet, so there is no verdict to draw.
+     *
+     * A **picture** of that state, and only that: a story, the design review, a
+     * screen with no node behind it. A live deployment says what its own session
+     * is doing instead — `claim` below — because "No verify run yet" on a screen
+     * whose receipt list is filling up in front of the reader is the one sentence
+     * on this surface that is less true than the state it describes (SUP-1355).
+     */
     noRun: 'No verify run yet',
     noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
+    /**
+     * What the verdict area says on a live node with no verdict yet (SUP-1355).
+     *
+     * Present tense, and every value in it is the node's: the count is the
+     * receipt list beside it, and which of the two sentences is shown is whether
+     * the node has served an end for this session. Neither claims anything about
+     * a verdict, because there is none — the seals on every receipt stay grey,
+     * which is the same distinction said in the one place a reader of this screen
+     * cannot miss it.
+     *
+     * The ended sentence names the action rather than an absence: after the
+     * session, loading the report a verify run produced elsewhere is a thing the
+     * reader can actually do, here, in this browser.
+     */
+    claim: {
+      running: 'Session running · {receipts} written so far',
+      runningNote:
+        'Verify runs on a machine that was not part of the session, once this one ends. Until a report from one is loaded, every receipt below is a claim and the seals stay grey.',
+      ended: 'Session ended · {receipts} written',
+      endedNote:
+        'Nothing outside the session has checked them yet. Load the report a verify run produced on another machine and this screen becomes its verdict.',
+      /**
+       * What the header carries while the banner carries the sentence.
+       *
+       * The same shape `anchorNote` has under a verdict — what is in this bundle,
+       * and when the session opened — because that is what the reader needs from a
+       * header, and a header repeating the H1 below it leaves them with one fact
+       * twice and the bundle's facts nowhere (Design Engineer, 2026-12-30).
+       */
+      headerNote: '{receipts} · session opened {opened} UTC',
+      /** What the grey sheet beside the sentence is, for a reader who cannot see it. */
+      document: 'Receipts written by the node and not yet checked',
+    },
+    /**
+     * Loading a `verify --json` report into the browser (SUP-1355).
+     *
+     * The one action on this screen that happens *here*, and it does not make
+     * this deployment the verifier: the run happened on another machine, the
+     * report is read in the reader's own browser, and nothing is uploaded, stored
+     * on the node or redeployed. What the screen does is check that the report is
+     * a verdict over the session in front of it, and refuse it in one line when it
+     * is not — the refusal is the whole reason the action is safe to offer, so it
+     * is a sentence on the frame and never a console message.
+     */
+    load: {
+      action: 'Load a verify report',
+      title: 'Load a verify report',
+      note: 'The JSON of cohort-agent verify --json, from the machine that ran it. It is read in this browser: nothing is uploaded, and nothing is redeployed.',
+      /**
+       * Our own picker, because the one piece of text on this panel we would not
+       * otherwise control is browser chrome: a native file input reads
+       * "Choose File / No file chosen" in Chrome, "Browse…" in Firefox, and in
+       * whatever language the OS is set to — in the middle of a panel that is
+       * filmed (Design Engineer, 2026-12-30). The input is still there and still
+       * the thing the label names; it is only not what a reader looks at.
+       */
+      file: 'The report, as a file',
+      choose: 'Choose a file',
+      noFile: 'No file chosen',
+      url: 'Or read it from a URL',
+      urlPlaceholder: 'https://…/verify.json',
+      submit: 'Load',
+      close: 'Close',
+      clear: 'Clear the loaded report',
+      /** Where the verdict on screen came from, once a reader loaded one. */
+      loaded: 'Loaded in this browser from a verify run outside this deployment',
+      /** Each refusal is one line, and names both sides of what did not match. */
+      notAReport: 'That file is not a verify report: it carries no verdict and no steps.',
+      unreadable: 'That URL could not be read in this browser: {reason}',
+      otherSession: 'That report is a verdict over session {theirs}. This node is serving {ours}.',
+      otherAnchor: 'That report anchored {theirs}, and this session’s receipts were written by {ours}.',
+      otherRun: 'That report read a bundle covering {theirs}. This node’s receipts begin at {ours}.',
+      noBundle: 'This node publishes no bundle yet, so there is nothing to check a report against.',
+    },
     /**
      * Both actions name something that deliberately happens elsewhere, so this
      * screen draws neither as a button and says where instead (SUP-1344). The

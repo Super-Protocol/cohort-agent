@@ -78,6 +78,7 @@ const report = (lines: { camera?: VerifyLine[] }): VerifyReportRead => ({
   bundlePath: 'recordings/2026-12-28/s-cohort',
   counts: { receipts: 341, nodes: 5 },
   sessionId: 's-cohort',
+  organizations: ['clinic', 'lab-a', 'lab-b', 'lab-c', 'pharma'],
 });
 
 const state = (verify: VerifyReportRead): ProductState => ({
@@ -85,6 +86,8 @@ const state = (verify: VerifyReportRead): ProductState => ({
   receipts: sessionReceipts,
   sessions,
   spans: [],
+  participants: ['clinic'],
+  bundleStartedAt: '2026-12-28T20:34:08.000Z',
   verify,
 });
 
