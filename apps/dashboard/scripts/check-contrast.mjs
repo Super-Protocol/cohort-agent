@@ -13,18 +13,61 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(resolve(here, '../src/app/globals.css'), 'utf8');
 
-/** Collect `--name: value;` declarations from a selector block, last one wins. */
-function block(selector) {
-  const re = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
-  const out = {};
-  for (const m of css.matchAll(re)) {
-    for (const [, k, v] of m[1].matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[k] = v.trim();
+/** The text between the braces of the first rule whose selector list matches. */
+function body(selector) {
+  const head = css.search(selector);
+  if (head < 0) throw new Error(`no ${selector} rule in globals.css`);
+  const open = css.indexOf('{', head);
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
   }
+  throw new Error(`unterminated ${selector} rule in globals.css`);
+}
+
+/** Collect `--name: value;` declarations from a block, last one wins. */
+function tokens(text) {
+  const out = {};
+  for (const [, k, v] of text.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[k] = v.trim();
   return out;
 }
 
-const root = block(':root');
-const dark = { ...root, ...block('.dark') };
+/* Layer 1 is `:root` on its own; the light half of layer 2 is also reachable as
+   `.light`, and the dark half is the class and the media default (SUP-1343). */
+const primitives = tokens(body(/^:root \{/m));
+const darkBlock = body(/^\.dark \{/m);
+const root = { ...primitives, ...tokens(body(/^:root,\n\.light \{/m)) };
+const dark = { ...primitives, ...tokens(darkBlock) };
+
+/* The media default repeats `.dark`'s declarations because CSS cannot apply one
+   block under two conditions. Repeated means it can drift, and drift would ship
+   a token that exists for a reader who clicks and not for one whose system asks
+   — so the two are compared here rather than by eye. */
+const mediaBlock = body(/^\s*:root:not\(\.light\) \{/m);
+const flatten = (text) =>
+  text
+    .split(';')
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter((part) => part.length > 0);
+const [classDeclarations, mediaDeclarations] = [darkBlock, mediaBlock].map(flatten);
+if (classDeclarations.join(';') !== mediaDeclarations.join(';')) {
+  /* Compared as sequences, not as sets: two declarations of one token resolve by
+     order, so a reordered copy is a different theme and not a tidy-up. */
+  const drifted = [
+    ...classDeclarations.filter((d) => !mediaDeclarations.includes(d)).map((d) => `  only on .dark: ${d}`),
+    ...mediaDeclarations.filter((d) => !classDeclarations.includes(d)).map((d) => `  only under the media query: ${d}`),
+  ];
+  console.log('dark theme: `.dark` and the prefers-color-scheme default are not the same theme');
+  for (const line of drifted.length > 0 ? drifted : ['  the same declarations, in a different order']) {
+    console.log(line);
+  }
+  process.exit(1);
+}
+console.log(`dark theme: ${classDeclarations.length} declarations, class and media default identical`);
 
 function resolveVar(name, scope, seen = new Set()) {
   if (seen.has(name)) throw new Error(`token cycle at --${name}`);

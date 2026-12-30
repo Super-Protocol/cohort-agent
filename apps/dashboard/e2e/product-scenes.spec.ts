@@ -172,9 +172,43 @@ describe('the product surface on a live node', () => {
     // frame carries a band, and the exact number has no field to travel in.
     await expect(page.getByText(product.sealed.insideThisPerimeter).count()).resolves.toBeGreaterThanOrEqual(0);
 
+    // The agent's conclusion is still on the frame after the arc, which is the
+    // beat scene P3 holds on for three seconds. It is node session state, so it
+    // survives every act that follows rather than living for the instant between
+    // the agent concluding and the first handshake starting (SUP-1341).
+    const conclusion = page.getByText(/a laboratory is needed/);
+    await expect.poll(() => conclusion.count(), { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect(page.getByText(product.agent.concluded).count()).resolves.toBeGreaterThan(0);
+    // With its caveat, in this state as in every other.
+    await expect(page.getByText(product.agent.conclusionCaveat).count()).resolves.toBeGreaterThan(0);
+
     await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'product-4-answer.png') });
   }, 300_000);
+
+  /**
+   * The finished room, opened fresh.
+   *
+   * A person who opens the screen after the session is over learns what the agent
+   * concluded, because the node still holds it: `/internal/session` serves
+   * `perimeter.agentConclusion` for as long as the session exists, and the room
+   * reads it rather than remembering it. Before SUP-1341 this screen showed the
+   * sentence in no pass at all.
+   */
+  it('still carries the agent’s conclusion when the finished room is opened fresh', async () => {
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 60_000 });
+
+    await page
+      .getByText(/a laboratory is needed/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await page.getByText(product.agent.concluded).first().waitFor();
+    await page.getByText(product.agent.conclusionCaveat).first().waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-4b-conclusion-after-the-arc.png') });
+  }, 120_000);
 
   /**
    * The console, the sessions list and the receipts, each off the node's own
@@ -198,6 +232,12 @@ describe('the product surface on a live node', () => {
       .getByText(/\.cedar$/)
       .first()
       .waitFor();
+    // The card headed "what changed in this version" says what changed, not
+    // where the set is downloaded from (SUP-1335). The download note is the
+    // button's own, and the live server is the only place the two ever met.
+    const changed = page.getByText(product.console.changedTitle).locator('..');
+    await expect(changed.innerText()).resolves.toContain(product.console.changedNote);
+    await expect(changed.innerText()).resolves.not.toContain(product.console.downloadNote);
     // Who may ask: the pack's peers, with what each last asked for.
     await page.getByText(product.console.peersTitle).waitFor();
     await page.screenshot({ path: join(results, 'product-5-console.png') });
@@ -224,6 +264,24 @@ describe('the product surface on a live node', () => {
       .click();
     await page.getByText('cohort.outcome', { exact: true }).first().waitFor({ timeout: 30_000 });
     await page.getByText('cohort.exchange.hash', { exact: true }).first().waitFor();
+    // And a `handshake.policy.evaluate`, whose `cohort.evaluation.id` is the
+    // organization that ran the evaluation, the side it ran and the round —
+    // written by `packages/boundary/src/engine.ts` as `clinic:requester:0`. The
+    // one claim this column makes is that what is on it can be re-checked
+    // against the bundle, so the check is against the bundle: the screen read
+    // `clinic:` as `sha256:` framing, dropped it, and grouped the rest in fours
+    // like a hash (SUP-1349).
+    const signed = await signedEvaluationIds(stand);
+    expect(signed.size).toBeGreaterThan(0);
+    await page
+      .getByRole('button', { name: /handshake\.policy\.evaluate/ })
+      .first()
+      .click();
+    const evaluationId = page.getByText('cohort.evaluation.id', { exact: true }).first();
+    await evaluationId.waitFor({ timeout: 30_000 });
+    const shown = (await evaluationId.locator('xpath=following-sibling::dd[1]').innerText()).trim();
+    expect([...signed]).toContain(shown);
+
     // No verify report was handed to this deployment, so there is no verdict.
     await page.getByText(product.receipts.noRun).first().waitFor();
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
@@ -243,3 +301,43 @@ describe('the product surface on a live node', () => {
     await page.screenshot({ path: join(results, 'product-8-unreachable.png') });
   }, 120_000);
 });
+
+/**
+ * Every `cohort.evaluation.id` the session's signed bundle carries.
+ *
+ * Read off the node's own `/internal/receipts` — the same files the Receipts
+ * screen reads — and parsed here rather than through `src/server/bundle.ts`, so
+ * the expectation is the bytes themselves and not a second pass of the code the
+ * screen uses. A value on screen that is not in this set is a value the receipt
+ * does not carry.
+ */
+async function signedEvaluationIds(stand: Stand): Promise<Set<string>> {
+  const origin = stand.viewer.nodeOrigin;
+  const read = async <T>(path: string): Promise<T> =>
+    (await (await fetch(new URL(path, origin), { signal: AbortSignal.timeout(10_000) })).json()) as T;
+
+  const { sessions } = await read<{ sessions: string[] }>('/internal/receipts');
+  const base = `/internal/receipts/${encodeURIComponent(sessions[0] ?? '')}/`;
+  const manifest = await read<{ files: Record<string, string> }>(`${base}manifest.json`);
+
+  const ids = new Set<string>();
+  for (const file of Object.keys(manifest.files).filter((key) => key.startsWith('spans/'))) {
+    const request = await read<{
+      resourceSpans?: {
+        scopeSpans?: { spans?: { attributes?: { key?: string; value?: { stringValue?: string } }[] }[] }[];
+      }[];
+    }>(base + file);
+    for (const resourceSpan of request.resourceSpans ?? []) {
+      for (const scopeSpan of resourceSpan.scopeSpans ?? []) {
+        for (const span of scopeSpan.spans ?? []) {
+          for (const attribute of span.attributes ?? []) {
+            if (attribute.key === 'cohort.evaluation.id' && attribute.value?.stringValue !== undefined) {
+              ids.add(attribute.value.stringValue);
+            }
+          }
+        }
+      }
+    }
+  }
+  return ids;
+}

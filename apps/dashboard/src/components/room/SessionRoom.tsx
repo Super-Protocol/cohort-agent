@@ -121,9 +121,17 @@ export function SessionRoom({
           onVerify={onVerify}
         />
         <ActHeader act={act} />
-        {/* A laptop keeps the composition and gives the room the space back: a
-          shorter rail and tighter padding, never a smaller type scale. */}
-        <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
+        {/* A laptop keeps the composition and gives the room the space back:
+          tighter padding and tighter gaps, never a smaller type scale.
+          The rail is the one band that is **not** shortened on a laptop. Its
+          columns are a third narrower there, so a sentence that is one line at
+          1920 wraps to two, and `auto-cols-fr` gives every entry the height of
+          the tallest one: at 8.5 rem the rail had 80px for 113px of entry and
+          drew every receipt chip below its own wall (SUP-1340). A rail that
+          cannot show the receipt it names is not a shorter rail, it is a
+          cropped one — so the rail keeps its 11 rem at both breakpoints and the
+          laptop pays for it out of the perimeters, which scroll by design. */}
+        <div className="@max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
           <div className={band({ act })}>
             <RequesterColumn peer={requester} board={board} act={act} />
             <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
@@ -236,6 +244,15 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
   if (!self) return <div />;
   const thinking = act === 'question';
   const working = act === 'question' || act === 'laboratories';
+  /* The agent's conclusion is session state, not a moment: once the node has
+     concluded, the sentence stays on the frame for the rest of the session and
+     in the finished room. Drawing it only while the act was `question` made it a
+     flicker — the agent concludes *because* it needs a laboratory, and the first
+     handshake moves the act on in the same instant, so the one node-authored
+     sentence in the product was on screen for less than a poll interval and gone
+     afterwards (SUP-1341). The three-second hold the storyboard wants is the
+     camera's to take, and this is what gives it something to hold. */
+  const conclusion = perimeter?.agentConclusion;
   const crossing = perimeter?.crossing ?? [];
   /* The sealed exchange states the round it is on, so the same count as a tile
      would be the screen saying one thing twice. */
@@ -261,10 +278,16 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
           titleClassName={thinking ? 'text-xl' : undefined}
         />
 
-        {thinking && perimeter?.agentConclusion ? (
+        {conclusion ? (
+          /* The hinge of the question scene at the scale the storyboard films;
+             the same sentence, in the body scale, once the frame is about the
+             laboratories, the exchange and the answer. It keeps its caveat in
+             every state, because no receipt carries the text of a model call. */
           <div className="grid gap-2 border-l-[3px] border-primary pl-4">
             <p className="text-eyebrow font-semibold uppercase text-primary">{product.agent.concluded}</p>
-            <p className="text-3xl leading-tight font-semibold tracking-tight">{perimeter.agentConclusion}</p>
+            <p className={cn('leading-tight font-semibold tracking-tight', thinking ? 'text-3xl' : 'text-lg')}>
+              {conclusion}
+            </p>
             <p className="text-xs text-faint-foreground">{product.agent.conclusionCaveat}</p>
           </div>
         ) : null}

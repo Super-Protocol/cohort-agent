@@ -1,7 +1,7 @@
 import type { ConsolePeer, SessionReceipt, SessionSummary as SessionSummaryView } from '@cohort-agent/schemas';
 
 import { product } from '@/copy/product';
-import { formatElapsed } from '@/lib/identifiers';
+import { formatElapsed, isDigest } from '@/lib/identifiers';
 import {
   type BoundarySlot,
   checkStatesOf,
@@ -128,23 +128,33 @@ function detailOf(receipt: SessionReceipt, self: string): string {
   return parts.join(' · ');
 }
 
-/** Labels whose values are machine identifiers, and are shortened as such. */
-const IDENTIFIER_LABEL = /(hash|digest|span|jti|fingerprint|_id|\bid)$/i;
-
 /**
- * How one attribute is rendered, decided from its label.
+ * How one attribute is rendered.
  *
  * The node serves the label and the value and nothing about either's rendering,
  * which is what keeps a wording change out of the measured image. The label is
  * the receipt's own key, `cohort.` prefix and all: it is what a reader re-hashing
  * the bundle will find, and a screen that tidied it would be showing a key the
  * signed bytes do not carry.
+ *
+ * Which is also why the **value** decides whether it is drawn as a digest, and
+ * never the key. A label rule — any key ending in `hash`, `digest`, `jti` or `id`
+ * — reads the key's last two letters and gets the value wrong whenever they
+ * disagree: `cohort.evaluation.id` carries `clinic:responder:0`,
+ * `cohort.session_id` carries the session's name, `cohort.agent.dataset_id`
+ * carries `clinic-records`, and each of them was cut to twelve characters and
+ * grouped in fours as though it were a hash (SUP-1349). `isDigest()` asks the one
+ * question that matters, and an attribute it says no to is shown whole — which is
+ * what this column promises: the signed bytes, re-checkable against the bundle.
+ *
+ * Nothing is lost at the other end either. A digest arriving under a key no rule
+ * anticipated is still recognised, because it is still a digest.
  */
 function attributeOf(attribute: { label: string; value: string }): NonNullable<ReceiptSpan['attributes']>[number] {
   if (attribute.label.endsWith('outcome') && attribute.value !== 'ERROR' && OUTCOMES.has(attribute.value)) {
     return { ...attribute, kind: 'outcome' };
   }
-  if (IDENTIFIER_LABEL.test(attribute.label)) return { ...attribute, kind: 'identifier' };
+  if (isDigest(attribute.value)) return { ...attribute, kind: 'identifier' };
   return { ...attribute, kind: 'text' };
 }
 

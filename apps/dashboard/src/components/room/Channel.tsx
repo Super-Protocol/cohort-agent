@@ -13,7 +13,7 @@ import type { ChannelState } from '@/lib/room';
  * envelope rides along it. Its state is derived from the handshake outcome and
  * never stored — see `channelStateOf`.
  */
-const line = cva('channel-line absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-full', {
+const line = cva('channel-line absolute top-1/2 -translate-y-1/2 rounded-full', {
   variants: {
     state: {
       idle: 'bg-channel-idle opacity-70',
@@ -59,8 +59,10 @@ export interface ChannelProps {
 export function Channel({ state, showLabel = true, carrying, className }: ChannelProps) {
   return (
     <div className={cn('relative flex h-full w-full items-center justify-center', className)}>
-      <span className={line({ state })} aria-hidden="true" />
-      {state === 'cut' ? <CutMark /> : null}
+      {/* A cut channel is not a line with a mark on it: it is two ends that do
+          not meet. Drawn as two segments with a gap between them, so the eye
+          has no route to follow across — see `CutEnds`. */}
+      {state === 'cut' ? <CutEnds /> : <span className={cn(line({ state }), 'inset-x-0')} aria-hidden="true" />}
       {/* What crosses a channel is the envelope, not its name.
           The marker used to be the schema in a box, and a box of text is wider
           than the 8 rem lane it travels: in the answer frame it rode out of the
@@ -89,8 +91,10 @@ export function Channel({ state, showLabel = true, carrying, className }: Channe
  * The envelope on the wire: the kit's card with three bars, riding the line.
  *
  * Three bars and never prose — the claim is structural, and a shape with three
- * typed fields in it is the claim drawn. It is 1.5 rem across, so it is whole at
- * every point of a lane a third of that wide at its narrowest.
+ * typed fields in it is the claim drawn. It is 1.5 rem across and centred on the
+ * point it has travelled to, so its travel starts and ends `--envelope-half`
+ * inside the line: that is what keeps it whole at both ends of every loop
+ * rather than half over the wall it is about to reach (QA, SUP-1345).
  */
 function TravellingEnvelope({ schema }: { schema: string }) {
   return (
@@ -111,12 +115,20 @@ function TravellingEnvelope({ schema }: { schema: string }) {
   );
 }
 
-/** The break in a cut channel: two ends that do not meet. */
-function CutMark() {
+/**
+ * The break in a cut channel: two ends, a gap, nothing joining them.
+ *
+ * The first version drew the top and left borders of a rotated square over an
+ * unbroken line, and at 12× a chevron on a continuous route reads as a bridge
+ * with a kink in it rather than as a severed one (QA, SUP-1345). Nothing is
+ * drawn in the gap, because nothing is what is there: the width of each end is
+ * `.channel-cut-end`, off the `--channel-gap` token.
+ */
+function CutEnds() {
   return (
-    <span
-      className="absolute top-1/2 left-1/2 z-10 channel-cut-mark size-4 -translate-x-1/2 -translate-y-1/2 rotate-45 border-blocked bg-canvas"
-      aria-hidden="true"
-    />
+    <>
+      <span className={cn(line({ state: 'cut' }), 'channel-cut-end left-0')} aria-hidden="true" />
+      <span className={cn(line({ state: 'cut' }), 'channel-cut-end right-0')} aria-hidden="true" />
+    </>
   );
 }

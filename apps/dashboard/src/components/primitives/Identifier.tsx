@@ -4,7 +4,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { copy } from '@/copy/dashboard';
 import { cn } from '@/lib/cn';
-import { type IdentifierKind, shortenedLabel } from '@/lib/identifiers';
+import { type DisplayKind, shortenedLabel } from '@/lib/identifiers';
 
 const identifier = cva(
   'inline-flex items-center rounded-sm font-mono tracking-tight whitespace-nowrap tabular-nums transition-colors',
@@ -30,15 +30,19 @@ const identifier = cva(
 export interface IdentifierProps extends VariantProps<typeof identifier> {
   /** The full identifier. Shortening happens here, never at the call site. */
   value: string;
-  kind: IdentifierKind;
+  /** Decides how the value is shortened: a digest by its head, a path by its tail. */
+  kind: DisplayKind;
   className?: string;
 }
 
 /**
- * A shortened machine identifier that always carries its full value: visible short
+ * A shortened machine value that always carries its full form: visible short
  * form, the full value appended for assistive technology and in `title`, a tooltip
  * for the pointer. The trigger is a `button` because a tooltip that only answers to
  * hover is unreachable by keyboard.
+ *
+ * `kind` decides where the value is cut. A digest keeps its head; a path keeps its
+ * tail, because the end of a path is the directory it names (`shortenPath`).
  *
  * The accessible name starts with the visible characters on purpose: a name that
  * replaced them instead of extending them would leave a sighted screen-reader user
