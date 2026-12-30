@@ -202,11 +202,13 @@ export function OrganizationConsole({
                 ) : (
                   <PolicySource files={source} className="min-h-0 flex-1" />
                 )}
+                {/* The card says what changed in this version. `downloadNote` is
+                    the button's own note and belongs to the button (SUP-1335). */}
                 <div className="shrink-0 rounded-xl border border-border bg-surface-1 p-4">
                   <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
                     {product.console.changedTitle}
                   </p>
-                  <p className="mt-2 text-sm text-muted-foreground">{downloadNote ?? product.console.changedNote}</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{product.console.changedNote}</p>
                 </div>
                 <button
                   type="button"
