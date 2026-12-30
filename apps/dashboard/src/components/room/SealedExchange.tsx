@@ -15,28 +15,21 @@ import type { PsiState } from '@/lib/session';
  * The responder half of ECDH-PSI produces no count at all, so `side: 'server'`
  * is a finished run with nothing to show rather than a run that did not start
  * (SUP-1284) — the component says which half it ran.
+ *
+ * Whether a short frame draws this card at all is the room's decision, not this
+ * component's: `SessionRoom` folds it away on a laptop once the act has moved
+ * past the exchange, because at 1440 the clinic's perimeter cannot hold it and
+ * the boundary row at the same time (SUP-1337).
  */
 export function SealedExchange({
   psi,
   selfLabel,
   peerLabel,
-  settled = false,
   className,
 }: {
   psi: PsiState;
   selfLabel: string;
   peerLabel: string;
-  /**
-   * The run is over and the exchange is no longer what the frame is about.
-   *
-   * It only changes what a *laptop* draws: at 1440 the clinic's perimeter has
-   * to hold the agent, this card and the boundary row in 427px, and the first
-   * thing it gave up was the bottom of the boundary row — chips sliced by the
-   * wall with the footer over them (SUP-1337). So once the count exists and the
-   * act has moved on, a short frame keeps every fact of the run and spends no
-   * height on drawing the two sets again. At 1920 nothing here changes.
-   */
-  settled?: boolean;
   className?: string;
 }) {
   const responder = psi.side === 'server';
@@ -55,37 +48,11 @@ export function SealedExchange({
         </p>
       </header>
 
-      {/* The note lives in this grid rather than under it so that a settled
-          laptop frame can put it beside the count instead of below it. */}
-      <div
-        className={cn(
-          '@max-stage/room:gap-x-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3.5',
-          settled && '@max-stage/room:grid-cols-1',
-        )}
-      >
-        <TokenColumn
-          label={selfLabel}
-          bucket={psi.selfSizeBucket}
-          align="start"
-          className={settled ? '@max-stage/room:hidden' : undefined}
-        />
-        {responder ? (
-          <ResponderTile settled={settled} />
-        ) : (
-          <CountTile matches={psi.matches} status={psi.status} settled={settled} />
-        )}
-        <TokenColumn
-          label={peerLabel}
-          bucket={psi.peerSizeBucket}
-          align="end"
-          className={settled ? '@max-stage/room:hidden' : undefined}
-        />
-        <p
-          className={cn(
-            '@max-stage/room:text-xs col-span-3 text-sm text-muted-foreground',
-            settled && '@max-stage/room:col-span-1',
-          )}
-        >
+      <div className="@max-stage/room:gap-x-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3.5">
+        <TokenColumn label={selfLabel} bucket={psi.selfSizeBucket} align="start" />
+        {responder ? <ResponderTile /> : <CountTile matches={psi.matches} status={psi.status} />}
+        <TokenColumn label={peerLabel} bucket={psi.peerSizeBucket} align="end" />
+        <p className="@max-stage/room:text-xs col-span-3 text-sm text-muted-foreground">
           {responder ? product.sealed.responderNote : product.sealed.note}
         </p>
       </div>
@@ -129,17 +96,9 @@ function TokenColumn({
  * The one number the protocol produces, with the sentence that bounds where it
  * may be read. Both are required in every state the tile has.
  */
-function CountTile({ matches, status, settled }: { matches?: number; status: PsiState['status']; settled: boolean }) {
+function CountTile({ matches, status }: { matches?: number; status: PsiState['status'] }) {
   return (
-    /* Settled on a laptop the tile is a line rather than a plinth: the eyebrow,
-       the number, what the number is and where it may be read, in one row. */
-    <div
-      className={cn(
-        '@max-stage/room:min-w-32 @max-stage/room:gap-0.5 @max-stage/room:px-4 @max-stage/room:py-2 grid min-w-36 justify-items-center gap-1 rounded-xl border border-border-strong bg-surface-1 px-5 py-3.5 shadow-sm',
-        settled &&
-          '@max-stage/room:flex @max-stage/room:min-w-0 @max-stage/room:flex-wrap @max-stage/room:items-baseline @max-stage/room:gap-x-2.5 @max-stage/room:border-0 @max-stage/room:bg-transparent @max-stage/room:p-0 @max-stage/room:shadow-none',
-      )}
-    >
+    <div className="@max-stage/room:min-w-32 @max-stage/room:gap-0.5 @max-stage/room:px-4 @max-stage/room:py-2 grid min-w-36 justify-items-center gap-1 rounded-xl border border-border-strong bg-surface-1 px-5 py-3.5 shadow-sm">
       <span className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.sealed.inCommon}</span>
       {matches === undefined ? (
         <span className="text-2xl font-semibold text-muted-foreground">{status === 'running' ? '…' : '—'}</span>
@@ -149,27 +108,16 @@ function CountTile({ matches, status, settled }: { matches?: number; status: Psi
         </span>
       )}
       <span className="text-xs text-faint-foreground">{product.sealed.beforeRounding}</span>
-      <span
-        className={cn(
-          '@max-stage/room:max-w-56 mt-1 max-w-40 text-center text-xs text-muted-foreground',
-          settled && '@max-stage/room:mt-0 @max-stage/room:max-w-none @max-stage/room:text-left',
-        )}
-      >
+      <span className="@max-stage/room:max-w-56 mt-1 max-w-40 text-center text-xs text-muted-foreground">
         {product.sealed.insideThisPerimeter}
       </span>
     </div>
   );
 }
 
-function ResponderTile({ settled }: { settled: boolean }) {
+function ResponderTile() {
   return (
-    <div
-      className={cn(
-        'grid min-w-36 max-w-44 justify-items-center gap-1 rounded-xl border border-border bg-surface-2 px-5 py-3.5',
-        settled &&
-          '@max-stage/room:flex @max-stage/room:min-w-0 @max-stage/room:max-w-none @max-stage/room:flex-wrap @max-stage/room:items-baseline @max-stage/room:gap-x-2.5 @max-stage/room:px-4 @max-stage/room:py-2',
-      )}
-    >
+    <div className="grid min-w-36 max-w-44 justify-items-center gap-1 rounded-xl border border-border bg-surface-2 px-5 py-3.5">
       <span className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.sealed.inCommon}</span>
       <span className="text-2xl font-semibold text-muted-foreground">—</span>
       <span className="text-center text-xs text-muted-foreground">{product.sealed.responderNote}</span>

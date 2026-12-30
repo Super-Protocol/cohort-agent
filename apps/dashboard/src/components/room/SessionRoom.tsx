@@ -347,11 +347,20 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
         ) : null}
 
         {showingExchange && board.psi ? (
+          /* On a laptop, only while the exchange is what the frame is about.
+             At 1440 the clinic's perimeter holds the agent, its conclusion,
+             this card and the boundary row in 406px; something has to fold,
+             and the one of the four that belongs to the *previous* act is this
+             one. Every fact of the run survives the fold — the round and the
+             protocol on the rail, the count and both sentences on the receipt
+             `psi.run` — and what the act after it is about, what stayed inside
+             and what crossed, stays whole instead of being sliced by the wall
+             (SUP-1337). At 1920 nothing folds. */
           <SealedExchange
             psi={board.psi}
             selfLabel={product.sealed.selfLabel}
             peerLabel={product.sealed.peerLabel}
-            settled={act === 'answer' || act === 'proof'}
+            className={act === 'answer' || act === 'proof' ? '@max-stage/room:hidden' : undefined}
           />
         ) : null}
 

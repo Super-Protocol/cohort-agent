@@ -108,8 +108,14 @@ export function PeerPerimeter({
           </>
         )}
         {contacted ? <p className="text-base leading-snug">{reason}</p> : null}
+        {/* The one more true thing is only ever set once the exchange is over,
+            and what it says is what the exchange card says — which is the tier
+            a laptop folds away in those acts, for the same reason: at 1440 the
+            laboratory's card holds the four names, the decision and this, in
+            229px (SUP-1337). The sentence is on the Receipts screen, under
+            `psi.run`. At 1920 it stays. */}
         {footnote ? (
-          <p className="@max-stage/room:px-3 @max-stage/room:py-2.5 @max-stage/room:leading-snug rounded-xl border border-border bg-surface-2 px-3.5 py-3 text-sm text-muted-foreground">
+          <p className="@max-stage/room:hidden rounded-xl border border-border bg-surface-2 px-3.5 py-3 text-sm text-muted-foreground">
             {footnote}
           </p>
         ) : null}
