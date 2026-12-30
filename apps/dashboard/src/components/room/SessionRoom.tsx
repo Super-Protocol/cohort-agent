@@ -419,7 +419,17 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
             {inside.length === 0 ? (
               <p className="text-sm text-muted-foreground">{product.room.nothingInside}</p>
             ) : (
-              inside.map((item) => <SealedTile key={item.kind} label={item.label} count={String(item.count)} />)
+              /* A plinth each while the agent is reading its own records, and a
+                 line each after that act: the counts are what the question act
+                 is *about* — "nothing it reads can leave this perimeter" is its
+                 own header — and from the laboratories act on they are the
+                 perimeter's standing ledger under a frame that has moved on.
+                 Every fact stays, lock included; what folds is the surface the
+                 three of them stood on, which at 1920 was the clinic's own
+                 inside cut by its wall in two acts of five (SUP-1354). */
+              inside.map((item) => (
+                <SealedTile key={item.kind} label={item.label} count={String(item.count)} quiet={!thinking} />
+              ))
             )}
           </div>
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">

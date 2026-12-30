@@ -158,7 +158,10 @@ function CountTile({
         </span>
       )}
       <span className="text-xs text-faint-foreground">{product.sealed.beforeRounding}</span>
-      <span className={cn('mt-1 max-w-40 text-center text-xs text-muted-foreground', caption)}>
+      {/* One line where the card has the width for one: at 1920 the sentence
+          was wrapped into a 10rem box inside a 42rem card, and the line it cost
+          was the bottom of the boundary row below it (SUP-1354). */}
+      <span className={cn('mt-1 max-w-52 text-center text-xs text-muted-foreground', caption)}>
         {product.sealed.insideThisPerimeter}
       </span>
     </div>

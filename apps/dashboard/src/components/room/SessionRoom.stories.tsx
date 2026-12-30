@@ -284,11 +284,11 @@ export const Question: Story = {
 /**
  * Act 3: one question, three boundaries, three outcomes in one frame.
  *
- * No `expectNothingCropped` here or on `Exchange`: at 1920 the clinic's
- * perimeter hides 60px of its own inside in this act and 40px in the next,
- * which it has done since the conclusion block arrived (SUP-1341) and which
- * SUP-1337 closes at 1440 and in the answer act at both widths. Claiming it on
- * these two would be the test certifying a frame nobody has fixed yet.
+ * The clinic's own inside used to be cut by its own wall here — 592px of it in
+ * 532px, with the `BOUNDARY` footer drawn over the bottom of the boundary row
+ * and a styled scrollbar that draws nothing on a still (SUP-1354). It holds
+ * since the `Stays inside` counts read as lines rather than plinths once the
+ * frame has left the act they are the subject of.
  */
 export const Laboratories: Story = {
   args: { board: roomLaboratories, events: eventsAt('laboratories'), elapsed: '03:10' },
@@ -297,10 +297,19 @@ export const Laboratories: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
-/** Act 4: the sealed exchange, with the count inside the clinic's wall only. */
+/**
+ * Act 4: the sealed exchange, with the count inside the clinic's wall only.
+ *
+ * The other frame SUP-1354 closes: 592px in 552px, the act where the clinic's
+ * perimeter carries the drawing of the sealed round *and* the conclusion *and*
+ * the boundary row. All three are still on it.
+ */
 export const Exchange: Story = {
   args: { board: roomExchange, events: eventsAt('exchange'), elapsed: '04:02' },
   render: (args) => (
@@ -308,7 +317,10 @@ export const Exchange: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /** Act 5: the answer, in the sponsor's perimeter. */
@@ -426,7 +438,18 @@ export const Suppressed: Story = {
   ),
 };
 
-/** The longest plausible string in every slot that takes one. */
+/**
+ * The longest plausible string in every slot that takes one.
+ *
+ * The same defect as the two acts above, on the stress story rather than on an
+ * act: at 1920 *Universitätsklinikum Nord-Ost, Department of Haematology* hid
+ * 45px of its own inside with no shade to say so (QA, SUP-1337) — 140px and six
+ * overprints before that PR. The fold that closes the laboratories and exchange
+ * acts closes this one too, which is the point of folding a tier rather than
+ * trimming a frame: it is the longest name and the longest conclusion that have
+ * the least room to spare, so the story that proves the fold is general is this
+ * one (SUP-1354).
+ */
 export const LongText: Story = {
   args: { board: roomLongText, events: eventsAt('answer'), elapsed: '04:38', running: false },
   render: (args) => (
@@ -434,6 +457,7 @@ export const LongText: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectNothingCropped,
 };
 
 /** A session that has only just opened: most of the rail is still ahead. */

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +16,8 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
+import { actIdOf } from '../src/lib/room';
+import type { BoardAct } from '../src/lib/session';
 import { type Stand, startStand } from './stand';
 
 /**
@@ -37,6 +41,13 @@ import { type Stand, startStand } from './stand';
  * a 60-line policy file, a perimeter's inside — is allowed to be longer than
  * the frame, with a visible way to reach the rest: `.scroll-pane`, which draws
  * a track. A pane that hides content and says nothing is the cropped panel.
+ *
+ * The four screens below are measured on the act the session ends on, which is
+ * the one state a suite can park a live stand in. The acts the session passes
+ * *through* are measured by `walks the arc at 1920`, which records the board
+ * states the nodes wrote and serves each one back to a browser at rest: two of
+ * them — the laboratories act and the exchange act — were the 1920 frames the
+ * clinic's own inside was cut by its own wall on, until SUP-1354.
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results/screens-whole');
 
@@ -107,7 +118,36 @@ describe('every screen whole, at 1920 and at 1440', () => {
     await stand?.close();
   }, 180_000);
 
-  it('drives the session to the answer act', async () => {
+  /**
+   * Every act of the arc at 1920, measured on the board states the nodes wrote.
+   *
+   * The acts between the first handshake and the answer are not states a suite
+   * can park a live stand in: five local nodes walk the whole arc in about four
+   * seconds, and an act that is over before the next board poll is one a
+   * browser never draws. So this records the arc instead of chasing it — it
+   * reads `/api/product`, the same stream the screen subscribes to, keeps the
+   * first state of each act the nodes produced, and afterwards serves each one
+   * back to a real browser at 1920 and measures the room at rest.
+   *
+   * Nothing is simulated by doing that. Every frame it measures is a document
+   * this clinic's own node served during this run; what the replay removes is
+   * the race, not the node. The two frames it exists for are the laboratories
+   * act and the exchange act, where at 1920 the clinic's own perimeter hid 60px
+   * and 40px of its inside behind its own wall, with the `BOUNDARY` footer
+   * drawn over the bottom of the boundary row and a styled scrollbar that draws
+   * nothing on a still — on camera, a cropped panel (SUP-1354).
+   */
+  it('walks the arc at 1920 with every act whole', async () => {
+    /* The lead sentence of the act header is the act (`product.act`), and it is
+       the only thing on the frame that names one. */
+    const leads = new Map<string, string>(
+      Object.entries(product.act).flatMap(([id, line]) => (typeof line === 'string' ? [] : [[id, line.lead]])),
+    );
+
+    const recorded = new Map<string, string>();
+    const recorder = new AbortController();
+    const recording = record(`${stand.url}/api/product`, recorder.signal, recorded);
+
     const decision = await stand.cohort.peer('pharma').handshake.initiate({
       peerOrganization: 'clinic',
       datasetId: 'clinic-records',
@@ -117,6 +157,84 @@ describe('every screen whole, at 1920 and at 1440', () => {
 
     const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
     expect(outcome?.stage).toBe('criteria-sent');
+
+    await expect.poll(() => recorded.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
+    recorder.abort();
+    await recording;
+
+    /* The replay is the stand's own dashboard with one route held still: every
+       request but `/api/product` goes to the node's container, and that one is
+       served the recorded state and then kept open. A stream that ends is a
+       node that went away as far as the screen is concerned (SUP-1294), so a
+       one-shot answer would put "node unreachable" on the frame a second
+       later. */
+    const held = new Set<ServerResponse>();
+    let replayed = '';
+    const replay = createServer((request, response) => {
+      void (async () => {
+        const path = request.url ?? '/';
+        if (path.startsWith('/api/product')) {
+          response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+          response.write(`data: ${replayed}\n\n`);
+          held.add(response);
+          request.on('close', () => held.delete(response));
+          return;
+        }
+        const upstream = await fetch(`${stand.url}${path}`, { headers: { accept: request.headers.accept ?? '*/*' } });
+        const headers: Record<string, string> = {};
+        for (const [key, value] of upstream.headers) {
+          if (key !== 'content-encoding' && key !== 'content-length') headers[key] = value;
+        }
+        response.writeHead(upstream.status, headers);
+        response.end(Buffer.from(await upstream.arrayBuffer()));
+      })();
+    });
+    await new Promise<void>((ready) => replay.listen(0, '127.0.0.1', ready));
+    const replayUrl = `http://127.0.0.1:${(replay.address() as AddressInfo).port}`;
+
+    const context = await browser.newContext({ viewport: FRAMES[0], colorScheme: 'light' });
+    const page = await context.newPage();
+    const findings: string[] = [];
+    try {
+      for (const [act, recordedState] of recorded) {
+        replayed = recordedState;
+        await page.goto(`${replayUrl}/`, { waitUntil: 'domcontentloaded' });
+        await page.getByText(leads.get(act) ?? act).waitFor({ timeout: 60_000 });
+        /* An act sets the band's column widths and they animate for 420ms
+           (`act-transition`); a column measured halfway is narrower than the
+           one anybody sees. */
+        await page.waitForFunction(
+          () => {
+            const band = document.querySelector('.act-transition');
+            if (band === null) return false;
+            const tracks = getComputedStyle(band).gridTemplateColumns;
+            const settled = (window as unknown as { tracks?: string }).tracks === tracks;
+            (window as unknown as { tracks?: string }).tracks = tracks;
+            return settled;
+          },
+          { timeout: 10_000, polling: 120 },
+        );
+
+        await page.screenshot({ path: join(results, `arc-${act}-1920-light.png`) });
+        const measured = await measure(page);
+        for (const finding of [
+          ...measured.croppedPanels,
+          ...measured.outsideTheFrame.map((it) => `outside the frame: ${it}`),
+          ...measured.overprinted.map((it) => `overprinted: ${it}`),
+        ]) {
+          findings.push(`${act}: ${finding}`);
+        }
+      }
+    } finally {
+      await context.close();
+      for (const response of held) response.destroy();
+      await new Promise<void>((closed) => replay.close(() => closed()));
+    }
+
+    expect(findings).toEqual([]);
+    /* The two acts this test was added for, and the one the session ends on.
+       `proof` is a screen rather than an act of this arc. */
+    expect([...recorded.keys()]).toEqual(expect.arrayContaining(['laboratories', 'exchange', 'answer']));
   }, 600_000);
 
   for (const frame of FRAMES) {
@@ -205,6 +323,44 @@ describe('every screen whole, at 1920 and at 1440', () => {
   }
 
   /**
+   * The first state of each act, off the stream the screen itself subscribes to.
+   *
+   * `/api/product` sends an event whenever the node's five documents change, so
+   * reading it from here is reading exactly what the browser would have drawn —
+   * including the acts it is through before its next frame.
+   */
+  async function record(source: string, signal: AbortSignal, into: Map<string, string>): Promise<void> {
+    try {
+      const response = await fetch(source, { signal });
+      const reader = response.body?.getReader();
+      if (reader === undefined) return;
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() ?? '';
+        for (const event of events) {
+          const payload = event.replace(/^data: /, '');
+          let act: BoardAct | undefined;
+          try {
+            act = (JSON.parse(payload) as { product?: { board?: { act?: BoardAct } } }).product?.board?.act;
+          } catch {
+            continue;
+          }
+          if (act === undefined) continue;
+          const id = actIdOf(act);
+          if (!into.has(id)) into.set(id, payload);
+        }
+      }
+    } catch {
+      // The recorder was aborted, which is how it is meant to stop.
+    }
+  }
+
+  /**
    * Nothing cut off, nothing outside the frame, nothing over anything else —
    * and a screenshot of it.
    *
@@ -215,7 +371,16 @@ describe('every screen whole, at 1920 and at 1440', () => {
   async function expectWhole(page: Page, file: string, scrolls: string[] = []): Promise<void> {
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(results, `${file}.png`) });
-    const measured: Measurement = await page.evaluate((allowed) => {
+    const measured = await measure(page, scrolls);
+    expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
+    expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
+    expect(`${file}: ${JSON.stringify(measured.overprinted)}`).toBe(`${file}: []`);
+    expect(measured.documentOverflowPx).toBe(0);
+  }
+
+  /** The same four numbers, without asserting on them. */
+  async function measure(page: Page, scrolls: string[] = []): Promise<Measurement> {
+    return await page.evaluate((allowed) => {
       const root = document.documentElement;
       const cropped: string[] = [];
       const outside: string[] = [];
@@ -295,10 +460,5 @@ describe('every screen whole, at 1920 and at 1440', () => {
         overprinted: [...new Set(overprinted)],
       };
     }, scrolls);
-
-    expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.overprinted)}`).toBe(`${file}: []`);
-    expect(measured.documentOverflowPx).toBe(0);
   }
 });
