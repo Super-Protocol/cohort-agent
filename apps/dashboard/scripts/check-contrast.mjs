@@ -113,6 +113,18 @@ const PAIRS = [
   ['sealed', 'perimeter-surface', 3],
   ['border-strong', 'background', 1.5],
   ['perimeter', 'perimeter-surface', 1.4],
+  /* SUP-1334 — the Videographer's kit. The palisade and the plinth are structure
+     rather than text, so they are held to the edge minimum; the document's own
+     strokes and its seal have to survive being looked at on a 1920 frame. */
+  ['palisade', 'floor', 1.1],
+  ['palisade', 'floor-2', 1.1],
+  ['plinth', 'canvas', 1.1],
+  ['foreground', 'document', 4.5],
+  ['muted-foreground', 'document', 4.5],
+  ['document-rule', 'document', 1.4],
+  ['document-edge', 'document', 1.5],
+  ['seal', 'document', 3],
+  ['seal-verified', 'document', 3],
   ['ring', 'background', 3],
   ['terminal-foreground', 'terminal-background', 4.5],
   ['terminal-dim', 'terminal-background', 4.5],

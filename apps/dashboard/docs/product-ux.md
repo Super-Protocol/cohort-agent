@@ -273,3 +273,75 @@ session.
 
 Two things the Session Room gained, both from the copy this design already had: the second action
 on the top bar (`room.receiptsAction`), and the transcript screen behind `verdict.transcript`.
+
+## The Design Engineer's pass on the merged application (SUP-1334)
+
+Presentation only: no change to data, to contracts or to receipt-truth. Four parts, and the
+frame-by-frame sign-off that produced them is on the pull request.
+
+### The Videographer's kit, in the Session Room's asset slots
+
+The five shapes of SUP-1310 v1.3 (`perimeter.svg`, `agent.svg`, `envelope.svg`, `four-checks.svg`,
+`sealed-tokens.svg` and `cohort-visual-language.css`) are now the forms the product draws, so a
+viewer who learns the language in the 22-second explainer meets the same objects in the app:
+
+| Shape | What changed | Where |
+|---|---|---|
+| **Perimeter** | A **palisade** — the wall you can see through — painted across the floor, and a **plinth** under it, which is the confidential hardware. There is no second box inside a perimeter (SUP-1310 v1.2 retired the enclave). | `--palisade`, `--plinth`, `.perimeter-palisade`, `.perimeter-plinth` |
+| **Agent** | The core is lit **from inside** — a falloff, not a lamp — and three motes orbit it at the kit's own rate while it works. Denis chose the glowing core over the drawn robot on 2026-12-29; this is that same object at the explainer's intensity. | `--agent-glow`, `--motion-orbit`, `.animate-agent-orbit` |
+| **Envelope** | The chip leads with the kit's card: **three bars, never prose**. A sealed envelope draws dots in their place. | `EnvelopeChip`, `Channel` |
+| **Four checks** | An outcome is **the check a handshake stopped at**, so that check is ringed — once for a refusal, twice for a handshake that stopped before the boundary. Colour was carrying this alone, and colour is the one channel a viewer may not have. | `--motion-ring`, `.animate-check-ring` |
+| **Sealed tokens** | **Dots, never bars.** A bar is the shape a readable field has, and a sealed token has nothing on it to read. | `.sealed-tokens` |
+
+The palisade also does the work the blank frames needed: the space inside a wall now reads as a
+floor with a surface rather than as a half-empty card, which is what the explainer's own wide
+shots look like.
+
+### The receipt is a document
+
+A sheet, text-like strokes, a seal mark and a drawn edge (`ReceiptDocument`), in the Session Room
+timeline, in the Receipts list and detail, and under the verify verdict. Two rules travel with it:
+
+- **The strokes are never glyphs.** They are a background pattern at a size no zoom resolves. A
+  receipt's actual bytes are the third column of Receipts, where they are the content; drawing
+  fake text next to real attributes would be the one place this product invented something.
+- **Grey while it is only claimed, green once verify has read it.** A node writing a receipt is a
+  claim; `verify` running on a machine that was not part of the session is what makes it a fact.
+  A tile only seals green under a `VERIFIED` verdict — under `INCOMPLETE` or `NOT VERIFIED` the
+  screen does not know which receipts survived, so none of them does.
+
+### What the design draws in the blank areas of the opening frames
+
+Both named frames — `product-1-opening.png` and `product-2-verified.png` — are the **opening act**,
+and the opening act is the one act SUP-1309 never drew a story for. That is why it reached the
+camera unexamined. Three answers, in the order they matter:
+
+1. **The right-hand column should draw the peers the node's own pack names.** This is not new
+   design: it is the frame `SessionRoom.stories.tsx → Question` already draws — laboratories with
+   no outcome and four checks about to run, which is the state `PeerPerimeter` was built for. The
+   node holds that list before it has contacted anybody, and the console already puts the same
+   three on screen under "Who may ask". The built room keys its peers on handshakes instead, so
+   until one exists it draws nobody. Fixing it needs the pack's peer list in the Session Room's
+   payload, which is a wiring change and therefore not this PR's to make.
+2. **The left-hand column: nothing is right.** A node does not know who is about to ask it. A
+   placeholder sponsor would be the one invented thing on a screen whose whole claim is that it
+   invents nothing. The composition should give that column's width back until an inbound
+   handshake arrives and let the band animate it open — a width change, which is the one thing an
+   act is already allowed to do.
+3. **"Stays inside" now has the sentence its neighbour always had.** `Nothing has been read yet.`,
+   the mirror of `Nothing has crossed yet.` An eyebrow with nothing under it is a hole.
+
+(1) and (2) are visible changes with no agreed design behind them, so they are published as the
+`Opening` and `OpeningWithThePack` stories and put to Denis rather than shipped. (3) is the
+design's own rule — draw it rather than leave it blank — applied where it had been missed.
+
+### Two cropped things, fixed
+
+- **`CohortResult` was cut off by the floor of the Clinic's own wall** in the answer act at
+  1920 × 1080: the perimeter's body scrolls, and the column had outgrown it.
+- **The travelling marker rode out of its channel** and sat half-cropped on the Clinic's wall. A
+  box of text is wider than the 8 rem lane it travels. The kit's answer is better than clipping
+  it: an envelope crossing a channel is drawn as an envelope, and it names its schema once it is
+  inside a wall, on the chip that is already there.
+- **An envelope chip read `LabRequest LabRequest`.** A node that writes no `message.summary` gets
+  the schema name back as the summary, and a note that only repeats the schema is not a note.

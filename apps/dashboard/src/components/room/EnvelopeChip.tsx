@@ -9,6 +9,12 @@ import { cn } from '@/lib/cn';
  * reader checks that. `stamp` is what the gate wrote on it (the admitted `k` and
  * width, or "no records"); `sealed` is a message whose payload is bytes neither
  * side can read, and it is the one variant that never gets a stamp.
+ *
+ * The leading glyph is the kit's envelope (`envelope.svg`, SUP-1310): a card
+ * with **three bars, never prose**. It is the same object the explainer carries
+ * across a channel, so the shape a viewer learns in the film is the shape they
+ * meet in the product. A sealed envelope's bars are dots instead, for the same
+ * reason a sealed token's are: there is nothing on it to read.
  */
 const envelope = cva('flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border px-3 py-2.5', {
   variants: {
@@ -32,11 +38,15 @@ export interface EnvelopeChipProps extends VariantProps<typeof envelope> {
 }
 
 export function EnvelopeChip({ direction, schema, note, stamp, tone, className }: EnvelopeChipProps) {
+  /* A node that writes no `message.summary` gets the schema name back as the
+     summary (`session-projection.service.ts`), and the chip then said
+     "LabRequest LabRequest". A note that only repeats the schema is not a note. */
+  const caption = note === undefined || note === schema ? undefined : note;
   return (
     <div className={cn(envelope({ tone }), className)}>
-      <Arrow direction={direction} />
+      <Envelope direction={direction} sealed={tone === 'sealed'} />
       <span className="shrink-0 font-mono text-sm font-semibold">{schema}</span>
-      {note ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{note}</span> : null}
+      {caption ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{caption}</span> : null}
       {/* The stamp gives way before the schema does: the schema is the claim —
           a message with no field for a record cannot carry one — and a stamp
           that ran past the perimeter's own wall is the cropped frame this
@@ -51,28 +61,58 @@ export function EnvelopeChip({ direction, schema, note, stamp, tone, className }
   );
 }
 
-function Arrow({ direction }: { direction: 'in' | 'out' }) {
+/**
+ * The kit's envelope, at chip size: a card with three bars, and the arrow that
+ * says which wall it went through.
+ *
+ * The bars are the typed fields. A sealed envelope draws dots in their place —
+ * the same rule the sealed tokens follow, because a bar is the shape a readable
+ * field has and this payload has nothing readable in it.
+ */
+function Envelope({ direction, sealed }: { direction: 'in' | 'out'; sealed: boolean }) {
+  /* 14px tall, which is what the arrow it replaces was: the chip's own height is
+     what decides whether the last envelope in a perimeter is inside its wall or
+     cut off by it, and a taller glyph pushed `CohortResult` through the floor of
+     the Clinic in the answer frame. */
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0 text-muted-foreground">
-      {direction === 'out' ? (
-        <path
-          d="M2.8 8h10M9.2 4.6 12.6 8l-3.4 3.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ) : (
-        <path
-          d="M13.2 8h-10M6.8 4.6 3.4 8l3.4 3.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
+    <svg width="24" height="14" viewBox="0 0 24 14" aria-hidden="true" className="shrink-0">
+      <rect
+        x="0.65"
+        y="0.65"
+        width="12.7"
+        height="12.7"
+        rx="2.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        className={sealed ? 'text-sealed' : 'text-primary'}
+      />
+      <g className={sealed ? 'text-sealed' : 'text-muted-foreground'} fill="currentColor">
+        {sealed ? (
+          <>
+            <circle cx="4.2" cy="4.4" r="0.85" />
+            <circle cx="7" cy="7" r="0.85" />
+            <circle cx="9.8" cy="4.4" r="0.85" />
+            <circle cx="4.2" cy="9.6" r="0.85" />
+            <circle cx="9.8" cy="9.6" r="0.85" />
+          </>
+        ) : (
+          <>
+            <rect x="3.2" y="3.6" width="7.6" height="1.2" rx="0.6" />
+            <rect x="3.2" y="6.4" width="5.2" height="1.2" rx="0.6" />
+            <rect x="3.2" y="9.2" width="6.4" height="1.2" rx="0.6" />
+          </>
+        )}
+      </g>
+      <path
+        d={direction === 'out' ? 'M16.5 7h6.1M20.3 4.7 22.6 7l-2.3 2.3' : 'M22.6 7h-6.1M18.8 4.7 16.5 7l2.3 2.3'}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="text-muted-foreground"
+      />
     </svg>
   );
 }

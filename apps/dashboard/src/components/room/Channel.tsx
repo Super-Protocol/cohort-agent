@@ -61,10 +61,18 @@ export function Channel({ state, showLabel = true, carrying, className }: Channe
     <div className={cn('relative flex h-full w-full items-center justify-center', className)}>
       <span className={line({ state })} aria-hidden="true" />
       {state === 'cut' ? <CutMark /> : null}
+      {/* What crosses a channel is the envelope, not its name.
+          The marker used to be the schema in a box, and a box of text is wider
+          than the 8 rem lane it travels: in the answer frame it rode out of the
+          channel and sat half-cropped on the Clinic's wall. The kit's own answer
+          is better than clipping it — an envelope crossing a channel is drawn as
+          an envelope, and it names its schema once it is inside a wall, on the
+          `EnvelopeChip` that is already there. The name stays in the accessible
+          one, where it is what distinguishes two channels. */}
       {state === 'live' && carrying ? (
-        <span className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2" aria-hidden="true">
-          <span className="animate-envelope-travel absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md border border-primary-border bg-surface-1 px-2 py-0.5 font-mono text-xs font-semibold text-primary shadow-sm">
-            {carrying}
+        <span className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2">
+          <span className="animate-envelope-travel absolute top-1/2 -translate-x-1/2 -translate-y-1/2">
+            <TravellingEnvelope schema={carrying} />
           </span>
         </span>
       ) : null}
@@ -74,6 +82,32 @@ export function Channel({ state, showLabel = true, carrying, className }: Channe
         <span className="sr-only">{WORD[state]}</span>
       )}
     </div>
+  );
+}
+
+/**
+ * The envelope on the wire: the kit's card with three bars, riding the line.
+ *
+ * Three bars and never prose — the claim is structural, and a shape with three
+ * typed fields in it is the claim drawn. It is 1.5 rem across, so it is whole at
+ * every point of a lane a third of that wide at its narrowest.
+ */
+function TravellingEnvelope({ schema }: { schema: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={schema}
+      className="flex size-6 items-center justify-center rounded-md border border-primary-border bg-surface-1 shadow-sm"
+    >
+      <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" className="text-primary">
+        <rect x="0.7" y="0.7" width="12.6" height="12.6" rx="2.4" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <g fill="currentColor">
+          <rect x="3.2" y="3.6" width="7.6" height="1.2" rx="0.6" />
+          <rect x="3.2" y="6.4" width="5.2" height="1.2" rx="0.6" />
+          <rect x="3.2" y="9.2" width="6.4" height="1.2" rx="0.6" />
+        </g>
+      </svg>
+    </span>
   );
 }
 

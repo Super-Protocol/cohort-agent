@@ -109,6 +109,16 @@ export const product = {
     detailsAction: 'Details',
     questionAsked: 'The question it asked',
     nothingCrossed: 'Nothing has crossed yet.',
+    /**
+     * The other half of the pair.
+     *
+     * "Crosses the boundary" has said `Nothing has crossed yet.` since SUP-1309;
+     * "Stays inside" had no such line, so in the opening act it was a heading
+     * with nothing under it — a hole where the column beside it had a sentence
+     * (SUP-1334, `product-1-opening.png`). The agent has not read anything yet,
+     * which is a fact about the session and not an absence of data.
+     */
+    nothingInside: 'Nothing has been read yet.',
     answerSent: 'What we sent back',
     exchanged: 'What crossed with this peer',
     thisOrganization: 'This organization',
@@ -447,6 +457,20 @@ export const product = {
     showInSession: 'Show in the session',
     empty: 'No receipts yet',
     emptyNote: 'The first receipt appears when the first check runs.',
+    /**
+     * What the receipt document says to somebody who cannot see it.
+     *
+     * The distinction the tile draws is the one the whole proof surface rests
+     * on: a node writing a receipt is a claim, and `verify` reading it on a
+     * machine that was not part of the session is what makes it a fact. A
+     * reader who gets that from the colour of a seal must be able to get it
+     * from a name as well.
+     */
+    document: {
+      claimed: 'Receipt, written by the node and not yet checked',
+      verified: 'Receipt, checked by verify',
+      awaited: 'No receipt for this step yet',
+    },
     /**
      * The acts the receipts are grouped under, in the narration's words. The
      * grouping is this frontend's, from the span name of each receipt: the node

@@ -279,9 +279,14 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
         <div className={cn('grid gap-4 *:min-w-0', act === 'laboratories' ? 'grid-cols-1' : 'grid-cols-2')}>
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.staysInside}</p>
-            {inside.map((item) => (
-              <SealedTile key={item.kind} label={item.label} count={String(item.count)} />
-            ))}
+            {/* An eyebrow with nothing under it is a hole, and the column beside
+                this one has said `Nothing has crossed yet.` since SUP-1309. The
+                agent not having read anything is a fact about the session. */}
+            {inside.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{product.room.nothingInside}</p>
+            ) : (
+              inside.map((item) => <SealedTile key={item.kind} label={item.label} count={String(item.count)} />)
+            )}
           </div>
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.crosses}</p>

@@ -1,5 +1,6 @@
 import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
+import { ReceiptDocument } from '@/components/primitives/ReceiptDocument';
 import { FourChecks } from '@/components/room/FourChecks';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
@@ -68,6 +69,13 @@ export function ReceiptsScreen({
   className?: string;
 }) {
   const selected = groups.flatMap((group) => group.spans).find((span) => span.id === selectedId);
+  /* A receipt's seal turns green only under a VERIFIED verdict, because that is
+     the only verdict that says every receipt in this bundle was read and held.
+     Under INCOMPLETE a receipt is missing and under NOT VERIFIED a check failed,
+     and in neither case does this screen know *which* receipts survived — so
+     none of them is sealed. A tile that went green on the node's own say-so
+     would be the one place the proof surface asserted its own proof. */
+  const sealed = verdict === 'VERIFIED';
 
   return (
     /* Identifiers are the content of the third column, and every one of them is
@@ -154,6 +162,7 @@ export function ReceiptsScreen({
                     <SpanRow
                       key={span.id}
                       span={span}
+                      sealed={sealed}
                       selected={span.id === selectedId}
                       onSelect={onSelect === undefined ? undefined : () => onSelect(span.id)}
                     />
@@ -163,7 +172,7 @@ export function ReceiptsScreen({
             </Column>
 
             <Column scrolls label={product.receipts.selected}>
-              <SpanDetail span={selected} />
+              <SpanDetail span={selected} sealed={sealed} />
             </Column>
           </div>
         </div>
@@ -195,13 +204,28 @@ function Column({ children, scrolls, label }: { children: React.ReactNode; scrol
  * exactly what the design signed off and the live screen is the one that is
  * operable.
  */
-function SpanRow({ span, selected, onSelect }: { span: ReceiptSpan; selected: boolean; onSelect?: () => void }) {
+function SpanRow({
+  span,
+  sealed,
+  selected,
+  onSelect,
+}: {
+  span: ReceiptSpan;
+  /** Whether verify read this bundle and it held — see `sealed` above. */
+  sealed: boolean;
+  selected: boolean;
+  onSelect?: () => void;
+}) {
   const className = cn(
     'flex w-full items-center gap-2.5 rounded-[0.5625rem] border px-3 py-2.5 text-left',
     selected ? 'border-primary-border bg-primary-surface' : 'border-border bg-surface-1',
   );
   const content = (
     <>
+      <ReceiptDocument
+        state={sealed ? 'verified' : 'claimed'}
+        label={sealed ? product.receipts.document.verified : product.receipts.document.claimed}
+      />
       <span className="shrink-0 font-mono text-sm font-semibold">{span.name}</span>
       <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{span.detail}</span>
       <span className="shrink-0 text-xs text-faint-foreground tabular-nums">{span.duration}</span>
@@ -222,7 +246,7 @@ function SpanRow({ span, selected, onSelect }: { span: ReceiptSpan; selected: bo
 }
 
 /** One receipt, verbatim. The only place a raw attribute is the headline. */
-function SpanDetail({ span }: { span?: ReceiptSpan }) {
+function SpanDetail({ span, sealed }: { span?: ReceiptSpan; sealed: boolean }) {
   if (!span) {
     return (
       <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6 text-center">
@@ -235,7 +259,14 @@ function SpanDetail({ span }: { span?: ReceiptSpan }) {
     <>
       <div>
         <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.receipts.selected}</h2>
-        <p className="mt-1.5 font-mono text-base font-semibold">{span.name}</p>
+        <p className="mt-1.5 flex items-center gap-2">
+          <ReceiptDocument
+            size="md"
+            state={sealed ? 'verified' : 'claimed'}
+            label={sealed ? product.receipts.document.verified : product.receipts.document.claimed}
+          />
+          <span className="min-w-0 truncate font-mono text-base font-semibold">{span.name}</span>
+        </p>
         <p className="mt-1.5 text-sm text-muted-foreground">{product.receipts.selectedNote}</p>
       </div>
       {/* This peer's own four checks, or nothing: the strip is drawn from the

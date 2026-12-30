@@ -35,6 +35,7 @@ import {
   labC,
   longTextClinic,
   passport,
+  perimeterQuestion,
   pharma,
   resultSuppressed,
 } from './session';
@@ -96,6 +97,43 @@ const withRequester = (board: BoardState): BoardState => ({
   requester: requesterPeer,
   peers: board.peers.filter((peer) => isLaboratory(peer.peer.role)),
 });
+
+/**
+ * The first moment of a session, as `main` draws it today.
+ *
+ * The node has written `policy.loaded` and nothing else: no handshake has come
+ * in, so there is no requester, and it has asked nobody, so `BoardState.peers`
+ * is empty. Both side columns are therefore empty, and at 1920 × 1080 that is
+ * two thirds of the frame (`product-1-opening.png`, SUP-1334). The design had no
+ * story for this act, which is why it reached the camera unexamined.
+ */
+export const roomOpening: BoardState = {
+  ...boardQuestion,
+  act: 'organizations',
+  perimeter: { ...perimeterQuestion, inside: [], crossing: [], agentConclusion: undefined, modelCall: undefined },
+  peers: [],
+};
+
+/**
+ * The same moment, with the peers the node's own pack names.
+ *
+ * The proposal SUP-1334 puts to Denis for the blank right-hand column. It is
+ * not a new frame: it is the frame `roomQuestion` already draws — three
+ * laboratories with no outcome and four checks about to run, which is the state
+ * `PeerPerimeter` was built for in SUP-1309. The node knows these three before
+ * it has contacted any of them, because its own officer-signed pack names them
+ * and the console already puts the same list on screen under "Who may ask".
+ *
+ * The left column stays empty on purpose, and that is the second half of the
+ * proposal: a node does **not** know who is about to ask it, so there is no
+ * honest perimeter to draw there — the composition should give that column's
+ * width back until an inbound handshake arrives, rather than hold a gap open
+ * for it.
+ */
+export const roomOpeningWithPack: BoardState = {
+  ...roomOpening,
+  peers: [admittedPeer, declinedPeer, blockedPeer].map((peer) => ({ peer: peer.peer, steps: [] })),
+};
 
 /** The clinic's own screen, act by act. */
 export const roomQuestion: BoardState = withRequester({
