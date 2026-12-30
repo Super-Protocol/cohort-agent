@@ -266,6 +266,40 @@ export function roleOf(role: string, relation: 'self' | 'asked-us' | 'we-asked')
   return role;
 }
 
+/* ------------------------------------------------------------ the agent */
+
+/**
+ * What this node's own agent is doing, in the act the session is in.
+ *
+ * Every act has its own line, including the first one. The mapper used to fall
+ * through to the answered pair for any act it had no branch for, so the opening
+ * frame — step 1 of 6, before a single handshake — read *"Answered: what left
+ * this perimeter was a range, and nothing else"* (SUP-1312). That is the screen
+ * asserting a result the node has not produced, which is the one thing this
+ * surface exists not to do.
+ *
+ * `answered` is the result document itself, not the act: a node reaches the
+ * answer act whenever a `CohortResult` crossed its boundary in either
+ * direction, and the side that *received* nothing — a laboratory runs the
+ * protocol and is sent no answer — has no result to speak of.
+ */
+export function agentActivityOf(
+  act: ActId,
+  { calls, answered }: { calls?: number; answered: boolean },
+): { title: string; detail: string } {
+  if (act === 'opening') return { title: product.agent.openingTitle, detail: product.agent.openingDetail };
+  if (act === 'question') {
+    return {
+      title: product.agent.readingTitle,
+      detail: calls === undefined ? product.agent.readingDetail : `${calls} ${product.agent.readingDetail}`,
+    };
+  }
+  if (act === 'laboratories') return { title: product.agent.askingTitle, detail: product.agent.askingDetail };
+  if (act === 'exchange') return { title: product.agent.exchangingTitle, detail: product.agent.exchangingDetail };
+  if (answered) return { title: product.agent.answeredTitle, detail: product.agent.answeredDetail };
+  return { title: product.agent.doneTitle, detail: product.agent.doneDetail };
+}
+
 /* ---------------------------------------------------------------- channels */
 
 /** What is drawn between two perimeters. Derived, never stored. */
@@ -443,7 +477,23 @@ export interface BoundarySlot {
  */
 export function partiesOf(board: BoardState): { name: string; live: boolean }[] {
   const seen = new Map<string, { name: string; live: boolean }>();
+  /* This node first, out of its own pack. An organization *card* waits for
+     somebody else's verification, so counting only cards left the node that is
+     on screen out of its own session: "Session s-clinic · 0 organizations"
+     with the Clinic drawn beside it (SUP-1312). A node is live when a channel
+     it opened or answered is open, which is the same claim its card would make
+     and the only one it can make for itself. */
+  if (board.self !== undefined) {
+    const live = board.requester?.outcome === 'ADMITTED' || board.peers.some((peer) => peer.outcome === 'ADMITTED');
+    seen.set(board.self.name, { name: board.self.name, live });
+  }
   for (const node of board.organizations) seen.set(node.name, { name: node.name, live: node.channelEstablished });
+  if (board.requester !== undefined) {
+    seen.set(board.requester.peer.name, {
+      name: board.requester.peer.name,
+      live: board.requester.outcome === 'ADMITTED',
+    });
+  }
   for (const peer of board.peers) {
     seen.set(peer.peer.name, { name: peer.peer.name, live: peer.outcome === 'ADMITTED' });
   }

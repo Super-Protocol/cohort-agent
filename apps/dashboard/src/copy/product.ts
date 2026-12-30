@@ -137,6 +137,22 @@ export const product = {
   },
 
   agent: {
+    /**
+     * Before the four checks have finished, the agent has not started.
+     *
+     * The act has its own line because the mapper's fallback used to be the
+     * answered one, so the first frame a person saw said a range had left this
+     * perimeter before a single handshake had run (SUP-1312).
+     */
+    openingTitle: 'Waiting for the four checks',
+    openingDetail: 'Nothing has been read, and nothing has left this perimeter.',
+    /**
+     * The session is past its answer and this node is not the side holding one:
+     * a laboratory runs the protocol and is sent no result. What it did is in
+     * its receipts, and that is the whole of what this node can say.
+     */
+    doneTitle: 'Finished',
+    doneDetail: 'What this perimeter did is in its receipts.',
     readingTitle: 'Reading its own records',
     readingDetail: 'model calls over a verified confidential endpoint, inside this perimeter',
     askingTitle: 'Asking every laboratory in its pack',

@@ -36,7 +36,13 @@ export function PolicySource({
             {/* Named, because a signature covers a set of files and a reviewer
                 checks each one of them under the name it was signed under. */}
             <p className="font-mono text-xs font-semibold text-faint-foreground">{file.file}</p>
-            <pre className="font-mono text-xs leading-5 text-muted-foreground">{file.text}</pre>
+            {/* Wrapped, not scrolled sideways: a line that runs past the right
+                edge reads as a cropped frame on camera. Wrapping is the pane's
+                and not the text's — the characters are the officer's, in the
+                order the signature covers, and nothing here re-formats them. */}
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap break-words text-muted-foreground">
+              {file.text}
+            </pre>
           </div>
         ))}
       </div>

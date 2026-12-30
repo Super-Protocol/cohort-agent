@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import {
   type ActId,
   actIdOf,
+  agentActivityOf,
   channelStateOf,
   checkStatesOf,
   markOf,
@@ -245,11 +246,18 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
     <Perimeter label={product.room.perimeterTabLive} tone="live">
       <PerimeterHead mark={markOf(self.name)} name={self.name} subtitle={roleOf(self.role, 'self')} />
       <PerimeterBody label={self.name}>
+        {/* Waiting while the four checks run, because the agent has not
+            started: the breath is the one thing on the frame that moves on its
+            own, and it should not move before there is anything to think
+            about. */}
         <Agent
-          state={board.result ? 'settled' : 'thinking'}
+          state={board.result ? 'settled' : act === 'opening' ? 'waiting' : 'thinking'}
           size={thinking ? 'lg' : 'md'}
           name={self.name}
-          {...activityOf(act, perimeter?.modelCall?.calls)}
+          {...agentActivityOf(act, {
+            ...(perimeter?.modelCall?.calls === undefined ? {} : { calls: perimeter.modelCall.calls }),
+            answered: board.result !== undefined,
+          })}
           titleClassName={thinking ? 'text-xl' : undefined}
         />
 
@@ -367,18 +375,6 @@ function PeerDetails({ peer }: { peer: PeerHandshake }) {
 
 function ruleOf(node: SelfSummary): string {
   return node.rules?.[0]?.text ?? product.room.boundaryHint;
-}
-
-function activityOf(act: ActId, calls?: number): { title: string; detail: string } {
-  if (act === 'question') {
-    return {
-      title: product.agent.readingTitle,
-      detail: calls === undefined ? product.agent.readingDetail : `${calls} ${product.agent.readingDetail}`,
-    };
-  }
-  if (act === 'laboratories') return { title: product.agent.askingTitle, detail: product.agent.askingDetail };
-  if (act === 'exchange') return { title: product.agent.exchangingTitle, detail: product.agent.exchangingDetail };
-  return { title: product.agent.answeredTitle, detail: product.agent.answeredDetail };
 }
 
 function stampOf(message: CrossingMessage): string | undefined {

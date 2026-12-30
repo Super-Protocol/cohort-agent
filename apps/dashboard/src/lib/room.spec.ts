@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { product } from '@/copy/product';
 import {
+  ACTS,
+  agentActivityOf,
   channelStateOf,
   checkStatesOf,
   failedCheckOf,
@@ -13,12 +15,13 @@ import {
   isRequester,
   markOf,
   NOT_STARTED,
+  partiesOf,
   ROLE,
   reasonOf,
   type SessionReceipt,
   sessionEventsOf,
 } from './room';
-import type { HandshakeStep, PassportScopeState, PeerHandshake } from './session';
+import type { BoardState, HandshakeStep, PassportScopeState, PeerHandshake } from './session';
 
 const SCOPE: PassportScopeState['scope'] = {
   attributeClasses: ['biomarker'],
@@ -327,5 +330,89 @@ describe('the roles a pack carries', () => {
     expect(isLaboratory('laboratory')).toBe(true);
     expect(isRequester('laboratory')).toBe(false);
     expect(isLaboratory('clinic')).toBe(false);
+  });
+});
+
+/**
+ * What the agent says it is doing, act by act.
+ *
+ * The mapper had no branch for the opening act and fell through to the answered
+ * pair, so the first frame of every session — step 1 of 6, before a single
+ * handshake — said a range had left the perimeter (SUP-1312). The cases below
+ * are one per act, because that fall-through is only visible as a gap in a list.
+ */
+describe('agentActivityOf', () => {
+  it('has its own line for every act, and none of them is another act’s', () => {
+    const lines = ACTS.map((act) => agentActivityOf(act, { answered: act === 'answer' || act === 'proof' }));
+    expect(new Set(lines.map((line) => line.title)).size).toBe(lines.length - 1);
+    for (const line of lines) {
+      expect(line.title).toBeTruthy();
+      expect(line.detail).toBeTruthy();
+    }
+  });
+
+  /** The frame a person sees first, and the claim it must not make. */
+  it('claims nothing about an answer before anything has happened', () => {
+    const opening = agentActivityOf('opening', { answered: false });
+    expect(opening.title).not.toMatch(/answer/i);
+    expect(opening.detail).not.toMatch(/range/i);
+    expect(opening.title).toMatch(/four checks/i);
+  });
+
+  /**
+   * A node reaches the answer act whenever a `CohortResult` crossed its
+   * boundary either way, and the side that received nothing — a laboratory runs
+   * the protocol and is sent no answer — has no result to speak of.
+   */
+  it('only says it answered when there is a result to say it about', () => {
+    for (const act of ['answer', 'proof'] as const) {
+      expect(agentActivityOf(act, { answered: true }).detail).toMatch(/range/i);
+      expect(agentActivityOf(act, { answered: false }).detail).not.toMatch(/range/i);
+    }
+  });
+
+  it('counts the model calls into the reading line when the node reports them', () => {
+    expect(agentActivityOf('question', { answered: false, calls: 86 }).detail).toMatch(/^86 /);
+    expect(agentActivityOf('question', { answered: false }).detail).not.toMatch(/^\d/);
+  });
+});
+
+/**
+ * Who is in the session, counted from the node's own pack first.
+ *
+ * An organization *card* waits for somebody else's verification, so a board
+ * built only from cards left the node that is on screen out of its own
+ * session — "Session s-clinic · 0 organizations" with the Clinic drawn beside
+ * it (SUP-1312).
+ */
+describe('partiesOf', () => {
+  const self = { name: 'Clinic', role: 'clinic', hostname: 'clinic.example', evidenceDigest: 'a', cloudBuild: 'b' };
+  const board = (extra: Partial<BoardState> = {}): BoardState =>
+    ({ header: {}, act: 'organizations', organizations: [], peers: [], self, ...extra }) as unknown as BoardState;
+
+  it('counts this node before anybody has verified it', () => {
+    expect(partiesOf(board())).toEqual([{ name: 'Clinic', live: false }]);
+  });
+
+  it('counts the organization that asked, whether or not it publishes a status', () => {
+    const requester = { peer: { name: 'Pharma' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    expect(partiesOf(board({ requester })).map((party) => party.name)).toEqual(['Clinic', 'Pharma']);
+  });
+
+  /** Live is an open channel, which is the only such claim a node can make for itself. */
+  it('is live once a channel it opened or answered is open', () => {
+    const admitted = { peer: { name: 'Lab A' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    expect(partiesOf(board({ peers: [admitted] }))[0]).toEqual({ name: 'Clinic', live: true });
+  });
+
+  it('names each organization once, however many ways it is in the session', () => {
+    const pharma = { peer: { name: 'Pharma' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    const parties = partiesOf(
+      board({
+        requester: pharma,
+        organizations: [{ name: 'Pharma', channelEstablished: true }] as unknown as BoardState['organizations'],
+      }),
+    );
+    expect(parties.map((party) => party.name)).toEqual(['Clinic', 'Pharma']);
   });
 });
