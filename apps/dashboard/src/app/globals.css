@@ -534,6 +534,59 @@
 }
 
 @layer utilities {
+  /* A scroll region that says it is one.
+     Chromium draws an overlay scrollbar that appears only while the pointer is
+     moving, so a pane with more below it looks exactly like a pane that was cut
+     off — at 1440 the Cedar set ended mid-policy with no visible way to reach
+     the rest (SUP-1337). Styling the scrollbar opts the region out of the
+     overlay: a thin permanent track in the design's own tokens, drawn whenever
+     there is something to scroll to, and on the still frame as much as on the
+     screen. `scrollbar-width` is the same statement for Firefox. */
+  .scroll-pane {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  .scroll-pane::-webkit-scrollbar {
+    width: 0.5rem;
+    height: 0.5rem;
+  }
+
+  .scroll-pane::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scroll-pane::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 9999px;
+  }
+
+  /* The same statement in the one channel a still frame has.
+     A Chromium scrollbar is an overlay: it takes no space, it is painted only
+     while the pointer moves, and it is on no screenshot and in no recording —
+     which is how `verify`'s Cedar set could end mid-policy at 1440 and read as
+     cropped (SUP-1337). This is the scroll-shadow in its place: two gradients
+     in the pane's own surface sit at the top and the bottom of the *content*
+     and scroll with it, uncovering two fixed shadows underneath exactly when
+     there is something above or below to reach. No script, no state, and right
+     the moment the content changes. `--shade-surface` is the surface the pane
+     is painted on, because those two gradients are the cover. */
+  .scroll-shade {
+    --shade: var(--shade-surface, var(--surface-1));
+    background-image:
+      linear-gradient(to bottom, var(--shade), transparent), linear-gradient(to top, var(--shade), transparent),
+      linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 16%, transparent), transparent),
+      linear-gradient(to top, color-mix(in oklab, var(--foreground) 16%, transparent), transparent);
+    background-repeat: no-repeat;
+    background-size:
+      100% 1.25rem,
+      100% 1.25rem,
+      100% 0.625rem,
+      100% 0.625rem;
+    background-position: top, bottom, top, bottom;
+    background-attachment: local, local, scroll, scroll;
+  }
+
   /* Step reveal used by the handshake and the verify terminal. Transform and
      opacity only; the stagger delay is passed as --reveal-delay. */
   @keyframes reveal-step {

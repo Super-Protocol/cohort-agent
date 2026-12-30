@@ -107,12 +107,18 @@ export function PerimeterHead({
   subtitle: string;
   children?: React.ReactNode;
 }) {
+  /* The badge wraps under the name rather than squeezing it: in the answer act
+     at 1440 the laboratory column is 253px wide, and a row that kept the
+     monogram, the name and an `ADMITTED` badge side by side truncated the name
+     to `L…` — the admitted laboratory was the only nameless organization on the
+     frame (SUP-1337). `basis-32` is the width the name claims before anything
+     else gets a share; above it the row is the single line it has always been. */
   return (
-    <header className="flex items-start gap-3 px-5 pt-5 pb-3.5">
+    <header className="@max-stage/room:px-4 @max-stage/room:pt-4 @max-stage/room:pb-2.5 flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-5 pb-3.5">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-3 text-[0.9375rem] font-semibold">
         {mark}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-32">
         <h2 className="truncate text-xl leading-tight font-semibold tracking-tight">{name}</h2>
         <p className="truncate text-sm text-muted-foreground">{subtitle}</p>
       </div>
@@ -143,7 +149,10 @@ export function PerimeterBody({ label, className, ...rest }: React.HTMLAttribute
       aria-label={label}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll container reachable only by mouse fails axe scrollable-region-focusable
       tabIndex={0}
-      className={cn('flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5', className)}
+      className={cn(
+        'scroll-pane @max-stage/room:gap-1.5 @max-stage/room:px-4 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5',
+        className,
+      )}
       {...rest}
     />
   );
@@ -157,7 +166,7 @@ export function PerimeterBody({ label, className, ...rest }: React.HTMLAttribute
  */
 export function PerimeterBoundary({ label, hint, rule }: { label: string; hint: string; rule: string }) {
   return (
-    <footer className="mt-auto flex items-start gap-2.5 border-t border-dashed border-border px-5 pt-3.5 pb-4">
+    <footer className="@max-stage/room:px-4 @max-stage/room:pt-3 @max-stage/room:pb-3 mt-auto flex items-start gap-2.5 border-t border-dashed border-border px-5 pt-3.5 pb-4">
       <ShieldGlyph />
       <div className="min-w-0 flex-1">
         <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{label}</p>

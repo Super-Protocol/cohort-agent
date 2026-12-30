@@ -14,6 +14,7 @@ import {
   roomOpeningWithPack,
   roomQuestion,
 } from '../../fixtures/product';
+import { expectNothingCropped } from '../../test/narrow';
 import { SessionRoom } from './SessionRoom';
 
 const TITLE = 'Cohort feasibility — brief BRF-0042';
@@ -23,6 +24,26 @@ const SUBTITLE = 'Session s-cohort · five organizations · opened 20:39:04 UTC'
  * The frame is a fixed stage so that a reviewer sees the composition at the size
  * it is designed for. 1920 × 1080 is the recording; 1080 is also a desk screen.
  */
+/**
+ * The act header says both of its sentences, whole.
+ *
+ * They are the voice-over (SUP-1311): the header on screen and the narration
+ * are one sentence rather than two descriptions of one picture. Half of the
+ * second one is not a shorter voice-over, it is the wrong line — and at 1440
+ * the row's `truncate` was cutting the longest of them (CTO, 2026-12-30).
+ */
+async function expectBothSentences({ canvasElement }: { canvasElement: HTMLElement }) {
+  const lead = canvasElement.querySelector<HTMLElement>('h1');
+  const tail = lead?.nextElementSibling as HTMLElement | null;
+  expect(lead).not.toBeNull();
+  expect(tail).not.toBeNull();
+  for (const sentence of [lead, tail]) {
+    expect(`${sentence?.textContent}: ${(sentence?.scrollWidth ?? 0) <= (sentence?.clientWidth ?? 0) + 1}`).toBe(
+      `${sentence?.textContent}: true`,
+    );
+  }
+}
+
 function Stage({
   children,
   width = 1920,
@@ -33,7 +54,10 @@ function Stage({
   height?: number;
 }) {
   return (
-    <div style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
+    /* The frame the composition has to fit in, and what `expectNothingCropped`
+       measures against: it hides what does not fit, the way a camera and a
+       laptop screen both do. */
+    <div data-testid="frame" style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
       {children}
     </div>
   );
@@ -55,6 +79,9 @@ const meta = {
         'Exchange',
         'Answer',
         'Laptop1440',
+        'Laptop1440Question',
+        'Laptop1440Exchange',
+        'Laptop1440Answer',
         'Suppressed',
         'LongText',
       ],
@@ -202,7 +229,14 @@ export const OpeningLaptop1440: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectNoSponsorColumn,
+  /* Two invariants, and the second one is this act's: its header carries the
+     longest of the six second sentences, and at 1440 it was the one the row's
+     `truncate` cut — `…and an approved versi…` (CTO, 2026-12-30). */
+  play: async (context) => {
+    await expectNoSponsorColumn(context);
+    await expectBothSentences(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /**
@@ -247,7 +281,15 @@ export const Question: Story = {
   play: expectTheConclusion,
 };
 
-/** Act 3: one question, three boundaries, three outcomes in one frame. */
+/**
+ * Act 3: one question, three boundaries, three outcomes in one frame.
+ *
+ * No `expectNothingCropped` here or on `Exchange`: at 1920 the clinic's
+ * perimeter hides 60px of its own inside in this act and 40px in the next,
+ * which it has done since the conclusion block arrived (SUP-1341) and which
+ * SUP-1337 closes at 1440 and in the answer act at both widths. Claiming it on
+ * these two would be the test certifying a frame nobody has fixed yet.
+ */
 export const Laboratories: Story = {
   args: { board: roomLaboratories, events: eventsAt('laboratories'), elapsed: '03:10' },
   render: (args) => (
@@ -277,7 +319,10 @@ export const Answer: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /** The laptop breakpoint: same composition, third tier of detail folded away. */
@@ -325,7 +370,50 @@ export const Laptop1440: Story = {
     for (const entry of entries) {
       expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
     }
+
+    /* And the third: nothing on this frame is cropped, outside it, or over
+       anything else (SUP-1337). */
+    await expectNothingCropped(context);
   },
+};
+
+/** The laptop breakpoint on the act the agent spends inside its own records. */
+export const Laptop1440Question: Story = {
+  args: { board: roomQuestion, events: eventsAt('question') },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+  play: expectNothingCropped,
+};
+
+/** The laptop breakpoint on the act that fills the clinic's own perimeter. */
+export const Laptop1440Exchange: Story = {
+  play: expectNothingCropped,
+  args: { board: roomExchange, events: eventsAt('exchange'), elapsed: '04:02' },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+};
+
+/**
+ * The laptop breakpoint on the act the video ends on.
+ *
+ * The answer act is the narrowest the laboratory column ever gets, and the
+ * fullest the clinic's own perimeter ever is — so it is the frame where a 1440
+ * screen either keeps the vocabulary or drops it (SUP-1337).
+ */
+export const Laptop1440Answer: Story = {
+  play: expectNothingCropped,
+  args: { board: roomAnswer, events: eventsAt('answer'), elapsed: '04:38', running: false },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
 };
 
 /** Below the agreed minimum: a legitimate answer, not an error. */

@@ -86,8 +86,8 @@ export function ReceiptsScreen({
     /* Identifiers are the content of the third column, and every one of them is
        a Radix tooltip trigger: one outside a provider throws (SUP-1312). */
     <IdentifierProvider>
-      <div className={cn('flex h-full min-h-0 flex-col bg-background', className)}>
-        <header className="flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7">
+      <div className={cn('@container/screen flex h-full min-h-0 flex-col bg-background', className)}>
+        <header className="@max-stage/screen:h-16 @max-stage/screen:px-5 flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7">
           <span className="text-base font-semibold">{product.app.name}</span>
           <span className="min-w-0 border-l border-border pl-6">
             <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
@@ -123,7 +123,7 @@ export function ReceiptsScreen({
           </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
+        <div className="@max-stage/screen:gap-4 @max-stage/screen:p-5 grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-7">
           {verdict === undefined || anchor === undefined ? (
             <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-5">
               <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">{product.receipts.noRun}</h1>
@@ -132,7 +132,11 @@ export function ReceiptsScreen({
           ) : (
             <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
           )}
-          <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
+          {/* On a laptop the ten steps take the width back from the two columns
+              beside them, which both scroll anyway: a step list that wraps every
+              row to two lines is what pushed `psi`, `model` and `laboratories`
+              out of the panel at 1440 (SUP-1337). */}
+          <div className="@max-stage/screen:grid-cols-[minmax(0,40fr)_minmax(0,34fr)_minmax(0,26fr)] @max-stage/screen:gap-4 grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
             <Column scrolls label={product.receipts.checksTitle}>
               {/* No run, no steps: the list of what verify checked is the run's, and
                   an empty list of ten ticks would be a screen inventing one.
@@ -144,7 +148,12 @@ export function ReceiptsScreen({
                   <p className="mt-2 text-sm text-muted-foreground">{product.receipts.checksNoRunNote}</p>
                 </div>
               ) : (
-                <CheckList checks={checks} className="min-h-0" />
+                /* `shrink-0`, because the column scrolls: a flex item that may
+                   shrink below its own content gets a box shorter than the ten
+                   steps and paints the rest of them over the notes beneath it
+                   (SUP-1337). What is longer than the panel is reached by
+                   scrolling it, which is what the panel is for. */
+                <CheckList checks={checks} className="shrink-0" />
               )}
               {/* What this screen does not do, and where it is done instead —
                   the column that is already about the reach of the proof. */}
@@ -175,7 +184,11 @@ export function ReceiptsScreen({
                 </div>
               ) : null}
               {groups.map((group) => (
-                <section key={group.title} className="grid gap-1.5">
+                /* `grid-cols-1` and not a bare `grid`: an implicit column is
+                   sized to the widest row's max-content, so in a narrower
+                   column the rows ran past the panel's own edge instead of
+                   truncating the way the row is built to (SUP-1337). */
+                <section key={group.title} className="grid grid-cols-1 gap-1.5">
                   <h3 className="text-eyebrow font-semibold uppercase text-muted-foreground">{group.title}</h3>
                   {group.spans.map((span) => (
                     <SpanRow
@@ -207,7 +220,7 @@ function Column({ children, scrolls, label }: { children: React.ReactNode; scrol
       tabIndex={scrolls ? 0 : undefined}
       className={cn(
         'flex min-h-0 flex-col gap-3.5 rounded-xl border border-border bg-surface-1 px-5 py-4',
-        scrolls && 'overflow-y-auto',
+        scrolls && 'scroll-pane scroll-shade overflow-y-auto',
       )}
     >
       {children}

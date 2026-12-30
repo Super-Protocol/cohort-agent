@@ -29,7 +29,10 @@ export function PolicySource({
         aria-label={product.console.sourceTitle}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll container reachable only by mouse fails axe scrollable-region-focusable
         tabIndex={0}
-        className="grid min-h-0 content-start gap-4 overflow-auto rounded-xl border border-border bg-surface-2 p-4"
+        /* `grid-cols-1`: an implicit column takes the max-content of a
+           `whitespace-pre-wrap` block, which is its longest line unwrapped, and
+           the pane then scrolled sideways under its own scrollbar (SUP-1337). */
+        className="scroll-pane scroll-shade [--shade-surface:var(--surface-2)] grid min-h-0 grid-cols-1 content-start gap-4 overflow-auto rounded-xl border border-border bg-surface-2 p-4"
       >
         {files.map((file) => (
           <div key={file.file} className="grid gap-1.5">
@@ -39,8 +42,13 @@ export function PolicySource({
             {/* Wrapped, not scrolled sideways: a line that runs past the right
                 edge reads as a cropped frame on camera. Wrapping is the pane's
                 and not the text's — the characters are the officer's, in the
-                order the signature covers, and nothing here re-formats them. */}
-            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap break-words text-muted-foreground">
+                order the signature covers, and nothing here re-formats them.
+                `wrap-anywhere` rather than `break-words`: a Cedar line is one
+                long dotted expression with no break opportunity in it, and
+                only this one counts towards the pane's own minimum width —
+                `break-words` left the pane ten pixels of sideways scroll under
+                a classic scrollbar (SUP-1337). */}
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
               {file.text}
             </pre>
           </div>

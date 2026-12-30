@@ -129,12 +129,12 @@ export function OrganizationConsole({
         <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)]">
           <Nav organization={organization} active={active} hrefs={hrefs} />
           {view === 'sessions' ? (
-            <main className="flex min-h-0 flex-col gap-6 overflow-y-auto p-8">
+            <main className="scroll-pane scroll-shade [--shade-surface:var(--background)] flex min-h-0 flex-col gap-6 overflow-y-auto p-8">
               <SessionsList sessions={sessions} hrefs={sessionHrefs} />
             </main>
           ) : (
             <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
-              <main className="flex min-h-0 flex-col gap-6 overflow-y-auto p-8">
+              <main className="scroll-pane scroll-shade [--shade-surface:var(--background)] flex min-h-0 flex-col gap-6 overflow-y-auto p-8">
                 <div className="flex items-start gap-4">
                   <div className="min-w-0 flex-1">
                     <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">

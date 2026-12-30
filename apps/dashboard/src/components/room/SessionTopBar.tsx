@@ -41,7 +41,12 @@ export function SessionTopBar({
   className?: string;
 }) {
   return (
-    <header className={cn('flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7', className)}>
+    <header
+      className={cn(
+        '@max-stage/room:h-15 @max-stage/room:gap-5 @max-stage/room:px-5 flex h-18 shrink-0 items-center gap-6 border-b border-border bg-surface-1 px-7',
+        className,
+      )}
+    >
       <span className="flex items-center gap-2.5 border-r border-border pr-5.5">
         <Mark />
         <span className="text-base font-semibold">{product.app.name}</span>
