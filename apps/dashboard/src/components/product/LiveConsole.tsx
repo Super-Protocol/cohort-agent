@@ -39,6 +39,11 @@ export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' |
          only what the node knows. */
       peers={peers === undefined ? peerRowsOfBoard(board.peers) : peerRowsOf(peers.peers)}
       sessions={sessionSummariesOf(sessions, verify)}
+      /* The Session Room is this node's own session, so that is the one row the
+         list can open. One process is one session today; a row for any other
+         session this node ever holds stays a row rather than a link to the
+         wrong one (SUP-1344). */
+      sessionHrefs={{ [board.header.sessionId]: '/' }}
       view={view}
       hrefs={{ home: '/', sessions: '/sessions', boundary: '/console', receipts: '/receipts' }}
       editable={false}

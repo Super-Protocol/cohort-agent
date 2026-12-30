@@ -350,3 +350,26 @@ design's own rule — draw it rather than leave it blank — applied where it ha
   inside a wall, on the chip that is already there.
 - **An envelope chip read `LabRequest LabRequest`.** A node that writes no `message.summary` gets
   the schema name back as the summary, and a note that only repeats the schema is not a note.
+
+## No control that does nothing (SUP-1344)
+
+The QA sweep of the built application (SUP-1314) found four places on the console and the receipts
+screens where a person clicks and gets nothing. They are one rule, missed in four places: **a
+deployment draws a control only for something it can do.** None of them is a data or contract
+change; all four are what this design already says about absence, applied to actions.
+
+| What was there | What is there now |
+|---|---|
+| Five `disabled` buttons — `Propose a change`, `Change history`, `Download the signed set`, `Download the bundle`, `Run verify again` — each carrying its reason in a native `title` | No button, and the reason as text on the frame (`ElsewhereNote`, under `How a change is made`, `Where the signed set is`, `Where verify runs`, `Where the bundle is`) |
+| Four nav items with no `href`, rendered as `<span>` in the colour and size of the three that work | An item with nowhere to go is not drawn. The design's full nav is what a deployment serving all seven pages passes `hrefs` for (`EveryPage` story) |
+| A sessions row that is not a link, so "open a session" is a flow that does not exist | The row opens its session: the link spans the row (`after:inset-0`), and `LiveConsole` can open the one session the node holds |
+
+Why the reason had to leave the tooltip: a `title` does not exist on a touch device, in a
+screenshot or in the video, and the control under it reads as an ordinary button in every frame
+the pitch is cut from. The dashed card is the mark this product already uses for "nothing here,
+and here is why" — the empty rail, the receipts view before a run, the boundary a node has not
+served — and an action that happens somewhere else is exactly that.
+
+Two props changed meaning rather than shape: `proposeNote` / `downloadNote` / `rerunNote` no
+longer *disable* an action, they *replace* it. A screen given no note still draws the design's own
+buttons, which is what the stories show.

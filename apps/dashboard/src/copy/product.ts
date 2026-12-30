@@ -359,6 +359,17 @@ export const product = {
     proposeChange: 'Propose a change',
     changeHistory: 'Change history',
     downloadSet: 'Download the signed set',
+    /**
+     * The headings the two notes below get when the deployment draws them as
+     * sentences instead of as actions (SUP-1344).
+     *
+     * A reason that only lives in a `title` attribute is invisible on a touch
+     * device, in a screenshot and in the video, and the button it sits on reads
+     * as an ordinary one. Where the action cannot happen here, the console says
+     * where it happens and draws no button at all.
+     */
+    changeTitle: 'How a change is made',
+    setTitle: 'Where the signed set is',
     changedTitle: 'What changed in this version',
     changedNote:
       'Running the matching protocol became a decision of its own, so a peer can be allowed to count an overlap without being allowed to receive an aggregate.',
@@ -399,6 +410,8 @@ export const product = {
       suppressed: 'Suppressed',
       none: 'No answer',
     } as Record<string, string>,
+    /** What a session row's link is, for a reader who cannot see the row. */
+    openSession: 'Open session',
     sessionsEmpty: 'No sessions yet',
     sessionsEmptyNote: 'A session appears here the moment a peer completes the four checks with this node.',
     /**
@@ -442,6 +455,26 @@ export const product = {
       rerun: 'Run verify again',
       transcript: 'Raw transcript',
       download: 'Download the bundle',
+    },
+    /**
+     * The transcript screen's two forms of the same run (SUP-1339).
+     *
+     * The screen shows the camera form — the one the CLI prints to a terminal,
+     * folded to 24 lines so it fits the frame this shot is filmed in. Every value
+     * in full is one action away rather than gone, because a reader who came to
+     * copy a digest out of the transcript is the reason `--verbose` exists.
+     */
+    transcriptForm: {
+      everyFinding: 'Every finding',
+      everyFindingNote: 'Every check of the run, with every digest, span id and key in full.',
+      cameraNote: 'The transcript as the CLI printed it. Every value in full is one click away.',
+      /**
+       * The report predates the camera form, and the screen says so.
+       *
+       * The fold is the CLI's and this container cannot apply it, so an older
+       * report leaves one honest option: show the long transcript and name it.
+       */
+      noCameraForm: 'This report was written before verify carried the short form, so this is every finding in full.',
     },
     checksTitle: 'What verify checked',
     checksHint: 'Ten steps, in the order the CLI runs them.',
@@ -517,7 +550,14 @@ export const product = {
     /** No verify has run over this session yet, so there is no verdict to draw. */
     noRun: 'No verify run yet',
     noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
-    /** Both actions name something that deliberately happens elsewhere. */
+    /**
+     * Both actions name something that deliberately happens elsewhere, so this
+     * screen draws neither as a button and says where instead (SUP-1344). The
+     * headings are what the reader was looking for when they looked for the
+     * action.
+     */
+    rerunTitle: 'Where verify runs',
+    downloadTitle: 'Where the bundle is',
     rerunNote:
       'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This deployment cannot run it.',
     downloadNote: 'The bundle is served by the node, one file per receipt, under the session it belongs to.',

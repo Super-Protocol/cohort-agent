@@ -216,7 +216,7 @@ Run either on its own with `-- --run <path>`.
 | Flag | What it adds |
 | --- | --- |
 | `--verbose` | Every one of the hundreds of individual checks, with every value in full, in the order the ten steps ran |
-| `--json` | The whole report, every finding of every step, plus the same lines classified for a machine |
+| `--json` | The whole report, every finding of every step, plus the transcript twice: `lines`, the long form with every value in full, and `camera`, the 24-line form printed above — both classified for a machine |
 | `--collateral` | Reaches Intel's collateral, the measurement registry and Microsoft Azure Attestation for the pinned roots' embedded quotes |
 
 The default output is held to 24 lines of 100 characters so it can be read off a

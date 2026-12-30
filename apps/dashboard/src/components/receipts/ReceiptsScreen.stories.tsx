@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
+import { product } from '../../copy/product';
 import { receiptGroups, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
 import { ReceiptsScreen } from './ReceiptsScreen';
 
@@ -76,11 +77,13 @@ const meta = {
     review: {
       order: [
         'Verified',
+        'Deployed',
         'Incomplete',
         'PolicyEvaluate',
         'PolicyEvaluateLaptop1440',
         'NoVerifyRun',
         'Laptop1440',
+        'DeployedLaptop1440',
         'NothingSelected',
         'NothingYet',
       ],
@@ -112,6 +115,43 @@ export const Verified: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
+};
+
+/**
+ * The screen as a deployment serves it (SUP-1344).
+ *
+ * `LiveReceipts` passes both notes, and until now no story did — so the two
+ * header actions were storied in the one shape a deployment never renders them
+ * in. Neither action can happen here: `verify` runs on a machine that was not
+ * part of the session, and the bundle is served by the node. So neither is drawn
+ * as a button, and both reasons are text under the checks.
+ */
+export const Deployed: Story = {
+  args: {
+    rerunNote: product.receipts.rerunNote,
+    downloadNote: product.receipts.downloadNote,
+    transcriptHref: '/receipts/transcript',
+  },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    const rerun = canvas.getByText(product.receipts.rerunTitle).parentElement;
+    await expect(rerun).toHaveTextContent(product.receipts.rerunNote);
+    const download = canvas.getByText(product.receipts.downloadTitle).parentElement;
+    await expect(download).toHaveTextContent(product.receipts.downloadNote);
+
+    for (const label of [product.receipts.verdict.rerun, product.receipts.verdict.download]) {
+      await expect(canvas.queryByRole('button', { name: label })).toBeNull();
+    }
+    // The one header action a deployment does have goes somewhere.
+    await expect(canvas.getByRole('link', { name: product.receipts.verdict.transcript })).toHaveAttribute(
+      'href',
+      '/receipts/transcript',
+    );
+  },
 };
 
 /** A missing receipt: a claim that could not be checked either way. */
@@ -165,6 +205,23 @@ export const Laptop1440: Story = {
     </Stage>
   ),
   play: expectLegibleValues,
+};
+
+/**
+ * The deployment's own props at the laptop height (SUP-1344).
+ *
+ * The checks column carries the most on this screen — ten checks and three
+ * notes — and it is the one that runs out of room first. It scrolls rather than
+ * cropping, which is the rule this view has had since SUP-1309: these screens
+ * are documents, and nothing is cut off without a way to reach it.
+ */
+export const DeployedLaptop1440: Story = {
+  args: { rerunNote: product.receipts.rerunNote, downloadNote: product.receipts.downloadNote },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
 };
 
 /** Nothing selected: the detail column says what will fill it. */
