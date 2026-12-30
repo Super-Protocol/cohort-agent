@@ -24,9 +24,18 @@ import { readProduct, remoteTarget, type SweepTarget, standTarget } from './qa-t
  * QA_SWEEP=1 QA_TARGET=remote \
  *   QA_BASE_URL=https://cohort-rec-clinic-board.conf-apps.superprotocol.dev \
  *   QA_HOSTS=cohort-rec-pharma.conf-apps.superprotocol.dev,cohort-rec-clinic.conf-apps.superprotocol.dev,… \
- *   QA_SESSION_ID=s-cohort QA_TRUST_DIR=recordings/2026-12-28/anchor \
+ *   QA_SESSION_ID=s-cohort QA_TRUST_DIR=<the anchor published for these deployments> \
  *   pnpm exec vitest run --project=e2e qa-sweep
  * ```
+ *
+ * `QA_TRUST_DIR` is the anchor published for **the deployment set being swept** —
+ * the `<organization>/pack.json` of the five nodes that are running, minus
+ * `credentials`. It is not interchangeable between stands: every deployment mints
+ * its own officer key, so `recordings/2026-12-28/anchor` verifies the 2026-12-28
+ * recording and nothing else, and pointing a later set at it comes out FAILED on
+ * `trust section of … is signed by a key this anchor does not publish` — which is
+ * the anchor doing its job (SUP-1314, the 0.1.7 cloud pass). Without one the
+ * verdict scene records why and films the screens anyway.
  *
  * | variable | |
  * |---|---|
@@ -36,6 +45,7 @@ import { readProduct, remoteTarget, type SweepTarget, standTarget } from './qa-t
  * | `QA_OUT` | where videos, screenshots and `findings.json` are written; `<QA_OUT>/<width>-<theme>/` per pass |
  * | `QA_BASE_URL` / `QA_HOSTS` / `QA_SESSION_ID` / `QA_TRUST_DIR` | remote only: the board filmed, the hosts `verify --from` reads, the session, the published packs |
  * | `QA_MODEL_DELAY_MS` | stand only: one model call per this many ms, so the agent's own act is watchable |
+ * | `QA_FORCE_DARK` | `1` only for a build from before SUP-1343, where nothing selected the dark palette; it is recorded in the findings whenever it is used |
  * | `QA_PATIENCE` | multiplier on every wait: 1 on a stand, 12 on a deployment, less for a probe |
  *
  * Published with `qa-publish SUP-1314 <stamp>-<target> <QA_OUT>`, which is the
@@ -62,6 +72,15 @@ const MODEL_DELAY_MS = Number(process.env.QA_MODEL_DELAY_MS ?? 35);
 const DWELL_MS = Number(process.env.QA_DWELL_MS ?? 2_200);
 const SESSION_ID = process.env.QA_SESSION_ID ?? (TARGET === 'stand' ? 's-cohort-qa' : '');
 const PATIENCE = Number(process.env.QA_PATIENCE ?? (TARGET === 'remote' ? 12 : 1));
+/**
+ * Put the dark palette on by hand, for a build from before SUP-1343.
+ *
+ * A context with `colorScheme: 'dark'` is all a node needs since #66 — the dark
+ * declarations are under `prefers-color-scheme` and `e2e/theme.spec.ts` holds
+ * them there — so this stays off: a sweep that painted the frame could never see
+ * that fix regress.
+ */
+const FORCE_DARK = process.env.QA_FORCE_DARK === '1';
 const HOSTS = (process.env.QA_HOSTS ?? '')
   .split(',')
   .map((host) => host.trim())
@@ -137,14 +156,15 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
   }
 
   const shot = async (page: Page, name: string): Promise<void> => {
-    if (THEME === 'dark') {
-      // The dark palette is a `.dark` class variant and the application never
-      // sets it — not a toggle, not `prefers-color-scheme` (SUP-1343). Hydration
-      // wins over an init script, so the class goes on after the screen settled;
-      // the stills are dark and the video is not, which is the defect, not a
-      // property of this harness.
+    if (FORCE_DARK) {
+      // Only for a version from before SUP-1343, where the dark palette was a
+      // `.dark` variant nothing selected. The sweep must not paint the frame it
+      // is meant to inspect — a palette put on by this harness is a palette the
+      // application was not asked for — so it is off by default, it says in the
+      // findings file every time it is used, and after #66 it is never needed.
       await page.evaluate(() => document.documentElement.classList.add('dark'));
       await page.waitForTimeout(500);
+      note(name, 'QA_FORCE_DARK: the dark palette was put on by this harness, not by the application');
     }
     await page.screenshot({ path: join(screens, `${name}.png`) });
   };
@@ -170,6 +190,28 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
    * deployment is serving.
    */
   const patience = (seconds: number): number => Math.round(seconds * 1_000 * PATIENCE);
+
+  /**
+   * Bound a call into the nodes, so a stall is a note and not a stalled sweep.
+   *
+   * `openingAct` and `stop` are the two places this suite waits on something
+   * other than a screen — an arc the driver is running, a cohort shutting five
+   * Nest applications down — and neither carries a timeout of its own. A sweep
+   * that hangs there reports nothing at all, which is the one outcome a harness
+   * whose job is to come back with a list must not have.
+   */
+  async function bounded(what: string, run: () => Promise<unknown>, seconds: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const stalled = new Promise<'stalled'>((done) => {
+      timer = setTimeout(() => done('stalled'), patience(seconds));
+    });
+    try {
+      const outcome = await Promise.race([run().then(() => 'done' as const), stalled]);
+      if (outcome === 'stalled') note(what, `did not return within ${Math.round(patience(seconds) / 1_000)}s`);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
 
   it('scene 01 — the opening act, before either organization says anything', async () => {
     await scene('01-opening', async (page) => {
@@ -231,7 +273,8 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
 
       // On a stand the sweep is the side that asks; a deployment's sponsor
       // started its own act when its Pod came up, and this follows it.
-      const arc = target.openingAct === null ? null : target.openingAct();
+      const openingAct = target.openingAct;
+      const arc = openingAct === null ? null : bounded('03-arc', () => openingAct(), 300);
 
       // P2 — the clinic's agent reads its own records inside its own perimeter.
       await beat(page, '03-p2-agent-reading', () => page.getByText(product.agent.readingTitle).count(), patience(60));
@@ -468,7 +511,8 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
     await scene('11-unreachable', async (page) => {
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       await page.getByText(product.act.answer.lead).waitFor({ timeout: patience(90) });
-      await target.stop?.();
+      const stop = target.stop;
+      if (stop !== null) await bounded('11-unreachable', () => stop(), 60);
       await page.getByText(product.state.unreachable).waitFor({ timeout: patience(60) });
       await expect(page.getByText(product.act.answer.lead).count()).resolves.toBe(0);
       await page.waitForTimeout(DWELL_MS);

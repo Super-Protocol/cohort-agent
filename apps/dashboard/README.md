@@ -151,9 +151,14 @@ QA_SWEEP=1 QA_WIDTH=1920 QA_HEIGHT=1080 QA_THEME=light \
 
 # the deployments, observed — /internal/* is loopback, so the sweep waits rather than drives
 QA_SWEEP=1 QA_TARGET=remote QA_BASE_URL=https://<board> QA_HOSTS=<host,host,…> \
-  QA_SESSION_ID=s-cohort QA_TRUST_DIR=../../recordings/2026-12-28/anchor \
+  QA_SESSION_ID=s-cohort QA_TRUST_DIR=<the anchor published for these deployments> \
   pnpm exec vitest run --project=e2e qa-sweep
 ```
+
+`QA_TRUST_DIR` is the anchor published for **the deployment set being swept**, not a
+constant: every deployment mints its own officer key, so `recordings/2026-12-28/anchor`
+verifies the 2026-12-28 recording and refuses any later set — correctly, with
+`trust section of … is signed by a key this anchor does not publish`.
 
 On both targets `verify` runs **outside** whatever it is checking — over a bundle assembled from
 the five gates on a stand, and over `verify --from <hosts>` on a deployment — because that is the

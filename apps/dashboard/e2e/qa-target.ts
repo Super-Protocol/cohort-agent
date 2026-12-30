@@ -373,7 +373,16 @@ async function runVerify(argv: readonly string[], out: string): Promise<VerifyRu
   return { report, verdict, note: `verify ran outside the deployment and came out ${String(verdict)}` };
 }
 
-/** A published demonstration root, reused as the model endpoint's pinned root. */
+/**
+ * A published demonstration root, reused as the model endpoint's pinned root.
+ *
+ * Read out of the 2026-12-28 recording's anchor only because it is the one
+ * published pack in this repository: any recording's clinic pack would do, and
+ * nothing about the stand depends on *which* root this is. What `verify`'s step 9
+ * checks is that the agent called the endpoint its own pack declares and that the
+ * digest it attested to is one that pack approves; the root is the field a pack
+ * carries for a cloud, and no evidence is fetched from it here.
+ */
 function demonstrationRootPem(): string {
   const pack = JSON.parse(readFileSync(join(repoRoot, 'recordings/2026-12-28/anchor/clinic/pack.json'), 'utf8')) as {
     trust: { roots: Array<{ pem: string }> };
