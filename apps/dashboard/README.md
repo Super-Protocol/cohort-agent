@@ -225,7 +225,10 @@ verifies the 2026-12-28 recording and refuses any later set — correctly, with
 
 On both targets `verify` runs **outside** whatever it is checking — over a bundle assembled from
 the five gates on a stand, and over `verify --from <hosts>` on a deployment — because that is the
-claim the verdict screen makes. The full variable list is in the file's own header.
+claim the verdict screen makes. The report then reaches the Receipts screen the way a reader puts
+it there, loaded into the browser (SUP-1355), on both targets: a deployment renders only what its
+own chart mounted, so a sweep that waited for a mounted verdict was waiting for a sentence no live
+node shows (SUP-1362). The full variable list is in the file's own header.
 
 Two rules this app is built on, and they are not style preferences:
 
