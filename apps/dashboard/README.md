@@ -9,7 +9,7 @@ organization's own node. Next.js 15 App Router, React 19, Tailwind 4, Radix prim
 | `/console` | **Organization console** — the boundary this organization signed, and who may ask it |
 | `/sessions` | every session this organization took part in |
 | `/receipts` | the verdict, the ten checks, and every receipt of this session |
-| `/receipts/transcript` | the `verify` run as the CLI printed it (SUP-1287) |
+| `/receipts/transcript` | the `verify` run as the CLI printed it, in the camera form (SUP-1287, SUP-1339) |
 | `/audit` | the audit board of SUP-1245/SUP-1249 — the panel an engineer reads, on the same node |
 
 `docs/product-ux.md` is the design of record for the first five (SUP-1309); `docs/node-contract.md`
@@ -104,6 +104,24 @@ elsewhere and names the anchor, and **a report about another session is not rend
 is about one bundle, and a bundle is one session. Until a report arrives the banner says there is
 none, and the receipts are shown either way — the bundle they came from is served by the node, so a
 reader who does not want to take the report on trust runs the same command over it.
+
+### Two transcripts, and which one `/receipts/transcript` shows
+
+The report carries the transcript twice, and the difference is the frame (SUP-1339):
+
+- `camera` is the form the CLI prints to a terminal — at most 24 lines of 100 characters, the
+  enumerations folded whole to the line their step wrote for the set. It is what
+  `/receipts/transcript` renders, because that screen is the closing shot of the demonstration and
+  `SceneFrame` hides what does not fit without saying so.
+- `lines` is the long form `--verbose` prints: every finding of every step, every digest, span id
+  and key in full. Sixty-odd lines, past the bottom of a 1080 frame, and exactly what a reader
+  copying a value out of the report needs — so it is one action away on that screen ("Every
+  finding") rather than gone.
+
+Which one is shown is a decision this app makes; neither is a transcript it composes. The fold
+rules live in `apps/verify` with the rest of the package the BUSL closure keeps out of this image,
+so a report from a CLI older than `camera` is rendered as the long transcript it is, with the screen
+saying so — never passed off as the form that fits the frame.
 
 ## Deploying it
 

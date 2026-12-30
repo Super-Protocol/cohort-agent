@@ -1,13 +1,14 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BundleManifest, hashTree, MANIFEST_FILE, sha256Hex } from '@cohort-agent/receipts';
+import { type BundleManifest, MANIFEST_FILE, sha256Hex } from '@cohort-agent/receipts';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { assembleBundle, RECEIPTS_PATH } from '../verify/fetch.js';
 import { verifyBundle } from '../verify/verify.js';
+import { PASSPORT_RING, UNREADABLE_TIMESTAMP, writeBundle } from './fixtures/hostile.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 let anchor: TrustAnchor;
@@ -25,32 +26,8 @@ beforeAll(async () => {
  * point: they are properties of the reader, not of the protocol.
  */
 describe('a bundle built to break the reader', () => {
-  const write = async (files: Record<string, string>): Promise<string> => {
-    const dir = await mkdtemp(join(tmpdir(), 'cohort-hostile-'));
-    for (const [key, contents] of Object.entries(files)) {
-      const path = join(dir, ...key.split('/'));
-      await mkdir(join(path, '..'), { recursive: true });
-      await writeFile(path, contents, 'utf8');
-    }
-    const manifest: BundleManifest = {
-      sessionId: 's-test',
-      participants: [],
-      startedAt: '2026-12-28T00:00:00.000Z',
-      endedAt: '2026-12-28T00:00:10.000Z',
-      files: await hashTree(dir),
-    };
-    await writeFile(join(dir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    return dir;
-  };
-
   it('stops at a ring of passports instead of walking it forever', async () => {
-    // Three links, each naming the next as its parent. Nothing here is a leaf, so a walk with no
-    // memory of where it has been never terminates.
-    const dir = await write({
-      'tokens/aaaaaaaaaaaaaaaa.jwt': `${token('aaaaaaaaaaaaaaaa', 'cccccccccccccccc')}\n`,
-      'tokens/bbbbbbbbbbbbbbbb.jwt': `${token('bbbbbbbbbbbbbbbb', 'aaaaaaaaaaaaaaaa')}\n`,
-      'tokens/cccccccccccccccc.jwt': `${token('cccccccccccccccc', 'bbbbbbbbbbbbbbbb')}\n`,
-    });
+    const dir = await writeBundle(PASSPORT_RING);
 
     const report = await verifyBundle(dir, { anchor });
     expect(report.verdict).toBe('FAILED');
@@ -58,21 +35,7 @@ describe('a bundle built to break the reader', () => {
   }, 20_000);
 
   it('reports a span with an unreadable timestamp rather than giving up on the whole run', async () => {
-    const dir = await write({
-      'spans/clinic.otlp.json': JSON.stringify({
-        resourceSpans: [
-          {
-            resource: { attributes: [] },
-            scopeSpans: [
-              {
-                scope: { name: 'cohort-agent' },
-                spans: [{ spanId: 'a'.repeat(16), name: 'handshake.outcome', startTimeUnixNano: 'not-a-number' }],
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    const dir = await writeBundle(UNREADABLE_TIMESTAMP);
 
     // Before the guard this threw a SyntaxError out of the session-window calculation and the
     // reader saw no transcript at all.
@@ -139,32 +102,3 @@ describe('assembling from hosts', () => {
     expect(assembled.parts).toHaveLength(1);
   });
 });
-
-/** An unsigned passport with valid claims. Step 6 reads the chain shape before any signature. */
-function token(jti: string, parentJti: string): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'cohort-passport+jwt', kid: 'k' }), 'utf8').toString(
-    'base64url',
-  );
-  const claims = {
-    iss: 'spiffe://clinic.example/cohort-agent/node/45ef61b52212/i-01',
-    sub: 'spiffe://pharma.example/cohort-agent/node/45ef61b52212/i-01',
-    aud: 'spiffe://lab-a.example/cohort-agent/node/45ef61b52212/i-01',
-    iat: 1,
-    exp: 2,
-    jti,
-    cnf: { jkt: 'a'.repeat(43) },
-    task: { id: '0'.repeat(16), purpose: 'cohort-feasibility', depth: 1, parentJti },
-    scope: {
-      attributeClasses: ['dx.c50'],
-      outputKinds: ['range'],
-      kMin: 10,
-      kMax: 20,
-      roundingWidthMin: 20,
-      notAfter: '2026-12-28T00:10:00.000Z',
-    },
-    policy: { hash: `sha256/${'b'.repeat(43)}`, signer: 'officer' },
-    exchange: { hash: `sha256/${'c'.repeat(43)}` },
-    act: { sub: 'spiffe://clinic.example/cohort-agent/node/45ef61b52212/i-01' },
-  };
-  return `${header}.${Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url')}.signature`;
-}
