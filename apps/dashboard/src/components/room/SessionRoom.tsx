@@ -121,9 +121,17 @@ export function SessionRoom({
           onVerify={onVerify}
         />
         <ActHeader act={act} />
-        {/* A laptop keeps the composition and gives the room the space back: a
-          shorter rail and tighter padding, never a smaller type scale. */}
-        <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
+        {/* A laptop keeps the composition and gives the room the space back:
+          tighter padding and tighter gaps, never a smaller type scale.
+          The rail is the one band that is **not** shortened on a laptop. Its
+          columns are a third narrower there, so a sentence that is one line at
+          1920 wraps to two, and `auto-cols-fr` gives every entry the height of
+          the tallest one: at 8.5 rem the rail had 80px for 113px of entry and
+          drew every receipt chip below its own wall (SUP-1340). A rail that
+          cannot show the receipt it names is not a shorter rail, it is a
+          cropped one — so the rail keeps its 11 rem at both breakpoints and the
+          laptop pays for it out of the perimeters, which scroll by design. */}
+        <div className="@max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
           <div className={band({ act })}>
             <RequesterColumn peer={requester} board={board} act={act} />
             <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
