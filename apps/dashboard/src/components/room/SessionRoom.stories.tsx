@@ -7,6 +7,8 @@ import {
   roomExchange,
   roomLaboratories,
   roomLongText,
+  roomOpening,
+  roomOpeningWithPack,
   roomQuestion,
 } from '../../fixtures/product';
 import { SessionRoom } from './SessionRoom';
@@ -39,7 +41,19 @@ const meta = {
   component: SessionRoom,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Question', 'Laboratories', 'Exchange', 'Answer', 'Laptop1440', 'Suppressed', 'LongText'] },
+    review: {
+      order: [
+        'Opening',
+        'OpeningWithThePack',
+        'Question',
+        'Laboratories',
+        'Exchange',
+        'Answer',
+        'Laptop1440',
+        'Suppressed',
+        'LongText',
+      ],
+    },
     docs: {
       description: {
         component:
@@ -52,6 +66,51 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+/**
+ * Act 1, as it is built: the first moment of a session, before anyone has said
+ * anything.
+ *
+ * The act the camera opens on, and the one act SUP-1309 never drew a story for —
+ * which is how it reached `product-1-opening.png` with both side columns empty.
+ * No handshake has come in and the node has asked nobody, so there is no
+ * requester and no peer, and the frame is one room on an otherwise empty stage.
+ */
+export const Opening: Story = {
+  args: { board: roomOpening, events: eventsEarly, elapsed: '00:04' },
+  render: (args) => (
+    <Stage>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+};
+
+/**
+ * The same moment with the peers the node's own pack names — the proposal
+ * SUP-1334 puts to Denis for the blank right-hand column.
+ *
+ * Nothing here is new design. It is the frame `Question` already draws: three
+ * laboratories with no outcome, four checks about to run, no boundary shown
+ * because this node does not know theirs yet. The node holds that list before it
+ * has contacted anybody — its officer-signed pack names them, and the console
+ * puts the same three on screen under "Who may ask". What the built room keys on
+ * instead is handshakes, so until one exists it draws nobody.
+ *
+ * The left column stays empty here, deliberately: a node does not know who is
+ * about to ask it, and a placeholder sponsor would be the one invented thing on
+ * a screen whose whole claim is that it invents nothing. The proposal for that
+ * half is to give the column's width back until an inbound handshake arrives and
+ * let the band animate it open — which is a width change, the one thing an act
+ * is already allowed to do.
+ */
+export const OpeningWithThePack: Story = {
+  args: { board: roomOpeningWithPack, events: eventsEarly, elapsed: '00:04' },
+  render: (args) => (
+    <Stage>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+};
 
 /** Act 2: the agent is reading its own records and nothing has left. */
 export const Question: Story = {

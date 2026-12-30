@@ -13,14 +13,29 @@ import { cn } from '@/lib/cn';
  *
  * Tone is a claim, never decoration: `live` means this perimeter has an open,
  * verified channel to another one, and it is the only state that glows.
+ *
+ * ## The palisade and the plinth (SUP-1334)
+ *
+ * The Videographer's kit draws the same shape the explainer does: a wall you can
+ * **see through** — evenly spaced verticals, fading towards the middle of the
+ * room — standing on a plinth, which is the confidential hardware. There is no
+ * second box inside it: the perimeter *is* the hardware (SUP-1310 v1.2).
+ *
+ * This is also what makes a sparsely filled perimeter read as a room with space
+ * in it rather than as a half-empty card, which is the reading the opening
+ * frames had at 1920 × 1080.
  */
 const perimeter = cva(
-  'relative flex min-h-0 min-w-0 flex-col rounded-2xl wall bg-linear-to-b from-floor to-floor-2 shadow-lg transition-colors',
+  /* `perimeter-palisade` paints the floor and its verticals in one background,
+     so the gradient utilities that used to do it are gone from here. */
+  'perimeter-palisade perimeter-plinth relative flex min-h-0 min-w-0 flex-col rounded-2xl wall shadow-lg transition-colors',
   {
     variants: {
       tone: {
         neutral: 'border-wall',
-        live: 'border-wall-live shadow-[0_0_0_6px_var(--halo)]',
+        /* A live perimeter's palisade takes the channel's own colour, which is
+           the kit's rule: the wall lights where the channel reaches it. */
+        live: 'border-wall-live shadow-[0_0_0_6px_var(--halo)] [--palisade:var(--palisade-live)]',
         declined: 'border-wall-declined',
         blocked: 'border-wall-blocked',
       },
@@ -33,8 +48,11 @@ const perimeter = cva(
          * 4.5:1 and the design check fails it, correctly — a quiet perimeter is
          * still a perimeter somebody has to be able to read. It recedes by
          * dropping its shadow and standing on the plane's own surface instead.
+         *
+         * It keeps its palisade: a quiet room is still a room, and taking the
+         * wall away would say the organization had left the session.
          */
-        quiet: 'shadow-none bg-none bg-surface-2',
+        quiet: 'shadow-none [--floor:var(--surface-2)] [--floor-2:var(--surface-2)]',
       },
     },
     defaultVariants: { tone: 'neutral', state: 'normal' },

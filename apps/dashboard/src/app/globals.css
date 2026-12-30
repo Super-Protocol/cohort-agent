@@ -85,6 +85,12 @@
   /* A channel is as thick as a wall is: the two are the same kind of line. */
   --channel-width: 3px;
 
+  /* The palisade: the wall of a perimeter is one you can see through. Its step
+     and its weight are tokens because the same wall is drawn at camera distance
+     and at laptop distance (`cohort-visual-language.css`, SUP-1310). */
+  --palisade-step: 26px;
+  --palisade-width: 1px;
+
   /* Motion. One scale for the product and for the explainer video (SUP-1310),
      so a shape that crosses a boundary moves at the same speed in both. */
   --motion-fast: 160ms;
@@ -92,6 +98,12 @@
   --motion-slow: 420ms;
   --motion-travel: 520ms;
   --motion-breath: 2200ms;
+  /* The kit's own three (`--cv-check-step`, `--cv-check-ring`, `--cv-think-orbit`):
+     a check resolving, the ring that marks the check a handshake stopped at, and
+     the motes going round the agent's core. */
+  --motion-check: 200ms;
+  --motion-ring: 280ms;
+  --motion-orbit: 9000ms;
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
   --stage-width: 1920px;
@@ -162,8 +174,26 @@
   --agent-core: var(--blue-500);
   --agent-core-2: var(--blue-300);
   --agent-ring: color-mix(in oklab, var(--blue-500) 22%, transparent);
+  /* The explainer lights its agent from inside rather than with a lamp, and the
+     product's core is the same object (Denis, 2026-12-29). This is the falloff. */
+  --agent-glow: color-mix(in oklab, var(--blue-500) 34%, transparent);
   --sealed-surface: var(--n-100);
   --sealed-token: var(--n-300);
+
+  /* The palisade and the plinth: the wall you can see through, and the
+     confidential hardware the perimeter stands on. There is no second box
+     inside a perimeter — the perimeter *is* the hardware (SUP-1310 v1.2). */
+  --palisade: var(--n-200);
+  --palisade-live: color-mix(in oklab, var(--blue-500) 11%, transparent);
+  --plinth: var(--n-200);
+
+  /* A receipt is a document: a sheet, strokes where its text is, and a seal.
+     Grey while it is only claimed, green once verify has read it (SUP-1327 E4). */
+  --document: var(--n-0);
+  --document-rule: var(--n-300);
+  --document-edge: var(--n-400);
+  --seal: var(--n-500);
+  --seal-verified: var(--green-600);
 
   /* the verify terminal keeps one appearance in both themes: it is a terminal */
   --terminal-background: var(--n-950);
@@ -226,8 +256,19 @@
   --agent-core: var(--blue-400);
   --agent-core-2: var(--blue-300);
   --agent-ring: color-mix(in oklab, var(--blue-400) 28%, transparent);
+  --agent-glow: color-mix(in oklab, var(--blue-400) 42%, transparent);
   --sealed-surface: var(--n-850);
   --sealed-token: var(--n-700);
+
+  --palisade: var(--n-800);
+  --palisade-live: color-mix(in oklab, var(--blue-400) 15%, transparent);
+  --plinth: var(--n-800);
+
+  --document: var(--n-850);
+  --document-rule: var(--n-700);
+  --document-edge: var(--n-600);
+  --seal: var(--n-400);
+  --seal-verified: var(--green-400);
 
   --terminal-background: oklch(0.128 0.01 255);
   --terminal-foreground: var(--n-100);
@@ -289,6 +330,13 @@
   --color-agent-core-2: var(--agent-core-2);
   --color-sealed-surface: var(--sealed-surface);
   --color-sealed-token: var(--sealed-token);
+  --color-palisade: var(--palisade);
+  --color-plinth: var(--plinth);
+  --color-document: var(--document);
+  --color-document-rule: var(--document-rule);
+  --color-document-edge: var(--document-edge);
+  --color-seal: var(--seal);
+  --color-seal-verified: var(--seal-verified);
   --color-perimeter: var(--perimeter);
   --color-perimeter-surface: var(--perimeter-surface);
   --color-channel: var(--channel);
@@ -416,10 +464,101 @@
     height: var(--channel-width);
   }
 
-  /* Bytes neither side can read. A pattern, never glyphs: it must not resolve
-     into anything readable at any zoom, because that is the whole claim. */
+  /* Bytes neither side can read. Dots, never bars (SUP-1310 v1.1): a bar is the
+     shape a readable field has, and a sealed token has nothing on it to read.
+     It must not resolve into anything legible at any zoom, in any frame — which
+     item matched is exactly what this protocol does not reveal. */
   .sealed-tokens {
-    background-image: repeating-linear-gradient(90deg, var(--sealed-token) 0 6px, transparent 6px 10px);
+    background-image: radial-gradient(circle at 2px 2px, var(--sealed-token) 1.5px, transparent 1.6px);
+    background-size: 7px 7px;
+  }
+
+  /* --- SUP-1334: the Videographer's kit in the Session Room ---------------- */
+
+  /* The wall of a perimeter is a palisade: evenly spaced verticals you can see
+     through, not a milky box (`perimeter.svg`).
+     It is painted into the element's **own background**, layered over the floor,
+     rather than onto a pseudo-element. A positioned pseudo-element would need a
+     `z-index` rule on the children to stay behind them, and that rule — `> *`,
+     setting `position: relative` — put the perimeter's tab back into the flow
+     and pushed every perimeter's contents down by the height of its own label.
+     A background has no stacking to get wrong.
+     The lines run the whole width of the room, as `perimeter.svg` draws them,
+     at a contrast low enough (`--palisade` on `--floor`, 1.1:1) that they are
+     the texture of a place rather than a pattern competing with its contents.
+     That is also what stops a sparsely filled perimeter reading as a half-empty
+     card: the space inside a wall is a floor, and a floor has a surface. */
+  .perimeter-palisade {
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        var(--palisade) 0 var(--palisade-width),
+        transparent var(--palisade-width) var(--palisade-step)
+      ),
+      linear-gradient(180deg, var(--floor) 0, var(--floor-2) 100%);
+  }
+
+  /* The hardware the perimeter stands on. One line under the wall, no second
+     box: the perimeter *is* the confidential hardware (SUP-1310 v1.2). */
+  .perimeter-plinth::before {
+    content: "";
+    position: absolute;
+    inset: auto -0.5rem -0.5rem;
+    z-index: 0;
+    height: 0.5rem;
+    pointer-events: none;
+    border-bottom-left-radius: 1rem;
+    border-bottom-right-radius: 1rem;
+    border: var(--palisade-width) solid var(--plinth);
+    border-top: 0;
+  }
+
+  /* A receipt is a document: a sheet with strokes where its text is, a drawn
+     edge and a seal in the corner (SUP-1327 E4, approved by Denis 2026-12-29).
+     The strokes are a background, never glyphs — a receipt tile is a picture of
+     a document, and the document's own bytes are the Receipts view's job. */
+  .receipt-sheet {
+    position: relative;
+    background-color: var(--document);
+    background-image:
+      linear-gradient(90deg, var(--document-rule) 0 55%, transparent 55%),
+      linear-gradient(90deg, var(--document-rule) 0 80%, transparent 80%),
+      linear-gradient(90deg, var(--document-rule) 0 40%, transparent 40%);
+    background-repeat: no-repeat;
+    background-position:
+      0.1875rem 0.3125rem,
+      0.1875rem 0.5625rem,
+      0.1875rem 0.8125rem;
+    background-size: calc(100% - 0.375rem) 1px;
+  }
+
+  /* The motes going round a core that is thinking. The orbit is the kit's
+     `--cv-think-orbit`, so the product and the film turn at the same rate. */
+  @keyframes agent-orbit {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .animate-agent-orbit {
+    animation: agent-orbit var(--motion-orbit) linear infinite;
+  }
+
+  /* The ring that marks the check a handshake stopped at. An outcome is not a
+     colour on a bar in this language — it is *where the row stopped*. */
+  @keyframes check-ring {
+    from {
+      opacity: 0;
+      transform: scaleX(0.6);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .animate-check-ring {
+    animation: check-ring var(--motion-ring) var(--ease-out) both;
   }
 
   .channel-cut-mark {

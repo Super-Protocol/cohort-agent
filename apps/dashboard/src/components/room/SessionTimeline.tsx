@@ -1,3 +1,4 @@
+import { ReceiptDocument } from '@/components/primitives/ReceiptDocument';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { SessionEvent } from '@/lib/room';
@@ -55,9 +56,16 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
             >
               {event.text ?? event.name}
             </p>
+            {/* The span name next to the document it names. The sheet is the
+                shape the explainer teaches for a receipt (SUP-1327 E4); it
+                stays grey here because nothing on this screen has verified
+                anything — a verdict is produced on another machine. */}
             {event.receipt ? (
-              <p className="w-max max-w-full truncate rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                {event.receipt}
+              <p className="flex w-max max-w-full items-center gap-1.5">
+                <ReceiptDocument state="claimed" label={product.receipts.document.claimed} />
+                <span className="min-w-0 truncate rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                  {event.receipt}
+                </span>
               </p>
             ) : null}
             <span className="sr-only">{event.state}</span>

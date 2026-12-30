@@ -12,14 +12,24 @@ import { cn } from '@/lib/cn';
  * `thinking` breathes and pulses a ring; `waiting` and `settled` are still.
  * Under `prefers-reduced-motion` both animations stop (globals.css) and the
  * state is still readable, because the colour of the core carries it too.
+ *
+ * ## The glow (SUP-1334)
+ *
+ * Denis chose the glowing core over the drawn robot on 2026-12-29, and asked for
+ * nothing beyond "the glow matching the explainer's intensity when the
+ * Videographer's kit lands". So this is the same object the film shows and the
+ * change is the lighting: the core is lit **from inside** — a falloff around it
+ * (`--agent-glow`), not a lamp on it — with the kit's shell ring and its three
+ * motes in orbit while the agent is working.
  */
 const orb = cva('relative shrink-0 rounded-full', {
   variants: {
     state: {
       waiting: 'bg-radial-[at_34%_30%] from-border-strong to-muted-foreground',
       thinking:
-        'bg-radial-[at_34%_30%] from-agent-core-2 to-agent-core shadow-[0_0_0_8px_var(--agent-ring)] animate-agent-breath',
-      settled: 'bg-radial-[at_34%_30%] from-agent-core-2 to-agent-core shadow-[0_0_0_6px_var(--agent-ring)]',
+        'bg-radial-[at_34%_30%] from-agent-core-2 to-agent-core shadow-[0_0_0_8px_var(--agent-ring),0_0_28px_6px_var(--agent-glow)] animate-agent-breath',
+      settled:
+        'bg-radial-[at_34%_30%] from-agent-core-2 to-agent-core shadow-[0_0_0_6px_var(--agent-ring),0_0_18px_3px_var(--agent-glow)]',
     },
     size: {
       sm: 'size-11',
@@ -53,9 +63,35 @@ export function AgentOrb({ state, size, label, className }: AgentOrbProps) {
           aria-hidden="true"
         />
       )}
+      {/* The kit's shell and its motes. They turn only while the agent is
+          working, because motion on this frame means one thing — something is
+          happening inside a perimeter that nobody outside it can see. */}
+      {state === 'thinking' ? <Motes /> : null}
     </span>
   );
 }
+
+/** Three motes on a shell, going round the core at the kit's own rate. */
+function Motes() {
+  return (
+    <span className="animate-agent-orbit absolute -inset-1.5 rounded-full border border-agent-ring" aria-hidden="true">
+      {MOTES.map((position) => (
+        <span
+          key={position.at}
+          className="absolute size-1 rounded-full bg-agent-core-2"
+          style={{ top: position.top, left: position.left }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Evenly spaced on the shell: 90°, 210° and 330°, as `agent.svg` places them. */
+const MOTES = [
+  { at: 90, top: '-0.125rem', left: 'calc(50% - 0.125rem)' },
+  { at: 210, top: 'calc(75% - 0.125rem)', left: 'calc(93.3% - 0.125rem)' },
+  { at: 330, top: 'calc(75% - 0.125rem)', left: 'calc(6.7% - 0.125rem)' },
+];
 
 /**
  * The orb with what the agent is doing.
