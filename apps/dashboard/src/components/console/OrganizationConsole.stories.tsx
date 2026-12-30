@@ -27,7 +27,17 @@ const meta = {
   parameters: {
     layout: 'fullscreen',
     review: {
-      order: ['Boundary', 'ReadOnly', 'Sessions', 'Laptop1440', 'LongText', 'OfficerRules', 'NoBoundary'],
+      order: [
+        'Boundary',
+        'ReadOnly',
+        'EveryPage',
+        'Sessions',
+        'Laptop1440',
+        'ReadOnlyLaptop1440',
+        'LongText',
+        'OfficerRules',
+        'NoBoundary',
+      ],
     },
     docs: {
       description: {
@@ -63,6 +73,29 @@ export const Laptop1440: Story = {
   ),
 };
 
+/**
+ * The deployment's own props at the laptop height (SUP-1344).
+ *
+ * Two of the three notes land in columns that were already full: one under the
+ * boundary sentence and one at the foot of the policy aside. Both columns
+ * scroll — these screens are documents — and the aside's policy text is what
+ * gives way, which is the half of that aside a reader can also reach whole in
+ * the signed set itself.
+ */
+export const ReadOnlyLaptop1440: Story = {
+  args: {
+    editable: false,
+    proposeNote: product.console.proposeNote,
+    downloadNote: product.console.downloadNote,
+    hrefs: { home: '/', sessions: '/sessions', receipts: '/receipts' },
+  },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <OrganizationConsole {...args} />
+    </Stage>
+  ),
+};
+
 /** The longest organization name and officer title that have to fit. */
 export const LongText: Story = {
   args: { organization: longTextClinic },
@@ -80,6 +113,10 @@ export const LongText: Story = {
  * sentence is rendered as the signed set gave it, and the two actions that would
  * write say where the writing happens. A console that could edit the sentence
  * would be claiming the authority the signature exists to deny.
+ *
+ * This is the story to read for SUP-1344: it is the props a deployment passes,
+ * and so it is the one that has to hold the rule — an action this deployment
+ * cannot perform is not drawn as a button, and its reason is on the frame.
  */
 export const ReadOnly: Story = {
   args: {
@@ -94,33 +131,101 @@ export const ReadOnly: Story = {
     </Stage>
   ),
   /**
-   * The notes land where they are about (SUP-1335).
+   * The notes land where they are about (SUP-1335), and they land **on the
+   * frame** (SUP-1344).
    *
    * This story is the product's own props, and the card under "what changed in
    * this version" once rendered the download note instead — a card that
    * contradicted its heading on every deployment while the stories that left
-   * `downloadNote` out looked right. The note about the download belongs to the
-   * download button, and nowhere else.
+   * `downloadNote` out looked right. The three actions those notes belong to
+   * then carried them in a native `title`, which is a reason nobody reading a
+   * screenshot, a video frame or a touch device ever saw.
    */
   play: async ({ canvas }) => {
     const card = canvas.getByText(product.console.changedTitle).parentElement;
     await expect(card).toHaveTextContent(product.console.changedNote);
     await expect(card).not.toHaveTextContent(product.console.downloadNote);
-    await expect(canvas.getByRole('button', { name: product.console.downloadSet })).toHaveAttribute(
-      'title',
-      product.console.downloadNote,
-    );
+
+    // Each note is text a reader can read, under a heading that names what it
+    // is about.
+    const change = canvas.getByText(product.console.changeTitle).parentElement;
+    await expect(change).toHaveTextContent(product.console.proposeNote);
+    const set = canvas.getByText(product.console.setTitle).parentElement;
+    await expect(set).toHaveTextContent(product.console.downloadNote);
+
+    // And none of the three is drawn as a control that does nothing.
+    for (const label of [product.console.proposeChange, product.console.changeHistory, product.console.downloadSet]) {
+      await expect(canvas.queryByRole('button', { name: label })).toBeNull();
+    }
+
+    // Every nav item on screen goes somewhere, except the page we are on.
+    for (const link of canvas.getAllByRole('link')) {
+      await expect(link).toHaveAttribute('href');
+    }
+    await expect(canvas.queryByText(product.console.nav.overview)).toBeNull();
+    await expect(canvas.queryByText(product.console.nav.versions)).toBeNull();
+    await expect(canvas.queryByText(product.console.nav.peers)).toBeNull();
+    await expect(canvas.queryByText(product.console.nav.passports)).toBeNull();
   },
 };
 
-/** The other page behind the same chrome: the sessions this organization was in. */
-export const Sessions: Story = {
-  args: { view: 'sessions', sessions, hrefs: { home: '/', boundary: '/console', receipts: '/receipts' } },
+/**
+ * The full nav of the design, which is a deployment that serves every page.
+ *
+ * An item is drawn because it has somewhere to go, so this story is what the
+ * console looks like when all seven do — the design of record (SUP-1309), and
+ * the shape the deployment grows into one page at a time.
+ */
+export const EveryPage: Story = {
+  args: {
+    editable: false,
+    hrefs: {
+      home: '/',
+      overview: '/overview',
+      boundary: '/console',
+      versions: '/versions',
+      peers: '/peers',
+      sessions: '/sessions',
+      receipts: '/receipts',
+      passports: '/passports',
+    },
+  },
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />
     </Stage>
   ),
+  play: async ({ canvas }) => {
+    for (const item of ['overview', 'versions', 'peers', 'sessions', 'receipts', 'passports'] as const) {
+      await expect(canvas.getByRole('link', { name: product.console.nav[item] })).toBeInTheDocument();
+    }
+  },
+};
+
+/**
+ * The other page behind the same chrome: the sessions this organization was in.
+ *
+ * The first row is the session this deployment holds, so it opens; the two
+ * before it are sessions it no longer has a room for, and they stay rows rather
+ * than becoming links to a page that would have to invent one (SUP-1344).
+ */
+export const Sessions: Story = {
+  args: {
+    view: 'sessions',
+    sessions,
+    sessionHrefs: { [sessions[0]?.id ?? '']: '/' },
+    hrefs: { home: '/', boundary: '/console', receipts: '/receipts' },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationConsole {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    const open = canvas.getByRole('link', { name: new RegExp(product.console.openSession) });
+    await expect(open).toHaveAttribute('href', '/');
+    await expect(canvas.getAllByRole('link', { name: new RegExp(product.console.openSession) })).toHaveLength(1);
+  },
 };
 
 /**

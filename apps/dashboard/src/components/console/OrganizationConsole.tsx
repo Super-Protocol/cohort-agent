@@ -1,3 +1,4 @@
+import { ElsewhereNote } from '@/components/primitives/ElsewhereNote';
 import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
@@ -32,6 +33,13 @@ import { SessionsList } from './SessionsList';
  * where the writing happens (`proposeNote`, `downloadNote`) instead of doing it,
  * and the sentence is rendered read-only. A console that could edit the sentence
  * would be claiming the authority the signature exists to deny.
+ *
+ * Saying it is the whole of it: a note carries no reason unless it is **on the
+ * frame**. Until SUP-1344 those two notes were `title` attributes of three
+ * `disabled` buttons — invisible on a touch device, in a screenshot and in the
+ * video, on a control that read as an ordinary button. Where a note is given,
+ * this screen draws the note and no button; where none is, the actions are live
+ * and the design's own three buttons are there.
  */
 export type ConsoleNavKey = keyof typeof product.console.nav;
 
@@ -41,6 +49,7 @@ export function OrganizationConsole({
   source,
   peers,
   sessions = [],
+  sessionHrefs,
   view = 'boundary',
   hrefs = {},
   editable = true,
@@ -55,14 +64,22 @@ export function OrganizationConsole({
   peers: readonly PeerRow[];
   /** The sessions list, for `view="sessions"`. */
   sessions?: readonly SessionSummary[];
+  /** Where each session opens, by session id. A session with no entry is not a link. */
+  sessionHrefs?: Readonly<Record<string, string | undefined>>;
   view?: 'boundary' | 'sessions';
   /** Where each nav item goes. An item with no href is not a link. */
   hrefs?: Partial<Record<ConsoleNavKey | 'home', string>>;
   /** A boundary a reader may not change is still a boundary they must read. */
   editable?: boolean;
-  /** Why "propose a change" does not write. Its presence disables the action. */
+  /**
+   * Why "propose a change" does not write. Its presence replaces both header
+   * actions with the sentence, on the frame (SUP-1344).
+   */
   proposeNote?: string;
-  /** Why the download is the node's job. Its presence disables the action. */
+  /**
+   * Why the download is the node's job. Its presence replaces the download with
+   * the sentence, on the frame (SUP-1344).
+   */
   downloadNote?: string;
   className?: string;
 }) {
@@ -89,22 +106,23 @@ export function OrganizationConsole({
             <span className="flex h-7 items-center rounded-full border border-synthetic-border bg-synthetic-surface px-2.5 text-xs font-medium text-synthetic">
               {product.app.syntheticBadge}
             </span>
-            <button
-              type="button"
-              disabled={proposeNote !== undefined}
-              title={proposeNote}
-              className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
-            >
-              {product.console.changeHistory}
-            </button>
-            <button
-              type="button"
-              disabled={proposeNote !== undefined}
-              title={proposeNote}
-              className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground disabled:border-border-strong disabled:bg-surface-1 disabled:text-muted-foreground"
-            >
-              {product.console.proposeChange}
-            </button>
+            {/* Both write actions, or neither and the sentence below instead. */}
+            {proposeNote === undefined ? (
+              <>
+                <button
+                  type="button"
+                  className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+                >
+                  {product.console.changeHistory}
+                </button>
+                <button
+                  type="button"
+                  className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground"
+                >
+                  {product.console.proposeChange}
+                </button>
+              </>
+            ) : null}
           </div>
         </header>
 
@@ -112,7 +130,7 @@ export function OrganizationConsole({
           <Nav organization={organization} active={active} hrefs={hrefs} />
           {view === 'sessions' ? (
             <main className="flex min-h-0 flex-col gap-6 overflow-y-auto p-8">
-              <SessionsList sessions={sessions} />
+              <SessionsList sessions={sessions} hrefs={sessionHrefs} />
             </main>
           ) : (
             <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
@@ -190,6 +208,13 @@ export function OrganizationConsole({
                   </div>
                 </div>
 
+                {/* Where a change is made, since this console does not make one.
+                    It stands where the header's two buttons would have been read
+                    (SUP-1344). */}
+                {proposeNote === undefined ? null : (
+                  <ElsewhereNote title={product.console.changeTitle} note={proposeNote} />
+                )}
+
                 <PeerTable peers={peers} />
               </main>
 
@@ -210,14 +235,17 @@ export function OrganizationConsole({
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">{product.console.changedNote}</p>
                 </div>
-                <button
-                  type="button"
-                  disabled={downloadNote !== undefined}
-                  title={downloadNote}
-                  className="flex h-9 shrink-0 items-center justify-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
-                >
-                  {product.console.downloadSet}
-                </button>
+                {/* The download, or where the set is served from instead. */}
+                {downloadNote === undefined ? (
+                  <button
+                    type="button"
+                    className="flex h-9 shrink-0 items-center justify-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+                  >
+                    {product.console.downloadSet}
+                  </button>
+                ) : (
+                  <ElsewhereNote className="shrink-0" title={product.console.setTitle} note={downloadNote} />
+                )}
               </aside>
             </div>
           )}
@@ -241,9 +269,23 @@ function Nav({
   active: ConsoleNavKey;
   hrefs: Partial<Record<ConsoleNavKey | 'home', string>>;
 }) {
+  /* An item with nowhere to go is not drawn at all.
+   *
+   * It was already not a link — "a nav of six dead links is what made the old
+   * board read as a mock-up" — but it kept the shape, the size and the colour of
+   * the three that are, so six of seven items looked alike and four of them did
+   * nothing when clicked (SUP-1344). A page this release does not have is of a
+   * piece with everything else on these screens: nothing is drawn rather than
+   * something assumed. The design's full nav is what a deployment that serves
+   * those pages passes `hrefs` for, and the stories still show it whole. */
+  const groups = GROUPS.map((group) => ({
+    label: group.label,
+    items: group.items.filter((item) => item === active || hrefs[item] !== undefined),
+  })).filter((group) => group.items.length > 0);
+
   return (
     <nav className="flex min-h-0 flex-col gap-1 border-r border-border bg-surface-1 p-3">
-      {GROUPS.map((group) => (
+      {groups.map((group) => (
         <div key={group.label} className="contents">
           <p className="px-3 pt-4 pb-1.5 text-eyebrow font-semibold uppercase text-faint-foreground">{group.label}</p>
           {group.items.map((item) => {
@@ -254,8 +296,6 @@ function Nav({
               current ? 'bg-surface-3 font-semibold text-foreground' : 'font-medium text-muted-foreground',
             );
             const href = hrefs[item];
-            /* An item with nowhere to go is not a link: a nav of six dead links
-               is what made the old board read as a mock-up. */
             return href === undefined || current ? (
               <span key={item} aria-current={current ? 'page' : undefined} className={className}>
                 {label}

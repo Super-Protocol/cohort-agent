@@ -240,6 +240,26 @@ describe('the product surface on a live node', () => {
     await expect(changed.innerText()).resolves.not.toContain(product.console.downloadNote);
     // Who may ask: the pack's peers, with what each last asked for.
     await page.getByText(product.console.peersTitle).waitFor();
+    // Nothing on this frame is a control a person can press for nothing
+    // (SUP-1344). The three actions a deployment cannot perform are sentences
+    // under their own headings, and no button is drawn for any of them.
+    for (const [title, note] of [
+      [product.console.changeTitle, product.console.proposeNote],
+      [product.console.setTitle, product.console.downloadNote],
+    ]) {
+      await expect(page.getByText(title).locator('..').innerText()).resolves.toContain(note);
+    }
+    for (const label of [product.console.proposeChange, product.console.changeHistory, product.console.downloadSet]) {
+      await expect(page.getByRole('button', { name: label }).count()).resolves.toBe(0);
+    }
+    // Every nav item that is drawn goes somewhere; the four pages this release
+    // does not serve are not drawn at all.
+    for (const item of ['overview', 'versions', 'peers', 'passports'] as const) {
+      await expect(page.getByText(product.console.nav[item], { exact: true }).count()).resolves.toBe(0);
+    }
+    for (const item of ['sessions', 'receipts'] as const) {
+      await page.getByRole('link', { name: product.console.nav[item], exact: true }).waitFor();
+    }
     await page.screenshot({ path: join(results, 'product-5-console.png') });
 
     await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
@@ -248,6 +268,14 @@ describe('the product surface on a live node', () => {
     await expect(page.getByText(product.console.sessionsEmpty).count()).resolves.toBe(0);
     await page.getByText(product.console.sessionEnd.range).first().waitFor();
     await page.screenshot({ path: join(results, 'product-6-sessions.png') });
+
+    // A row opens the session it names (SUP-1344): the node holds one, and the
+    // Session Room is that one.
+    const open = page.getByRole('link', { name: new RegExp(product.console.openSession) }).first();
+    await open.waitFor();
+    await open.click();
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 60_000 });
+    await page.goBack({ waitUntil: 'domcontentloaded' });
 
     await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
     // Every receipt of the session, grouped by act, out of the stream; the
@@ -284,6 +312,17 @@ describe('the product surface on a live node', () => {
 
     // No verify report was handed to this deployment, so there is no verdict.
     await page.getByText(product.receipts.noRun).first().waitFor();
+    // Neither of the two actions happens here, so neither is drawn as a button
+    // and both reasons are on the frame (SUP-1344).
+    for (const [title, note] of [
+      [product.receipts.rerunTitle, product.receipts.rerunNote],
+      [product.receipts.downloadTitle, product.receipts.downloadNote],
+    ]) {
+      await expect(page.getByText(title).locator('..').innerText()).resolves.toContain(note);
+    }
+    for (const label of [product.receipts.verdict.rerun, product.receipts.verdict.download]) {
+      await expect(page.getByRole('button', { name: label }).count()).resolves.toBe(0);
+    }
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
   }, 180_000);
 
