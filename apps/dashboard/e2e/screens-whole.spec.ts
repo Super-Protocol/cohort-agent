@@ -144,6 +144,18 @@ describe('every screen whole, at 1920 and at 1440', () => {
           }
           // The admitted laboratory is named, rather than cut to its first letter.
           await expect.poll(() => page.getByRole('heading', { name: 'Lab A' }).count()).toBeGreaterThan(0);
+          /* Both of the act header's sentences, whole: they are the voice-over
+             (SUP-1311), and at 1440 the row's `truncate` was cutting the second
+             one — `…and an approved versi…` (CTO, 2026-12-30). */
+          const sentences = await page.evaluate(() => {
+            const lead = document.querySelector('h1');
+            const tail = lead?.nextElementSibling as HTMLElement | null;
+            return [lead, tail].map((node) => ({
+              text: (node?.textContent ?? '').slice(0, 40),
+              whole: node === null || node === undefined ? false : node.scrollWidth <= node.clientWidth + 1,
+            }));
+          });
+          expect(sentences.filter((sentence) => !sentence.whole)).toEqual([]);
           // An envelope names its schema, always — all three of them, in full.
           for (const schema of ['LabRequest', 'PsiRound', 'CohortResult']) {
             await expect.poll(() => page.getByText(schema, { exact: true }).count()).toBeGreaterThan(0);

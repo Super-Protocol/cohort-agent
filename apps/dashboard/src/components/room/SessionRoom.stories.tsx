@@ -24,6 +24,26 @@ const SUBTITLE = 'Session s-cohort · five organizations · opened 20:39:04 UTC'
  * The frame is a fixed stage so that a reviewer sees the composition at the size
  * it is designed for. 1920 × 1080 is the recording; 1080 is also a desk screen.
  */
+/**
+ * The act header says both of its sentences, whole.
+ *
+ * They are the voice-over (SUP-1311): the header on screen and the narration
+ * are one sentence rather than two descriptions of one picture. Half of the
+ * second one is not a shorter voice-over, it is the wrong line — and at 1440
+ * the row's `truncate` was cutting the longest of them (CTO, 2026-12-30).
+ */
+async function expectBothSentences({ canvasElement }: { canvasElement: HTMLElement }) {
+  const lead = canvasElement.querySelector<HTMLElement>('h1');
+  const tail = lead?.nextElementSibling as HTMLElement | null;
+  expect(lead).not.toBeNull();
+  expect(tail).not.toBeNull();
+  for (const sentence of [lead, tail]) {
+    expect(`${sentence?.textContent}: ${(sentence?.scrollWidth ?? 0) <= (sentence?.clientWidth ?? 0) + 1}`).toBe(
+      `${sentence?.textContent}: true`,
+    );
+  }
+}
+
 function Stage({
   children,
   width = 1920,
@@ -208,7 +228,14 @@ export const OpeningLaptop1440: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectNoSponsorColumn,
+  /* Two invariants, and the second one is this act's: its header carries the
+     longest of the six second sentences, and at 1440 it was the one the row's
+     `truncate` cut — `…and an approved versi…` (CTO, 2026-12-30). */
+  play: async (context) => {
+    await expectNoSponsorColumn(context);
+    await expectBothSentences(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /**
