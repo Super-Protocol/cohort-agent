@@ -81,6 +81,13 @@ export const TravelEnds: Story = {
       expect(travel).toBeDefined();
       if (travel === undefined) return;
       travel.pause();
+      /* The travel loops, and seeking a paused infinite animation to its
+         duration lands on the first frame of the next iteration — which is
+         `from` again, so both seeks below would measure the same end and the
+         right one, the end the Clinic's wall clips, would have nothing behind
+         it (CTO, SUP-1345). One iteration, filled at both ends, makes
+         `currentTime = duration` the last frame it actually is. */
+      travel.effect?.updateTiming({ iterations: 1, fill: 'both' });
 
       const duration = travel.effect?.getComputedTiming().duration;
       expect(typeof duration).toBe('number');
