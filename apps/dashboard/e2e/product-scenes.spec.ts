@@ -172,9 +172,43 @@ describe('the product surface on a live node', () => {
     // frame carries a band, and the exact number has no field to travel in.
     await expect(page.getByText(product.sealed.insideThisPerimeter).count()).resolves.toBeGreaterThanOrEqual(0);
 
+    // The agent's conclusion is still on the frame after the arc, which is the
+    // beat scene P3 holds on for three seconds. It is node session state, so it
+    // survives every act that follows rather than living for the instant between
+    // the agent concluding and the first handshake starting (SUP-1341).
+    const conclusion = page.getByText(/a laboratory is needed/);
+    await expect.poll(() => conclusion.count(), { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect(page.getByText(product.agent.concluded).count()).resolves.toBeGreaterThan(0);
+    // With its caveat, in this state as in every other.
+    await expect(page.getByText(product.agent.conclusionCaveat).count()).resolves.toBeGreaterThan(0);
+
     await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'product-4-answer.png') });
   }, 300_000);
+
+  /**
+   * The finished room, opened fresh.
+   *
+   * A person who opens the screen after the session is over learns what the agent
+   * concluded, because the node still holds it: `/internal/session` serves
+   * `perimeter.agentConclusion` for as long as the session exists, and the room
+   * reads it rather than remembering it. Before SUP-1341 this screen showed the
+   * sentence in no pass at all.
+   */
+  it('still carries the agent’s conclusion when the finished room is opened fresh', async () => {
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 60_000 });
+
+    await page
+      .getByText(/a laboratory is needed/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await page.getByText(product.agent.concluded).first().waitFor();
+    await page.getByText(product.agent.conclusionCaveat).first().waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-4b-conclusion-after-the-arc.png') });
+  }, 120_000);
 
   /**
    * The console, the sessions list and the receipts, each off the node's own

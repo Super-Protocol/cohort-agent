@@ -117,7 +117,7 @@ that a shape crossing a boundary moves at the same speed in the product and in t
 | Moment | What moves |
 |---|---|
 | Agent is thinking | `.animate-agent-breath` on the core, `.animate-agent-pulse` on the ring. The only thing on the frame moving on its own. |
-| Agent concludes | The conclusion rises into place; the orb settles (`settled`, no breath). |
+| Agent concludes | The conclusion rises into place and stays there for the rest of the session; the orb settles (`settled`, no breath). |
 | A message is born | The envelope fades in **inside** the perimeter, at the wall it will cross. |
 | The gate stamps it | The stamp appears on the chip; the wall flashes to the channel colour once. |
 | It crosses | `.animate-envelope-travel` carries the chip along the channel; only a live channel ever carries one. |
@@ -164,9 +164,14 @@ already writes. The rules that constrain the screens:
 - **The pre-rounding count (47) is rendered inside the requester's own wall and nowhere else.**
   The clinic is the PSI client and legitimately knows it; the sponsor never sees it, and the tile
   says so on its face (`product.sealed.insideThisPerimeter`).
-- **The agent's conclusion keeps its caveat in every state.** It is node session state, not a
-  receipt attribute: receipts carry the hash of each model call and never its text, so `verify`
-  does not check the sentence.
+- **The agent's conclusion keeps its caveat in every state, and stays on the frame once it
+  exists.** It is node session state, not a receipt attribute and not a moment: receipts carry the
+  hash of each model call and never its text, so `verify` does not check the sentence. The room
+  drew it only while the act was `question`, and in a real run the agent concludes *because* it
+  needs a laboratory — the first handshake moves the act on in the same instant, so the sentence
+  lived for less than one poll interval and was gone from the finished room (SUP-1341). It now
+  keeps its place through the laboratories, the exchange and the answer, at the body scale once
+  the frame is about them, and the three-second hold scene P3 wants is the camera's to take.
 - **A peer's boundary is never shown before its handshake.** Before contact a laboratory shows
   only the four checks that are about to run.
 - **The outcome sentence is keyed on the check that stopped the handshake** (`reasonOf`), never a
