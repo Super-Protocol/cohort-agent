@@ -1,0 +1,86 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "cohort.session_id",
+            "value": {
+              "stringValue": "s-cohort"
+            }
+          },
+          {
+            "key": "cohort.node.spiffe_id",
+            "value": {
+              "stringValue": "spiffe://cohort-rec-lab-c.conf-apps.superprotocol.dev/cohort-agent/node/b131e9cf9724"
+            }
+          },
+          {
+            "key": "cohort.node.evidence_digest",
+            "value": {
+              "stringValue": "b131e9cf9724aad409b5c6fed0e97b08c6da460d356d71cd3635fadc32143d3d"
+            }
+          },
+          {
+            "key": "cohort.node.cloud_build",
+            "value": {
+              "stringValue": "api-pin-077ba74c"
+            }
+          },
+          {
+            "key": "cohort.node.evidence_host",
+            "value": {
+              "stringValue": "cohort-rec-lab-c.conf-apps.superprotocol.dev"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "cohort-agent",
+            "version": "0.0.0"
+          },
+          "spans": [
+            {
+              "traceId": "197e851facee6007017da3697c5f41a3",
+              "spanId": "20fc92afb660e781",
+              "name": "policy.loaded",
+              "kind": 1,
+              "startTimeUnixNano": "1798642790667000000",
+              "endTimeUnixNano": "1798642790667253388",
+              "attributes": [
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.policy.version",
+                  "value": {
+                    "stringValue": "0.1.8"
+                  }
+                },
+                {
+                  "key": "cohort.policy.signer_kid",
+                  "value": {
+                    "stringValue": "VjkpebG8UoOGFhhZjNfzC6ZxtpKGp9X5gFeYVGEo4H8"
+                  }
+                },
+                {
+                  "key": "cohort.policy.cedar_lang_version",
+                  "value": {
+                    "stringValue": "4.7"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
