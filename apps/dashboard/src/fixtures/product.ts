@@ -432,6 +432,11 @@ export const receiptGroups: ReceiptGroup[] = [
           { label: 'cohort.cedar.engine_version', value: '4.16.0' },
           { label: 'cohort.cedar.lang_version', value: '4.7' },
           { label: 'cohort.cedar.mapping_version', value: '1' },
+          /* The organization that ran the evaluation, the side it ran and which
+             probe it was — a value a person wrote, under a key ending in `id`. It
+             has no `kind`, because it is not a digest and the screen no longer
+             guesses from the key that it is (SUP-1349). */
+          { label: 'cohort.evaluation.id', value: 'clinic:responder:0' },
           {
             label: 'cohort.policy.hash',
             value: 'sha256/7d41b9e05c2a83f6194d7b0c5e8a2f63d1409b7e5c2a8f61034d7b9e0c5a2f68',

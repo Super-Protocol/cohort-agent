@@ -16,6 +16,11 @@
  * identified by its head, a directory by its tail: cutting `verify`'s trust anchor
  * to eight leading characters produces `/home/de`, which names nothing a reader can
  * check (SUP-1336). `shortenPath()` keeps the end and drops the beginning instead.
+ *
+ * And a value that is **not** a digest is never shortened as one. Where the kind is
+ * not fixed by the call site — a receipt attribute, served as a key and a string —
+ * `isDigest()` answers it from the value, because a key's last two letters do not
+ * say what it carries (SUP-1349).
  */
 
 export const PREFIX_LENGTH = {
@@ -45,16 +50,56 @@ const GROUP_SIZE = 4;
 const GROUP_SEPARATOR = ' ';
 
 /**
+ * The algorithm framing a digest arrives in, matched by the algorithm's **name**.
+ *
+ * Both framings this repository writes are here: `sha256:<hex>`, as a listing and
+ * an image digest are written, and `sha256/<base64url>`, which is how every hash
+ * in the application travels (`sha256Schema`).
+ *
+ * It is a list of names and not a shape on purpose. A pattern as loose as
+ * `^[a-z0-9-]+[:/]` reads the first segment of any colon-separated value as
+ * framing: on `clinic:responder:0` — the `evaluation.id` the boundary engine
+ * writes — it dropped the organization that ran the evaluation, and the screen
+ * showed a value the signed bytes do not carry (SUP-1349).
+ */
+const DIGEST_FRAMING = /^(?:sha1|sha224|sha256|sha384|sha512|sha3-256|sha3-512|blake2b|blake3|md5)[:/]/i;
+
+/**
+ * A digest once its framing is off: hex, or base64url at sha256's 43 characters.
+ *
+ * Sixteen hex characters is the shortest full digest the product writes — a span
+ * id, a passport `jti`, a delegation chain id — and a digest never has an odd
+ * number of them. Forty-three is `sha256/<base64url>`'s body exactly
+ * (`sha256Schema`).
+ */
+const DIGEST_BODY = /^(?:[0-9a-fA-F]{2}){8,}$|^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Whether a value *is* a digest — asked of the value, never of the key it came
+ * under.
+ *
+ * What makes this the question: a receipt attribute's rendering used to be chosen
+ * by the tail of its key, so every key ending in `id` was drawn as a hash.
+ * `cohort.evaluation.id` carries `clinic:responder:0`, `cohort.session_id` carries
+ * a session name and `cohort.agent.dataset_id` carries `clinic-records` — none of
+ * them a digest, all of them cut to twelve characters and grouped in fours
+ * (SUP-1349). A value the screen cannot recognise as a digest is shown whole,
+ * which is the safe direction: a long value wraps, a shortened one misleads.
+ */
+export function isDigest(value: string): boolean {
+  return DIGEST_BODY.test(value.trim().replace(DIGEST_FRAMING, ''));
+}
+
+/**
  * Drops the algorithm framing and leaves the value itself alone.
  *
- * Both framings this repository writes are handled: `sha256:<hex>`, as a listing
- * and an image digest are written, and `sha256/<base64url>`, which is how every
- * hash in the application travels (`sha256Schema`). The case is normalised only
- * for a hex digest — base64url is case-significant, and lower-casing a policy
- * hash would put a value on screen that is not the value the officer signed.
+ * The case is normalised only for a hex digest — base64url is case-significant,
+ * and lower-casing a policy hash would put a value on screen that is not the
+ * value the officer signed. A value carrying no framing this repository writes is
+ * returned as it came.
  */
 export function normalizeDigest(value: string): string {
-  const withoutFraming = value.replace(/^[a-z0-9-]+[:/]/i, '');
+  const withoutFraming = value.replace(DIGEST_FRAMING, '');
   return /^[0-9a-f]+$/i.test(withoutFraming) ? withoutFraming.toLowerCase() : withoutFraming;
 }
 

@@ -32,6 +32,26 @@ async function expectLegibleValues({ canvasElement }: { canvasElement: HTMLEleme
   }
 }
 
+/** The row both `PolicyEvaluate` stories read, as `fixtures/product.ts` carries it. */
+const EVALUATION_ID = { label: 'cohort.evaluation.id', value: 'clinic:responder:0' };
+
+/**
+ * The value under `cohort.evaluation.id` is the one the receipt carries, whole.
+ *
+ * It is the value SUP-1349 was about: a key ending in `id` had its value read as
+ * `sha256:`-style framing plus a hash, so `clinic:responder:0` lost the
+ * organization that ran the evaluation and the twelve characters left were grouped
+ * in fours. A reader checks this cell against `spans/clinic.otlp.json`, so a cell
+ * that is not character-for-character the signed value is the whole defect.
+ */
+async function expectEvaluationIdWhole({ canvasElement }: { canvasElement: HTMLElement }) {
+  const key = [...canvasElement.querySelectorAll<HTMLElement>('dt')].find(
+    (cell) => cell.textContent === EVALUATION_ID.label,
+  );
+  expect(key).toBeDefined();
+  expect(key?.nextElementSibling?.textContent).toBe(EVALUATION_ID.value);
+}
+
 function Stage({
   children,
   width = 1920,
@@ -118,7 +138,10 @@ export const PolicyEvaluate: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
-  play: expectLegibleValues,
+  play: async (context) => {
+    await expectLegibleValues(context);
+    await expectEvaluationIdWhole(context);
+  },
 };
 
 /** The same receipt in the narrower of the two widths, which is where it broke. */
@@ -129,7 +152,10 @@ export const PolicyEvaluateLaptop1440: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
-  play: expectLegibleValues,
+  play: async (context) => {
+    await expectLegibleValues(context);
+    await expectEvaluationIdWhole(context);
+  },
 };
 
 export const Laptop1440: Story = {
