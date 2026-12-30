@@ -6,27 +6,50 @@ import { cn } from '@/lib/cn';
  * The lock is not decoration and not a claim about encryption: it marks the row
  * as something the boundary does not let out, which is the one fact the tile
  * exists to carry. The count is the node's own count of its own records.
+ *
+ * How much of a plinth it is drawn on is `quiet`: see the prop.
  */
 export function SealedTile({
   label,
   count,
   note,
+  quiet = false,
   className,
 }: {
   label: string;
   /** Rendered as given: the board never re-rounds a number a node produced. */
   count: string;
   note?: string;
+  /**
+   * What stays inside is no longer what the frame is about.
+   *
+   * The tile is a plinth while the agent is reading its own records — the act
+   * whose subject these counts are — and a line afterwards: the lock, the label
+   * and the count, on the perimeter's own floor instead of on a surface of
+   * their own. Nothing is dropped, which is the point; the same fold the sealed
+   * exchange makes when its run is over (`settled`, SUP-1337) and the same word
+   * `Perimeter` uses for a room that is still a room but not where the
+   * attention is. At 1920 the three plinths were the 60px the clinic's own
+   * inside was cut by in the laboratories act and the 40px in the exchange act
+   * (SUP-1354).
+   */
+  quiet?: boolean;
   className?: string;
 }) {
   return (
     <div
       className={cn(
         '@max-stage/room:gap-2 @max-stage/room:px-2.5 @max-stage/room:py-1.5 flex min-w-0 items-center gap-2.5 rounded-lg border border-border bg-sealed-surface px-3 py-2.5',
+        quiet && '@max-stage/room:px-0 @max-stage/room:py-0 gap-2 border-transparent bg-transparent px-0 py-0',
         className,
       )}
     >
-      <span className="@max-stage/room:size-5 flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface-1 text-sealed">
+      <span
+        className={cn(
+          '@max-stage/room:size-5 flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface-1 text-sealed',
+          quiet && 'size-5',
+        )}
+      >
         <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
           <path
             d="M5 7.5V5.6a3 3 0 0 1 6 0v1.9"
