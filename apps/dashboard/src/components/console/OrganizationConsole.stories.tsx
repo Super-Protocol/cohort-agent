@@ -61,8 +61,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/* The page itself and the signed set: `boundary.cedar` is sixty lines and no
+   frame holds it, and both draw a shade where they continue. */
+const SCROLLS = ['main', product.console.sourceTitle];
+
 export const Boundary: Story = {
-  play: expectNothingCropped,
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />
@@ -71,7 +75,7 @@ export const Boundary: Story = {
 };
 
 export const Laptop1440: Story = {
-  play: expectNothingCropped,
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage width={1440} height={900}>
       <OrganizationConsole {...args} />

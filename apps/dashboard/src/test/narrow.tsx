@@ -44,25 +44,36 @@ export async function expectFitsTheStage({ canvasElement }: { canvasElement: HTM
 /**
  * Nothing in this frame is cut off, outside it, or over anything else.
  *
- * Measured on the composed screen rather than on a component, because all three
+ * Measured on the composed screen rather than on a component, because all four
  * are properties of the composition:
  *
- *  - **every scroll region says that it is one.** A pane whose content is the
- *    session's and not the design's is allowed to be longer than the frame —
- *    300 receipts, a 60-line policy file, a perimeter's inside — but only with
- *    a visible way to reach the rest, which in this product is `.scroll-pane`.
- *    A region that hides content and draws no track is the cropped panel the
- *    1440 contract forbids (SUP-1312 scope item 1, SUP-1337).
+ *  - **a pane may hide content only if it is one of the few whose length is the
+ *    session's and not the design's** — 300 receipts, the open receipt, a
+ *    60-line policy file, the console page itself — and only if it *draws*
+ *    something a still frame shows, which is what `.scroll-shade` paints and a
+ *    reserved scrollbar gutter reserves. Everything else, a perimeter's inside
+ *    above all, has to fit: a scrolling perimeter is indistinguishable from a
+ *    cropped one on the frames this suite screenshots (CTO, 2026-12-30), which
+ *    is why the exemption is a list of names rather than a CSS class.
  *  - **nothing scrolls sideways, ever.** A line that runs past the right edge
  *    is a cropped frame on camera, whatever affordance it has.
  *  - **nothing is drawn outside the frame.** A step list that spilled past its
  *    own card and under the viewport's edge is how `psi`, `model` and
  *    `laboratories` left the Receipts screen at 1440.
  *  - **nothing is drawn on top of anything else that carries words.** A channel
- *    label over a peer's own name is as unreadable as a cropped one (CTO,
- *    2026-12-30).
+ *    label over a peer's own name is as unreadable as a cropped one.
  */
-export async function expectNothingCropped({ canvasElement }: { canvasElement: HTMLElement }) {
+export async function expectNothingCropped({
+  canvasElement,
+  scrolls = [],
+}: {
+  canvasElement: HTMLElement;
+  /**
+   * The panes whose length is the data's and not the design's, by `aria-label`
+   * or, where they have none, by tag. A perimeter is never one of them.
+   */
+  scrolls?: string[];
+}) {
   const frame = canvasElement.querySelector<HTMLElement>('[data-testid="frame"]');
   expect(frame).not.toBeNull();
   if (!frame) return;
@@ -85,8 +96,12 @@ export async function expectNothingCropped({ canvasElement }: { canvasElement: H
     if (pane.scrollWidth > pane.clientWidth + 1) {
       cropped.push(`${name} is ${pane.scrollWidth}px wide in ${pane.clientWidth}px`);
     }
-    if (pane.scrollHeight > pane.clientHeight + 1 && !pane.classList.contains('scroll-pane')) {
-      cropped.push(`${name} hides ${pane.scrollHeight - pane.clientHeight}px with nothing to say so`);
+    if (pane.scrollHeight <= pane.clientHeight + 1) continue;
+    const hidden = pane.scrollHeight - pane.clientHeight;
+    if (!scrolls.includes(name)) {
+      cropped.push(`${name} hides ${hidden}px and is not one of the panes allowed to`);
+    } else if (!saysSo(pane, style)) {
+      cropped.push(`${name} hides ${hidden}px and draws nothing a still frame shows`);
     }
   }
   expect(cropped).toEqual([]);
@@ -127,6 +142,20 @@ export async function expectNothingCropped({ canvasElement }: { canvasElement: H
     }
   }
   expect(overprinted).toEqual([]);
+}
+
+/**
+ * Whether a pane that hides content draws anything a still frame shows.
+ *
+ * Measured on what is rendered, not on a class: a `.scroll-shade` paints
+ * gradients into the pane's own background, and a classic scrollbar takes real
+ * width out of it. Chromium's overlay scrollbar does neither — it appears while
+ * the pointer moves and is on no screenshot — so a pane that relies on it is
+ * cropped as far as a reader of the frame is concerned.
+ */
+function saysSo(pane: HTMLElement, style: CSSStyleDeclaration): boolean {
+  if (style.backgroundImage.includes('gradient')) return true;
+  return pane.offsetWidth - pane.clientWidth >= 1 || pane.offsetHeight - pane.clientHeight >= 1;
 }
 
 /** The part of `box` that `pane` actually shows, or `null` if none of it. */

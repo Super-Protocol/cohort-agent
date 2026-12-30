@@ -150,7 +150,7 @@ export function PerimeterBody({ label, className, ...rest }: React.HTMLAttribute
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll container reachable only by mouse fails axe scrollable-region-focusable
       tabIndex={0}
       className={cn(
-        'scroll-pane @max-stage/room:gap-2 @max-stage/room:px-4 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5',
+        'scroll-pane @max-stage/room:gap-1.5 @max-stage/room:px-4 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5',
         className,
       )}
       {...rest}

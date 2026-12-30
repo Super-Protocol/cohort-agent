@@ -17,7 +17,7 @@ import { cn } from '@/lib/cn';
  * reason a sealed token's are: there is nothing on it to read.
  */
 const envelope = cva(
-  '@container/chip @max-stage/room:gap-y-1 @max-stage/room:py-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border px-3 py-2.5',
+  '@container/chip @max-stage/room:gap-y-0.5 @max-stage/room:py-1.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border px-3 py-2.5',
   {
     variants: {
       tone: {

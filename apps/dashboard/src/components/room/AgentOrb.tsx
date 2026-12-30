@@ -110,19 +110,22 @@ export function Agent({
   title,
   detail,
   titleClassName,
+  detailClassName,
 }: Omit<AgentOrbProps, 'label'> & {
   /** Whose agent this is. Not rendered; it names the orb for assistive tech. */
   name: string;
   title: string;
   detail?: string;
   titleClassName?: string;
+  /** Lets a caller fold the second line where the frame has no room for it. */
+  detailClassName?: string;
 }) {
   return (
     <div className="flex items-center gap-3.5">
       <AgentOrb state={state} size={size} label={`${name}: ${title}`} />
       <div className="min-w-0">
         <p className={cn('text-base leading-tight font-semibold', titleClassName)}>{title}</p>
-        {detail ? <p className="mt-1 text-sm text-muted-foreground">{detail}</p> : null}
+        {detail ? <p className={cn('mt-1 text-sm text-muted-foreground', detailClassName)}>{detail}</p> : null}
       </div>
     </div>
   );

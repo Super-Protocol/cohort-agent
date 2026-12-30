@@ -113,8 +113,14 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/* The three panes on this screen whose length is the run's and not the design's:
+   every receipt the session wrote, the one that is open, and the checks column —
+   ten steps and, in a deployment, up to three notes under them (#67). Each of
+   them draws a shade where it continues, which is what the assertion checks. */
+const SCROLLS = [product.receipts.spansTitle, product.receipts.selected, product.receipts.checksTitle];
+
 export const Verified: Story = {
-  play: expectNothingCropped,
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />
@@ -211,7 +217,7 @@ export const Laptop1440: Story = {
   ),
   play: async (context) => {
     await expectLegibleValues(context);
-    await expectNothingCropped(context);
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
 };
 

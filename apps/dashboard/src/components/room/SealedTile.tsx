@@ -22,7 +22,7 @@ export function SealedTile({
   return (
     <div
       className={cn(
-        '@max-stage/room:gap-2 @max-stage/room:px-2.5 @max-stage/room:py-2 flex min-w-0 items-center gap-2.5 rounded-lg border border-border bg-sealed-surface px-3 py-2.5',
+        '@max-stage/room:gap-2 @max-stage/room:px-2.5 @max-stage/room:py-1.5 flex min-w-0 items-center gap-2.5 rounded-lg border border-border bg-sealed-surface px-3 py-2.5',
         className,
       )}
     >

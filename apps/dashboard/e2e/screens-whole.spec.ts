@@ -180,19 +180,23 @@ describe('every screen whole, at 1920 and at 1440', () => {
           });
           expect(steps.length).toBe(10);
           expect(steps.filter((step) => !step.whole)).toEqual([]);
-          await expectWhole(page, name('receipts'));
+          await expectWhole(page, name('receipts'), [
+            product.receipts.spansTitle,
+            product.receipts.selected,
+            product.receipts.checksTitle,
+          ]);
 
           // The organization console, whose Cedar pane is longer than any frame
           // and says so with a track rather than ending mid-policy.
           await page.goto(`${stand.url}/console`, { waitUntil: 'domcontentloaded' });
           await page.getByText(product.console.boundaryTitle).waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('console'));
+          await expectWhole(page, name('console'), ['main', product.console.sourceTitle]);
 
           await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
           await page
             .getByRole('heading', { name: product.console.sessionsTitle, exact: true })
             .waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('sessions'));
+          await expectWhole(page, name('sessions'), ['main']);
         } finally {
           await context.close();
         }
@@ -203,11 +207,15 @@ describe('every screen whole, at 1920 and at 1440', () => {
   /**
    * Nothing cut off, nothing outside the frame, nothing over anything else —
    * and a screenshot of it.
+   *
+   * `scrolls` names the panes on this screen whose length is the session's and
+   * not the design's; every one of them still has to draw something a still
+   * frame shows. A perimeter is never one of them (CTO, 2026-12-30).
    */
-  async function expectWhole(page: Page, file: string): Promise<void> {
+  async function expectWhole(page: Page, file: string, scrolls: string[] = []): Promise<void> {
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(results, `${file}.png`) });
-    const measured: Measurement = await page.evaluate(() => {
+    const measured: Measurement = await page.evaluate((allowed) => {
       const root = document.documentElement;
       const cropped: string[] = [];
       const outside: string[] = [];
@@ -229,8 +237,20 @@ describe('every screen whole, at 1920 and at 1440', () => {
           if (node.scrollWidth > node.clientWidth + 1) {
             cropped.push(`${label} is ${node.scrollWidth}px wide in ${node.clientWidth}px`);
           }
-          if (node.scrollHeight > node.clientHeight + 1 && !node.classList.contains('scroll-pane')) {
-            cropped.push(`${label} hides ${node.scrollHeight - node.clientHeight}px with nothing to say so`);
+          if (node.scrollHeight > node.clientHeight + 1) {
+            const hidden = node.scrollHeight - node.clientHeight;
+            /* What a still frame shows: a `.scroll-shade` paints gradients into
+               the pane's own background, a classic scrollbar takes width out of
+               it, and Chromium's overlay scrollbar does neither. */
+            const saysSo =
+              style.backgroundImage.includes('gradient') ||
+              node.offsetWidth - node.clientWidth >= 1 ||
+              node.offsetHeight - node.clientHeight >= 1;
+            if (!allowed.includes(label)) {
+              cropped.push(`${label} hides ${hidden}px and is not one of the panes allowed to`);
+            } else if (!saysSo) {
+              cropped.push(`${label} hides ${hidden}px and draws nothing a still frame shows`);
+            }
           }
         }
         const text = (node.textContent ?? '').trim();
@@ -274,7 +294,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
         outsideTheFrame: [...new Set(outside)],
         overprinted: [...new Set(overprinted)],
       };
-    });
+    }, scrolls);
 
     expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
     expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
