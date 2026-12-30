@@ -1,0 +1,24 @@
+{
+  "version": "0.1.8",
+  "organization": "lab-a",
+  "author": "Privacy Officer",
+  "approvedBy": "Privacy Officer",
+  "approvedAt": "2026-12-30T13:45:26.997Z",
+  "cedarLangVersion": "4.7",
+  "mappingVersion": 1,
+  "files": [
+    {
+      "path": "boundary.cedar",
+      "sha256": "sha256/RK1aWnBo2-D1EldKYs_GktXon9_Nsq9tvv-c8EQdK7E"
+    },
+    {
+      "path": "entities.json",
+      "sha256": "sha256/l9H2_XGpZHQYzu5udBezJ3GRYOYS5NngdZBJ8OtdLuE"
+    },
+    {
+      "path": "schema.cedarschema",
+      "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
+    }
+  ],
+  "meaningHash": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+}
