@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
+import { product } from '../../copy/product';
 import {
   eventsAt,
   eventsEarly,
@@ -68,6 +70,24 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /**
+ * The agent's conclusion is on the frame, with its caveat.
+ *
+ * Asserted on every act after the one it arrives in, because the defect was that
+ * it existed only in the `question` act: in a real run the agent concludes and
+ * the first handshake starts in the same instant, so the sentence the storyboard
+ * holds on for three seconds was caught in two of four sweep passes and was gone
+ * from the finished room (SUP-1341). The sentence comes from the board's own
+ * perimeter — the node's session state — and never from this file.
+ */
+const expectTheConclusion: NonNullable<Story['play']> = async ({ canvas, args }) => {
+  const conclusion = args.board.perimeter?.agentConclusion ?? '';
+  await expect(conclusion).not.toBe('');
+  await expect(canvas.getByText(conclusion)).toBeVisible();
+  await expect(canvas.getByText(product.agent.concluded)).toBeVisible();
+  await expect(canvas.getByText(product.agent.conclusionCaveat)).toBeVisible();
+};
+
+/**
  * Act 1, as it is built: the first moment of a session, before anyone has said
  * anything.
  *
@@ -120,6 +140,7 @@ export const Question: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 3: one question, three boundaries, three outcomes in one frame. */
@@ -130,6 +151,7 @@ export const Laboratories: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 4: the sealed exchange, with the count inside the clinic's wall only. */
@@ -140,6 +162,7 @@ export const Exchange: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 5: the answer, in the sponsor's perimeter. */
@@ -150,6 +173,7 @@ export const Answer: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** The laptop breakpoint: same composition, third tier of detail folded away. */
@@ -160,6 +184,44 @@ export const Laptop1440: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  /**
+   * Two invariants meet on this story, so its `play` runs both (SUP-1340 × SUP-1341).
+   *
+   * **The conclusion is on the frame**, at the width where the third tier of
+   * detail folds away: the one node-authored sentence is not third-tier detail,
+   * and a laptop must not be the breakpoint that loses it.
+   *
+   * **The rail is inside the room**, at the one width where it was not. The
+   * rail's columns are a third narrower here than at 1920, so sentences wrap to
+   * two lines, and `auto-cols-fr` gives every entry the height of the tallest
+   * one — a band sized for one-line entries put *every* receipt chip below the
+   * rail's own wall. This asserts the room gives the rail the height its entries
+   * need; `Room/Session timeline → Laptop` asserts the entries fit that height.
+   */
+  play: async (context) => {
+    await expectTheConclusion(context);
+    /* Visible without scrolling, not merely present: the perimeters are what
+       gives the rail its height back here (SUP-1340), and they scroll by
+       design — so the sentence being in the DOM says nothing about it being on
+       the laptop's frame. Measured: it sits at the top of the body, and what
+       scrolls is the detail under it. */
+    const sentence = context.canvas.getByText(context.args.board.perimeter?.agentConclusion ?? '');
+    const body = sentence.closest('[role="group"]') as HTMLElement;
+    expect(body).not.toBeNull();
+    const sentenceBox = sentence.getBoundingClientRect();
+    const bodyBox = body.getBoundingClientRect();
+    expect(sentenceBox.top).toBeGreaterThanOrEqual(bodyBox.top);
+    expect(sentenceBox.bottom).toBeLessThanOrEqual(bodyBox.bottom);
+
+    const rail = context.canvasElement.querySelector<HTMLElement>('section[aria-label]:has(ol)');
+    expect(rail).not.toBeNull();
+    const wall = (rail as HTMLElement).getBoundingClientRect();
+    const entries = (rail as HTMLElement).querySelectorAll('li');
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
+    }
+  },
 };
 
 /** Below the agreed minimum: a legitimate answer, not an error. */

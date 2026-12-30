@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
 import { eventsAt, eventsEarly, eventsUnknownSpan } from '../../fixtures/product';
 import { SessionTimeline } from './SessionTimeline';
 
@@ -70,4 +71,45 @@ export const UnknownSpan: Story = {
       <SessionTimeline {...args} />
     </div>
   ),
+};
+
+/**
+ * The rail at the laptop breakpoint, where every chip used to be drawn below
+ * the panel's own wall (SUP-1340).
+ *
+ * 1400px is what a 1440 room leaves the rail inside its padding, and `h-44` is
+ * the band the room gives it. At that width some sentences wrap to two lines,
+ * and `auto-cols-fr` gives every entry the height of the tallest one — so one
+ * wrapped sentence decides whether *every* receipt chip is inside the rail or
+ * under it. The play function is the assertion: a rail that names a receipt it
+ * cannot show is the cropped frame this design exists to remove.
+ */
+export const Laptop: Story = {
+  args: { events: eventsAt('answer') },
+  render: (args) => (
+    <div className="h-44 w-[1400px]">
+      <SessionTimeline {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const rail = canvasElement.querySelector('ol')?.closest('section');
+    expect(rail).not.toBeNull();
+    const wall = (rail as HTMLElement).getBoundingClientRect();
+    const entries = [...(rail as HTMLElement).querySelectorAll('li')];
+
+    /* The case only exists where a sentence wraps, so the story asserts it is
+       still the case: `leading-snug` at `text-sm` is 20px a line. */
+    const sentences = entries.map((entry) => entry.querySelectorAll('p')[1]);
+    expect(sentences.some((line) => line !== undefined && line.getBoundingClientRect().height > 30)).toBe(true);
+
+    // Every entry, and every receipt chip in it, inside the rail's own wall.
+    for (const entry of entries) {
+      expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
+    }
+    const chips = (rail as HTMLElement).querySelectorAll('li p span.font-mono');
+    expect(chips.length).toBeGreaterThan(0);
+    for (const chip of chips) {
+      expect(chip.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
+    }
+  },
 };

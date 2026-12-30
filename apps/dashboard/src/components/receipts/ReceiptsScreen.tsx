@@ -135,11 +135,13 @@ export function ReceiptsScreen({
           <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
             <Column scrolls label={product.receipts.checksTitle}>
               {/* No run, no steps: the list of what verify checked is the run's, and
-                  an empty list of ten ticks would be a screen inventing one. */}
+                  an empty list of ten ticks would be a screen inventing one.
+                  Why this slot does not repeat the banner's sentence, which it
+                  used to: `checksNoRunNote` (SUP-1345). */}
               {checks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6">
                   <p className="text-base font-semibold">{product.receipts.checksTitle}</p>
-                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.noRunNote}</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.checksNoRunNote}</p>
                 </div>
               ) : (
                 <CheckList checks={checks} className="min-h-0" />
@@ -290,11 +292,21 @@ function SpanDetail({ span, sealed }: { span?: ReceiptSpan; sealed: boolean }) {
           board's handshake for the peer the receipt names, and a receipt the
           screen has no peer for gets no strip rather than four passes. */}
       {span.checks ? <FourChecks states={span.checks} /> : null}
-      <dl className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] gap-x-3.5 gap-y-2.5 text-sm">
+      {/* Three rules, and every one of them is load-bearing (SUP-1336).
+          The key column takes the width its keys ask for, because `cohort.` and a
+          two-part name is most of them and a fixed 9rem column cut every
+          `cohort.cedar.*` key in half. The value column keeps a 7.5rem floor, so a
+          long key can never squeeze a digest out of the panel. And `min-w-0
+          break-words` on both cells, because a grid item is otherwise at least as
+          wide as its longest unbreakable word — which is how a key came to be laid
+          out over the value beside it, neither of them readable. A key that still
+          does not fit wraps; it is never shortened, because it is what a reader
+          re-hashing the bundle will find. */}
+      <dl className="grid grid-cols-[minmax(0,auto)_minmax(7.5rem,1fr)] gap-x-3.5 gap-y-2.5 text-sm">
         {(span.attributes ?? []).map((attribute) => (
           <div key={attribute.label} className="contents">
-            <dt className="text-muted-foreground">{attribute.label}</dt>
-            <dd className="min-w-0">
+            <dt className="min-w-0 break-words text-muted-foreground">{attribute.label}</dt>
+            <dd className="min-w-0 break-words">
               {attribute.kind === 'identifier' ? (
                 <Identifier value={attribute.value} kind="digest" size="sm" />
               ) : attribute.kind === 'outcome' ? (

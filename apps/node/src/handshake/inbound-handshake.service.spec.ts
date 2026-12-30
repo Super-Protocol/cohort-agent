@@ -16,9 +16,10 @@ import { organizationPackSchema } from '@cohort-agent/schemas';
 import { beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { PassportCheck, PassportService } from '../passport/passport.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
-import { AdmittedExchangeStore } from './admitted-exchange.store.js';
+import { ADMITTED_EXCHANGE_TTL_MS, AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -154,6 +155,7 @@ describe('the responder-side handshake', () => {
   let receipts: RecordingReceipts;
   let bundle: RecordingBundle;
   let admitted: AdmittedExchangeStore;
+  let projection: SessionProjection;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
   /** What the passport check answers. The chain itself is `@cohort-agent/passport`'s suite. */
@@ -174,12 +176,14 @@ describe('the responder-side handshake', () => {
     } as unknown as PassportService;
     admitted = new AdmittedExchangeStore();
     bundle = new RecordingBundle();
+    projection = new SessionProjection();
     service = new InboundHandshakeService(
       receipts,
       { engine } as unknown as BoundaryService,
       passports,
       admitted,
       bundle.asService,
+      projection,
     );
   });
 
@@ -233,6 +237,42 @@ describe('the responder-side handshake', () => {
     expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
     expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-2')).toBeNull();
     expect(admitted.find(hash, 'clinic.conf-apps.superprotocol.dev', 's-1')?.sessionId).toBe('s-1');
+  });
+
+  /**
+   * The same agreement, kept twice over and for two different lifetimes: the store holds what a
+   * later message may be bound to and expires with the gate's session, and the projection holds
+   * what this node admitted, which the console reads long after any session (SUP-1347).
+   */
+  it('keeps the admitted proposal for the console after the agreement has expired', async () => {
+    const request = requestFrom('clinic');
+    const decision = await decide('clinic', request);
+    expect(decision.outcome).toBe('ADMITTED');
+
+    expect(projection.lastRequestOf('clinic.conf-apps.superprotocol.dev')).toEqual({
+      outputKind: request.context.outputKind,
+      minSampleSize: request.context.minSampleSize,
+      roundingWidth: request.context.roundingWidth,
+      attributeClasses: request.context.attributeClasses,
+      rawRecords: request.context.rawRecords,
+      freeText: request.context.freeText,
+      purpose: request.context.purpose,
+    });
+
+    // The store's own lifetime run out: nothing may be held to the agreement any more, and what
+    // this node admitted is unchanged.
+    expect(admitted.withTtl(0).live()).toEqual([]);
+    expect(admitted.find(hexDigest(decision.exchangeHash), 'clinic.conf-apps.superprotocol.dev', 's-1')).toBeNull();
+    expect(projection.lastRequestOf('clinic.conf-apps.superprotocol.dev')?.minSampleSize).toBe(
+      request.context.minSampleSize,
+    );
+    admitted.withTtl(ADMITTED_EXCHANGE_TTL_MS);
+  });
+
+  it('keeps no last request for a peer whose request it refused', async () => {
+    const declined = await decide('lab-a', requestFrom('lab-a', { minSampleSize: 1 }));
+    expect(declined.outcome).toBe('DECLINED');
+    expect(projection.lastRequestOf('lab-a.conf-apps.superprotocol.dev')).toBeUndefined();
   });
 
   it('records nothing for a request it did not admit', async () => {

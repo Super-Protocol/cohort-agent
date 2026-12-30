@@ -1,5 +1,5 @@
 import { type ObservedPeer, PeerObservations } from '@cohort-agent/peer-attestation';
-import type { CedarDecisionView, CrossingView } from '@cohort-agent/schemas';
+import type { CedarDecisionView, CrossingView, ExchangeProposal } from '@cohort-agent/schemas';
 import { Injectable } from '@nestjs/common';
 
 import type { NodeReceiptSpan } from '../receipts/receipts.port.js';
@@ -9,7 +9,8 @@ import type { NodeReceiptSpan } from '../receipts/receipts.port.js';
  *
  * The dashboard (SUP-1249) renders live node state, and this is where "live" is
  * defined: every field below is written by {@link observe} from a span the node
- * emitted, and there is no setter that takes a value from anywhere else. A step
+ * emitted, or — for the few facts no receipt carries — by this node's own
+ * decision about what it did, and never by a value read off a message. A step
  * that did not happen leaves its field absent, and the screen renders the
  * absence — that is the property the dashboard's "no mocked data paths"
  * acceptance rests on, and it is enforced here rather than asserted in the UI.
@@ -52,6 +53,21 @@ export class SessionProjection {
    */
   readonly #receipts: ObservedReceipt[] = [];
   readonly #inside = new Map<InsideKind, number>();
+  /**
+   * The last proposal this node admitted from each peer, by `peer.hostname`.
+   *
+   * Session state rather than a projection of a span, like {@link psiMatches}
+   * and for a related reason: no receipt carries a proposal's own values — the
+   * contract says the console adds no span name and no attribute — so the only
+   * place this fact exists on the node is the decision it was taken from.
+   *
+   * It is kept here, beside the digest and the outcome the console reads, and
+   * **not** in `AdmittedExchangeStore`: that store holds agreements a later
+   * message may be bound to, and an agreement stops being one when the gate's
+   * session lifetime runs out. What this node admitted at 07:51 is still what it
+   * admitted at 08:20, and the console is read long after the session (SUP-1347).
+   */
+  readonly #lastRequests = new Map<string, ExchangeProposal>();
   #psi: ObservedPsiRun | null = null;
   #psiMatches: number | null = null;
   #modelCalls = 0;
@@ -188,6 +204,22 @@ export class SessionProjection {
    */
   countInside(kind: InsideKind, count: number): void {
     this.#inside.set(kind, count);
+  }
+
+  /**
+   * Record the proposal this node admitted from one peer.
+   *
+   * Called by the responder's half, with the agreement its own Cedar engine
+   * permitted. A peer that handshakes twice has one last request, like the
+   * store's one current agreement.
+   */
+  exchangeAdmitted(hostname: string, proposal: ExchangeProposal): void {
+    this.#lastRequests.set(hostname, proposal);
+  }
+
+  /** What this peer last asked for, as this node admitted it, or `undefined`. */
+  lastRequestOf(hostname: string): ExchangeProposal | undefined {
+    return this.#lastRequests.get(hostname);
   }
 
   get startedAt(): Date | null {

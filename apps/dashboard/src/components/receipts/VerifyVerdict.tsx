@@ -66,7 +66,12 @@ export function VerifyVerdict({
   className,
 }: {
   verdict: Verdict;
-  /** The pinned anchor the run was checked against. */
+  /**
+   * The trust anchor the run was checked against — a **directory**, as
+   * `--trust <dir>` was given it and as `VerifyReport.trustAnchor` carries it.
+   * Rendered as a path, never as a digest: the head of this value says whose
+   * machine the run happened on and the tail names the anchor (SUP-1336).
+   */
   anchor: string;
   anchorNote: string;
   className?: string;
@@ -106,7 +111,7 @@ export function VerifyVerdict({
         <span className="text-eyebrow font-semibold uppercase text-muted-foreground">
           {product.receipts.verdict.checkedAgainst}
         </span>
-        <Identifier value={anchor} kind="fingerprint" size="sm" />
+        <Identifier value={anchor} kind="path" size="sm" />
         <span className="text-xs text-muted-foreground">{anchorNote}</span>
       </div>
     </section>

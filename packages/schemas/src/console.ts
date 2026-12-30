@@ -326,9 +326,13 @@ export const consolePeerSchema = z
     /**
      * The proposal of this peer's last admitted request, as this node recorded it.
      *
-     * Present only on the responder's side, and only while the agreement is live:
-     * it comes from what this node itself admitted (`AdmittedExchangeStore`), never
-     * from a message. A requester's own outbound ask is on the session document.
+     * Present only on the responder's side: it comes from what this node itself
+     * admitted, never from a message. A requester's own outbound ask is on the
+     * session document, so a peer this node only *asked* has none of these.
+     *
+     * It lasts as long as the session, not as long as the agreement the gate may
+     * still forward traffic on — the console is read after the session is over
+     * (SUP-1347).
      */
     lastRequest: exchangeProposalSchema.optional(),
   })
