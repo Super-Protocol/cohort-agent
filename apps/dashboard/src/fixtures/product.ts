@@ -379,7 +379,30 @@ export const receiptGroups: ReceiptGroup[] = [
       { id: 's2', name: 'handshake.peer.evidence', detail: 'Clinic → Lab A · proof verified', duration: '312 ms' },
       { id: 's3', name: 'handshake.peer.digest', detail: 'Clinic → Lab A · version approved', duration: '2 ms' },
       { id: 's4', name: 'handshake.peer.identity', detail: 'Clinic → Lab A · identity confirmed', duration: '6 ms' },
-      { id: 's5', name: 'handshake.policy.evaluate', detail: 'Clinic · requester side', duration: '8 ms' },
+      {
+        id: 's5',
+        name: 'handshake.policy.evaluate',
+        detail: 'Clinic · requester side',
+        duration: '8 ms',
+        /* The attributes the boundary engine writes (`packages/boundary/src/engine.ts`),
+           keys and all. Three of them are longer than the key column is wide, which is
+           the case the live screen has for most of the trail (SUP-1336). */
+        attributes: [
+          { label: 'cohort.cedar.action', value: 'Exchange' },
+          { label: 'cohort.cedar.decision', value: 'allow' },
+          { label: 'cohort.cedar.diagnostics', value: 'permit-lab-cohort-request' },
+          { label: 'cohort.cedar.engine_version', value: '4.16.0' },
+          { label: 'cohort.cedar.lang_version', value: '4.7' },
+          { label: 'cohort.cedar.mapping_version', value: '1' },
+          {
+            label: 'cohort.policy.hash',
+            value: 'sha256/7d41b9e05c2a83f6194d7b0c5e8a2f63d1409b7e5c2a8f61034d7b9e0c5a2f68',
+            kind: 'identifier',
+          },
+          { label: 'cohort.side', value: 'requester' },
+          { label: 'cohort.round', value: '1' },
+        ],
+      },
       {
         id: 's6',
         name: 'handshake.outcome',
@@ -389,21 +412,22 @@ export const receiptGroups: ReceiptGroup[] = [
            ADMITTED outcome is the only one that draws four passes. */
         checks: ['pass', 'pass', 'pass', 'pass'],
         /* The attributes `handshake.outcome` actually carries
-           (apps/node/src/handshake/outbound-handshake.service.ts). There is no
-           "decided by" attribute, and a screen that showed one would be
-           inventing a field. */
+           (apps/node/src/handshake/outbound-handshake.service.ts), under the
+           `cohort.` prefix OTLP gives every one of them (`prefixedAttributes`,
+           ADR-006 decision 4) — which is the key a reader of the bundle finds, and
+           so the key this fixture has to carry. There is no "decided by"
+           attribute, and a screen that showed one would be inventing a field. */
         attributes: [
-          { label: 'outcome', value: 'ADMITTED', kind: 'outcome' },
-          { label: 'stage', value: 'boundary' },
-          { label: 'reason', value: 'both boundaries permit' },
-          { label: 'side', value: 'requester' },
-          { label: 'peer.hostname', value: 'lab-a.conf-apps.superprotocol.dev' },
+          { label: 'cohort.outcome', value: 'ADMITTED', kind: 'outcome' },
+          { label: 'cohort.stage', value: 'boundary' },
+          { label: 'cohort.reason', value: 'both boundaries permit' },
+          { label: 'cohort.side', value: 'requester' },
+          { label: 'cohort.peer.hostname', value: 'lab-a.conf-apps.superprotocol.dev' },
           {
-            label: 'exchange.hash',
+            label: 'cohort.exchange.hash',
             value: 'c0a81f47b29d6e35a7140b8c2d9e6f3148a05b7c2e9d4f61038a5b2c7d9e0f41',
             kind: 'identifier',
           },
-          { label: 'span', value: '4c1a7e93', kind: 'identifier' },
         ],
       },
       { id: 's7', name: 'handshake.outcome', detail: 'Clinic → Lab B · DECLINED', duration: '6 ms' },
