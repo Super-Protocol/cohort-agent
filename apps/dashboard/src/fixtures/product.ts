@@ -485,6 +485,67 @@ export const verifyChecksIncomplete: VerifyCheck[] = verifyChecks.map((check) =>
   check.id === 'psi' ? { ...check, state: 'unproven' } : check,
 );
 
+/**
+ * The handshakes of the 2026-12-30 recording, as the clinic wrote them (SUP-1363).
+ *
+ * The stand's gateway intermittently refused the evidence read and SUP-1285's
+ * retry asked again, so each attempt wrote **two** `handshake.outcome` receipts —
+ * the peer verifier's own refusal, with the bare stage, and the node's outcome
+ * with the prefixed one — and the screen opened on a wall of `BLOCKED` above a
+ * laboratory the same screen reported ADMITTED. Every count here is the
+ * recording's: three asks for Laboratory A, and a Laboratory C whose asking ended
+ * at the version check rather than at the evidence read.
+ *
+ * It is a receipt **stream**, not a `ReceiptGroup[]`, because the defect is in
+ * the composition: a fixture of finished rows would rehearse the fix instead of
+ * exercising it (`receiptGroupsOf`).
+ */
+export const retriedSessionReceipts: SessionReceipt[] = [
+  // One attempt is two receipts: the verifier's refusal and the node's outcome.
+  ...[0, 1, 2].flatMap((index): SessionReceipt[] => [
+    {
+      spanId: `r${index}a`,
+      name: 'handshake.outcome',
+      at: `2026-12-30T15:25:4${index}Z`,
+      peer: 'Laboratory A',
+      outcome: 'BLOCKED',
+      stage: 'tls-pin',
+    },
+    {
+      spanId: `r${index}b`,
+      name: 'handshake.outcome',
+      at: `2026-12-30T15:25:4${index}Z`,
+      peer: 'Laboratory A',
+      outcome: 'BLOCKED',
+      stage: 'attestation.tls-pin',
+    },
+  ]),
+  {
+    spanId: 'r4',
+    name: 'handshake.outcome',
+    at: '2026-12-30T15:25:58Z',
+    peer: 'Laboratory A',
+    outcome: 'ADMITTED',
+    stage: 'boundary.admitted',
+  },
+  ...repeat(2, (index) => ({
+    spanId: `r5${index}`,
+    name: 'handshake.outcome',
+    at: `2026-12-30T15:26:0${index}Z`,
+    peer: 'Laboratory C',
+    outcome: 'BLOCKED' as const,
+    stage: 'attestation.tls-pin',
+  })),
+  {
+    spanId: 'r6',
+    name: 'handshake.outcome',
+    at: '2026-12-30T15:26:39Z',
+    peer: 'Laboratory C',
+    outcome: 'BLOCKED',
+    stage: 'attestation.digest',
+  },
+];
+
 export const receiptGroups: ReceiptGroup[] = [
   {
     title: 'The four checks',

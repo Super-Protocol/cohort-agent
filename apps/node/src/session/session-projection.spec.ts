@@ -423,6 +423,42 @@ describe('the session projection', () => {
       expect(projection.receipts.at(1)?.outcome).toBeUndefined();
     });
 
+    it('carries the stage of a `handshake.outcome` in whichever spelling it arrived', () => {
+      // The two halves of one handshake write the stage differently — the node's
+      // own outcome prefixes it, the peer verifier's refusal does not — and both
+      // are receipts this node wrote. A projection that kept one spelling would
+      // be deciding which half of a session's refusals exists (SUP-1363).
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'handshake.outcome',
+          attributes: {
+            'peer.hostname': peer,
+            outcome: 'BLOCKED',
+            stage: 'attestation.tls-pin',
+            'exchange.hash': 'sha256/x',
+            side: 'requester',
+          },
+        },
+        at,
+        'a1',
+      );
+      observe(
+        projection,
+        { name: 'handshake.outcome', attributes: { 'peer.hostname': peer, outcome: 'BLOCKED', stage: 'tls-pin' } },
+        later,
+        'a2',
+      );
+      observe(projection, { name: 'policy.loaded', attributes: { stage: 'nonsense' } }, later, 'a3');
+
+      expect(projection.receipts.at(0)?.stage).toBe('attestation.tls-pin');
+      expect(projection.receipts.at(1)?.stage).toBe('tls-pin');
+      // A stage off a span that is not an outcome is not a stage of anything.
+      expect(projection.receipts.at(2)?.stage).toBeUndefined();
+    });
+
     it('names the schema and the direction of a message that crossed', () => {
       const projection = new SessionProjection();
 

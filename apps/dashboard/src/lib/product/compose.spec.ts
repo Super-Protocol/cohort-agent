@@ -86,6 +86,146 @@ describe('receiptGroupsOf', () => {
   });
 
   /**
+   * SUP-1363. The row said `BLOCKED` and nothing else, so a peer whose evidence
+   * could not be read and a peer running a version nobody approved were the same
+   * five letters — twenty-one of the first above one of the second.
+   */
+  it('says where a refusal stopped, in either spelling of the stage', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+        receipt('handshake.outcome', {
+          spanId: 'a3',
+          peer: 'Lab B',
+          outcome: 'DECLINED',
+          stage: 'boundary.counter-proposal',
+        }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.detail, row.refusal])).toEqual([
+      ['Clinic → Lab C · BLOCKED', 'evidence could not be read'],
+      ['Clinic → Lab C · BLOCKED', 'version not approved'],
+      ['Clinic → Lab B · DECLINED', 'no version of the request both boundaries permit'],
+    ]);
+  });
+
+  /** An admitted handshake stopped nowhere, and a stage with no word is still a stage. */
+  it('leaves an admitted row alone and renders a stage it has no word for', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { peer: 'Lab A', outcome: 'ADMITTED', stage: 'boundary.admitted' }),
+        receipt('handshake.outcome', {
+          spanId: 'a2',
+          peer: 'Lab A',
+          outcome: 'BLOCKED',
+          stage: 'attestation.rehearsal',
+        }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.detail, row.refusal])).toEqual([
+      ['Clinic → Lab A · ADMITTED', undefined],
+      ['Clinic → Lab A · BLOCKED', 'attestation.rehearsal'],
+    ]);
+  });
+
+  /**
+   * SUP-1363, the other half: five identical refusals above a peer the same
+   * screen reports ADMITTED. Every receipt keeps its row — a list that hid a
+   * refusal could hide any refusal — and each superseded one says so.
+   */
+  it('marks a refusal that was asked again with what the asking ended in', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab A', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab A', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab A', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.id, row.retried])).toEqual([
+      ['a1', 'asked again · ended ADMITTED'],
+      ['a2', 'asked again · ended ADMITTED'],
+      ['a3', undefined],
+    ]);
+  });
+
+  /** The refusal that stood is the one with no mark on it. */
+  it('leaves the last refusal of a run unmarked, whatever it ended in', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual(['asked again · ended BLOCKED', undefined]);
+  });
+
+  /**
+   * The run is what bounds the claim. A later outcome for another peer closes it,
+   * so the end of one conversation is never reported as the end of another — and
+   * a peer whose own asking ended in a refusal is not laundered by the next
+   * peer's admission.
+   */
+  it('never borrows another peer’s ending', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab A', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined]);
+  });
+
+  /**
+   * An ADMITTED earlier in a run is not a refusal, and the pharma side of the
+   * recorded session is exactly that: admitted as a responder, then asked back.
+   */
+  it('marks refusals only, never an outcome that admitted something', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Pharma', outcome: 'ADMITTED' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Pharma', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Pharma', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, 'asked again · ended ADMITTED', undefined]);
+  });
+
+  /**
+   * A hostname the pack does not approve has no display name, so "the same peer"
+   * is a question this screen cannot answer about it — and it answers none.
+   */
+  it('marks nothing on a receipt that names no peer', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined, undefined]);
+  });
+
+  /** ERROR is never rendered as a decision, so it is never rendered as a retried one. */
+  it('does not call a handshake that could not finish a refusal', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab B', outcome: 'ERROR' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab B', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined]);
+  });
+
+  /**
    * The split the contract draws: the stream is the list and its order, the
    * published bundle is where the signed bytes a reader can re-hash come from.
    */

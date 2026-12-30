@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { expect } from 'storybook/test';
+import { expect, within } from 'storybook/test';
 import { product } from '../../copy/product';
-import { receiptGroups, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
-import { verifyClaimOf } from '../../lib/product/compose';
+import { receiptGroups, retriedSessionReceipts, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
+import { fill, receiptGroupsOf, verifyClaimOf } from '../../lib/product/compose';
 import { expectNothingCropped } from '../../test/narrow';
 import { LoadReport } from './LoadReport';
 import { ReceiptsScreen } from './ReceiptsScreen';
@@ -106,6 +106,8 @@ const meta = {
         'SessionRunning',
         'SessionEnded',
         'SessionEndedLaptop1440',
+        'RetriedRefusals',
+        'RetriedRefusalsLaptop1440',
         'NoVerifyRun',
         'Laptop1440',
         'DeployedLaptop1440',
@@ -391,6 +393,64 @@ export const NoVerifyRun: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
+};
+
+/**
+ * The handshakes of the recorded session, retries and all (SUP-1363).
+ *
+ * Six `BLOCKED` rows against a laboratory that is ADMITTED one row below them,
+ * and three against one whose asking ended at the version check — the screen the
+ * film opened on. Every receipt still has its row, and two facts off the receipts
+ * make the sequence legible: where each refusal stopped, and, on the ones that
+ * were superseded, that they were asked again and what the asking ended in.
+ */
+const RETRIED = {
+  groups: receiptGroupsOf(retriedSessionReceipts, { self: 'Clinic', peers: [], spans: [] }),
+  selectedId: 'r0a',
+} satisfies Partial<React.ComponentProps<typeof ReceiptsScreen>>;
+
+/** Every superseded refusal says so, and the one that stood says nothing. */
+async function expectRetriesLegible({ canvasElement }: { canvasElement: HTMLElement }) {
+  const canvas = within(canvasElement);
+  const admitted = fill(product.receipts.retried, { outcome: 'ADMITTED' });
+  const blocked = fill(product.receipts.retried, { outcome: 'BLOCKED' });
+  await expect(canvas.getAllByText(admitted)).toHaveLength(6);
+  await expect(canvas.getAllByText(blocked)).toHaveLength(2);
+  // The two refusals that stood, told apart by where each stopped.
+  await expect(canvas.getByText(product.receipts.stages.digest as string)).toBeVisible();
+  await expect(canvas.getAllByText(product.receipts.stages['tls-pin'] as string)).toHaveLength(8);
+}
+
+export const RetriedRefusals: Story = {
+  args: RETRIED,
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expectRetriesLegible(context);
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+};
+
+/**
+ * The same rows at the laptop width, where the detail line truncates.
+ *
+ * Which is the reason the retry is a chip and not more of that line: the fact
+ * that makes a run of identical refusals readable would be the first thing cut.
+ */
+export const RetriedRefusalsLaptop1440: Story = {
+  args: RETRIED,
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expectRetriesLegible(context);
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
 };
 
 /** A session before its first receipt: three columns, three absences, no blanks. */

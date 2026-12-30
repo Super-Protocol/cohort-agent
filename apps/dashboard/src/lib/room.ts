@@ -83,6 +83,15 @@ export interface SessionReceipt {
   peer?: string;
   /** `outcome`, on `handshake.outcome`. */
   outcome?: Outcome;
+  /**
+   * `stage`, on `handshake.outcome` — where the handshake stopped, verbatim.
+   *
+   * In either spelling: the node's own outcome prefixes it (`attestation.digest`)
+   * and the peer verifier's refusal does not (`digest`). The reader normalises
+   * them, because they are the same stage written by the two halves of one
+   * handshake (`stepOfStage`; SUP-1363).
+   */
+  stage?: string;
   /** The A2A schema, on `egress.message`. */
   schema?: string;
   /** Which way an `egress.message` went, from this node's point of view. */
@@ -435,6 +444,22 @@ export interface ReceiptSpan {
   /** Rendered duration, or an em dash for a span with no meaningful one. */
   duration: string;
   attributes?: { label: string; value: string; kind?: 'text' | 'identifier' | 'outcome' }[];
+  /**
+   * Where a refusal stopped, in words — `evidence could not be read` (SUP-1363).
+   *
+   * Its own field and not more of `detail`, which is the slot that truncates: a
+   * stage appended there cost the row its `BLOCKED` at 1440, and the outcome is
+   * the one word the line exists for. Absent on an admitted handshake, which
+   * stopped nowhere, and on a receipt whose span carried no stage.
+   */
+  refusal?: string;
+  /**
+   * That this refusal was asked again, and what the asking ended in (SUP-1363).
+   *
+   * Absent on every receipt that was the last word about its peer — which is what
+   * makes it readable as a mark on the ones that were not.
+   */
+  retried?: string;
   /**
    * The four checks of the handshake this receipt is the outcome of.
    *
