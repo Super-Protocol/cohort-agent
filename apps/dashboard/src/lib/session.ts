@@ -60,6 +60,35 @@ export interface NodeSummary {
   dataset?: { id: string; synthetic: boolean };
 }
 
+/**
+ * The node's **own** identity and boundary, from its own officer-signed pack.
+ *
+ * Deliberately narrower than {@link NodeSummary}: the three fields it drops —
+ * `signerHardwareBound`, `evidenceFresh`, `channelEstablished` — are claims only
+ * some *other* node's verification can make, and a node must never self-report
+ * them (`publicNodeStatusSchema`). What is left is what a node answers for
+ * itself: who it is, which version it is running, and the boundary its officer
+ * signed.
+ *
+ * It exists because a session has a first moment: before anyone has verified
+ * anyone, this node still knows its own name and its own rule, and the Session
+ * Room's own perimeter and the console's header are drawn from exactly that
+ * (SUP-1312). An organization *card*, which does make those claims, still waits
+ * for the verification that backs it.
+ */
+export type SelfSummary = Pick<
+  NodeSummary,
+  | 'name'
+  | 'role'
+  | 'hostname'
+  | 'evidenceDigest'
+  | 'cloudBuild'
+  | 'policyHash'
+  | 'policyApprovedBy'
+  | 'rules'
+  | 'dataset'
+>;
+
 export interface CedarDiagnostic {
   /** AuthZEN decision as the engine returned it. */
   decision: false;
@@ -261,6 +290,18 @@ export type BoardAct = 'organizations' | 'question' | 'labs' | 'exchange' | 'res
 export interface BoardState {
   header: SessionHeaderState;
   act: BoardAct;
+  /** This node, out of its own pack. Present whenever the node has a session. */
+  self?: SelfSummary;
+  /**
+   * The organization that asked **this** node — the peer whose handshake came
+   * inbound.
+   *
+   * It is the one party a node can place without knowing anybody's role: a pack
+   * names its peers' hostnames and display names and not what they are, so
+   * "who asked" is a protocol fact and "who is a sponsor" is not. `peers` is
+   * the other side of the same split — the organizations this node asked.
+   */
+  requester?: PeerHandshake;
   organizations: NodeSummary[];
   peers: PeerHandshake[];
   perimeter?: PerimeterState;

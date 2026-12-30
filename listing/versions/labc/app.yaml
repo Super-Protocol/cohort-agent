@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.1.5-labc.1"
+  version: "0.1.6-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -178,28 +178,34 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.1.1"
-    # Built from `demo/lab-c-patch` at 043216ef387a65aa29c9015d55209299f96fe3fb
+    # Built from `demo/lab-c-patch` at 5f48138c6c2e09bcd2cf88de0d5ca36b6ff6a1d2
     # by the Images workflow, run
-    # 52336058796, under the `:labc-<sha>` tags that branch publishes, and copied
+    # 52346758899, under the `:labc-<sha>` tags that branch publishes, and copied
     # from the digest table that run printed. That commit is the trunk at
-    # 3c4eeef9f7b17d1bfc30cf5dfab66483c5acbea5 — the same commit the honest
+    # 9494f8d18515704bec670e0a1ade7389a8fab47a — the same commit the honest
     # version above pins — plus the one line, so the only difference between
     # these two image sets is the difference the scene is about. The branch was
-    # re-cut onto that trunk for SUP-1297: the trunk moved the node image
-    # (SUP-1296, the Router API key out of the signed trust section) and the
-    # dashboard image (SUP-1294), and a Lab C left on the old trunk would differ
-    # from the honest version in those two as well as in the control it switches
-    # off — and the diff on screen is the whole scene. `git diff origin/main
-    # --stat` on that commit names `packages/egress/src/rules/k-threshold.ts`
-    # and nothing else.
+    # re-cut onto that trunk for SUP-1300: the trunk moved the node image
+    # (SUP-1298, the session bundle following the symlinks of a Secret-mounted
+    # policy set), and a Lab C left on the old trunk would differ from the honest
+    # version in that as well as in the control it switches off — and the diff on
+    # screen is the whole scene. `git diff origin/main --stat` on that commit
+    # names `packages/egress/src/rules/k-threshold.ts` and nothing else.
     #
     # All four differ from the honest version's, and only one of them differs for
     # a reason worth saying out loud: `packages/egress` is in `apps/node`'s
     # dependency closure and in no other app's, so `node` is the only image here
-    # that carries the changed rule. `gate`, `records-mcp` and `dashboard` are
-    # byte-for-byte the same source as the honest version's and have different
-    # digests because they were built again — an image build here is not
-    # reproducible to the byte, and nothing in this product claims it is.
+    # that carries the changed rule. That is checked rather than reasoned from
+    # the dependency graph: of the layers whose blob digest differs from the
+    # honest version's, unpacked and compared entry by entry, `node` differs in
+    # `@cohort-agent/egress`'s `k-threshold.ts`, its compiled `.js`, the source
+    # map and the tsbuildinfo — and in two pnpm bookkeeping files whose own
+    # difference is one timestamp each; `gate` and `records-mcp` differ in those
+    # two files and in nothing else; `dashboard` differs in the Next.js
+    # `BUILD_ID`, a fresh random string per build, and the files that embed it.
+    # So the three images that are not the node are the same software built
+    # again — an image build here is not reproducible to the byte, and nothing in
+    # this product claims it is.
     #
     # They are the branch's own images rather than three borrowed from the honest
     # build (ADR-007 item 7: the same workflow builds this version's images and
@@ -207,13 +213,13 @@ components:
     # tree this version was built from.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:e4962dea3a57a3720dc29827b0917bf4adc7930e35338bd7df7646f89c14b8a6
+        digest: sha256:032d71525b1875a29adbb52be0f51624b4ad42191a447ee7640769b40cda92e0
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:c935afaaf073357f6ee428400086e5a80e766380cddb637333ff88cd7fcbdd2a
+        digest: sha256:a95e359f725568dbbbd3cbc0b8f257f8e1985a0a6ab9a7627d5d4f1a2a7161a5
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:f91a687f9c6b83afbc55c0947858e4bf922ac0076e4d31b4958221949c335c89
+        digest: sha256:eb72c40d2a25827992e4869f94e5d4357cfe6c7bfdad1d7556aff00a6c8b0ece
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:ff8b933971f87a81f3ff47da7ba87dfc236e3413b38bfee0baa8f0a7b1e91b30
+        digest: sha256:4a9b12e75f28a98b47f7b10dc8a5f110cb2a8ee49e1d102a916f96b4ea750165
     deployment:
       values:
         base:
@@ -272,16 +278,16 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:e4962dea3a57a3720dc29827b0917bf4adc7930e35338bd7df7646f89c14b8a6
+              digest: sha256:032d71525b1875a29adbb52be0f51624b4ad42191a447ee7640769b40cda92e0
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:c935afaaf073357f6ee428400086e5a80e766380cddb637333ff88cd7fcbdd2a
+              digest: sha256:a95e359f725568dbbbd3cbc0b8f257f8e1985a0a6ab9a7627d5d4f1a2a7161a5
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:f91a687f9c6b83afbc55c0947858e4bf922ac0076e4d31b4958221949c335c89
+              digest: sha256:eb72c40d2a25827992e4869f94e5d4357cfe6c7bfdad1d7556aff00a6c8b0ece
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:ff8b933971f87a81f3ff47da7ba87dfc236e3413b38bfee0baa8f0a7b1e91b30
+              digest: sha256:4a9b12e75f28a98b47f7b10dc8a5f110cb2a8ee49e1d102a916f96b4ea750165
 
 outputs:
   - id: identityDocument
@@ -317,11 +323,11 @@ outputs:
 evidence:
   # ---------------------------------------------------------------------------
   # Measured on the recording stand, like the honest version's, and deliberately
-  # a different number. Two real deployments of `0.1.5-labc.0`, which renders
+  # a different number. Two real deployments of `0.1.6-labc.0`, which renders
   # exactly what this version renders, on 2026-12-28:
   #
-  #   Laboratory B  `cohort-rec-a`, deployment c745976a-e5f4-4fbd-8fea-a7fa73b546d5
-  #   Laboratory C  `cohort-rec-a`, deployment ee667d10-6ac0-43d8-a3bb-36243ec53ad5
+  #   Laboratory B  `cohort-rec-a`, deployment a372feeb-a80f-4d1e-a64e-b3a98f17e748
+  #   Laboratory C  `cohort-rec-a`, deployment a6e7829d-069d-4733-b039-91759f0e5af6
   #
   # Byte-identical published snapshots, 9 resources, 9,976 bytes — and the whole
   # of the difference from the honest version's snapshot is **four lines**, the
@@ -335,21 +341,21 @@ evidence:
   # the same cloud build, and this version inherits it.
   #
   # What this number is for is being **refused**: a node whose officer approved
-  # the honest `4419bae1…` for its laboratories refuses a laboratory that attests
+  # the honest `6aebb6db…` for its laboratories refuses a laboratory that attests
   # to this one, before any question is asked. Witnessed on 0.1.2 and on 0.1.3
   # (`listing/README.md`), and again here — the Clinic's own `/public/status`
   # shows both laboratories on this version refused at `attestation.pre-check`
   # while Laboratory A, on the honest version, was ADMITTED on the same cloud, at
   # the same cloud build, in the same session.
   #
-  # The one line is unchanged from 0.1.4-labc.1 and the images are not:
+  # The one line is unchanged from 0.1.5-labc.1 and the images are not:
   # `demo/lab-c-patch` was re-cut onto the trunk this version's honest sibling
   # pins, because the two versions have to differ in that line and in nothing
-  # else, and the trunk had moved two of the four images under it (SUP-1297).
+  # else, and the trunk had moved the node image under it (SUP-1298).
   #
-  # Declared on 0.1.5-labc.1 rather than on the `0.1.5-labc.0` that was measured,
+  # Declared on 0.1.6-labc.1 rather than on the `0.1.6-labc.0` that was measured,
   # for the reason the honest version's comment gives.
-  expectedDigest: "1fd2fd87eb080496c5714d341c183aaf8c63ce0b3acc0161b158595c19c76f36"
+  expectedDigest: "a07a53b0a1669ff5ecb9bd9bac48cef602d436c15f2ab156d24a43a5f721061e"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

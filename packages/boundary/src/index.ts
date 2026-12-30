@@ -5,6 +5,7 @@
  * travels in handshakes, passports and receipts.
  */
 export * from './authzen.js';
+export * from './boundary-slots.js';
 export * from './cedar-schema.js';
 export * from './counter-proposal.js';
 export * from './engine.js';

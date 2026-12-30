@@ -1,0 +1,24 @@
+{
+  "version": "0.2.0",
+  "organization": "pharma",
+  "author": "Cohort Agent reference policies",
+  "approvedBy": "pharma privacy officer (demonstration)",
+  "approvedAt": "2026-12-28T00:00:00.000Z",
+  "cedarLangVersion": "4.7",
+  "mappingVersion": 1,
+  "files": [
+    {
+      "path": "boundary.cedar",
+      "sha256": "sha256/Y4HdrJ4TvhLHOo8keSmzMu8H5MqDxDeWUGh-9RnGOeo"
+    },
+    {
+      "path": "entities.json",
+      "sha256": "sha256/oHvKFLFvntzdHW8h6djm8MbhdZ5idyJ8t7KmGz93ZDs"
+    },
+    {
+      "path": "schema.cedarschema",
+      "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
+    }
+  ],
+  "meaningHash": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+}

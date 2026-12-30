@@ -1,17 +1,19 @@
-import { LiveBoard } from '@/components/board/LiveBoard';
+import { LiveSessionRoom } from '@/components/product/LiveSessionRoom';
 
 /**
- * The filmed screen.
+ * The Session Room — the screen a person lands on and the screen that is filmed.
  *
- * Read-only and live: the board subscribes to `/api/board`, which reads this
- * node's session and the public status of the other organizations on it. There
- * is no fixture import here — `src/fixtures/session.ts` is for the stories and
- * the design check, and nothing in a deployment renders it.
+ * Live and read-only: it subscribes to `/api/product`, which reads this node's
+ * session and receipts and the public status of the other organizations in it.
+ * There is no fixture import here — `src/fixtures/` is for the stories and the
+ * design check, and nothing in a deployment renders it.
+ *
+ * The audit board this replaced is still served, at `/audit`.
  */
 export default function Page() {
   return (
-    <div className="min-h-dvh">
-      <LiveBoard />
+    <div className="h-dvh min-h-dvh">
+      <LiveSessionRoom />
     </div>
   );
 }

@@ -1,0 +1,508 @@
+/**
+ * Every user-facing string of the product surface designed in SUP-1309 —
+ * the Session Room, the Organization Console, Receipts and Verify.
+ *
+ * `src/copy/dashboard.ts` stays as it is: it is the copy of the audit board that
+ * is still filmed until SUP-1312 swaps the screens. This file is the new one, and
+ * the two deliberately do not share strings — a wording decided for the camera is
+ * not automatically the wording for a product a person uses.
+ *
+ * ## The glossary — eight terms, locked (Denis and the CEO, 2026-12-29)
+ *
+ * | Term | What it names on screen |
+ * |---|---|
+ * | perimeter | one organization's enclave; the room its agent works in |
+ * | boundary | that organization's own rule about what may leave |
+ * | channel | the verified connection between two perimeters |
+ * | envelope | a typed message, the only thing that can cross a boundary |
+ * | four checks | the handshake |
+ * | sealed | bytes neither side can read |
+ * | passport | the task-bound token an agent acts under |
+ * | receipt | one signed record of one step |
+ *
+ * Nothing goes on screen that is not on that list without the list changing
+ * first, and the Videographer (SUP-1310) works from the same eight terms.
+ *
+ * Two further rules from the same decision:
+ * - **"Bolts" is a design metaphor, never copy.** The four checks are called the
+ *   four checks wherever a person can read them.
+ * - **Business wording**: "confidential hardware" and "cryptographic proof",
+ *   never TEE, enclave-the-acronym or attestation, in anything an outsider reads.
+ *   Inside the console, where the reader is the organization's own operator,
+ *   "enclave" is allowed because it is the word in their own runbook.
+ */
+
+export const product = {
+  app: {
+    name: 'Cohort Agent',
+    syntheticBadge: 'Synthetic data',
+    syntheticTooltip: 'Every record in this session is synthetic. No patient data is involved.',
+  },
+
+  /**
+   * One sentence per act, written to be *said*: SUP-1311 narrates the video from
+   * these lines, so the header on screen and the voice-over are the same sentence
+   * rather than two descriptions of one picture (Denis, 2026-12-29).
+   */
+  act: {
+    opening: {
+      lead: 'Two organizations check each other before either one says anything.',
+      tail: 'Each verifies the other is running confidential hardware and an approved version.',
+    },
+    question: {
+      lead: 'The clinic’s agent is reading its own records.',
+      tail: 'It is looking for the sponsor’s three criteria. Nothing it reads can leave this perimeter.',
+    },
+    laboratories: {
+      lead: 'Three laboratories get the same question.',
+      tail: 'Each one’s own boundary decides, and each decision is a receipt.',
+    },
+    exchange: {
+      lead: 'The overlap is counted without either side seeing the other’s list.',
+      tail: 'Only the size of the overlap comes out.',
+    },
+    answer: {
+      lead: 'The sponsor gets a range — and nothing else.',
+      tail: 'No patient, no identifier, no exact count: the message has no field for one.',
+    },
+    proof: {
+      lead: 'Anyone can check all of it afterwards.',
+      tail: 'Every step was signed inside the perimeter that took it.',
+    },
+    stepLabel: 'Step',
+    stepOf: 'of',
+  },
+
+  /**
+   * What each organization is, in the role it plays. Roles, never brand names:
+   * in a ten-second read a role is clearer than an invented company (CEO,
+   * 2026-12-29), and the demo is about the shape of the collaboration.
+   */
+  roles: {
+    sponsor: 'Sponsor',
+    clinic: 'Holds the records',
+    laboratory: 'Laboratory',
+  } as Record<string, string>,
+
+  room: {
+    perimeterTab: 'Perimeter',
+    perimeterTabLive: 'Perimeter · live',
+    laboratoryTab: 'Laboratory',
+    boundaryLabel: 'Boundary',
+    boundaryHint: 'Enforced inside the perimeter, on both sides of every exchange',
+    staysInside: 'Stays inside',
+    crosses: 'Crosses the boundary',
+    neverLeaves: 'never leaves',
+    insideOnly: 'inside only',
+    timelineTitle: 'What has happened in this session',
+    timelineHint: 'Every step is one receipt.',
+    /** No receipt has reached this screen, so there is nothing to lay out yet. */
+    timelineEmpty: 'No receipts on this screen yet',
+    timelineEmptyNote: 'Each step appears here as the node writes its receipt for it.',
+    channelIdle: 'no contact',
+    channelLive: 'channel open',
+    channelDeclined: 'no exchange',
+    channelCut: 'stopped',
+    elapsed: 'Elapsed',
+    running: 'running',
+    finished: 'finished',
+    detailsAction: 'Details',
+    questionAsked: 'The question it asked',
+    nothingCrossed: 'Nothing has crossed yet.',
+    answerSent: 'What we sent back',
+    exchanged: 'What crossed with this peer',
+    thisOrganization: 'This organization',
+    peerView: 'What this node knows about this peer',
+    verifyAction: 'Verify this session',
+    receiptsAction: 'Receipts',
+    /**
+     * What the live Session Room is a session *of*.
+     *
+     * The node holds no study title — the sponsor's brief stays inside the
+     * sponsor's perimeter — so the title names what the application does and the
+     * subtitle carries only facts the node served: its session id, how many
+     * organizations are in it, and the start time off its own clock.
+     */
+    /**
+     * What an organization is, when nobody has published what it is.
+     *
+     * A node learns a peer's role only from that peer's own status page; what
+     * it always knows is the relation, because the handshake is what told it.
+     */
+    roleAskedUs: 'They asked us',
+    roleWeAsked: 'We asked them',
+    sessionTitle: 'Cohort feasibility',
+    sessionSubtitle: 'Session {session} · {parties} organizations · opened {time} UTC',
+    sessionSubtitleOne: 'Session {session} · one organization · opened {time} UTC',
+  },
+
+  agent: {
+    /**
+     * Before the four checks have finished, the agent has not started.
+     *
+     * The act has its own line because the mapper's fallback used to be the
+     * answered one, so the first frame a person saw said a range had left this
+     * perimeter before a single handshake had run (SUP-1312).
+     */
+    openingTitle: 'Waiting for the four checks',
+    openingDetail: 'Nothing has been read, and nothing has left this perimeter.',
+    /**
+     * The session is past its answer and this node is not the side holding one:
+     * a laboratory runs the protocol and is sent no result. What it did is in
+     * its receipts, and that is the whole of what this node can say.
+     */
+    doneTitle: 'Finished',
+    doneDetail: 'What this perimeter did is in its receipts.',
+    readingTitle: 'Reading its own records',
+    readingDetail: 'model calls over a verified confidential endpoint, inside this perimeter',
+    askingTitle: 'Asking every laboratory in its pack',
+    askingDetail: 'Three separate handshakes, in the order of its own pack.',
+    exchangingTitle: 'Counting the overlap',
+    exchangingDetail: 'Sealed, in both directions. Neither side sees the other\u2019s list.',
+    answeredTitle: 'Answered',
+    answeredDetail: 'What left this perimeter was a range, and nothing else.',
+    waitingTitle: 'Waiting for an answer',
+    waitingDetail: 'It sees nothing of what happens next.',
+    concluded: 'What it concluded',
+    /**
+     * The caveat travels with the sentence, in every state. The receipts carry the
+     * hash of each model call and never its text, so this line is node session
+     * state and `verify` does not check it (ADR-008).
+     */
+    conclusionCaveat:
+      'Read from the node’s own session state. Receipts carry the hash of each model call, never its text.',
+    modelEndpoint: 'Model endpoint',
+    modelEndpointNote: 'Verified before the first call',
+    recordsService: 'Records service',
+    recordsServiceNote: 'Reachable from inside this perimeter only',
+    passportTitle: 'Acting under a passport',
+    passportNote: 'It can be narrowed further, never widened.',
+  },
+
+  /**
+   * The four checks, renamed for a person who has never heard of attestation
+   * (CEO, 2026-12-29). The old engineering wording stays in `dashboard.ts`, which
+   * is what the audit board still shows.
+   */
+  checks: {
+    title: 'Four checks',
+    subtitle: 'In order. Any failure stops before a single byte is sent.',
+    labels: {
+      evidence: 'Fresh proof',
+      chain: 'Genuine confidential hardware',
+      digest: 'Approved version',
+      boundary: 'Both rules agree',
+    },
+    state: {
+      pending: 'not started',
+      active: 'checking',
+      pass: 'passed',
+      fail: 'failed',
+      skipped: 'not reached',
+    },
+    notContacted: 'Not contacted yet',
+    willRun: 'These four run before a single byte is sent.',
+  },
+
+  /**
+   * One sentence per outcome, twelve words at most, because a person reading the
+   * frame for ten seconds reads one line per card and no more (CEO, 2026-12-29).
+   * Everything longer sits behind `detailsAction`.
+   */
+  /**
+   * One sentence per outcome, twelve words at most, because a person reading a
+   * frame for ten seconds reads one line per card and no more (CEO,
+   * 2026-12-29). Everything longer sits behind `detailsAction`.
+   *
+   * They are **templates keyed on the check that stopped the handshake**, not
+   * one constant per outcome: a BLOCKED peer that failed the chain check did not
+   * fail the version check, and `reasonOf` picks the line from this peer's own
+   * steps. `{to}`, `{kMin}` and `{kMax}` come from the counter-proposal and the
+   * passport the agent acts under.
+   */
+  outcome: {
+    admitted: {
+      label: 'ADMITTED',
+      line: 'Proof fresh, version approved, both rules agree. Channel open.',
+    },
+    declined: {
+      label: 'DECLINED',
+      /** The single counter-proposal, against the passport's own ceiling. */
+      counter: 'Wants groups of {to}+. We allow {kMin}\u2013{kMax}. No overlap.',
+      /** Refused at the boundary with no counter-proposal to name. */
+      rules: 'Its rules and ours permit no version of this request.',
+      engineLabel: 'What the engine said',
+    },
+    blocked: {
+      label: 'BLOCKED',
+      /** Keyed by the check that failed; `boundary` cannot BLOCK. */
+      evidence: 'Its proof is missing or stale. Nothing was sent.',
+      chain: 'Its proof does not chain to a root we pinned.',
+      digest: 'Running an unapproved version. Stopped before any data moved.',
+      boundary: 'Stopped before any data moved.',
+    },
+    waiting: { label: 'NOT CONTACTED', line: 'Its own boundary will decide.' },
+  },
+
+  /**
+   * The session timeline, rendered from span names and their typed attributes.
+   *
+   * The node serves receipts and this file serves the sentences (CTO,
+   * 2026-12-29): no English travels in the node image, and the Videographer
+   * works from this one glossary. A span name with no entry here is rendered
+   * raw, never guessed at.
+   */
+  timeline: {
+    /** Appended to a template when repeats were folded into one row. */
+    timesSuffix: '\u00d7 {count}',
+    /** The rail is a window onto the end of a session, and says so. */
+    earlier: '{count} earlier receipts',
+    handshakeOutcome: {
+      ADMITTED: '{peer} was admitted',
+      DECLINED: '{peer} declined the request',
+      BLOCKED: '{peer} was blocked',
+      ERROR: 'A handshake could not finish',
+    } as Record<string, string>,
+    handshakeOutcomeOne: 'A handshake finished',
+    handshakeOutcomeMany: '{count} peers answered',
+    messageIn: '{schema} arrived',
+    messageOut: '{schema} left this perimeter',
+    messageMany: '{count} messages crossed the boundary',
+    /** One line per span name this release knows how to say. */
+    spans: {
+      'policy.loaded': 'The boundary was loaded and checked',
+      'handshake.peer.tls': 'The channel to a peer was pinned',
+      'handshake.peer.evidence': 'A peer\u2019s proof was fetched and verified',
+      'handshake.peer.digest': 'A peer\u2019s version was compared with the approved one',
+      'handshake.peer.identity': 'A peer was confirmed to be who it claimed',
+      'handshake.policy.evaluate': 'Our own rules evaluated the request',
+      'passport.issue': 'A passport was issued',
+      'passport.verify': 'A passport chain was checked',
+      'psi.run': 'The overlap was counted, sealed on both sides',
+      'agent.plan': 'The agent planned what to look for',
+      'agent.tool.call': 'The agent read its own records',
+      'agent.model.call': 'The agent called the model',
+      'agent.conclusion': 'The agent reached a conclusion',
+    } as Record<string, string>,
+    /** What has not happened yet, one line per act still ahead. */
+    ahead: {
+      opening: 'Two organizations verify each other',
+      question: 'The agent reads its own records',
+      laboratories: 'Every laboratory gets the same question',
+      exchange: 'The overlap is counted, sealed',
+      answer: 'The sponsor receives a range',
+      proof: 'Anyone can check all of it afterwards',
+    } as Record<string, string>,
+  },
+
+  sealed: {
+    title: 'Sealed exchange',
+    subtitle: 'Neither side sees the other’s list.',
+    inCommon: 'In common',
+    beforeRounding: 'before rounding',
+    insideThisPerimeter: 'Known inside this perimeter only',
+    selfLabel: 'Our candidates',
+    peerLabel: 'Their registry',
+    note: 'Both sides blind their identifiers before they travel. Only the size of the overlap comes out.',
+    roundLabel: 'Round',
+    responderNote: 'The side that asked is the side that learns the size. This laboratory learns nothing.',
+  },
+
+  answer: {
+    title: 'Patients eligible for the study',
+    suppressedTitle: 'Below the agreed minimum',
+    bandNote: 'Rounded into a band, as the boundary requires.',
+    suppressedNote: 'Fewer than the agreed minimum, so no number was sent at all.',
+    notYet: 'No answer yet',
+    notYetNote: 'The sponsor learns only whether an answer arrives, and what it is.',
+    provenance: 'Where this number comes from',
+    verifyPrompt: 'You do not have to take the clinic’s word for it',
+    verifyNote: 'Every step is signed inside the perimeter that took it. Verify replays all of them elsewhere.',
+  },
+
+  console: {
+    title: 'Organization console',
+    nav: {
+      organization: 'Organization',
+      overview: 'Overview',
+      boundary: 'Boundary',
+      versions: 'Approved versions',
+      peers: 'Peers',
+      activity: 'Activity',
+      sessions: 'Sessions',
+      receipts: 'Receipts',
+      passports: 'Agent passports',
+    },
+    deployment: 'This deployment',
+    deploymentRunning: 'Running the approved version',
+    boundaryTitle: 'What our agent may answer',
+    boundaryLede:
+      'This is not a setting the application tries to respect. It is the rule the enclave evaluates before anything leaves, on both sides of every exchange.',
+    boundaryRefusal: 'A request that does not fit this sentence is declined, and the asker is told which part refused.',
+    approvedBy: 'Approved by',
+    signatureNote: 'The signature covers the exact text, not its summary.',
+    meaningHash: 'Meaning hash',
+    meaningHashNote: 'Every peer sees this hash in the handshake. One changed character needs approval again.',
+    sourceTitle: 'The rule as the engine sees it',
+    sourceNote: 'The sentence above is this policy. Both engines evaluate this text, character for character.',
+    activeVersion: 'Active',
+    proposeChange: 'Propose a change',
+    changeHistory: 'Change history',
+    downloadSet: 'Download the signed set',
+    changedTitle: 'What changed in this version',
+    changedNote:
+      'Running the matching protocol became a decision of its own, so a peer can be allowed to count an overlap without being allowed to receive an aggregate.',
+    /**
+     * The nouns for the two `forbid` slots of the boundary sentence.
+     *
+     * The node serves the Cedar context attribute each rule is keyed on —
+     * `rawRecords`, `freeText` — because a noun in that document would be English
+     * inside the measured node image (`docs/product-surface-contract.md`). This
+     * is where it becomes a word, like every other word on that screen.
+     */
+    slotNouns: {
+      raw: 'Raw records',
+      'free-text': 'free text',
+    } as Record<string, string | undefined>,
+    /** What a peer last asked for, out of the proposal this node admitted. */
+    lastRequest: '{kind} over {classes}, groups of {minimum}+',
+    peersTitle: 'Who may ask, and under which version',
+    peerColumns: {
+      organization: 'Organization',
+      request: 'Its last request',
+      version: 'Approved version',
+      decision: 'Decision',
+    },
+    sessionsTitle: 'Sessions',
+    sessionsLede: 'One row per collaboration this organization took part in.',
+    sessionColumns: {
+      session: 'Session',
+      participants: 'Who took part',
+      result: 'What it produced',
+      outcome: 'Admitted · declined · blocked',
+      verdict: 'Verdict',
+      when: 'When',
+    },
+    /** What the session itself produced, as distinct from how its handshakes went. */
+    sessionEnd: {
+      range: 'A range',
+      suppressed: 'Suppressed',
+      none: 'No answer',
+    } as Record<string, string>,
+    sessionsEmpty: 'No sessions yet',
+    sessionsEmptyNote: 'A session appears here the moment a peer completes the four checks with this node.',
+    /**
+     * Why the sentence on this page cannot be edited here.
+     *
+     * A boundary change is a newly signed policy set the organization's privacy
+     * officer produces and the node loads. A console that could edit the sentence
+     * would be claiming the authority the signature exists to deny, so the two
+     * actions that would write say where the writing happens instead.
+     */
+    proposeNote:
+      'A change is a new policy set, signed by the privacy officer and loaded by the node. It is not an edit made here.',
+    downloadNote: 'The signed set is served by the node, with the signature that covers its exact text.',
+    /** No signed set is loaded, so there is no sentence and no text to show. */
+    boundaryEmpty: 'No boundary loaded',
+    boundaryEmptyNote:
+      'A node serves nothing before a signed policy set is loaded. Nothing is filled in here in the meantime.',
+    /**
+     * The boundary as the officer wrote it, when the sentence's own values are
+     * not on this screen. The rules are `@summary` annotations of the signed
+     * set — the officer's words under the meaning hash, not a summary of ours.
+     */
+    boundaryRulesTitle: 'The boundary, as the officer wrote it',
+    boundaryRulesNote:
+      'Each line is a rule of the signed set, under the meaning hash beside it. Every peer sees that hash in the handshake.',
+    sourceEmpty: 'The policy text is not on this screen',
+    sourceEmptyNote: 'The node serves the signed set itself; the hash below is what every peer checks it by.',
+  },
+
+  receipts: {
+    title: 'Receipts',
+    verdict: {
+      verified: 'Verified',
+      incomplete: 'Incomplete',
+      notVerified: 'Not verified',
+      verifiedNote:
+        'Every check passed, on a machine that was not part of the session and trusts nothing in it except the pinned roots.',
+      incompleteNote: 'A receipt is missing, so a claim could not be checked either way. It is not a failure.',
+      notVerifiedNote: 'A check failed. The failing one is named below.',
+      checkedAgainst: 'Checked against',
+      rerun: 'Run verify again',
+      transcript: 'Raw transcript',
+      download: 'Download the bundle',
+    },
+    checksTitle: 'What verify checked',
+    checksHint: 'Ten steps, in the order the CLI runs them.',
+    notCheckedTitle: 'Not checked, and the screen says so',
+    notCheckedNote:
+      'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
+    spansTitle: 'Every receipt in this session',
+    selected: 'Selected receipt',
+    selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
+    worthTitle: 'What this receipt is worth',
+    worthNote: 'An operator with root on the host can delete it, and cannot write a different one.',
+    rawAttributes: 'Raw attributes',
+    showInSession: 'Show in the session',
+    empty: 'No receipts yet',
+    emptyNote: 'The first receipt appears when the first check runs.',
+    /**
+     * The acts the receipts are grouped under, in the narration's words. The
+     * grouping is this frontend's, from the span name of each receipt: the node
+     * serves receipts in the order it wrote them and names no act.
+     */
+    groups: {
+      handshake: 'The four checks',
+      agent: 'The agent, inside the perimeter',
+      sealed: 'The sealed exchange',
+      crossed: 'What crossed',
+      other: 'Everything else this node wrote',
+    } as Record<string, string>,
+    /**
+     * The ten steps `verify` runs, keyed by the CLI's own step id. A step id with
+     * no sentence here is rendered by its id, for the same reason a span name
+     * with no sentence is rendered raw: a release of the CLI that gains a step
+     * must be able to report it before this file has a line for it.
+     */
+    checks: {
+      manifest: 'Every file in the bundle is the one the manifest names',
+      evidence: 'Each node’s proof chains to a root pinned before the session',
+      identity: 'Each node is the identity its peers observed, not the one it claimed',
+      signatures: 'Every receipt is signed by the node that produced it',
+      cedar: 'Every boundary decision replays to the same answer',
+      passports: 'Each passport chain narrows and never widens',
+      messages: 'Every message that crossed carries no record and matches its schema',
+      psi: 'The sealed count came out of the protocol it names',
+      model: 'The model endpoint was verified before the first call',
+      laboratories: 'All three laboratory outcomes are present, each with its reason',
+    } as Record<string, string>,
+    /** What the bundle under the verdict holds: receipts, nodes, when. */
+    anchorNote: '{receipts} receipts · {nodes} nodes · session opened {opened} UTC',
+    anchorPinned: 'pinned {pinned}, before the session opened',
+    anchorUnpinned: 'the anchor this run was given',
+    /** No verify has run over this session yet, so there is no verdict to draw. */
+    noRun: 'No verify run yet',
+    noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
+    /** Both actions name something that deliberately happens elsewhere. */
+    rerunNote:
+      'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This deployment cannot run it.',
+    downloadNote: 'The bundle is served by the node, one file per receipt, under the session it belongs to.',
+    /**
+     * Where the verdict on this screen came from.
+     *
+     * The dashboard renders a report it was handed; it does not produce one. A
+     * verdict computed by a container that shares a Pod with the node that wrote
+     * the receipts would make the sentence above it false.
+     */
+    ranElsewhere: 'Checked by a verify run outside this deployment',
+  },
+
+  state: {
+    loading: 'Reading the node…',
+    loadingNote: 'The screen stays empty until the node answers. Nothing here is filled in from memory.',
+    unreachable: 'Node unreachable',
+    unreachableNote: 'Nothing is shown rather than something assumed. The last state is not kept.',
+    retry: 'Try again',
+  },
+} as const;

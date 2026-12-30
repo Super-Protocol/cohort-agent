@@ -31,6 +31,12 @@ type Entry = { title: string; stories: { name: string; Story: React.ComponentTyp
 
 /** Scenes first: the storyboard is what the review is about. */
 const ORDER = [
+  /* SUP-1309 first: the product surface is what this review is about. The audit
+     board below it is what it replaces, kept so the two can be compared. */
+  'Session Room/',
+  'Console/',
+  'Receipts/',
+  'Room/',
   'Board/',
   'Handshake/',
   'Nodes/',
