@@ -62,42 +62,47 @@ import { SessionTopBar } from './SessionTopBar';
  * rather than two thirds of an empty frame (`product-1-opening.png`, SUP-1334).
  */
 /* The two channel lanes are a variable rather than a literal because a laptop
-   gives them back: at 1920 they are 8rem of drawn connection between the walls,
-   at 1440 the same two lanes were 256px of a 1400px frame and the perimeters
-   they connect were paying for it in truncated names (SUP-1337). The line is
-   still a line that runs wall to wall; it is shorter. */
-const band = cva('act-transition @max-stage/room:[--lane:6rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]', {
-  variants: {
-    /**
-     * Which widths the band is on: one per act, plus the one layout that is not
-     * an act — nobody on the left yet.
-     *
-     * `awaited` keeps the five tracks and zeroes the first two, because the
-     * transition between two templates only interpolates when both name the
-     * same tracks in the same units. Its `60fr / 43fr` is the opening act's own
-     * `52 / 25` split widened in place: the node's room stays the widest thing
-     * on the frame and the laboratories its pack names get a column worth
-     * reading, and the 103fr total is unchanged so the act's `fr` stays the
-     * act's `fr`.
-     */
-    columns: {
-      awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_var(--lane)_minmax(0,43fr)]',
-      opening:
-        '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
-      /* The clinic's column is the widest thing on these two acts at 1920 and
-         the one with the most room to give at 1440: what it holds while it
-         thinks is text, and the two columns beside it are paying for their
-         width in wrapped lines and folded blocks (SUP-1337). */
-      question:
-        '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
-      laboratories: 'grid-cols-[minmax(0,22fr)_var(--lane)_minmax(0,32fr)_var(--lane)_minmax(0,49fr)]',
-      exchange: 'grid-cols-[minmax(0,30fr)_var(--lane)_minmax(0,48fr)_var(--lane)_minmax(0,25fr)]',
-      answer: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
-      proof: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+   gives some of them back: at 1920 they are 8rem of drawn connection between
+   the walls, and at 1440 the same two lanes were 256px of a 1400px frame, paid
+   for by the perimeters they connect in truncated names (SUP-1337). 6.5rem is
+   as narrow as they go, because `channel open` is 99px and a lane narrower
+   than its own label puts the label on a perimeter's wall. The line is still a
+   line that runs wall to wall; it is shorter. */
+const band = cva(
+  'act-transition @max-stage/room:[--lane:6.5rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]',
+  {
+    variants: {
+      /**
+       * Which widths the band is on: one per act, plus the one layout that is
+       * not an act — nobody on the left yet.
+       *
+       * `awaited` keeps the five tracks and zeroes the first two, because the
+       * transition between two templates only interpolates when both name the
+       * same tracks in the same units. Its `60fr / 43fr` is the opening act's
+       * own `52 / 25` split widened in place: the node's room stays the widest
+       * thing on the frame and the laboratories its pack names get a column
+       * worth reading, and the 103fr total is unchanged so the act's `fr` stays
+       * the act's `fr`.
+       */
+      columns: {
+        awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_var(--lane)_minmax(0,43fr)]',
+        opening:
+          '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+        /* The clinic's column is the widest thing on these two acts at 1920 and
+           the one with the most room to give at 1440: what it holds while it
+           thinks is text, and the two columns beside it are paying for their
+           width in wrapped lines and folded blocks (SUP-1337). */
+        question:
+          '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+        laboratories: 'grid-cols-[minmax(0,22fr)_var(--lane)_minmax(0,32fr)_var(--lane)_minmax(0,49fr)]',
+        exchange: 'grid-cols-[minmax(0,30fr)_var(--lane)_minmax(0,48fr)_var(--lane)_minmax(0,25fr)]',
+        answer: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+        proof: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+      },
     },
+    defaultVariants: { columns: 'question' },
   },
-  defaultVariants: { columns: 'question' },
-});
+);
 
 export interface SessionRoomProps {
   board: BoardState;

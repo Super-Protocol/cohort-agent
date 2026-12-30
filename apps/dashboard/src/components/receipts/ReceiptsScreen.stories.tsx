@@ -113,13 +113,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/* The list of receipts is as long as the session was, and the third column is
-   as long as the receipt it shows; the ten steps `verify` ran are neither, and
-   at 1440 two of them used to be off the panel altogether (SUP-1337). */
-const SCROLLS = [product.receipts.spansTitle, product.receipts.selected];
-
 export const Verified: Story = {
-  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
+  play: expectNothingCropped,
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />
@@ -216,7 +211,7 @@ export const Laptop1440: Story = {
   ),
   play: async (context) => {
     await expectLegibleValues(context);
-    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+    await expectNothingCropped(context);
   },
 };
 

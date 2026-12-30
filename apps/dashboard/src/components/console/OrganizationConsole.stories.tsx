@@ -61,13 +61,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/* The page scrolls, and so does the signed set: `boundary.cedar` is sixty lines
-   and no frame holds it. What neither may do is scroll sideways, and what the
-   pane may not do is end mid-policy with nothing on the screen saying so. */
-const SCROLLS = ['main', product.console.sourceTitle];
-
 export const Boundary: Story = {
-  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
+  play: expectNothingCropped,
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />
@@ -76,7 +71,7 @@ export const Boundary: Story = {
 };
 
 export const Laptop1440: Story = {
-  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
+  play: expectNothingCropped,
   render: (args) => (
     <Stage width={1440} height={900}>
       <OrganizationConsole {...args} />

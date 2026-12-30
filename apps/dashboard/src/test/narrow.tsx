@@ -4,6 +4,9 @@ import { expect } from 'storybook/test';
 /** The narrowest viewport the dashboard is checked at. */
 export const NARROW_WIDTH = 390;
 
+/** Below this, a truncated line is a fragment rather than a summary: 3rem. */
+const ELLIPSIS_FLOOR = 48;
+
 /**
  * Wraps a story in a 390px probe. Paired with `expectNoOverflow`, this is how the
  * "nothing overflows at 390px" rule is enforced by the test run instead of by
@@ -39,50 +42,51 @@ export async function expectFitsTheStage({ canvasElement }: { canvasElement: HTM
 }
 
 /**
- * Nothing in this frame is cut off.
+ * Nothing in this frame is cut off, outside it, or over anything else.
  *
- * Two things, measured on the composed screen rather than on a component:
+ * Measured on the composed screen rather than on a component, because all three
+ * are properties of the composition:
  *
- *  - every panel that holds its own scroll — a perimeter's inside, the rail,
- *    the ten steps `verify` ran — shows all of it. A panel whose content
- *    outgrows it at a size the product is used at is the "cropped panel" the
+ *  - **every scroll region says that it is one.** A pane whose content is the
+ *    session's and not the design's is allowed to be longer than the frame —
+ *    300 receipts, a 60-line policy file, a perimeter's inside — but only with
+ *    a visible way to reach the rest, which in this product is `.scroll-pane`.
+ *    A region that hides content and draws no track is the cropped panel the
  *    1440 contract forbids (SUP-1312 scope item 1, SUP-1337).
- *  - nothing is drawn outside the frame. A step list that spilled past its own
- *    card and under the viewport's edge is how `psi`, `model` and
+ *  - **nothing scrolls sideways, ever.** A line that runs past the right edge
+ *    is a cropped frame on camera, whatever affordance it has.
+ *  - **nothing is drawn outside the frame.** A step list that spilled past its
+ *    own card and under the viewport's edge is how `psi`, `model` and
  *    `laboratories` left the Receipts screen at 1440.
- *
- * A panel that is *meant* to scroll — 68 receipts, a 60-line policy file — is
- * named in `scrolls` and is checked for the other direction only: a sideways
- * scroll is never intended.
+ *  - **nothing is drawn on top of anything else that carries words.** A channel
+ *    label over a peer's own name is as unreadable as a cropped one (CTO,
+ *    2026-12-30).
  */
-export async function expectNothingCropped({
-  canvasElement,
-  scrolls = [],
-}: {
-  canvasElement: HTMLElement;
-  /**
-   * The panels whose length is the data's and not the design's, by `aria-label`
-   * or, where they have none, by tag: 68 receipts and a 60-line policy file are
-   * both longer than any frame and are *meant* to be scrolled.
-   */
-  scrolls?: string[];
-}) {
+export async function expectNothingCropped({ canvasElement }: { canvasElement: HTMLElement }) {
   const frame = canvasElement.querySelector<HTMLElement>('[data-testid="frame"]');
   expect(frame).not.toBeNull();
   if (!frame) return;
 
-  const panes = frame.querySelectorAll<HTMLElement>('*');
   const cropped: string[] = [];
-  for (const pane of panes) {
+  for (const pane of frame.querySelectorAll<HTMLElement>('*')) {
     const style = getComputedStyle(pane);
-    if (!/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) continue;
     const name = pane.getAttribute('aria-label') ?? pane.tagName.toLowerCase();
+    /* An ellipsis is a visible mark that a string continues, and a line that
+       ends in one is a summary. A line that has room for three characters of
+       it is a fragment: `CohortCriteria W…` is not the sentence it stands for,
+       and a slot that narrow should drop its text rather than tease it
+       (CTO, 2026-12-30). `ELLIPSIS_FLOOR` is where the one becomes the other. */
+    if (style.textOverflow === 'ellipsis' && pane.scrollWidth > pane.clientWidth + 1) {
+      if (pane.clientWidth < ELLIPSIS_FLOOR) {
+        cropped.push(`"${(pane.textContent ?? '').trim().slice(0, 30)}" has ${pane.clientWidth}px to say it in`);
+      }
+    }
+    if (!/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) continue;
     if (pane.scrollWidth > pane.clientWidth + 1) {
       cropped.push(`${name} is ${pane.scrollWidth}px wide in ${pane.clientWidth}px`);
     }
-    if (scrolls.includes(name)) continue;
-    if (pane.scrollHeight > pane.clientHeight + 1) {
-      cropped.push(`${name} needs ${pane.scrollHeight}px and has ${pane.clientHeight}px`);
+    if (pane.scrollHeight > pane.clientHeight + 1 && !pane.classList.contains('scroll-pane')) {
+      cropped.push(`${name} hides ${pane.scrollHeight - pane.clientHeight}px with nothing to say so`);
     }
   }
   expect(cropped).toEqual([]);
@@ -111,9 +115,6 @@ export async function expectNothingCropped({
   }
   expect(outside).toEqual([]);
 
-  /* Nothing is drawn on top of anything else that carries words. A channel's
-     label pill sitting on a peer's name is as unreadable as a cropped one, and
-     the acceptance for this frame names both (CTO, 2026-12-30). */
   const overprinted: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     for (let j = i + 1; j < words.length; j += 1) {

@@ -148,10 +148,12 @@ export function ReceiptsScreen({
                   <p className="mt-2 text-sm text-muted-foreground">{product.receipts.checksNoRunNote}</p>
                 </div>
               ) : (
-                /* It scrolls rather than painting over the card below it: this
-                   list is the one on the screen whose length is the run's, not
-                   the design's. */
-                <CheckList checks={checks} className="scroll-pane scroll-shade min-h-0 overflow-y-auto" />
+                /* `shrink-0`, because the column scrolls: a flex item that may
+                   shrink below its own content gets a box shorter than the ten
+                   steps and paints the rest of them over the notes beneath it
+                   (SUP-1337). What is longer than the panel is reached by
+                   scrolling it, which is what the panel is for. */
+                <CheckList checks={checks} className="shrink-0" />
               )}
               {/* What this screen does not do, and where it is done instead —
                   the column that is already about the reach of the proof. */}

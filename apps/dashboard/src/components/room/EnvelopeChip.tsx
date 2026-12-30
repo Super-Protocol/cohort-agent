@@ -49,12 +49,16 @@ export function EnvelopeChip({ direction, schema, note, stamp, tone, className }
     <div className={cn(envelope({ tone }), className)}>
       <Envelope direction={direction} sealed={tone === 'sealed'} />
       <span className="shrink-0 font-mono text-sm font-semibold">{schema}</span>
-      {/* The summary is the first thing the chip gives up. In a narrow column
-          it had 44px of a 363px sentence, which is not a summary (SUP-1337);
-          the same words are on the rail and on the receipt, and the schema and
-          the stamp — the two claims — stay. */}
+      {/* The summary is the first thing the chip gives up, and it gives up all
+          of it: in a narrow column it had 44px of a 363px sentence, and later
+          19px of one — `CohortCriteria W…` — which is not a summary (SUP-1337).
+          Below 16rem of chip it is not drawn at all; above it, `min-w-28` is
+          the width it will not go under, so the stamp wraps to a line of its
+          own before the summary is cut to a letter. The same words are on the
+          rail and on the receipt; the schema and the stamp are the claims and
+          they stay. */}
       {caption ? (
-        <span className="@max-[16rem]/chip:hidden min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        <span className="@max-[16rem]/chip:hidden min-w-28 flex-1 truncate text-xs text-muted-foreground">
           {caption}
         </span>
       ) : null}

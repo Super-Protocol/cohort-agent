@@ -34,12 +34,11 @@ import { type Stand, startStand } from './stand';
  * drawn over a peer's own (2026-12-30).
  *
  * A panel whose length is the *session's* and not the design's — 300 receipts,
- * a 60-line policy file — is allowed to scroll, and is named in `SCROLLS`.
+ * a 60-line policy file, a perimeter's inside — is allowed to be longer than
+ * the frame, with a visible way to reach the rest: `.scroll-pane`, which draws
+ * a track. A pane that hides content and says nothing is the cropped panel.
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results/screens-whole');
-
-/** The panels that are meant to be scrolled, by `aria-label` or by tag. */
-const SCROLLS = [product.receipts.spansTitle, product.receipts.selected, product.console.sourceTitle, 'main'];
 
 interface Measurement {
   documentOverflowPx: number;
@@ -154,9 +153,21 @@ describe('every screen whole, at 1920 and at 1440', () => {
           // Receipts and verify: all ten steps of the run, inside their panel.
           await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
           await page.getByText(product.receipts.checksTitle).first().waitFor({ timeout: 60_000 });
-          for (const step of ['manifest', 'psi', 'model', 'laboratories']) {
-            await expect.poll(() => page.getByText(step, { exact: true }).count()).toBeGreaterThan(0);
-          }
+          /* On the frame, not merely in the DOM: the column scrolls, and a
+             verdict's own steps are what the screen is for (SUP-1337). */
+          const steps = await page.evaluate(() => {
+            const panel = document.querySelector('section[aria-label="What verify checked"]');
+            const rows = panel === null ? [] : Array.from(panel.querySelectorAll('li'));
+            const edge = panel?.getBoundingClientRect();
+            return rows.map((row) => {
+              const box = row.getBoundingClientRect();
+              const id = row.querySelector('span:last-of-type')?.textContent ?? '';
+              const whole = edge !== undefined && box.top >= edge.top - 1 && box.bottom <= edge.bottom + 1;
+              return { id, whole };
+            });
+          });
+          expect(steps.length).toBe(10);
+          expect(steps.filter((step) => !step.whole)).toEqual([]);
           await expectWhole(page, name('receipts'));
 
           // The organization console, whose Cedar pane is longer than any frame
@@ -184,7 +195,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
   async function expectWhole(page: Page, file: string): Promise<void> {
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(results, `${file}.png`) });
-    const measured: Measurement = await page.evaluate((scrolls) => {
+    const measured: Measurement = await page.evaluate(() => {
       const root = document.documentElement;
       const cropped: string[] = [];
       const outside: string[] = [];
@@ -203,12 +214,11 @@ describe('every screen whole, at 1920 and at 1440', () => {
            rail's span names carry one on purpose — while a scroll region with
            more inside it than it shows is the panel this frame is missing. */
         if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
-          const tall = node.scrollHeight > node.clientHeight + 1 && !scrolls.includes(label);
-          const wide = node.scrollWidth > node.clientWidth + 1;
-          if (tall || wide) {
-            cropped.push(
-              `${label}: ${node.scrollWidth}x${node.scrollHeight} in ${node.clientWidth}x${node.clientHeight}`,
-            );
+          if (node.scrollWidth > node.clientWidth + 1) {
+            cropped.push(`${label} is ${node.scrollWidth}px wide in ${node.clientWidth}px`);
+          }
+          if (node.scrollHeight > node.clientHeight + 1 && !node.classList.contains('scroll-pane')) {
+            cropped.push(`${label} hides ${node.scrollHeight - node.clientHeight}px with nothing to say so`);
           }
         }
         const text = (node.textContent ?? '').trim();
@@ -252,7 +262,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
         outsideTheFrame: [...new Set(outside)],
         overprinted: [...new Set(overprinted)],
       };
-    }, SCROLLS);
+    });
 
     expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
     expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
