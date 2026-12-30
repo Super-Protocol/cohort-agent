@@ -1,0 +1,24 @@
+{
+  "version": "0.1.8",
+  "organization": "pharma",
+  "author": "Privacy Officer",
+  "approvedBy": "Privacy Officer",
+  "approvedAt": "2026-12-30T13:45:26.041Z",
+  "cedarLangVersion": "4.7",
+  "mappingVersion": 1,
+  "files": [
+    {
+      "path": "boundary.cedar",
+      "sha256": "sha256/Y4HdrJ4TvhLHOo8keSmzMu8H5MqDxDeWUGh-9RnGOeo"
+    },
+    {
+      "path": "entities.json",
+      "sha256": "sha256/DFjYb_y6Y4Kshu-1vZyb1LPooXZRc10zqWabvu8dgvI"
+    },
+    {
+      "path": "schema.cedarschema",
+      "sha256": "sha256/CJUVLR1qSo56KGZnLyXKc50LmTq5xY1z5zJAOz58ZQ0"
+    }
+  ],
+  "meaningHash": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+}
