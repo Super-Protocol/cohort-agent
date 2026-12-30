@@ -107,33 +107,82 @@ export function receiptGroupsOf(
  *
  * So the fact is recovered from the stream itself and nothing else: inside a
  * **run of consecutive `handshake.outcome` receipts naming the same peer**,
- * every refusal but the last was asked again, and the run's last receipt is what
- * it ended in. The run is what bounds the claim: the stream is ordered by
- * receipt time and a later outcome for another peer closes the run, so this can
- * never report the end of one conversation as the end of another. Where two
- * peers' handshakes interleave, runs are shorter and fewer refusals are marked —
- * the failure is a fact withheld, never a fact invented.
+ * every refusal before the run's **final attempt** was asked again, and the
+ * run's last receipt is what it ended in. The run is what bounds the claim: the
+ * stream is ordered by receipt time and a later outcome for another peer closes
+ * the run, so this can never report the end of one conversation as the end of
+ * another.
+ *
+ * The final *attempt* and not the final *receipt*, because one attempt writes
+ * **two** of them: the peer verifier's own refusal, with the bare stage, and the
+ * node's outcome, with the prefixed one. Reading the last receipt as the last
+ * word marked the other half of a run-ending refusal as "asked again" about
+ * itself — on the recording that put `asked again · ended BLOCKED` on one of
+ * Laboratory C's two `version not approved` rows, which is a fact invented (CTO,
+ * 2026-12-30). So the final attempt is the suffix of the run that says what the
+ * last receipt says — same outcome, same stage once normalised — and nothing in
+ * it is marked, in whichever order the pair landed: the two are written in the
+ * same microsecond and the stream breaks the tie by span id, so neither spelling
+ * is reliably first.
+ *
+ * Every failure of this rule withholds a fact rather than inventing one. Two
+ * peers' handshakes interleaving makes runs shorter and marks fewer refusals; a
+ * run whose attempts all stopped at the same stage and ended there too is one
+ * long final attempt and marks none of them.
  *
  * A receipt naming no peer takes part in no run. The pack has no display name
  * for that hostname (`SessionReceipt.peer`), so "the same peer" is a question
  * this screen cannot answer about it.
  */
-function retriedRefusalsOf(receipts: readonly SessionReceipt[]): Map<string, string> {
+function retriedRefusalsOf(receipts: readonly SessionReceipt[]): Map<string, Outcome> {
   const outcomes = receipts.filter(
-    (receipt) => receipt.name === 'handshake.outcome' && receipt.peer !== undefined && receipt.outcome !== undefined,
+    (receipt): receipt is DecidedReceipt =>
+      receipt.name === 'handshake.outcome' && receipt.peer !== undefined && receipt.outcome !== undefined,
   );
-  const retried = new Map<string, string>();
+  const retried = new Map<string, Outcome>();
   for (let start = 0; start < outcomes.length; ) {
     let end = start;
     while (end + 1 < outcomes.length && outcomes[end + 1].peer === outcomes[start].peer) end += 1;
-    const ended = outcomes[end].outcome;
-    for (let index = start; index < end; index += 1) {
-      const receipt = outcomes[index];
-      if (ended !== undefined && REFUSALS.has(receipt.outcome ?? '')) retried.set(receipt.spanId, ended);
+    const last = outcomes[end];
+    /* Back to the first receipt of the final attempt: everything that says what
+       the last receipt says is that same attempt, written by both halves of the
+       handshake. */
+    let attempt = end;
+    while (attempt > start && saysTheSame(outcomes[attempt - 1], last)) attempt -= 1;
+    for (let index = start; index < attempt; index += 1) {
+      if (REFUSALS.has(outcomes[index].outcome)) retried.set(outcomes[index].spanId, last.outcome);
     }
     start = end + 1;
   }
   return retried;
+}
+
+/** A `handshake.outcome` receipt that names a peer and carries a decision. */
+type DecidedReceipt = SessionReceipt & { peer: string; outcome: Outcome };
+
+/**
+ * Whether two outcome receipts of one peer record the same thing.
+ *
+ * The stage decides it together with the outcome, and in its bare spelling: the
+ * two receipts of one attempt differ in exactly that prefix. A receipt carrying
+ * no stage at all — an older node — compares equal to another that carries none,
+ * which folds the two into one attempt and marks neither: the conservative
+ * answer, and the only one available without the fact.
+ */
+function saysTheSame(receipt: DecidedReceipt, other: DecidedReceipt): boolean {
+  return receipt.outcome === other.outcome && bareStageOf(receipt.stage) === bareStageOf(other.stage);
+}
+
+/**
+ * A stage in the one spelling both halves of a handshake agree on.
+ *
+ * `attestation.digest` off the node's outcome and `digest` off the peer
+ * verifier's refusal are the same stage, the way `stepOfStage` reads them as the
+ * same check on the Session Room.
+ */
+function bareStageOf(stage?: string): string {
+  if (stage === undefined) return '';
+  return stage.startsWith('attestation.') ? stage.slice('attestation.'.length) : stage;
 }
 
 /**
@@ -141,9 +190,26 @@ function retriedRefusalsOf(receipts: readonly SessionReceipt[]): Map<string, str
  *
  * `ERROR` is not among them: it is never rendered as a decision (ADR-001 item 5),
  * and a row that reported it as a refusal that was later admitted would be this
- * screen deciding that a handshake which could not finish had an outcome.
+ * screen deciding that a handshake which could not finish had an outcome. A run
+ * that *ends* in one says only that its refusals were asked again — see
+ * `retriedNoteOf`.
  */
 const REFUSALS = new Set<string>(['BLOCKED', 'DECLINED']);
+
+/**
+ * What the mark on a retried refusal says.
+ *
+ * The ending is named where it is a decision, and withheld where it is not: a
+ * run that ends in `ERROR` ends in a handshake that could not finish, and
+ * `ended ERROR` would be this screen rendering as a decision the one outcome
+ * that never is (ADR-001 item 5). That the refusal was asked again is still a
+ * fact the stream carries, and it is still the fact the row is unreadable
+ * without.
+ */
+function retriedNoteOf(ended: Outcome): string {
+  if (ended === 'ERROR') return product.receipts.retriedOnly;
+  return fill(product.receipts.retried, { outcome: ended });
+}
 
 /** One optional field, present only where there is a value for it. */
 function pick<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
@@ -156,7 +222,7 @@ function receiptSpanOf(
   self: string,
   peers: readonly PeerHandshake[],
   /** The outcome the run of asks ended in, where this refusal was asked again. */
-  retriedEndedAs: string | undefined,
+  retriedEndedAs: Outcome | undefined,
 ): ReceiptSpan {
   const peer = receipt.peer === undefined ? undefined : peers.find((candidate) => candidate.peer.name === receipt.peer);
   return {
@@ -169,10 +235,7 @@ function receiptSpanOf(
     ...(receipt.name === 'handshake.outcome' && peer !== undefined
       ? { checks: checkStatesOf(peer.steps, peer.outcome) }
       : {}),
-    ...pick(
-      'retried',
-      retriedEndedAs === undefined ? undefined : fill(product.receipts.retried, { outcome: retriedEndedAs }),
-    ),
+    ...pick('retried', retriedEndedAs === undefined ? undefined : retriedNoteOf(retriedEndedAs)),
   };
 }
 
@@ -207,15 +270,14 @@ function detailOf(receipt: SessionReceipt, self: string): string {
  * that is not an outcome — because the stage is the node's and this file does not
  * supply a missing one.
  *
- * Both spellings resolve to the same phrase, the way `stepOfStage` resolves them
- * to the same check on the Session Room: the verifier writes `digest` on its own
- * refusal and the node writes `attestation.digest` on the outcome, and a screen
- * that read one of them as unrecognised would report a digest refusal twice,
- * once in words and once as a raw stage name.
+ * Both spellings resolve to the same phrase (`bareStageOf`): the verifier writes
+ * `digest` on its own refusal and the node writes `attestation.digest` on the
+ * outcome, and a screen that read one of them as unrecognised would report a
+ * digest refusal twice, once in words and once as a raw stage name.
  */
 function refusalStageOf(receipt: SessionReceipt): string | undefined {
   if (receipt.stage === undefined || receipt.outcome === undefined || receipt.outcome === 'ADMITTED') return undefined;
-  const bare = receipt.stage.startsWith('attestation.') ? receipt.stage.slice('attestation.'.length) : receipt.stage;
+  const bare = bareStageOf(receipt.stage);
   /* `hasOwn` rather than a plain lookup, for the same reason `verifyChecksOf`
      uses it: the stage comes off a document the node served, and `constructor`
      or `toString` would otherwise read a member of `Object.prototype` as this

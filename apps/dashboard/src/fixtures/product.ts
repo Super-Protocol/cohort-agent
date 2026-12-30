@@ -501,50 +501,50 @@ export const verifyChecksIncomplete: VerifyCheck[] = verifyChecks.map((check) =>
  * exercising it (`receiptGroupsOf`).
  */
 export const retriedSessionReceipts: SessionReceipt[] = [
-  // One attempt is two receipts: the verifier's refusal and the node's outcome.
-  ...[0, 1, 2].flatMap((index): SessionReceipt[] => [
-    {
-      spanId: `r${index}a`,
-      name: 'handshake.outcome',
-      at: `2026-12-30T15:25:4${index}Z`,
-      peer: 'Laboratory A',
-      outcome: 'BLOCKED',
-      stage: 'tls-pin',
-    },
-    {
-      spanId: `r${index}b`,
-      name: 'handshake.outcome',
-      at: `2026-12-30T15:25:4${index}Z`,
-      peer: 'Laboratory A',
-      outcome: 'BLOCKED',
-      stage: 'attestation.tls-pin',
-    },
-  ]),
+  /* One attempt is two receipts and the order of the pair is not fixed: both are
+     written in the same microsecond and the stream breaks the tie by span id, so
+     Laboratory A's pairs land prefixed-first on the recording and Laboratory C's
+     land bare-first. The fixture carries both orders, because a rule that reads
+     the last receipt as the last word is only wrong in one of them. */
+  ...attempt(0, 'Laboratory A', '15:25:40', 'tls-pin', 'prefixed-first'),
+  ...attempt(1, 'Laboratory A', '15:25:45', 'tls-pin', 'prefixed-first'),
+  ...attempt(2, 'Laboratory A', '15:25:50', 'tls-pin', 'prefixed-first'),
   {
-    spanId: 'r4',
+    spanId: 'r3',
     name: 'handshake.outcome',
     at: '2026-12-30T15:25:58Z',
     peer: 'Laboratory A',
     outcome: 'ADMITTED',
     stage: 'boundary.admitted',
   },
-  ...repeat(2, (index) => ({
-    spanId: `r5${index}`,
-    name: 'handshake.outcome',
-    at: `2026-12-30T15:26:0${index}Z`,
-    peer: 'Laboratory C',
-    outcome: 'BLOCKED' as const,
-    stage: 'attestation.tls-pin',
-  })),
-  {
-    spanId: 'r6',
-    name: 'handshake.outcome',
-    at: '2026-12-30T15:26:39Z',
-    peer: 'Laboratory C',
-    outcome: 'BLOCKED',
-    stage: 'attestation.digest',
-  },
+  ...attempt(4, 'Laboratory C', '15:26:03', 'tls-pin', 'bare-first'),
+  ...attempt(5, 'Laboratory C', '15:26:08', 'tls-pin', 'bare-first'),
+  /* The attempt the arc is built on: the evidence was read this time and the
+     version it attests to is one nobody approved. Two receipts, like every other
+     attempt — the shape that hid SUP-1363's first rule, which marked the first
+     of them as "asked again" about its own twin. */
+  ...attempt(6, 'Laboratory C', '15:26:39', 'digest', 'bare-first'),
 ];
+
+/**
+ * One handshake attempt, as the two halves of a handshake record a refusal.
+ *
+ * The peer verifier writes its own `handshake.outcome` with the bare stage and
+ * the node writes one with the prefixed name; `order` is which of them the
+ * stream's tie-break put first.
+ */
+function attempt(
+  index: number,
+  peer: string,
+  at: string,
+  stage: string,
+  order: 'bare-first' | 'prefixed-first',
+): SessionReceipt[] {
+  const base = { name: 'handshake.outcome', at: `2026-12-30T${at}Z`, peer, outcome: 'BLOCKED' } as const;
+  const bare = { ...base, spanId: `r${index}-verifier`, stage };
+  const prefixed = { ...base, spanId: `r${index}-node`, stage: `attestation.${stage}` };
+  return order === 'bare-first' ? [bare, prefixed] : [prefixed, bare];
+}
 
 export const receiptGroups: ReceiptGroup[] = [
   {

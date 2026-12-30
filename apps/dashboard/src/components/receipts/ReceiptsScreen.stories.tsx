@@ -406,19 +406,27 @@ export const NoVerifyRun: Story = {
  */
 const RETRIED = {
   groups: receiptGroupsOf(retriedSessionReceipts, { self: 'Clinic', peers: [], spans: [] }),
-  selectedId: 'r0a',
+  selectedId: 'r0-node',
 } satisfies Partial<React.ComponentProps<typeof ReceiptsScreen>>;
 
-/** Every superseded refusal says so, and the one that stood says nothing. */
+/** Every superseded refusal says so, and the attempt that stood says nothing. */
 async function expectRetriesLegible({ canvasElement }: { canvasElement: HTMLElement }) {
   const canvas = within(canvasElement);
   const admitted = fill(product.receipts.retried, { outcome: 'ADMITTED' });
   const blocked = fill(product.receipts.retried, { outcome: 'BLOCKED' });
+  // Three attempts against Laboratory A and two against Laboratory C, each of
+  // them two receipts, and every one of those receipts was asked again.
   await expect(canvas.getAllByText(admitted)).toHaveLength(6);
-  await expect(canvas.getAllByText(blocked)).toHaveLength(2);
-  // The two refusals that stood, told apart by where each stopped.
-  await expect(canvas.getByText(product.receipts.stages.digest as string)).toBeVisible();
-  await expect(canvas.getAllByText(product.receipts.stages['tls-pin'] as string)).toHaveLength(8);
+  await expect(canvas.getAllByText(blocked)).toHaveLength(4);
+  await expect(canvas.getAllByText(product.receipts.stages['tls-pin'] as string)).toHaveLength(10);
+  /* The attempt that stood, told apart by where it stopped — and both of its
+     receipts unmarked, because the pair is one attempt and neither half of it
+     was asked again (SUP-1363, CTO 2026-12-30). */
+  const stood = canvas.getAllByText(product.receipts.stages.digest as string);
+  await expect(stood).toHaveLength(2);
+  for (const row of stood) {
+    await expect(row.parentElement?.childElementCount).toBe(1);
+  }
 }
 
 export const RetriedRefusals: Story = {

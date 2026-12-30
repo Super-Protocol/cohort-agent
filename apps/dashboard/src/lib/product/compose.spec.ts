@@ -213,6 +213,90 @@ describe('receiptGroupsOf', () => {
     expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined, undefined]);
   });
 
+  /**
+   * One attempt is two receipts — the peer verifier's refusal with the bare
+   * stage and the node's outcome with the prefixed one — so the last word of a
+   * run is its final *attempt* and not its final *receipt*. Reading the receipt
+   * marked the other half of a run-ending refusal as "asked again" about itself:
+   * on the recording, one of Laboratory C's two `version not approved` rows said
+   * `asked again · ended BLOCKED` about the one refusal the arc is built on (CTO,
+   * 2026-12-30).
+   */
+  it('leaves both receipts of a run-ending attempt unmarked, bare spelling first', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'digest' }),
+        receipt('handshake.outcome', { spanId: 'a4', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([
+      'asked again · ended BLOCKED',
+      'asked again · ended BLOCKED',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  /**
+   * And in the other order, which is the one the recording puts Laboratory A's
+   * pairs in: both are written in the same microsecond and the stream breaks the
+   * tie by span id, so neither spelling is reliably first.
+   */
+  it('leaves both receipts of a run-ending attempt unmarked, prefixed spelling first', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+        receipt('handshake.outcome', { spanId: 'a4', peer: 'Lab C', outcome: 'BLOCKED', stage: 'digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([
+      'asked again · ended BLOCKED',
+      'asked again · ended BLOCKED',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  /**
+   * The rule's own failure, and it withholds rather than invents: where every
+   * attempt of a run stopped at the same stage and the run ended there too, the
+   * whole run reads as one long final attempt and nothing in it is marked. The
+   * stream carries nothing that would tell those attempts apart.
+   */
+  it('marks nothing in a run whose every attempt stopped at the same stage', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined, undefined]);
+  });
+
+  /**
+   * A run that ends in `ERROR` ends in a handshake that could not finish, which
+   * is never rendered as a decision (ADR-001 item 5). The refusals before it were
+   * still asked again, and the mark says that and no more.
+   */
+  it('says a refusal was asked again without naming an ending that is not a decision', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab B', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab B', outcome: 'ERROR', stage: 'error.protocol' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual(['asked again', undefined]);
+  });
+
   /** ERROR is never rendered as a decision, so it is never rendered as a retried one. */
   it('does not call a handshake that could not finish a refusal', () => {
     const groups = receiptGroupsOf(

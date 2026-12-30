@@ -529,6 +529,14 @@ export const product = {
      * rows above an ADMITTED peer read as the retry they were.
      */
     retried: 'asked again · ended {outcome}',
+    /**
+     * The same mark where the run ended in `ERROR`.
+     *
+     * A handshake that could not finish is not a decision (ADR-001 item 5), so
+     * the ending is withheld and the fact the row is unreadable without — that
+     * this refusal was not the last word — is still said.
+     */
+    retriedOnly: 'asked again',
     selected: 'Selected receipt',
     selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
     worthTitle: 'What this receipt is worth',
