@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
+import { product } from '../../copy/product';
 import {
   eventsAt,
   eventsEarly,
@@ -68,6 +70,24 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /**
+ * The agent's conclusion is on the frame, with its caveat.
+ *
+ * Asserted on every act after the one it arrives in, because the defect was that
+ * it existed only in the `question` act: in a real run the agent concludes and
+ * the first handshake starts in the same instant, so the sentence the storyboard
+ * holds on for three seconds was caught in two of four sweep passes and was gone
+ * from the finished room (SUP-1341). The sentence comes from the board's own
+ * perimeter — the node's session state — and never from this file.
+ */
+const expectTheConclusion: NonNullable<Story['play']> = async ({ canvas, args }) => {
+  const conclusion = args.board.perimeter?.agentConclusion ?? '';
+  await expect(conclusion).not.toBe('');
+  await expect(canvas.getByText(conclusion)).toBeVisible();
+  await expect(canvas.getByText(product.agent.concluded)).toBeVisible();
+  await expect(canvas.getByText(product.agent.conclusionCaveat)).toBeVisible();
+};
+
+/**
  * Act 1, as it is built: the first moment of a session, before anyone has said
  * anything.
  *
@@ -120,6 +140,7 @@ export const Question: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 3: one question, three boundaries, three outcomes in one frame. */
@@ -130,6 +151,7 @@ export const Laboratories: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 4: the sealed exchange, with the count inside the clinic's wall only. */
@@ -140,6 +162,7 @@ export const Exchange: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Act 5: the answer, in the sponsor's perimeter. */
@@ -150,6 +173,7 @@ export const Answer: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** The laptop breakpoint: same composition, third tier of detail folded away. */
@@ -160,6 +184,7 @@ export const Laptop1440: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectTheConclusion,
 };
 
 /** Below the agreed minimum: a legitimate answer, not an error. */

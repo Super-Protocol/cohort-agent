@@ -236,6 +236,15 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
   if (!self) return <div />;
   const thinking = act === 'question';
   const working = act === 'question' || act === 'laboratories';
+  /* The agent's conclusion is session state, not a moment: once the node has
+     concluded, the sentence stays on the frame for the rest of the session and
+     in the finished room. Drawing it only while the act was `question` made it a
+     flicker — the agent concludes *because* it needs a laboratory, and the first
+     handshake moves the act on in the same instant, so the one node-authored
+     sentence in the product was on screen for less than a poll interval and gone
+     afterwards (SUP-1341). The three-second hold the storyboard wants is the
+     camera's to take, and this is what gives it something to hold. */
+  const conclusion = perimeter?.agentConclusion;
   const crossing = perimeter?.crossing ?? [];
   /* The sealed exchange states the round it is on, so the same count as a tile
      would be the screen saying one thing twice. */
@@ -261,10 +270,16 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
           titleClassName={thinking ? 'text-xl' : undefined}
         />
 
-        {thinking && perimeter?.agentConclusion ? (
+        {conclusion ? (
+          /* The hinge of the question scene at the scale the storyboard films;
+             the same sentence, in the body scale, once the frame is about the
+             laboratories, the exchange and the answer. It keeps its caveat in
+             every state, because no receipt carries the text of a model call. */
           <div className="grid gap-2 border-l-[3px] border-primary pl-4">
             <p className="text-eyebrow font-semibold uppercase text-primary">{product.agent.concluded}</p>
-            <p className="text-3xl leading-tight font-semibold tracking-tight">{perimeter.agentConclusion}</p>
+            <p className={cn('leading-tight font-semibold tracking-tight', thinking ? 'text-3xl' : 'text-lg')}>
+              {conclusion}
+            </p>
             <p className="text-xs text-faint-foreground">{product.agent.conclusionCaveat}</p>
           </div>
         ) : null}
