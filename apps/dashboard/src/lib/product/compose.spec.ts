@@ -136,14 +136,14 @@ describe('receiptGroupsOf', () => {
   });
 
   /** The receipt's own keys, `cohort.` prefix and all: that is what a reader re-hashes. */
-  it('classifies an attribute by its label and keeps the key verbatim', () => {
+  it('classifies an attribute by its value and keeps the key verbatim', () => {
     const [group] = receiptGroupsOf([receipt('handshake.outcome', { spanId: 'a1' })], {
       ...empty,
       spans: [
         span('a1', {
           attributes: [
             { label: 'cohort.outcome', value: 'ADMITTED' },
-            { label: 'cohort.exchange.hash', value: 'sha256/abc' },
+            { label: 'cohort.exchange.hash', value: 'sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI' },
             { label: 'cohort.peer.hostname', value: 'lab-a.example' },
             { label: 'cohort.stage', value: 'boundary.admitted' },
           ],
@@ -156,6 +156,60 @@ describe('receiptGroupsOf', () => {
       ['cohort.peer.hostname', 'text'],
       ['cohort.stage', 'text'],
     ]);
+  });
+
+  /**
+   * SUP-1349. `IDENTIFIER_LABEL` matched any key whose tail was `id`, so the
+   * boundary engine's `evaluation.id` — `clinic:responder:0`, the organization
+   * that ran the evaluation and the side it ran — was read as `sha256:`-style
+   * framing plus a hash: `clinic:` dropped, the rest cut and grouped in fours.
+   * The signed bytes carry the whole thing, and so does the screen.
+   */
+  it('renders an identifier a person wrote whole, not as a hash', () => {
+    const [group] = receiptGroupsOf([receipt('handshake.policy.evaluate', { spanId: 'a1' })], {
+      ...empty,
+      spans: [
+        span('a1', {
+          name: 'handshake.policy.evaluate',
+          attributes: [
+            { label: 'cohort.evaluation.id', value: 'clinic:responder:0' },
+            { label: 'cohort.session_id', value: 's-cohort' },
+            { label: 'cohort.agent.dataset_id', value: 'clinic-records' },
+            {
+              label: 'cohort.node.spiffe_id',
+              value: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(group.spans[0].attributes).toEqual([
+      { label: 'cohort.evaluation.id', value: 'clinic:responder:0', kind: 'text' },
+      { label: 'cohort.session_id', value: 's-cohort', kind: 'text' },
+      { label: 'cohort.agent.dataset_id', value: 'clinic-records', kind: 'text' },
+      {
+        label: 'cohort.node.spiffe_id',
+        value: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/6aebb6db0e35',
+        kind: 'text',
+      },
+    ]);
+  });
+
+  /** And a digest is still a digest under a key no label rule would have caught. */
+  it('shortens a digest whatever key it arrives under', () => {
+    const [group] = receiptGroupsOf([receipt('handshake.peer.identity', { spanId: 'a1' })], {
+      ...empty,
+      spans: [
+        span('a1', {
+          name: 'handshake.peer.identity',
+          attributes: [
+            { label: 'cohort.peer.identity_key_kid', value: 'wMrdlU1mUP7kUJl_gvHFM-7Dl0B2wQQ-rc_KCSPASqk' },
+            { label: 'cohort.token.chain_id', value: '525f32490834524d' },
+          ],
+        }),
+      ],
+    });
+    expect(group.spans[0].attributes?.map((attribute) => attribute.kind)).toEqual(['identifier', 'identifier']);
   });
 
   /** ERROR is never rendered as a decision (ADR-003), so it is never a badge. */

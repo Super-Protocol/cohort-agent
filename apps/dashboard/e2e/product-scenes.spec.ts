@@ -230,6 +230,24 @@ describe('the product surface on a live node', () => {
       .click();
     await page.getByText('cohort.outcome', { exact: true }).first().waitFor({ timeout: 30_000 });
     await page.getByText('cohort.exchange.hash', { exact: true }).first().waitFor();
+    // And a `handshake.policy.evaluate`, whose `cohort.evaluation.id` is the
+    // organization that ran the evaluation, the side it ran and the round —
+    // written by `packages/boundary/src/engine.ts` as `clinic:requester:0`. The
+    // one claim this column makes is that what is on it can be re-checked
+    // against the bundle, so the check is against the bundle: the screen read
+    // `clinic:` as `sha256:` framing, dropped it, and grouped the rest in fours
+    // like a hash (SUP-1349).
+    const signed = await signedEvaluationIds(stand);
+    expect(signed.size).toBeGreaterThan(0);
+    await page
+      .getByRole('button', { name: /handshake\.policy\.evaluate/ })
+      .first()
+      .click();
+    const evaluationId = page.getByText('cohort.evaluation.id', { exact: true }).first();
+    await evaluationId.waitFor({ timeout: 30_000 });
+    const shown = (await evaluationId.locator('xpath=following-sibling::dd[1]').innerText()).trim();
+    expect([...signed]).toContain(shown);
+
     // No verify report was handed to this deployment, so there is no verdict.
     await page.getByText(product.receipts.noRun).first().waitFor();
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
@@ -249,3 +267,43 @@ describe('the product surface on a live node', () => {
     await page.screenshot({ path: join(results, 'product-8-unreachable.png') });
   }, 120_000);
 });
+
+/**
+ * Every `cohort.evaluation.id` the session's signed bundle carries.
+ *
+ * Read off the node's own `/internal/receipts` — the same files the Receipts
+ * screen reads — and parsed here rather than through `src/server/bundle.ts`, so
+ * the expectation is the bytes themselves and not a second pass of the code the
+ * screen uses. A value on screen that is not in this set is a value the receipt
+ * does not carry.
+ */
+async function signedEvaluationIds(stand: Stand): Promise<Set<string>> {
+  const origin = stand.viewer.nodeOrigin;
+  const read = async <T>(path: string): Promise<T> =>
+    (await (await fetch(new URL(path, origin), { signal: AbortSignal.timeout(10_000) })).json()) as T;
+
+  const { sessions } = await read<{ sessions: string[] }>('/internal/receipts');
+  const base = `/internal/receipts/${encodeURIComponent(sessions[0] ?? '')}/`;
+  const manifest = await read<{ files: Record<string, string> }>(`${base}manifest.json`);
+
+  const ids = new Set<string>();
+  for (const file of Object.keys(manifest.files).filter((key) => key.startsWith('spans/'))) {
+    const request = await read<{
+      resourceSpans?: {
+        scopeSpans?: { spans?: { attributes?: { key?: string; value?: { stringValue?: string } }[] }[] }[];
+      }[];
+    }>(base + file);
+    for (const resourceSpan of request.resourceSpans ?? []) {
+      for (const scopeSpan of resourceSpan.scopeSpans ?? []) {
+        for (const span of scopeSpan.spans ?? []) {
+          for (const attribute of span.attributes ?? []) {
+            if (attribute.key === 'cohort.evaluation.id' && attribute.value?.stringValue !== undefined) {
+              ids.add(attribute.value.stringValue);
+            }
+          }
+        }
+      }
+    }
+  }
+  return ids;
+}
