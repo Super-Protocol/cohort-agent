@@ -9,7 +9,22 @@
 @source "../../src";
 @source "../../review";
 
-@custom-variant dark (&:is(.dark *));
+/* The `dark:` variant and the `.dark` token block below answer the same two
+   triggers, and they have to stay in step: a utility that only reacted to the
+   class would be invisible on a node whose reader never touches a class. */
+@custom-variant dark {
+  &:is(.dark *) {
+    @slot;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    /* The same shape as the token blocks: the reader's setting is the default,
+       and a `.light` subtree is how a page refuses it. */
+    &:is(:root:not(.light) *):not(.light, .light *) {
+      @slot;
+    }
+  }
+}
 
 /* ---------------------------------------------------------------------------
    Layer 1 — primitives.
@@ -113,8 +128,21 @@
 /* ---------------------------------------------------------------------------
    Layer 2 — semantic. Theme switching remaps this layer only.
    Light is the theme that gets filmed; dark is maintained in parallel.
+
+   Three selectors carry the switch, and nothing else in the application decides
+   a theme: `:root` / `.light` is light, `.dark` is dark, and the media block
+   after it is the default position of the switch — a deployed node follows the
+   reader's own system setting, because it is read by people we never meet
+   (SUP-1343). `.light` is how a page refuses that default: the recording pins
+   it through the browser (`colorScheme: 'light'` in `e2e/`), Storybook pins it
+   per frame, and the class form is there for anything that has to be certain.
    --------------------------------------------------------------------------- */
-:root {
+:root,
+.light {
+  /* The native half of a theme — scrollbars, form controls, the canvas behind
+     the document — is the UA's, and it only follows if the scheme is named. */
+  color-scheme: light;
+
   --background: var(--n-50);
   --foreground: var(--n-900);
   --surface-1: var(--n-0);
@@ -205,6 +233,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   --background: var(--n-950);
   --foreground: var(--n-50);
   --surface-1: var(--n-900);
@@ -276,6 +306,88 @@
   --terminal-ok: var(--green-400);
   --terminal-warn: var(--amber-400);
   --terminal-fail: var(--red-400);
+}
+
+/* The default position of the switch (SUP-1343). CSS has no way to apply one
+   declaration block under two conditions, so these are the declarations of
+   `.dark` above, repeated; `scripts/check-contrast.mjs` fails the design check
+   if the two ever stop being the same set. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+
+    --background: var(--n-950);
+    --foreground: var(--n-50);
+    --surface-1: var(--n-900);
+    --surface-2: var(--n-850);
+    --surface-3: var(--n-800);
+    --muted-foreground: oklch(0.702 0.012 255);
+    --faint-foreground: var(--n-400);
+    --border: var(--n-800);
+    --border-strong: var(--n-700);
+    --ring: var(--blue-400);
+
+    --primary: var(--blue-400);
+    --primary-foreground: var(--n-950);
+    --primary-surface: var(--blue-surface-dark);
+    --primary-border: var(--blue-border-dark);
+
+    --admitted: var(--green-400);
+    --admitted-surface: var(--green-surface-dark);
+    --admitted-border: var(--green-border-dark);
+
+    --declined: var(--amber-400);
+    --declined-surface: var(--amber-surface-dark);
+    --declined-border: var(--amber-border-dark);
+
+    --blocked: var(--red-400);
+    --blocked-surface: var(--red-surface-dark);
+    --blocked-border: var(--red-border-dark);
+
+    --synthetic: var(--violet-400);
+    --synthetic-surface: var(--violet-surface-dark);
+    --synthetic-border: var(--violet-border-dark);
+
+    --perimeter: var(--n-700);
+    --perimeter-surface: var(--n-850);
+    --channel: var(--blue-400);
+    --sealed: oklch(0.702 0.012 255);
+
+    --canvas: var(--n-980);
+    --canvas-grid: var(--n-800);
+    --floor: var(--n-900);
+    --floor-2: var(--n-850);
+    --wall: var(--n-600);
+    --wall-live: var(--blue-400);
+    --wall-declined: var(--amber-400);
+    --wall-blocked: var(--red-400);
+    --halo: color-mix(in oklab, var(--blue-400) 18%, transparent);
+    --channel-idle: var(--n-700);
+    --channel-glow: color-mix(in oklab, var(--blue-400) 35%, transparent);
+    --agent-core: var(--blue-400);
+    --agent-core-2: var(--blue-300);
+    --agent-ring: color-mix(in oklab, var(--blue-400) 28%, transparent);
+    --agent-glow: color-mix(in oklab, var(--blue-400) 42%, transparent);
+    --sealed-surface: var(--n-850);
+    --sealed-token: var(--n-700);
+
+    --palisade: var(--n-800);
+    --palisade-live: color-mix(in oklab, var(--blue-400) 15%, transparent);
+    --plinth: var(--n-800);
+
+    --document: var(--n-850);
+    --document-rule: var(--n-700);
+    --document-edge: var(--n-600);
+    --seal: var(--n-400);
+    --seal-verified: var(--green-400);
+
+    --terminal-background: oklch(0.128 0.01 255);
+    --terminal-foreground: var(--n-100);
+    --terminal-dim: var(--n-400);
+    --terminal-ok: var(--green-400);
+    --terminal-warn: var(--amber-400);
+    --terminal-fail: var(--red-400);
+  }
 }
 
 /* ---------------------------------------------------------------------------

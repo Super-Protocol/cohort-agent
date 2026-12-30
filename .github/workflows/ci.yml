@@ -43,6 +43,13 @@ jobs:
       - name: BUSL packages stay out of the service images
         run: ./.github/scripts/check-busl-closure.sh
 
+      # The images build from the sources inside the container, so an artifact
+      # left in the builder's working tree would end up in the image (SUP-1338).
+      # A fresh checkout has none, which is why this reads the two ignore files
+      # against each other rather than the tree.
+      - name: Generated artifacts stay out of the build context
+        run: ./.github/scripts/check-dockerignore.sh
+
       # The dashboard's `test` target mounts every story in a real Chromium and
       # checks it with axe (SUP-1249), and its end-to-end suite drives one. The
       # browser is pinned by the `playwright` version in the lockfile.

@@ -11,6 +11,11 @@
  *    SPIFFE ID carries (architecture section 6): the header, the node card and the
  *    passport then show literally the same string, which is what lets a viewer
  *    match them by eye.
+ *
+ * A **path** is not one of those kinds and is not shortened like one. A digest is
+ * identified by its head, a directory by its tail: cutting `verify`'s trust anchor
+ * to eight leading characters produces `/home/de`, which names nothing a reader can
+ * check (SUP-1336). `shortenPath()` keeps the end and drops the beginning instead.
  */
 
 export const PREFIX_LENGTH = {
@@ -31,6 +36,9 @@ export const PREFIX_LENGTH = {
 } as const;
 
 export type IdentifierKind = keyof typeof PREFIX_LENGTH;
+
+/** Everything the `Identifier` primitive renders: a shortened digest, or a path. */
+export type DisplayKind = IdentifierKind | 'path';
 
 const GROUP_SIZE = 4;
 /** Hair space. Groups digits without implying a separator character. */
@@ -57,8 +65,49 @@ export function shorten(value: string, kind: IdentifierKind): string {
   return groups.join(GROUP_SEPARATOR);
 }
 
-/** The props every shortened identifier is rendered with. */
-export function shortenedLabel(value: string, kind: IdentifierKind) {
+/**
+ * How long a path is allowed to be on screen, in characters.
+ *
+ * Wide enough for every anchor a chart mounts (`/etc/cohort-agent/anchor`) and for
+ * a working directory a person would recognise; a path longer than this keeps its
+ * end, where the directory's own name is.
+ */
+export const PATH_BUDGET = 32;
+
+/** Marks the segments `shortenPath()` dropped. One character, so it costs one. */
+const ELLIPSIS = '…';
+
+/**
+ * A filesystem path, shortened from the front.
+ *
+ * `/home/denis/qa/sup-1312/work/anchor` becomes `…/denis/qa/sup-1312/work/anchor`:
+ * whole segments are dropped from the head until the rest fits, because the head of
+ * a path says whose machine it was and the tail says which directory. A path that
+ * already fits is shown exactly as the report wrote it — no framing is stripped and
+ * no separator is added, so what is on screen is what `--trust` was given.
+ *
+ * A single final segment longer than the budget is cut rather than dropped: a
+ * truncated name is still the end of the path, and dropping it would leave an
+ * ellipsis standing for the whole value.
+ */
+export function shortenPath(value: string): string {
+  const path = value.trim();
+  if (path.length <= PATH_BUDGET) return path;
+  const segments = path.split('/').filter((segment) => segment.length > 0);
+  const kept: string[] = [];
+  for (const segment of [...segments].reverse()) {
+    const candidate = [segment, ...kept].join('/');
+    if (kept.length > 0 && `${ELLIPSIS}/${candidate}`.length > PATH_BUDGET) break;
+    kept.unshift(segment);
+  }
+  const tail = kept.join('/');
+  if (`${ELLIPSIS}/${tail}`.length <= PATH_BUDGET) return `${ELLIPSIS}/${tail}`;
+  return `${ELLIPSIS}${tail.slice(tail.length - (PATH_BUDGET - ELLIPSIS.length))}`;
+}
+
+/** The props every shortened value is rendered with: what is visible, and all of it. */
+export function shortenedLabel(value: string, kind: DisplayKind) {
+  if (kind === 'path') return { short: shortenPath(value), full: value.trim() };
   return {
     short: shorten(value, kind),
     full: normalizeDigest(value.trim()),

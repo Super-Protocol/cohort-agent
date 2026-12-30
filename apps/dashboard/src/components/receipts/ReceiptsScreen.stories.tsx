@@ -1,8 +1,36 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
 import { receiptGroups, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
 import { ReceiptsScreen } from './ReceiptsScreen';
 
-const ANCHOR = 'sha256:4b18e2c7d9a03f6158b2c7e4d9a60f3b58172c4e9d0a6b3f81c5d2e7a4b90c63';
+/**
+ * What `verify --json` puts in `trustAnchor`: the **directory** `--trust` was given,
+ * on the machine the run happened on. Never a digest — a story that supplied one is
+ * how `/home/de` reached a screenshot (SUP-1336).
+ */
+const ANCHOR = '/home/auditor/cohort-agent/recordings/2026-12-28/anchor';
+
+/**
+ * Every key and every value is inside its own cell, and the anchor still names the
+ * anchor.
+ *
+ * Both halves of SUP-1336 were a value drawn outside the box it was given: a receipt
+ * key wider than its column laid out over the value beside it, and the anchor cut to
+ * eight leading characters. `scrollWidth <= clientWidth` is the first; the anchor
+ * keeping the end of its path is the second.
+ */
+async function expectLegibleValues({ canvasElement }: { canvasElement: HTMLElement }) {
+  const cells = canvasElement.querySelectorAll<HTMLElement>('dt, dd');
+  expect(cells.length).toBeGreaterThan(0);
+  for (const cell of cells) {
+    expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+  }
+  const anchors = [...canvasElement.querySelectorAll<HTMLElement>(`button[title="${ANCHOR}"] code`)];
+  expect(anchors.length).toBeGreaterThan(0);
+  for (const anchor of anchors) {
+    expect(anchor.textContent?.endsWith('/anchor')).toBe(true);
+  }
+}
 
 function Stage({
   children,
@@ -25,7 +53,18 @@ const meta = {
   component: ReceiptsScreen,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Verified', 'Incomplete', 'NoVerifyRun', 'Laptop1440', 'NothingSelected', 'NothingYet'] },
+    review: {
+      order: [
+        'Verified',
+        'Incomplete',
+        'PolicyEvaluate',
+        'PolicyEvaluateLaptop1440',
+        'NoVerifyRun',
+        'Laptop1440',
+        'NothingSelected',
+        'NothingYet',
+      ],
+    },
     docs: {
       description: {
         component:
@@ -65,12 +104,41 @@ export const Incomplete: Story = {
   ),
 };
 
+/**
+ * The receipt that is on screen for most of the trail: `handshake.policy.evaluate`,
+ * whose `cohort.cedar.*` keys are the longest the product has. At both widths,
+ * because the one they were drawn over the value at was the narrower (SUP-1336).
+ * The keys stay verbatim — a reader lines them up against the signed bytes, so the
+ * screen may wrap one but may never shorten one.
+ */
+export const PolicyEvaluate: Story = {
+  args: { selectedId: 's5' },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: expectLegibleValues,
+};
+
+/** The same receipt in the narrower of the two widths, which is where it broke. */
+export const PolicyEvaluateLaptop1440: Story = {
+  args: { selectedId: 's5' },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: expectLegibleValues,
+};
+
 export const Laptop1440: Story = {
   render: (args) => (
     <Stage width={1440} height={900}>
       <ReceiptsScreen {...args} />
     </Stage>
   ),
+  play: expectLegibleValues,
 };
 
 /** Nothing selected: the detail column says what will fill it. */

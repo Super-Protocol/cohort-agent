@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
 import {
   eventsAt,
   eventsEarly,
@@ -160,6 +161,25 @@ export const Laptop1440: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  /**
+   * The rail is inside the room, at the one width where it was not (SUP-1340).
+   *
+   * The rail's columns are a third narrower here than at 1920, so sentences wrap
+   * to two lines, and `auto-cols-fr` gives every entry the height of the tallest
+   * one — a band sized for one-line entries put *every* receipt chip below the
+   * rail's own wall. This asserts the room gives the rail the height its entries
+   * need; `Room/Session timeline → Laptop` asserts the entries fit that height.
+   */
+  play: async ({ canvasElement }) => {
+    const rail = canvasElement.querySelector<HTMLElement>('section[aria-label]:has(ol)');
+    expect(rail).not.toBeNull();
+    const wall = (rail as HTMLElement).getBoundingClientRect();
+    const entries = (rail as HTMLElement).querySelectorAll('li');
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
+    }
+  },
 };
 
 /** Below the agreed minimum: a legitimate answer, not an error. */

@@ -22,7 +22,10 @@ const withThemes: Decorator = (Story, context) => {
       {frames.map((frame) => (
         <div
           key={frame}
-          className={frame === 'dark' ? 'dark' : undefined}
+          /* Both classes are named rather than only `dark`: on a machine whose
+             system asks for dark, the light frame would otherwise inherit the
+             media default from the preview's own document (SUP-1343). */
+          className={frame}
           data-theme={frame}
           style={{ background: 'var(--background)', color: 'var(--foreground)' }}
         >
