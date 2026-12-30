@@ -12,13 +12,13 @@ import {
   type Peer,
   PHARMA_BRIEF,
 } from '@cohort-agent/node/testing';
+import { FakePeer } from '@cohort-agent/peer-attestation/testing';
 /* The CLI's own assembly and its own anchor reader, from the package that owns
    both. A dev dependency: the BUSL gate is the production closure of a service
    image (`.github/scripts/check-busl-closure.sh` runs `pnpm --prod list`), and a
    test runner is not one — `e2e/screens-whole.spec.ts` already runs this CLI. */
 import { anchorPackFrom } from '@cohort-agent/verify/dist/verify/anchor.js';
 import { assembleBundle } from '@cohort-agent/verify/dist/verify/fetch.js';
-import { FakePeer } from '@cohort-agent/peer-attestation/testing';
 import { type Browser, type BrowserContext, chromium, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
