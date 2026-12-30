@@ -1,3 +1,4 @@
+import { ElsewhereNote } from '@/components/primitives/ElsewhereNote';
 import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { ReceiptDocument } from '@/components/primitives/ReceiptDocument';
@@ -59,12 +60,16 @@ export function ReceiptsScreen({
   /** Where the run's own transcript is, in the camera form the CLI printed it. */
   transcriptHref?: string;
   /**
-   * Why this screen cannot re-run verify. Its presence disables the action, and
-   * it is the honest answer: verify runs on a machine that was not part of the
-   * session, which is what makes its verdict worth anything.
+   * Why this screen cannot re-run verify. Its presence replaces the action with
+   * the sentence, on the frame (SUP-1344), and it is the honest answer: verify
+   * runs on a machine that was not part of the session, which is what makes its
+   * verdict worth anything.
    */
   rerunNote?: string;
-  /** Why the bundle is downloaded from the node. Its presence disables the action. */
+  /**
+   * Why the bundle is downloaded from the node. Its presence replaces the action
+   * with the sentence, on the frame (SUP-1344).
+   */
   downloadNote?: string;
   className?: string;
 }) {
@@ -97,22 +102,24 @@ export function ReceiptsScreen({
                 {product.receipts.verdict.transcript}
               </a>
             ) : null}
-            <button
-              type="button"
-              disabled={downloadNote !== undefined}
-              title={downloadNote}
-              className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold disabled:text-muted-foreground"
-            >
-              {product.receipts.verdict.download}
-            </button>
-            <button
-              type="button"
-              disabled={rerunNote !== undefined}
-              title={rerunNote}
-              className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground disabled:border-border-strong disabled:bg-surface-1 disabled:text-muted-foreground"
-            >
-              {product.receipts.verdict.rerun}
-            </button>
+            {/* Each action, or the sentence under the checks instead — never a
+                button whose only reason to exist is a tooltip (SUP-1344). */}
+            {downloadNote === undefined ? (
+              <button
+                type="button"
+                className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
+              >
+                {product.receipts.verdict.download}
+              </button>
+            ) : null}
+            {rerunNote === undefined ? (
+              <button
+                type="button"
+                className="flex h-9 items-center rounded-[0.5625rem] border border-primary bg-primary px-3.5 text-sm font-semibold text-primary-foreground"
+              >
+                {product.receipts.verdict.rerun}
+              </button>
+            ) : null}
           </div>
         </header>
 
@@ -126,7 +133,7 @@ export function ReceiptsScreen({
             <VerifyVerdict verdict={verdict} anchor={anchor} anchorNote={pinnedNote ?? ''} />
           )}
           <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
-            <Column label={product.receipts.checksTitle}>
+            <Column scrolls label={product.receipts.checksTitle}>
               {/* No run, no steps: the list of what verify checked is the run's, and
                   an empty list of ten ticks would be a screen inventing one. */}
               {checks.length === 0 ? (
@@ -137,11 +144,21 @@ export function ReceiptsScreen({
               ) : (
                 <CheckList checks={checks} className="min-h-0" />
               )}
-              <div className="mt-auto rounded-xl border border-border bg-surface-1 p-4">
-                <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
-                  {product.receipts.notCheckedTitle}
-                </p>
-                <p className="mt-2 text-sm text-muted-foreground">{product.receipts.notCheckedNote}</p>
+              {/* What this screen does not do, and where it is done instead —
+                  the column that is already about the reach of the proof. */}
+              <div className="mt-auto grid shrink-0 gap-3.5">
+                {rerunNote === undefined ? null : (
+                  <ElsewhereNote title={product.receipts.rerunTitle} note={rerunNote} />
+                )}
+                {downloadNote === undefined ? null : (
+                  <ElsewhereNote title={product.receipts.downloadTitle} note={downloadNote} />
+                )}
+                <div className="rounded-xl border border-border bg-surface-1 p-4">
+                  <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                    {product.receipts.notCheckedTitle}
+                  </p>
+                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.notCheckedNote}</p>
+                </div>
               </div>
             </Column>
 
