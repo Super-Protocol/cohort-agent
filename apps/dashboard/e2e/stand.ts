@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Cohort, type Peer } from '@cohort-agent/node/testing';
+import { Cohort, type CohortOptions, type Peer } from '@cohort-agent/node/testing';
 
 /**
  * A whole stand in one process: five real nodes and the dashboard that films them.
@@ -35,6 +35,16 @@ const dashboardRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export interface StandOptions {
   /** Organizations to stand up. The first is the one whose dashboard is served. */
   organizations: readonly string[];
+  /**
+   * What the cohort itself is given: datasets, study briefs, models.
+   *
+   * The arc past the first handshake needs them — a node with no dataset has no
+   * agent to run and a sponsor with no brief never opens a session — and they
+   * are the same corpora and the same stand-in model `apps/node`'s own
+   * end-to-end suites drive (`@cohort-agent/node/testing`). The model is the one
+   * thing standing in, because a test cannot predict a language model's prose.
+   */
+  cohort?: CohortOptions;
   /** The organization whose dashboard is served; defaults to the first. */
   viewer?: string;
   /** Organizations whose public status pages the board subscribes to. */
@@ -44,7 +54,7 @@ export interface StandOptions {
 }
 
 export async function startStand(options: StandOptions): Promise<Stand> {
-  const cohort = await Cohort.start([...options.organizations]);
+  const cohort = await Cohort.start([...options.organizations], options.cohort);
   const viewer = cohort.peer(options.viewer ?? options.organizations[0] ?? '');
 
   const port = await freePort();

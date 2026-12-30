@@ -48,7 +48,8 @@ describe('a board open across its node going away and coming back', () => {
   }, 120_000);
 
   it('leaves "node unreachable" on its own once the hostname serves again', async () => {
-    await page.goto(`${ingress.url}/`, { waitUntil: 'domcontentloaded' });
+    /* `/audit` since SUP-1312: `/` is the product surface now. */
+    await page.goto(`${ingress.url}/audit`, { waitUntil: 'domcontentloaded' });
 
     // A board: the node wrote `policy.loaded` at start-up, so the header is on
     // screen with the node's own session on it.

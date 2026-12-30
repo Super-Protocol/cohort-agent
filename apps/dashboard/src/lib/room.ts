@@ -19,6 +19,8 @@
  */
 import { product } from '@/copy/product';
 import type {
+  BoardAct,
+  BoardState,
   HandshakeStep,
   HandshakeStepId,
   Outcome,
@@ -36,6 +38,26 @@ export type ActId = 'opening' | 'question' | 'laboratories' | 'exchange' | 'answ
 
 /** The acts in order. The source of the future entries on the timeline. */
 export const ACTS: readonly ActId[] = ['opening', 'question', 'laboratories', 'exchange', 'answer', 'proof'];
+
+/**
+ * The board's act, as the Session Room names it.
+ *
+ * `BoardAct` is the audit board's vocabulary (SUP-1249) and `ActId` is the
+ * narration's (SUP-1311); the session is in one act and the two names for it are
+ * one mapping, here, so the frame and the rail cannot be told different things.
+ */
+const ACT_OF: Record<BoardAct, ActId> = {
+  organizations: 'opening',
+  question: 'question',
+  labs: 'laboratories',
+  exchange: 'exchange',
+  result: 'answer',
+  proof: 'proof',
+};
+
+export function actIdOf(act: BoardAct): ActId {
+  return ACT_OF[act];
+}
 
 /* -------------------------------------------------------------------- wire */
 
@@ -202,6 +224,82 @@ function fill(template: string, values: Record<string, string | number>): string
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => String(values[key] ?? whole));
 }
 
+/* ------------------------------------------------------------------- roles */
+
+/**
+ * The roles an organization pack carries, as `trust.boundary.role` spells them.
+ *
+ * The vocabulary is the pack's and not the screen's: every `pack.json` under
+ * `policies/` says `sponsor`, `clinic` and `laboratory`, and those are the only
+ * three values a node ever serves. The Session Room was written against
+ * `pharma` and `lab`, which no pack has ever held, so the sponsor's column and
+ * all three laboratory columns were empty against a real node (SUP-1312) — a
+ * fixture spelling can only be caught against the thing that produces the value.
+ */
+export const ROLE = { requester: 'sponsor', records: 'clinic', laboratory: 'laboratory' } as const;
+
+/** The organization that asked. One per session, and seen from outside. */
+export function isRequester(role: string): boolean {
+  return role === ROLE.requester;
+}
+
+/** An organization that may answer one. Three of them in the storyboard. */
+export function isLaboratory(role: string): boolean {
+  return role === ROLE.laboratory;
+}
+
+/**
+ * The line under an organization's name.
+ *
+ * Its role when the node has one — a peer's role reaches this node only through
+ * the peer's own published status, because a pack names its peers' hostnames and
+ * display names and nothing about what they are. Where it does not, the line is
+ * the **relation**, which the protocol does tell this node: who asked it, and
+ * who it asked. A board that filled the gap with "Sponsor" would be claiming a
+ * role nobody published.
+ */
+export function roleOf(role: string, relation: 'self' | 'asked-us' | 'we-asked'): string {
+  const known = product.roles[role];
+  if (known !== undefined) return known;
+  if (relation === 'asked-us') return product.room.roleAskedUs;
+  if (relation === 'we-asked') return product.room.roleWeAsked;
+  return role;
+}
+
+/* ------------------------------------------------------------ the agent */
+
+/**
+ * What this node's own agent is doing, in the act the session is in.
+ *
+ * Every act has its own line, including the first one. The mapper used to fall
+ * through to the answered pair for any act it had no branch for, so the opening
+ * frame — step 1 of 6, before a single handshake — read *"Answered: what left
+ * this perimeter was a range, and nothing else"* (SUP-1312). That is the screen
+ * asserting a result the node has not produced, which is the one thing this
+ * surface exists not to do.
+ *
+ * `answered` is the result document itself, not the act: a node reaches the
+ * answer act whenever a `CohortResult` crossed its boundary in either
+ * direction, and the side that *received* nothing — a laboratory runs the
+ * protocol and is sent no answer — has no result to speak of.
+ */
+export function agentActivityOf(
+  act: ActId,
+  { calls, answered }: { calls?: number; answered: boolean },
+): { title: string; detail: string } {
+  if (act === 'opening') return { title: product.agent.openingTitle, detail: product.agent.openingDetail };
+  if (act === 'question') {
+    return {
+      title: product.agent.readingTitle,
+      detail: calls === undefined ? product.agent.readingDetail : `${calls} ${product.agent.readingDetail}`,
+    };
+  }
+  if (act === 'laboratories') return { title: product.agent.askingTitle, detail: product.agent.askingDetail };
+  if (act === 'exchange') return { title: product.agent.exchangingTitle, detail: product.agent.exchangingDetail };
+  if (answered) return { title: product.agent.answeredTitle, detail: product.agent.answeredDetail };
+  return { title: product.agent.doneTitle, detail: product.agent.doneDetail };
+}
+
 /* ---------------------------------------------------------------- channels */
 
 /** What is drawn between two perimeters. Derived, never stored. */
@@ -273,7 +371,10 @@ export function reasonOf(peer: PeerHandshake, scope?: PassportScopeState['scope'
   }
 
   if (failed !== undefined && failed !== 'boundary') return product.outcome.blocked[failed];
-  return peer.diagnostic?.reason ?? product.outcome.blocked.digest;
+  /* No failed check on record, so there is no check to name. The one thing the
+     outcome itself says is that it stopped before anything moved — the version
+     line would be this screen picking a reason the receipts do not carry. */
+  return peer.diagnostic?.reason ?? product.outcome.blocked.boundary;
 }
 
 /* ----------------------------------------------------------------- display */
@@ -333,6 +434,14 @@ export interface ReceiptSpan {
   /** Rendered duration, or an em dash for a span with no meaningful one. */
   duration: string;
   attributes?: { label: string; value: string; kind?: 'text' | 'identifier' | 'outcome' }[];
+  /**
+   * The four checks of the handshake this receipt is the outcome of.
+   *
+   * Only ever this peer's own states, and absent when the screen does not have
+   * them: a strip of four passes under a BLOCKED outcome would be this surface
+   * asserting the opposite of the receipt it is drawn on (SUP-1312).
+   */
+  checks?: CheckState[];
 }
 
 export interface ReceiptGroup {
@@ -355,4 +464,38 @@ export interface BoundarySlot {
   effect: 'permit' | 'forbid';
   /** Cedar `@id` of the rule this value lives in. */
   source: string;
+}
+
+/**
+ * Everyone in the session: the organizations this node holds a pack entry for,
+ * plus every peer it has actually spoken to. `live` is an open channel, which is
+ * the only "is something happening with them" a node can honestly assert.
+ *
+ * It lives here rather than in the Session Room because two things count the
+ * same people — the chips on the top bar and the subtitle under the title — and
+ * two counts of one session would be two answers to one question.
+ */
+export function partiesOf(board: BoardState): { name: string; live: boolean }[] {
+  const seen = new Map<string, { name: string; live: boolean }>();
+  /* This node first, out of its own pack. An organization *card* waits for
+     somebody else's verification, so counting only cards left the node that is
+     on screen out of its own session: "Session s-clinic · 0 organizations"
+     with the Clinic drawn beside it (SUP-1312). A node is live when a channel
+     it opened or answered is open, which is the same claim its card would make
+     and the only one it can make for itself. */
+  if (board.self !== undefined) {
+    const live = board.requester?.outcome === 'ADMITTED' || board.peers.some((peer) => peer.outcome === 'ADMITTED');
+    seen.set(board.self.name, { name: board.self.name, live });
+  }
+  for (const node of board.organizations) seen.set(node.name, { name: node.name, live: node.channelEstablished });
+  if (board.requester !== undefined) {
+    seen.set(board.requester.peer.name, {
+      name: board.requester.peer.name,
+      live: board.requester.outcome === 'ADMITTED',
+    });
+  }
+  for (const peer of board.peers) {
+    seen.set(peer.peer.name, { name: peer.peer.name, live: peer.outcome === 'ADMITTED' });
+  }
+  return [...seen.values()];
 }

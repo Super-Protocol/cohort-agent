@@ -1,16 +1,27 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
+import { product } from '@/copy/product';
 import {
+  ACTS,
+  agentActivityOf,
   channelStateOf,
   checkStatesOf,
   failedCheckOf,
+  isLaboratory,
+  isRequester,
   markOf,
   NOT_STARTED,
+  partiesOf,
+  ROLE,
   reasonOf,
   type SessionReceipt,
   sessionEventsOf,
 } from './room';
-import type { HandshakeStep, PassportScopeState, PeerHandshake } from './session';
+import type { BoardState, HandshakeStep, PassportScopeState, PeerHandshake } from './session';
 
 const SCOPE: PassportScopeState['scope'] = {
   attributeClasses: ['biomarker'],
@@ -147,6 +158,28 @@ describe('reasonOf', () => {
     expect(reasonOf(odd, SCOPE)).toBe('policy set unavailable');
   });
 
+  /**
+   * A BLOCKED peer with no failed check on record (SUP-1312, carry-over from the
+   * review of PR #53). There is no check to name, so the only thing the outcome
+   * itself says is that it stopped — naming the version would be the screen
+   * picking a reason the receipts do not carry.
+   */
+  it('says only that it stopped when no check is on record for a BLOCKED peer', () => {
+    const blocked = peerOf({ outcome: 'BLOCKED', steps: [] });
+    expect(reasonOf(blocked, SCOPE)).toBe('Stopped before any data moved.');
+    expect(reasonOf(blocked, SCOPE)).not.toMatch(/version/i);
+  });
+
+  /** The engine's own line still wins over a sentence of ours when there is one. */
+  it('renders the engine line for a BLOCKED peer that recorded one', () => {
+    const blocked = peerOf({
+      outcome: 'BLOCKED',
+      steps: [],
+      diagnostic: { decision: false, reason: 'evidence bundle unavailable', policyIds: [], engineVersion: '4.5.1' },
+    });
+    expect(reasonOf(blocked, SCOPE)).toBe('evidence bundle unavailable');
+  });
+
   it('says only that a peer has a boundary before it has been contacted', () => {
     expect(reasonOf(peerOf({}))).toMatch(/boundary/i);
   });
@@ -258,5 +291,128 @@ describe('sessionEventsOf', () => {
   it('reads the time off the receipt and never off the browser', () => {
     const events = sessionEventsOf([receipt('7', 'policy.loaded')], 'opening');
     expect(events[0].at).toBe('20:39:07');
+  });
+});
+
+/**
+ * The roles, checked against the packs that produce them.
+ *
+ * The Session Room selected its columns by `pharma` and `lab`, which no
+ * organization pack has ever held: against a real node the sponsor's column and
+ * all three laboratory columns were empty, and every story passed (SUP-1312).
+ * A spelling can only be checked against the thing that writes it, so this reads
+ * the committed packs rather than a constant of ours.
+ */
+describe('the roles a pack carries', () => {
+  const policies = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../policies');
+
+  const roles = readdirSync(policies, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(policies, entry.name, 'pack.json'))
+    .map((path) => JSON.parse(readFileSync(path, 'utf8')) as { trust?: { boundary?: { role?: string } } })
+    .map((pack) => pack.trust?.boundary?.role)
+    .filter((role): role is string => role !== undefined);
+
+  it('has something to check', () => {
+    expect(roles.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('is the vocabulary the screen selects its columns by', () => {
+    for (const role of roles) expect(Object.values(ROLE)).toContain(role);
+  });
+
+  it('is the vocabulary the screen has a word for', () => {
+    for (const role of roles) expect(product.roles[role]).toBeTruthy();
+  });
+
+  it('tells the requester and the laboratories apart', () => {
+    expect(isRequester('sponsor')).toBe(true);
+    expect(isLaboratory('laboratory')).toBe(true);
+    expect(isRequester('laboratory')).toBe(false);
+    expect(isLaboratory('clinic')).toBe(false);
+  });
+});
+
+/**
+ * What the agent says it is doing, act by act.
+ *
+ * The mapper had no branch for the opening act and fell through to the answered
+ * pair, so the first frame of every session — step 1 of 6, before a single
+ * handshake — said a range had left the perimeter (SUP-1312). The cases below
+ * are one per act, because that fall-through is only visible as a gap in a list.
+ */
+describe('agentActivityOf', () => {
+  it('has its own line for every act, and none of them is another act’s', () => {
+    const lines = ACTS.map((act) => agentActivityOf(act, { answered: act === 'answer' || act === 'proof' }));
+    expect(new Set(lines.map((line) => line.title)).size).toBe(lines.length - 1);
+    for (const line of lines) {
+      expect(line.title).toBeTruthy();
+      expect(line.detail).toBeTruthy();
+    }
+  });
+
+  /** The frame a person sees first, and the claim it must not make. */
+  it('claims nothing about an answer before anything has happened', () => {
+    const opening = agentActivityOf('opening', { answered: false });
+    expect(opening.title).not.toMatch(/answer/i);
+    expect(opening.detail).not.toMatch(/range/i);
+    expect(opening.title).toMatch(/four checks/i);
+  });
+
+  /**
+   * A node reaches the answer act whenever a `CohortResult` crossed its
+   * boundary either way, and the side that received nothing — a laboratory runs
+   * the protocol and is sent no answer — has no result to speak of.
+   */
+  it('only says it answered when there is a result to say it about', () => {
+    for (const act of ['answer', 'proof'] as const) {
+      expect(agentActivityOf(act, { answered: true }).detail).toMatch(/range/i);
+      expect(agentActivityOf(act, { answered: false }).detail).not.toMatch(/range/i);
+    }
+  });
+
+  it('counts the model calls into the reading line when the node reports them', () => {
+    expect(agentActivityOf('question', { answered: false, calls: 86 }).detail).toMatch(/^86 /);
+    expect(agentActivityOf('question', { answered: false }).detail).not.toMatch(/^\d/);
+  });
+});
+
+/**
+ * Who is in the session, counted from the node's own pack first.
+ *
+ * An organization *card* waits for somebody else's verification, so a board
+ * built only from cards left the node that is on screen out of its own
+ * session — "Session s-clinic · 0 organizations" with the Clinic drawn beside
+ * it (SUP-1312).
+ */
+describe('partiesOf', () => {
+  const self = { name: 'Clinic', role: 'clinic', hostname: 'clinic.example', evidenceDigest: 'a', cloudBuild: 'b' };
+  const board = (extra: Partial<BoardState> = {}): BoardState =>
+    ({ header: {}, act: 'organizations', organizations: [], peers: [], self, ...extra }) as unknown as BoardState;
+
+  it('counts this node before anybody has verified it', () => {
+    expect(partiesOf(board())).toEqual([{ name: 'Clinic', live: false }]);
+  });
+
+  it('counts the organization that asked, whether or not it publishes a status', () => {
+    const requester = { peer: { name: 'Pharma' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    expect(partiesOf(board({ requester })).map((party) => party.name)).toEqual(['Clinic', 'Pharma']);
+  });
+
+  /** Live is an open channel, which is the only such claim a node can make for itself. */
+  it('is live once a channel it opened or answered is open', () => {
+    const admitted = { peer: { name: 'Lab A' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    expect(partiesOf(board({ peers: [admitted] }))[0]).toEqual({ name: 'Clinic', live: true });
+  });
+
+  it('names each organization once, however many ways it is in the session', () => {
+    const pharma = { peer: { name: 'Pharma' }, steps: [], outcome: 'ADMITTED' } as unknown as PeerHandshake;
+    const parties = partiesOf(
+      board({
+        requester: pharma,
+        organizations: [{ name: 'Pharma', channelEstablished: true }] as unknown as BoardState['organizations'],
+      }),
+    );
+    expect(parties.map((party) => party.name)).toEqual(['Clinic', 'Pharma']);
   });
 });

@@ -2,14 +2,21 @@ import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 
 /**
- * The signed Cedar set, exactly as it was loaded.
+ * The rule as the engine sees it.
  *
- * It is rendered as text and never re-formatted: the meaning hash covers these
- * characters, and a pretty-printer that changed one of them would show a policy
- * that is not the policy any peer agreed to. Highlighting is done by the reader
- * of this component, not by re-parsing — see the story.
+ * A policy set is several `.cedar` files and a reviewer reads each under its own
+ * name (CTO, 2026-12-29), so the pane is one scroll region with a file heading
+ * before each text. The text is the officer's own, comments included, exactly as
+ * the node loaded it — the sentence beside it is read out of the same set, and
+ * the two can be lined up character for character.
  */
-export function PolicySource({ source, className }: { source: string; className?: string }) {
+export function PolicySource({
+  files,
+  className,
+}: {
+  files: readonly { file: string; text: string }[];
+  className?: string;
+}) {
   return (
     <section className={cn('grid min-h-0 gap-3', className)}>
       <div>
@@ -22,9 +29,22 @@ export function PolicySource({ source, className }: { source: string; className?
         aria-label={product.console.sourceTitle}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll container reachable only by mouse fails axe scrollable-region-focusable
         tabIndex={0}
-        className="min-h-0 overflow-auto rounded-xl border border-border bg-surface-2 p-4"
+        className="grid min-h-0 content-start gap-4 overflow-auto rounded-xl border border-border bg-surface-2 p-4"
       >
-        <pre className="font-mono text-xs leading-5 text-muted-foreground">{source}</pre>
+        {files.map((file) => (
+          <div key={file.file} className="grid gap-1.5">
+            {/* Named, because a signature covers a set of files and a reviewer
+                checks each one of them under the name it was signed under. */}
+            <p className="font-mono text-xs font-semibold text-faint-foreground">{file.file}</p>
+            {/* Wrapped, not scrolled sideways: a line that runs past the right
+                edge reads as a cropped frame on camera. Wrapping is the pane's
+                and not the text's — the characters are the officer's, in the
+                order the signature covers, and nothing here re-formats them. */}
+            <pre className="font-mono text-xs leading-5 whitespace-pre-wrap break-words text-muted-foreground">
+              {file.text}
+            </pre>
+          </div>
+        ))}
       </div>
     </section>
   );

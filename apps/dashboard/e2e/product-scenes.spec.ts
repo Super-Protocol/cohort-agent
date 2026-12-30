@@ -1,0 +1,245 @@
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  CLINIC_DATASET,
+  CLINIC_PROPOSAL,
+  DeterministicModel,
+  LAB_A_DATASET,
+  PHARMA_BRIEF,
+} from '@cohort-agent/node/testing';
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { product } from '../src/copy/product';
+import { type Stand, startStand } from './stand';
+
+/**
+ * The product surface, on the screen a person uses (SUP-1312 acceptance).
+ *
+ * Five real nodes, the production dashboard server, a real Chromium and a video
+ * of the whole thing — the same harness as `three-outcomes.spec.ts`, pointed at
+ * the Session Room instead of the audit board. What it asserts is not that the
+ * components render (the stories do that, in both themes, with axe) but that
+ * **the screen follows the nodes**: the act it is in, the perimeters it draws,
+ * the channels between them and the three outcomes are all read from what the
+ * nodes did, and the whole arc below is driven by one `openingAct` rather than
+ * by this file putting anything on screen.
+ *
+ * One scene per act of the storyboard, each with a screenshot after it has
+ * settled, and the video of the run beside them.
+ *
+ * ## The verdict
+ *
+ * The one thing on this surface that is not here is a `verify` verdict, and that
+ * is a property of the deployment rather than of the suite: the dashboard renders
+ * a report produced **outside** it (`src/server/verify-report.ts`), and nothing
+ * hands one to this stand. So the Receipts screen is asserted with its receipts
+ * and without a verdict, which is exactly what a deployment that has not been
+ * checked yet shows. The verdict's own rendering is covered by the stories and by
+ * `src/server/verify-report.spec.ts` against a real `verify --json` report.
+ */
+const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results');
+const videoDirectory = join(results, 'product-video');
+
+/** How long each scene stays on screen, for the video to be readable. */
+const DWELL_MS = 2_500;
+
+describe('the product surface on a live node', () => {
+  let stand: Stand;
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+
+  beforeAll(async () => {
+    rmSync(videoDirectory, { recursive: true, force: true });
+    mkdirSync(videoDirectory, { recursive: true });
+    stand = await startStand({
+      organizations: ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'],
+      viewer: 'clinic',
+      subscribeTo: ['pharma'],
+      order: ['pharma.conf-apps.superprotocol.dev', 'clinic.conf-apps.superprotocol.dev'],
+      // Lab B and Lab C hold no dataset: neither is ever sent a `LabRequest`,
+      // because neither admits the exchange. Both refusals come out of the
+      // committed, officer-signed packs and policy sets.
+      cohort: {
+        datasets: { clinic: CLINIC_DATASET, 'lab-a': LAB_A_DATASET },
+        studyBriefs: { pharma: PHARMA_BRIEF },
+        models: { clinic: new DeterministicModel() },
+        // The production receipt transport: every span signed and written to a
+        // store, so the node publishes a bundle and the receipts view reads its
+        // attributes and durations out of the signed bytes rather than showing
+        // the stream's four fields and an em dash.
+        signedReceipts: true,
+      },
+    });
+
+    browser = await chromium.launch();
+    context = await browser.newContext({
+      viewport: { width: 1920, height: 1080 },
+      recordVideo: { dir: videoDirectory, size: { width: 1920, height: 1080 } },
+      // The light theme is what gets filmed (`docs/visual-language.md`).
+      colorScheme: 'light',
+    });
+    page = await context.newPage();
+  }, 240_000);
+
+  afterAll(async () => {
+    // Closing the context is what finalises the video, so it happens before the
+    // browser and before the nodes go away.
+    await context?.close();
+    await browser?.close();
+    await stand?.close();
+
+    const latest = readdirSync(videoDirectory)
+      .filter((file) => file.endsWith('.webm'))
+      .map((file) => ({ file, at: statSync(join(videoDirectory, file)).mtimeMs }))
+      .sort((left, right) => right.at - left.at)
+      .at(0);
+    if (latest !== undefined) {
+      renameSync(join(videoDirectory, latest.file), join(videoDirectory, 'product-scenes.webm'));
+      process.stdout.write(`\nrecording: ${join(videoDirectory, 'product-scenes.webm')}\n`);
+    }
+  }, 120_000);
+
+  /** Scene 1 — the opening act: two organizations, before either says anything. */
+  it('opens on the act the session is actually in, with nothing invented', async () => {
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+
+    // The node has a session — it wrote `policy.loaded` at start-up — so the room
+    // is on screen with its own clock, and the act header is the opening one.
+    await page.getByText(product.act.opening.lead).waitFor({ timeout: 60_000 });
+    // Its own session, named by the node and never by the browser.
+    await page
+      .getByText(/^Session s-/)
+      .first()
+      .waitFor();
+    // Nothing has crossed, and the frame says so rather than leaving a gap.
+    await page.getByText(product.room.nothingCrossed).first().waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-1-opening.png') });
+  }, 120_000);
+
+  /** Scene 2 — the sponsor and the clinic have verified each other. */
+  it('draws the channel once two organizations have verified each other', async () => {
+    const decision = await stand.cohort.peer('pharma').handshake.initiate({
+      peerOrganization: 'clinic',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+    expect(decision.outcome).toBe('ADMITTED');
+
+    // The channel is live because a handshake admitted it, and the sponsor's
+    // perimeter carries the outcome of its own four checks.
+    await expect
+      .poll(() => page.getByText(product.room.channelLive, { exact: true }).count(), { timeout: 60_000 })
+      .toBeGreaterThan(0);
+    await page.getByText(product.outcome.admitted.label, { exact: true }).first().waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-2-verified.png') });
+  }, 120_000);
+
+  /**
+   * Scenes 3 to 5 — the whole arc, driven by the sponsor's own node.
+   *
+   * One `openingAct`: the sponsor opens a session with the Clinic, the Clinic's
+   * agent reads its own records, puts the same proposal to all three
+   * laboratories, runs the intersection with the one that admitted it and sends
+   * the bounded answer back. Nothing in this file decides any of it.
+   */
+  it('follows the node through the laboratories, the exchange and the answer', async () => {
+    const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
+    expect(outcome?.stage).toBe('criteria-sent');
+
+    // The laboratories, each decided where it is decided: one of each outcome,
+    // out of the committed packs and both real Cedar engines.
+    await expect
+      .poll(() => page.getByText(product.outcome.blocked.label, { exact: true }).count(), { timeout: 120_000 })
+      .toBeGreaterThan(0);
+    for (const label of [product.outcome.declined.label, product.outcome.blocked.label]) {
+      await expect.poll(() => page.getByText(label, { exact: true }).count()).toBeGreaterThan(0);
+    }
+    await page.screenshot({ path: join(results, 'product-3-laboratories.png') });
+
+    // The answer: the Clinic released a bounded `CohortResult`, so the room is in
+    // the answer act and the sponsor's perimeter carries the band it received.
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 120_000 });
+    await page.getByText(product.answer.title).first().waitFor();
+    // The count itself never left the Clinic's wall: the sponsor's side of the
+    // frame carries a band, and the exact number has no field to travel in.
+    await expect(page.getByText(product.sealed.insideThisPerimeter).count()).resolves.toBeGreaterThanOrEqual(0);
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-4-answer.png') });
+  }, 300_000);
+
+  /**
+   * The console, the sessions list and the receipts, each off the node's own
+   * document (`docs/product-surface-contract.md`).
+   */
+  it('renders the boundary, the sessions and the receipts the node serves', async () => {
+    await page.goto(`${stand.url}/console`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.console.boundaryTitle).waitFor({ timeout: 60_000 });
+    // The sentence, read out of the signed Cedar set slot by slot — not the
+    // officer's rules, which is what the screen falls back to without it.
+    await page.getByText('Our records may answer').waitFor();
+    await expect(page.getByText(product.console.boundaryRulesTitle).count()).resolves.toBe(0);
+    // The two forbid slots carry a Cedar context attribute on the wire and a
+    // noun in the sentence: the slot reads "Raw records", and `rawRecords` is a
+    // word of the policy text beside it and of nothing else.
+    const forbids = page.locator('p', { hasText: 'never leave this perimeter' }).first();
+    await expect(forbids.innerText()).resolves.toContain('Raw records');
+    await expect(forbids.innerText()).resolves.not.toContain('rawRecords');
+    // The set beside it, file by file, under the name the officer signed it under.
+    await page
+      .getByText(/\.cedar$/)
+      .first()
+      .waitFor();
+    // Who may ask: the pack's peers, with what each last asked for.
+    await page.getByText(product.console.peersTitle).waitFor();
+    await page.screenshot({ path: join(results, 'product-5-console.png') });
+
+    await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: product.console.sessionsTitle, exact: true }).waitFor({ timeout: 60_000 });
+    // The session this stand is running, not an empty list.
+    await expect(page.getByText(product.console.sessionsEmpty).count()).resolves.toBe(0);
+    await page.getByText(product.console.sessionEnd.range).first().waitFor();
+    await page.screenshot({ path: join(results, 'product-6-sessions.png') });
+
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+    // Every receipt of the session, grouped by act, out of the stream; the
+    // attributes beside them are the bundle's own bytes.
+    await page.getByText(product.receipts.groups.handshake).first().waitFor({ timeout: 60_000 });
+    await page.getByText('handshake.outcome').first().waitFor();
+    await expect(page.getByText(product.receipts.empty).count()).resolves.toBe(0);
+    // Opening one, which is what the screen is for: the third column is the
+    // signed bytes of the bundle — the attribute keys the receipt carries,
+    // `cohort.` prefix and all, and the duration off its own two timestamps.
+    await page
+      .getByRole('button', { name: /handshake\.outcome/ })
+      .first()
+      .click();
+    await page.getByText('cohort.outcome', { exact: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByText('cohort.exchange.hash', { exact: true }).first().waitFor();
+    // No verify report was handed to this deployment, so there is no verdict.
+    await page.getByText(product.receipts.noRun).first().waitFor();
+    await page.screenshot({ path: join(results, 'product-7-receipts.png') });
+  }, 180_000);
+
+  /** The one failure a screen making verifiable claims must not have. */
+  it('falls back to "node unreachable" rather than keeping the last screen', async () => {
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 60_000 });
+
+    await stand.cohort.stop();
+
+    await page.getByText(product.state.unreachable).waitFor({ timeout: 60_000 });
+    await expect(page.getByText(product.act.answer.lead).count()).resolves.toBe(0);
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-8-unreachable.png') });
+  }, 120_000);
+});

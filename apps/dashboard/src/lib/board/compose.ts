@@ -13,6 +13,7 @@ import type {
   PeerHandshake,
   PerimeterState,
   PsiState,
+  SelfSummary,
   StepState,
 } from '@/lib/session';
 
@@ -89,7 +90,16 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
   const handshakes = latestPerPeer(
     own.handshakes.filter((handshake) => handshake.direction === 'outbound' && !asked.has(handshake.peerHostname)),
   );
+  // And the other side of that split: the organization that asked this one. The
+  // Session Room draws it as a perimeter of its own (SUP-1312), which the audit
+  // board never did, and it is the only party a node can place without knowing
+  // anybody's role — a pack names its peers and not what they are.
+  const inbound = latestPerPeer(own.handshakes.filter((handshake) => handshake.direction === 'inbound')).at(-1);
   const board: BoardState = {
+    // The node's own pack, which is the one thing it can state about itself. It
+    // is not an organization card: the card's claims are a peer's verification
+    // of this node, and this is only its name, its version and its boundary.
+    self: selfSummary(own),
     header: {
       sessionId: own.sessionId,
       startedAt: own.startedAt,
@@ -108,6 +118,7 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
     organizations,
     peers: handshakes.map((handshake) => peerHandshake(handshake, statuses, verdicts, own)),
   };
+  if (inbound !== undefined) board.requester = peerHandshake(inbound, statuses, verdicts, own);
 
   const perimeter = perimeterState(own);
   if (perimeter !== null) board.perimeter = perimeter;
@@ -168,6 +179,30 @@ function actOf(board: BoardState, own: NodeSessionState): BoardAct {
   if (board.peers.length > 0) return 'labs';
   if (board.perimeter !== undefined) return 'question';
   return 'organizations';
+}
+
+/**
+ * This node, as its own signed pack describes it.
+ *
+ * Every field is the node answering for itself — the identity in the pack and
+ * the policy set it loaded — and none of them is an attestation claim, which is
+ * why there is no verdict in it and no peer involved in building it.
+ */
+function selfSummary(own: NodeSessionState): SelfSummary {
+  const summary: SelfSummary = {
+    name: own.identity.displayName,
+    role: own.identity.role,
+    hostname: own.identity.hostname,
+    evidenceDigest: own.identity.evidenceDigest,
+    cloudBuild: own.identity.cloudBuild,
+  };
+  if (own.policy !== undefined) {
+    summary.policyHash = own.policy.hash;
+    summary.policyApprovedBy = own.policy.approvedBy;
+    summary.rules = own.policy.rules.map((rule) => ({ id: rule.id, text: rule.text, effect: rule.effect }));
+  }
+  if (own.identity.dataset !== null) summary.dataset = own.identity.dataset;
+  return summary;
 }
 
 /** A verdict and the node that reached it, which is what makes it a verification. */

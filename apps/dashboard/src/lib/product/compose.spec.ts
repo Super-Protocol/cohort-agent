@@ -1,0 +1,331 @@
+import type { ConsolePeer, SessionReceipt } from '@cohort-agent/schemas';
+import { describe, expect, it } from 'vitest';
+
+import type { BoardState, PeerHandshake } from '@/lib/session';
+import type { BundleSpan } from '@/server/bundle';
+import {
+  actGroupOf,
+  boundarySlotsOf,
+  elapsedOf,
+  formatDuration,
+  peerRowsOf,
+  peerRowsOfBoard,
+  receiptGroupsOf,
+  sessionSubtitleOf,
+  sessionSummariesOf,
+  verifyChecksOf,
+} from './compose';
+
+const receipt = (name: string, extra: Partial<SessionReceipt> = {}): SessionReceipt => ({
+  spanId: name.replace(/\W/g, ''),
+  name,
+  at: '2026-12-28T20:39:04.000Z',
+  ...extra,
+});
+
+const span = (spanId: string, extra: Partial<BundleSpan> = {}): BundleSpan => ({
+  spanId,
+  name: 'handshake.outcome',
+  startedAtMs: 1_000,
+  endedAtMs: 1_041,
+  attributes: [],
+  ...extra,
+});
+
+const peerOf = (name: string, peer: Partial<PeerHandshake> = {}): PeerHandshake =>
+  ({
+    peer: { name, role: 'laboratory', hostname: `${name}.example`, evidenceDigest: 'a'.repeat(64) },
+    steps: [],
+    ...peer,
+  }) as PeerHandshake;
+
+describe('actGroupOf', () => {
+  it('groups by the span name the node wrote, as a prefix rule', () => {
+    expect(actGroupOf('handshake.peer.tls')).toBe('handshake');
+    expect(actGroupOf('handshake.policy.evaluate')).toBe('handshake');
+    expect(actGroupOf('agent.model.call')).toBe('agent');
+    expect(actGroupOf('psi.run')).toBe('sealed');
+    expect(actGroupOf('egress.message')).toBe('crossed');
+  });
+
+  /** A span this release has never seen is filed, never dropped. */
+  it('files a span it does not know rather than losing it', () => {
+    expect(actGroupOf('agent.rehearsal')).toBe('agent');
+    expect(actGroupOf('policy.loaded')).toBe('other');
+    expect(actGroupOf('something.new')).toBe('other');
+  });
+});
+
+describe('receiptGroupsOf', () => {
+  const self = 'Clinic';
+  const empty = { self, peers: [], spans: [] };
+
+  it('keeps one row per receipt, in the order the node wrote them', () => {
+    const groups = receiptGroupsOf(
+      [receipt('agent.model.call'), receipt('agent.model.call', { spanId: 'c2' }), receipt('psi.run')],
+      empty,
+    );
+    expect(groups.map((group) => group.spans.length)).toEqual([2, 1]);
+  });
+
+  it('reads the detail line off the receipt and nothing else', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { peer: 'Lab A', outcome: 'ADMITTED' }),
+        receipt('egress.message', { peer: 'Pharma', schema: 'CohortCriteria', direction: 'in' }),
+        receipt('policy.loaded'),
+      ],
+      empty,
+    );
+    const details = groups.flatMap((group) => group.spans).map((row) => row.detail);
+    expect(details).toEqual(['Clinic → Lab A · ADMITTED', 'CohortCriteria · Pharma → Clinic', 'Clinic']);
+  });
+
+  /**
+   * The split the contract draws: the stream is the list and its order, the
+   * published bundle is where the signed bytes a reader can re-hash come from.
+   */
+  it('takes attributes and the duration from the bundle, by span id', () => {
+    const [group] = receiptGroupsOf([receipt('psi.run', { spanId: 'a9' })], {
+      ...empty,
+      spans: [
+        span('a9', {
+          name: 'psi.run',
+          startedAtMs: 10,
+          endedAtMs: 2_010,
+          attributes: [{ label: 'cohort.psi.protocol', value: 'ecdh-psi-p256' }],
+        }),
+      ],
+    });
+    expect(group.spans[0].duration).toBe('2 s');
+    expect(group.spans[0].attributes).toEqual([{ label: 'cohort.psi.protocol', value: 'ecdh-psi-p256', kind: 'text' }]);
+  });
+
+  /** A receipt whose signed form is not published yet has no attributes to show. */
+  it('renders a receipt the bundle has not got as an absence, not as a blank', () => {
+    const [group] = receiptGroupsOf([receipt('psi.run', { spanId: 'a9' })], empty);
+    expect(group.spans[0].duration).toBe('—');
+    expect(group.spans[0].attributes).toBeUndefined();
+  });
+
+  /**
+   * The whole reason the strip is data and not a constant: four passes drawn
+   * under a BLOCKED outcome would be this screen asserting the opposite of the
+   * receipt it is drawn on.
+   */
+  it('draws a handshake outcome’s four checks from that peer’s own steps', () => {
+    const blocked = peerOf('Lab C', {
+      outcome: 'BLOCKED',
+      steps: [
+        { id: 'evidence', state: 'pass' },
+        { id: 'chain', state: 'pass' },
+        { id: 'digest', state: 'fail' },
+        { id: 'boundary', state: 'skipped' },
+      ],
+    });
+    const [group] = receiptGroupsOf([receipt('handshake.outcome', { peer: 'Lab C', outcome: 'BLOCKED' })], {
+      ...empty,
+      peers: [blocked],
+    });
+    expect(group.spans[0].checks).toEqual(['pass', 'pass', 'fail', 'skipped']);
+  });
+
+  it('draws no strip at all for an outcome it has no peer for', () => {
+    const [group] = receiptGroupsOf([receipt('handshake.outcome', { peer: 'Lab D', outcome: 'ADMITTED' })], empty);
+    expect(group.spans[0].checks).toBeUndefined();
+  });
+
+  /** The receipt's own keys, `cohort.` prefix and all: that is what a reader re-hashes. */
+  it('classifies an attribute by its label and keeps the key verbatim', () => {
+    const [group] = receiptGroupsOf([receipt('handshake.outcome', { spanId: 'a1' })], {
+      ...empty,
+      spans: [
+        span('a1', {
+          attributes: [
+            { label: 'cohort.outcome', value: 'ADMITTED' },
+            { label: 'cohort.exchange.hash', value: 'sha256/abc' },
+            { label: 'cohort.peer.hostname', value: 'lab-a.example' },
+            { label: 'cohort.stage', value: 'boundary.admitted' },
+          ],
+        }),
+      ],
+    });
+    expect(group.spans[0].attributes?.map((attribute) => [attribute.label, attribute.kind])).toEqual([
+      ['cohort.outcome', 'outcome'],
+      ['cohort.exchange.hash', 'identifier'],
+      ['cohort.peer.hostname', 'text'],
+      ['cohort.stage', 'text'],
+    ]);
+  });
+
+  /** ERROR is never rendered as a decision (ADR-003), so it is never a badge. */
+  it('never renders an ERROR attribute as an outcome badge', () => {
+    const [group] = receiptGroupsOf([receipt('handshake.outcome', { spanId: 'a1' })], {
+      ...empty,
+      spans: [span('a1', { attributes: [{ label: 'cohort.outcome', value: 'ERROR' }] })],
+    });
+    expect(group.spans[0].attributes?.[0].kind).toBe('text');
+  });
+});
+
+describe('formatDuration', () => {
+  it('reads a duration the way the step took it', () => {
+    expect(formatDuration(41)).toBe('41 ms');
+    expect(formatDuration(2_000)).toBe('2 s');
+    expect(formatDuration(102_000)).toBe('1 m 42 s');
+  });
+
+  /** A step that took less than a millisecond did not take no time. */
+  it('never rounds a duration down to zero', () => {
+    expect(formatDuration(0.014)).toBe('< 1 ms');
+    expect(formatDuration()).toBe('—');
+  });
+});
+
+describe('verifyChecksOf', () => {
+  it('pairs each step id with this design’s sentence for it', () => {
+    const [check] = verifyChecksOf([{ id: 'manifest', state: 'pass' }]);
+    expect(check.text).toMatch(/manifest names/);
+  });
+
+  /** A CLI that gains a step reports it before this release has a line for it. */
+  it('renders a step id it has no sentence for by its id', () => {
+    const [check] = verifyChecksOf([{ id: 'anchor-freshness', state: 'unproven' }]);
+    expect(check.text).toBe('anchor-freshness');
+    expect(check.state).toBe('unproven');
+  });
+});
+
+describe('sessionSummariesOf', () => {
+  const base = {
+    id: 's-cohort',
+    participants: ['Pharma', 'Clinic'],
+    end: 'range' as const,
+    outcomes: { admitted: 2, declined: 1, blocked: 1 },
+    startedAt: '2026-12-28T20:39:04.000Z',
+  };
+
+  it('renders the start on the node’s clock and the length from both ends', () => {
+    const [session] = sessionSummariesOf([{ ...base, endedAt: '2026-12-28T20:43:42.000Z' }]);
+    expect(session.startedAt).toBe('28 Dec 2026, 20:39 UTC');
+    expect(session.duration).toBe('4 m 38 s');
+  });
+
+  /** An open session has an end it has not reached; nothing counts one to now. */
+  it('shows no duration for a session that is still open', () => {
+    const [session] = sessionSummariesOf([base]);
+    expect(session.duration).toBe('—');
+    expect(session.verdict).toBeUndefined();
+  });
+
+  /** The verdict is the report's, and only for the session the report covers. */
+  it('takes the verdict from a verify run over that same session', () => {
+    const verify = { sessionId: 's-cohort', verdict: 'VERIFIED' as const };
+    expect(sessionSummariesOf([base], verify)[0].verdict).toBe('VERIFIED');
+    expect(sessionSummariesOf([{ ...base, id: 'another' }], verify)[0].verdict).toBeUndefined();
+  });
+});
+
+describe('boundarySlotsOf', () => {
+  /**
+   * The node serves the Cedar context attribute the rule is keyed on, because a
+   * noun in that document would be English inside the measured node image.
+   */
+  it('gives the two forbid slots their noun and leaves every value alone', () => {
+    const slots = boundarySlotsOf([
+      { id: 'minimum', value: '10', effect: 'permit', source: 'clinic-aggregates' },
+      { id: 'raw', value: 'rawRecords', effect: 'forbid', source: 'clinic-no-raw-records' },
+      { id: 'free-text', value: 'freeText', effect: 'forbid', source: 'clinic-no-free-text' },
+    ]);
+    expect(slots.map((slot) => slot.value)).toEqual(['10', 'Raw records', 'free text']);
+    expect(slots[1].source).toBe('clinic-no-raw-records');
+  });
+});
+
+describe('peerRowsOf', () => {
+  const peer = (overrides: Partial<ConsolePeer> = {}): ConsolePeer =>
+    ({
+      organization: 'lab-a',
+      displayName: 'Lab A',
+      hostname: 'lab-a.example',
+      cloud: 'recording-cloud-2',
+      cloudBuild: 'api-6d36444',
+      approvedDigests: ['a'.repeat(64)],
+      ...overrides,
+    }) as ConsolePeer;
+
+  /** One row per peer the officer approved, whether or not it has been asked. */
+  it('shows an approved peer with no handshake yet, and no decision', () => {
+    const [row] = peerRowsOf([peer()]);
+    expect(row).toEqual({ name: 'Lab A', digest: 'a'.repeat(64) });
+  });
+
+  it('names the version this node observed, and marks one nobody approved', () => {
+    const [row] = peerRowsOf([peer({ observedDigest: 'b'.repeat(64), outcome: 'BLOCKED' })]);
+    expect(row.digest).toBe('b'.repeat(64));
+    expect(row.mismatch).toBe(true);
+    expect(row.outcome).toBe('BLOCKED');
+  });
+
+  /** ERROR is never a decision on this surface. */
+  it('leaves the decision empty for a handshake that could not finish', () => {
+    expect(peerRowsOf([peer({ outcome: 'ERROR' })])[0].outcome).toBeUndefined();
+  });
+
+  it('renders the last request out of the proposal this node admitted', () => {
+    const [row] = peerRowsOf([
+      peer({
+        lastRequest: {
+          outputKind: 'range',
+          minSampleSize: 10,
+          roundingWidth: 20,
+          attributeClasses: ['diagnosis', 'biomarker'],
+          rawRecords: false,
+          freeText: false,
+          purpose: 'cohort-feasibility',
+        },
+      }),
+    ]);
+    expect(row.request).toBe('range over diagnosis, biomarker, groups of 10+');
+  });
+});
+
+describe('peerRowsOfBoard', () => {
+  /** What the table can say when the console document is not served. */
+  it('is the peers this node has spoken to, and nothing the pack adds', () => {
+    const rows = peerRowsOfBoard([peerOf('Lab A', { outcome: 'ADMITTED' })]);
+    expect(rows).toEqual([{ name: 'Lab A', digest: 'a'.repeat(64), outcome: 'ADMITTED' }]);
+  });
+});
+
+describe('the session top bar', () => {
+  const board = {
+    header: {
+      sessionId: 's-cohort',
+      startedAt: '2026-12-28T20:39:04.000Z',
+      observedAt: '2026-12-28T20:41:27.000Z',
+      pinned: [],
+    },
+    act: 'question',
+    organizations: [],
+    peers: [],
+  } as unknown as BoardState;
+
+  it('carries only facts the node served', () => {
+    expect(sessionSubtitleOf(board, 5)).toBe('Session s-cohort · 5 organizations · opened 20:39:04 UTC');
+  });
+
+  it('counts one organization as one, not as 1', () => {
+    expect(sessionSubtitleOf(board, 1)).toContain('one organization');
+  });
+
+  /** The clock is the node's: two of its timestamps, never the browser's. */
+  it('reads the elapsed time off the node’s own two timestamps', () => {
+    expect(elapsedOf(board)).toBe('02:23');
+  });
+
+  it('shows no elapsed time for a node that has not said when it answered', () => {
+    const unanswered = { ...board, header: { ...board.header, observedAt: undefined } } as BoardState;
+    expect(elapsedOf(unanswered)).toBe('00:00');
+  });
+});

@@ -63,7 +63,16 @@ export async function readBoard(config: DashboardConfig, fetcher: typeof fetch =
   return { board: composeBoard(sources) };
 }
 
-async function readDocument<T>(
+/**
+ * One document, parsed, or `null`.
+ *
+ * Shared with the product surface's reads (`product-source.ts`): the rule that a
+ * document which did not arrive, or arrived malformed, is read as **absent** is
+ * the whole of the dashboard's error handling, and one spelling of it is what
+ * keeps the two surfaces from disagreeing about what "the node did not answer"
+ * means.
+ */
+export async function readDocument<T>(
   url: URL,
   parse: (value: unknown) => T,
   config: DashboardConfig,

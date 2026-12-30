@@ -57,9 +57,14 @@ describe('the three outcomes on a live board', () => {
 
   beforeAll(async () => {
     // A fresh directory each run: the video of a run that failed is not evidence
-    // for the next one, and the file this test publishes has a fixed name.
-    rmSync(results, { recursive: true, force: true });
+    // for the next one, and the file this test publishes has a fixed name. Only
+    // this spec's own files, though — `rmSync(results)` took the product
+    // surface's frames and video with it whenever the whole suite ran (SUP-1312).
+    rmSync(videoDirectory, { recursive: true, force: true });
     mkdirSync(videoDirectory, { recursive: true });
+    for (const frame of ['scene-0-waiting', 'scene-1-organizations', 'scene-3-three-outcomes', 'scene-x-unreachable']) {
+      rmSync(join(results, `${frame}.png`), { force: true });
+    }
     stand = await startStand({
       organizations: ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'],
       viewer: 'clinic',
@@ -98,7 +103,9 @@ describe('the three outcomes on a live board', () => {
   }, 120_000);
 
   it('shows no organization card before anything has been verified', async () => {
-    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    /* `/audit` since SUP-1312: the board this suite is about is the audit panel,
+       and `/` is the product surface now. Same node, same stream. */
+    await page.goto(`${stand.url}/audit`, { waitUntil: 'domcontentloaded' });
 
     // The session exists — the node wrote `policy.loaded` at start-up — so the
     // header is on screen with the node's own clock.

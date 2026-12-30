@@ -26,6 +26,14 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
         <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.timelineTitle}</h2>
         <p className="text-xs text-faint-foreground">{product.room.timelineHint}</p>
       </header>
+      {/* A rail with no receipt in it is a rail nothing has reached yet, and it
+          says so: an empty band under a session that has clearly happened is
+          the "cropped fragment" reading this design exists to remove. */}
+      {events.every((event) => event.state === 'next') ? (
+        <p className="text-sm text-muted-foreground">
+          {product.room.timelineEmpty} · <span className="text-faint-foreground">{product.room.timelineEmptyNote}</span>
+        </p>
+      ) : null}
       <ol className="relative grid min-h-0 flex-1 auto-cols-fr grid-flow-col">
         <span className="absolute top-3.5 right-3 left-3 h-0.5 bg-border" aria-hidden="true" />
         {/* A step that has not happened is quieter in weight and colour, never in

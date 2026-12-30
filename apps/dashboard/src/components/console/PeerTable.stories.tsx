@@ -1,14 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { requesterPeer } from '../../fixtures/product';
-import { admittedPeer, blockedPeer, declinedPeer, pendingPeer } from '../../fixtures/session';
+import { peerRows } from '../../fixtures/product';
 import { PeerTable } from './PeerTable';
-
-const REQUESTS: Record<string, string> = {
-  Pharma: 'Cohort count, range, groups of 10',
-  'Lab A': 'Sealed overlap count, groups of 10',
-  'Lab B': 'Counter-proposal: groups of 50',
-  'Lab C': 'Handshake, stopped at the version check',
-};
 
 const meta = {
   title: 'Console/Peer table',
@@ -21,7 +13,7 @@ const meta = {
       },
     },
   },
-  args: { peers: [requesterPeer, admittedPeer, declinedPeer, blockedPeer], requests: REQUESTS },
+  args: { peers: peerRows.slice(0, 4) },
 } satisfies Meta<typeof PeerTable>;
 
 export default meta;
@@ -35,9 +27,9 @@ export const Default: Story = {
   ),
 };
 
-/** A peer in the pack that has never been contacted. */
+/** A peer the officer approved and nobody has asked: no decision, no version observed. */
 export const WithUncontacted: Story = {
-  args: { peers: [requesterPeer, admittedPeer, pendingPeer], requests: REQUESTS },
+  args: { peers: peerRows },
   render: (args) => (
     <div className="max-w-5xl">
       <PeerTable {...args} />

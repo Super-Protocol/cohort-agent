@@ -27,7 +27,10 @@ export const FROZEN_NOW = new Date('2026-12-27T14:04:11Z');
 
 export const pharma: NodeSummary = {
   name: 'Pharma',
-  role: 'pharma',
+  /* The pack's own vocabulary (`trust.boundary.role`), not a spelling of this
+     file's: a fixture role no pack has ever held is a story rehearsing a screen
+     a node cannot drive, and `pharma` and `lab` were exactly that (SUP-1312). */
+  role: 'sponsor',
   hostname: 'pharma.conf-apps.superprotocol.dev',
   evidenceDigest: 'sha256:7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
   cloudBuild: CLOUD_BUILD,
@@ -78,7 +81,7 @@ function labNode(
   overrides: Partial<NodeSummary> & Pick<NodeSummary, 'name' | 'hostname' | 'evidenceDigest'>,
 ): NodeSummary {
   return {
-    role: 'lab',
+    role: 'laboratory',
     cloudBuild: CLOUD_BUILD,
     signerHardwareBound: true,
     evidenceFresh: true,
