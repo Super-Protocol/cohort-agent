@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
 import { CAMERA_COLUMNS, CAMERA_LINES, widthOf } from '../verify/brief.js';
-import { MARK, renderJson, renderText, type VerifyLine } from '../verify/render.js';
+import { cameraTextOf, MARK, renderJson, renderText, type VerifyLine } from '../verify/render.js';
 import type { VerifyReport } from '../verify/report.js';
 import { verifyBundle } from '../verify/verify.js';
 import { PASSPORT_RING, UNREADABLE_TIMESTAMP, writeBundle } from './fixtures/hostile.js';
@@ -85,6 +85,40 @@ describe('the camera form of every committed recording', () => {
  * where a fold has the most to do: a reader of a broken bundle came for what is wrong and for what
  * the run could not reach, and the camera form may abridge neither.
  */
+/**
+ * The claims of a defective bundle that have no line on the frame, which must be none.
+ *
+ * This is the one property the fold may not break, and the reason `abridged()` gives way in passes
+ * only: a reader of a NOT VERIFIED frame came for what is wrong and for what the run could not
+ * reach, so every `×` and every `!` finding with a camera wording of its own has to be on the
+ * frame. Derived from the findings through `cameraTextOf` — the question the renderer asks of each
+ * finding, asked again from the outside — rather than from a count, which a form that dropped half
+ * the failures would still satisfy.
+ *
+ * A finding whose `brief` is `false` is excluded because it declares that another finding's camera
+ * line carries the same claim; that the carrier is on the frame is the e2e suite's
+ * `foldedClaimsCarried`, over the bundles that actually fold.
+ */
+function claimsOffTheFrame(report: VerifyReport, camera: readonly VerifyLine[]): string[] {
+  const onTheFrame = new Set(camera.map((line) => line.text));
+  return report.steps
+    .flatMap((step) => step.findings)
+    .filter((finding) => finding.status !== 'ok')
+    .flatMap((finding) => {
+      const text = cameraTextOf(finding);
+      if (text === undefined || onTheFrame.has(text)) return [];
+      return [finding.line];
+    });
+}
+
+/** The `×` and `!` lines of the frame that are nobody's finding, which must be none. */
+function inventedOnTheFrame(report: VerifyReport, checks: readonly VerifyLine[]): string[] {
+  const wordings = new Set(
+    report.steps.flatMap((step) => step.findings.flatMap((finding) => cameraTextOf(finding) ?? [])),
+  );
+  return checks.filter((line) => !wordings.has(line.text)).map((line) => line.text);
+}
+
 describe('the camera form of a bundle built to break the reader', () => {
   const HOSTILE = { 'a ring of passports': PASSPORT_RING, 'an unreadable timestamp': UNREADABLE_TIMESTAMP };
 
@@ -96,10 +130,14 @@ describe('the camera form of a bundle built to break the reader', () => {
 
       expect(report.verdict, name).not.toBe('VERIFIED');
       expectTheFrame(camera, report, name);
-      // Nothing that is wrong and nothing the run could not reach is abridged away to make the frame.
-      const kept = (form: VerifyLine[]) => form.filter((line) => line.kind === 'fail' || line.kind === 'warn').length;
-      expect(kept(camera), name).toBeGreaterThan(0);
-      expect(kept(camera), name).toBeLessThanOrEqual(kept(lines));
+
+      // The frame says that something is wrong, and says it in the run's own words.
+      const checks = camera.filter((line) => line.kind === 'fail' || line.kind === 'warn');
+      expect(checks.length, name).toBeGreaterThan(0);
+      expect(claimsOffTheFrame(report, camera), name).toEqual([]);
+      expect(inventedOnTheFrame(report, checks), name).toEqual([]);
+      // The long form is the long form: every finding, in the order the steps ran.
+      expect(lines.length, name).toBeGreaterThanOrEqual(camera.length);
     },
     20_000,
   );
