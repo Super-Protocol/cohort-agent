@@ -151,6 +151,37 @@ Room selected its columns by roles no organization pack has ever carried, and th
 identifier on the console threw outside the tooltip provider the Storybook decorator supplies
 (SUP-1312).
 
+## The QA sweep
+
+`e2e/qa-sweep.spec.ts` is the sweep QA runs over the whole application (SUP-1314): every
+storyboard-v4 product scene and every screen a person opens, one theme and one viewport per run,
+with a video per scene, a screenshot per beat and a `findings.json` of everything it noticed but
+did not fail on. It is **off unless `QA_SWEEP=1`** — it is a QA run with its own artefacts, not a
+gate, and CI's `test-e2e` step is unchanged by it.
+
+The same file drives both places the application runs (`e2e/qa-target.ts`), so a cloud pass is not
+a fork of the host one:
+
+```bash
+# five real nodes here, the production build over them
+QA_SWEEP=1 QA_WIDTH=1920 QA_HEIGHT=1080 QA_THEME=light \
+  pnpm exec vitest run --project=e2e qa-sweep
+
+# the deployments, observed — /internal/* is loopback, so the sweep waits rather than drives
+QA_SWEEP=1 QA_TARGET=remote QA_BASE_URL=https://<board> QA_HOSTS=<host,host,…> \
+  QA_SESSION_ID=s-cohort QA_TRUST_DIR=<the anchor published for these deployments> \
+  pnpm exec vitest run --project=e2e qa-sweep
+```
+
+`QA_TRUST_DIR` is the anchor published for **the deployment set being swept**, not a
+constant: every deployment mints its own officer key, so `recordings/2026-12-28/anchor`
+verifies the 2026-12-28 recording and refuses any later set — correctly, with
+`trust section of … is signed by a key this anchor does not publish`.
+
+On both targets `verify` runs **outside** whatever it is checking — over a bundle assembled from
+the five gates on a stand, and over `verify --from <hosts>` on a deployment — because that is the
+claim the verdict screen makes. The full variable list is in the file's own header.
+
 Two rules this app is built on, and they are not style preferences:
 
 - **Nothing is drawn for the camera.** Every value on the screen comes from the node's own
