@@ -84,6 +84,14 @@
   --wall-width-strong: 3px;
   /* A channel is as thick as a wall is: the two are the same kind of line. */
   --channel-width: 3px;
+  /* How far apart the two ends of a cut channel stand. Wide enough to read as
+     a break at camera distance on a line a tenth of it thick, and narrow
+     enough that the two ends still read as one route that was severed. */
+  --channel-gap: 1.25rem;
+  /* Half the travelling envelope. The envelope is centred on the point it has
+     travelled to, so its lane starts and ends this far inside the line — which
+     is what keeps it whole at both ends instead of half over a wall. */
+  --envelope-half: 0.75rem;
 
   /* The palisade: the wall of a perimeter is one you can see through. Its step
      and its weight are tokens because the same wall is drawn at camera distance
@@ -561,9 +569,13 @@
     animation: check-ring var(--motion-ring) var(--ease-out) both;
   }
 
-  .channel-cut-mark {
-    border-top-width: var(--channel-width);
-    border-left-width: var(--channel-width);
+  /* One end of a cut channel. The break is drawn as absence: two segments stop
+     short of the middle and nothing at all is drawn between them.
+     The first version drew the top and left borders of a rotated square over an
+     unbroken line, and a chevron sitting on a continuous route reads as a bridge
+     with a kink in it rather than as a severed one (QA, SUP-1345). */
+  .channel-cut-end {
+    width: calc(50% - var(--channel-gap) / 2);
   }
 
   /* The plane the perimeters stand on. The grid is what makes it a place rather
@@ -626,10 +638,14 @@
 
   /* An envelope crossing a channel. The element is positioned on the line and
      moves along it; the distance is the line's own width, so one keyframe set
-     serves every channel length. */
+     serves every channel length.
+     The travel stops half an envelope short of each end, because the element is
+     centred on the point it has reached (`-translate-x-1/2`): running it from 0
+     to 100% put half of the 1.5 rem body outside the lane at both ends, and in
+     the answer frame the Clinic's wall cropped it (QA, SUP-1345). */
   @keyframes envelope-travel {
     from {
-      left: 0;
+      left: var(--envelope-half);
       opacity: 0;
     }
     12% {
@@ -639,7 +655,7 @@
       opacity: 1;
     }
     to {
-      left: 100%;
+      left: calc(100% - var(--envelope-half));
       opacity: 0;
     }
   }
