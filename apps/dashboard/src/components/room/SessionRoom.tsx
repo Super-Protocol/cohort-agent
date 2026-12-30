@@ -48,10 +48,35 @@ import { SessionTopBar } from './SessionTopBar';
  * the column widths change, and they animate (`act-transition`). That is what
  * removes the "cropped fragments" reading: nothing appears or disappears, the
  * attention moves.
+ *
+ * ## Before anyone has asked (SUP-1353)
+ *
+ * A node does not know who is about to ask it. So there is no sponsor to draw
+ * in the left-hand column at the first moment of a session, and a placeholder
+ * one would be the single invented thing on a screen whose whole claim is that
+ * it invents nothing. What the composition does instead is give that column's
+ * width back — the sponsor's perimeter and its lane go to zero and the node's
+ * own room and its pack take the space — and animate it open when the inbound
+ * handshake lands. That is a column-width change, which is the one thing an act
+ * is already allowed to do, so the opening act is now inside the act rules
+ * rather than two thirds of an empty frame (`product-1-opening.png`, SUP-1334).
  */
 const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
   variants: {
-    act: {
+    /**
+     * Which widths the band is on: one per act, plus the one layout that is not
+     * an act — nobody on the left yet.
+     *
+     * `awaited` keeps the five tracks and zeroes the first two, because the
+     * transition between two templates only interpolates when both name the
+     * same tracks in the same units. Its `60fr / 43fr` is the opening act's own
+     * `52 / 25` split widened in place: the node's room stays the widest thing
+     * on the frame and the laboratories its pack names get a column worth
+     * reading, and the 103fr total is unchanged so the act's `fr` stays the
+     * act's `fr`.
+     */
+    columns: {
+      awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_8rem_minmax(0,43fr)]',
       opening: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
       question: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
       laboratories: 'grid-cols-[minmax(0,22fr)_8rem_minmax(0,32fr)_8rem_minmax(0,49fr)]',
@@ -60,7 +85,7 @@ const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
       proof: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
     },
   },
-  defaultVariants: { act: 'question' },
+  defaultVariants: { columns: 'question' },
 });
 
 export interface SessionRoomProps {
@@ -132,9 +157,18 @@ export function SessionRoom({
           cropped one — so the rail keeps its 11 rem at both breakpoints and the
           laptop pays for it out of the perimeters, which scroll by design. */}
         <div className="@max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
-          <div className={band({ act })}>
+          <div className={band({ columns: requester === undefined ? 'awaited' : act })}>
             <RequesterColumn peer={requester} board={board} act={act} />
-            <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
+            {/* The sponsor's lane, and nothing in it until there is a sponsor:
+                a channel is a channel *to* somebody, and an idle line running
+                into an empty column says a peer is there. The lane clips only
+                while it is narrower than the label it carries, which is the
+                420 ms the band takes to open; at its 8 rem rest width nothing
+                is clipped and the live channel's glow reaches both walls as it
+                always has. */}
+            <div className="@container/lane @max-[7rem]/lane:overflow-hidden">
+              {requester ? <Channel state={channelStateOf(requester.outcome)} carrying={carryingOf(board)} /> : null}
+            </div>
             <SelfColumn self={self} board={board} act={act} />
             <div className="flex flex-col gap-4">
               {laboratories.map((peer) => (

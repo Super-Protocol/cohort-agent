@@ -10,6 +10,7 @@ import {
   roomLaboratories,
   roomLongText,
   roomOpening,
+  roomOpeningSponsorArrived,
   roomOpeningWithPack,
   roomQuestion,
 } from '../../fixtures/product';
@@ -47,6 +48,8 @@ const meta = {
       order: [
         'Opening',
         'OpeningWithThePack',
+        'OpeningLaptop1440',
+        'OpeningSponsorArrived',
         'Question',
         'Laboratories',
         'Exchange',
@@ -88,13 +91,45 @@ const expectTheConclusion: NonNullable<Story['play']> = async ({ canvas, args })
 };
 
 /**
- * Act 1, as it is built: the first moment of a session, before anyone has said
- * anything.
+ * The left-hand column has given its width back: no sponsor is drawn, and the
+ * node's own room starts at the left edge of the band.
  *
- * The act the camera opens on, and the one act SUP-1309 never drew a story for —
- * which is how it reached `product-1-opening.png` with both side columns empty.
- * No handshake has come in and the node has asked nobody, so there is no
- * requester and no peer, and the frame is one room on an otherwise empty stage.
+ * Asserted as geometry rather than as a class name, because what the issue is
+ * about is where the frame starts — the opening act reached the camera with the
+ * sponsor's column and its lane held open for an organization the node had not
+ * met (`product-1-opening.png`, SUP-1334), and a node cannot know who is about
+ * to ask it. The two assertions are the two halves of that: nothing is drawn in
+ * the sponsor's place, and nothing is reserved there either.
+ */
+const expectNoSponsorColumn: NonNullable<Story['play']> = async ({ canvas }) => {
+  /* `Perimeter` is the sponsor's tab and `Perimeter · live` the node's own, so
+     an exact match for the first is the sponsor card being on the frame. */
+  await expect(canvas.queryByText(product.room.perimeterTab)).toBeNull();
+
+  const [sponsor, lane, live] = tracksOf(canvas.getByText(product.room.perimeterTabLive));
+  expect(sponsor.width).toBeLessThanOrEqual(1);
+  expect(lane.width).toBeLessThanOrEqual(1);
+  expect(live.width).toBeGreaterThan(0);
+};
+
+/** The first three tracks of the band the node's own perimeter stands in. */
+function tracksOf(liveTab: HTMLElement): DOMRect[] {
+  const live = liveTab.closest('section');
+  expect(live).not.toBeNull();
+  const band = (live as HTMLElement).parentElement as HTMLElement;
+  expect(band).not.toBeNull();
+  return [...band.children].slice(0, 3).map((cell) => cell.getBoundingClientRect());
+}
+
+/**
+ * Act 1: the first moment of a session, before anyone has asked.
+ *
+ * The act the camera opens on. No handshake has come in and the node has asked
+ * nobody, so there is no sponsor and no peer — and since SUP-1353 the band does
+ * not hold the sponsor's column open for one: its width and its lane's go to the
+ * node's own room, which is the only perimeter the node can honestly draw at
+ * this moment. The right-hand column is half (1) of the same question and is the
+ * Developer's wiring (SUP-1352); `OpeningWithThePack` is the frame it produces.
  */
 export const Opening: Story = {
   args: { board: roomOpening, events: eventsEarly, elapsed: '00:04' },
@@ -103,25 +138,21 @@ export const Opening: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectNoSponsorColumn,
 };
 
 /**
- * The same moment with the peers the node's own pack names — the proposal
- * SUP-1334 puts to Denis for the blank right-hand column.
+ * The same moment with the peers the node's own pack names.
  *
- * Nothing here is new design. It is the frame `Question` already draws: three
- * laboratories with no outcome, four checks about to run, no boundary shown
- * because this node does not know theirs yet. The node holds that list before it
- * has contacted anybody — its officer-signed pack names them, and the console
- * puts the same three on screen under "Who may ask". What the built room keys on
- * instead is handshakes, so until one exists it draws nobody.
+ * The frame once SUP-1352 has carried the pack's peer list into the Session
+ * Room's payload: three laboratories with no outcome and four checks about to
+ * run, which is what `Question` already draws. The node holds that list before
+ * it has contacted any of them — its officer-signed pack names them and the
+ * console puts the same three on screen under "Who may ask".
  *
- * The left column stays empty here, deliberately: a node does not know who is
- * about to ask it, and a placeholder sponsor would be the one invented thing on
- * a screen whose whole claim is that it invents nothing. The proposal for that
- * half is to give the column's width back until an inbound handshake arrives and
- * let the band animate it open — which is a width change, the one thing an act
- * is already allowed to do.
+ * This is the opening frame the recording is meant to open on, and it is the one
+ * that shows what the width the left column gave back is for: the laboratories'
+ * column is the one with something in it to read.
  */
 export const OpeningWithThePack: Story = {
   args: { board: roomOpeningWithPack, events: eventsEarly, elapsed: '00:04' },
@@ -130,6 +161,46 @@ export const OpeningWithThePack: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
+  play: expectNoSponsorColumn,
+};
+
+/** The same first moment on a laptop: the same composition, 480px narrower. */
+export const OpeningLaptop1440: Story = {
+  args: { board: roomOpeningWithPack, events: eventsEarly, elapsed: '00:04' },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+  play: expectNoSponsorColumn,
+};
+
+/**
+ * The instant the sponsor's handshake lands — the state the band animates into.
+ *
+ * Still the opening act: the agent has not started and nothing has crossed. The
+ * only thing that changed is that somebody asked, and that is what brings the
+ * left-hand column and its lane back at the opening act's own widths. A story
+ * cannot film the 420 ms between the two, so the pair is what pins it: this one
+ * asserts the column it ends at, `Opening` the width it starts from.
+ */
+export const OpeningSponsorArrived: Story = {
+  args: { board: roomOpeningSponsorArrived, events: eventsEarly, elapsed: '00:11' },
+  render: (args) => (
+    <Stage>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(product.room.perimeterTab)).toBeVisible();
+
+    const [sponsor, lane, live] = tracksOf(canvas.getByText(product.room.perimeterTabLive));
+    expect(sponsor.width).toBeGreaterThan(0);
+    /* The lane is back at its rest width, which is the width the travelling
+       envelope is drawn to ride (`--envelope-half`, SUP-1345). */
+    expect(lane.width).toBeCloseTo(128, 0);
+    expect(live.left).toBeGreaterThan(sponsor.left);
+  },
 };
 
 /** Act 2: the agent is reading its own records and nothing has left. */

@@ -9,7 +9,7 @@ import {
   LAB_A_DATASET,
   PHARMA_BRIEF,
 } from '@cohort-agent/node/testing';
-import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
+import { type Browser, type BrowserContext, chromium, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
@@ -45,6 +45,25 @@ const videoDirectory = join(results, 'product-video');
 
 /** How long each scene stays on screen, for the video to be readable. */
 const DWELL_MS = 2_500;
+
+/**
+ * Where an element is on the frame.
+ *
+ * `boundingBox()` is nullable, and an element with no box is this suite failing
+ * rather than an element at the origin — so the absence is thrown here instead
+ * of being coalesced into a number that would pass a comparison.
+ */
+async function boxOf(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (box === null) throw new Error('expected the element to have a box on this frame');
+  return box;
+}
+
+/** This node's own perimeter, and the band it stands in. */
+function ownRoom(page: Page): { room: Locator; band: Locator } {
+  const room = page.locator('section', { has: page.getByText(product.room.perimeterTabLive, { exact: true }) }).first();
+  return { room, band: room.locator('xpath=..') };
+}
 
 describe('the product surface on a live node', () => {
   let stand: Stand;
@@ -118,6 +137,16 @@ describe('the product surface on a live node', () => {
     // Nothing has crossed, and the frame says so rather than leaving a gap.
     await page.getByText(product.room.nothingCrossed).first().waitFor();
 
+    /* The left-hand column has given its width back (SUP-1353). A node does not
+       know who is about to ask it, so there is no sponsor card on this frame —
+       and no column reserved for one either: the node's own room starts at the
+       left edge of the band. `Perimeter` is the sponsor's tab and
+       `Perimeter · live` is this node's, so an exact match for the first is the
+       sponsor's perimeter being drawn. */
+    await expect.poll(() => page.getByText(product.room.perimeterTab, { exact: true }).count()).toBe(0);
+    const opening = ownRoom(page);
+    expect((await boxOf(opening.room)).x - (await boxOf(opening.band)).x).toBeLessThan(2);
+
     await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'product-1-opening.png') });
   }, 120_000);
@@ -138,7 +167,15 @@ describe('the product surface on a live node', () => {
       .toBeGreaterThan(0);
     await page.getByText(product.outcome.admitted.label, { exact: true }).first().waitFor();
 
+    /* And the column the opening act gave away has animated open: somebody has
+       asked now, so the sponsor's perimeter is on the frame and the node's own
+       room has moved off the left edge of the band (SUP-1353). Measured after
+       the dwell, which is five times the 420 ms the band takes. */
+    await page.getByText(product.room.perimeterTab, { exact: true }).first().waitFor();
     await page.waitForTimeout(DWELL_MS);
+    const verified = ownRoom(page);
+    expect((await boxOf(verified.room)).x - (await boxOf(verified.band)).x).toBeGreaterThan(100);
+
     await page.screenshot({ path: join(results, 'product-2-verified.png') });
   }, 120_000);
 
