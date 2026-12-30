@@ -72,6 +72,12 @@ importers:
       '@cohort-agent/node':
         specifier: workspace:*
         version: link:../node
+      '@cohort-agent/peer-attestation':
+        specifier: workspace:*
+        version: link:../../packages/peer-attestation
+      '@cohort-agent/verify':
+        specifier: workspace:*
+        version: link:../verify
       '@storybook/addon-a11y':
         specifier: 11.1.0
         version: 11.1.0(storybook@11.1.0(@types/react@19.1.9)(react@19.1.10))

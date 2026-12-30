@@ -16,13 +16,18 @@ and this is not it; what follows is only the frontend's side of it.
 Two things the node deliberately does not serve, and where the frontend gets them instead:
 
 - **The verdict and the ten checks** come from `cohort-agent verify --json`, run **outside this
-  deployment**. A reader loads that report on the Receipts screen itself, in the browser and with
-  no redeploy (SUP-1355); `COHORT_VERIFY_REPORT_PATH` / `_URL` hand one to the container instead,
-  for a stand that should always show the same verdict. Either way the screen checks it is a
-  verdict over the session the node is serving — its session id, the organizations the bundle
-  manifest names, and a window containing that manifest's `startedAt` — before it renders
-  anything. See "The verdict" in `README.md` for why it
-  is not run in this container.
+  deployment**. See "The verdict" in `README.md` for why it is not run in this container. It
+  reaches the screen two ways, and the two are held to different standards on purpose:
+  - **A reader loads the report in the browser** (SUP-1355), with no redeploy. Nobody vouched for
+    that file, so the screen checks it is a verdict over the session the node is serving — its
+    session id, the organizations the bundle manifest names, and a window containing that
+    manifest's `startedAt` — and refuses it in one line otherwise (`src/lib/verify-report.ts`).
+  - **An operator mounts one** through `COHORT_VERIFY_REPORT_PATH` / `_URL`, for a stand that
+    should always show the same verdict. `src/server/product-source.ts` checks the session id and
+    nothing else, because an operator who puts a report in the chart is vouching for it — and a
+    stand deliberately mounts a verdict over a *recorded* session onto a live one of the same
+    name, which the browser path would correctly refuse (`e2e/screens-whole.spec.ts`).
+
   Until a report arrives the screen says what the session **is** — running, or ended, with the
   receipt count — and never that nothing has happened: the node's `sessionListSchema` row for this
   session is where the end comes from.

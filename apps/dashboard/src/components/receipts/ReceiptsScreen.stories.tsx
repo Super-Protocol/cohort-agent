@@ -105,6 +105,7 @@ const meta = {
         'PolicyEvaluateLaptop1440',
         'SessionRunning',
         'SessionEnded',
+        'SessionEndedLaptop1440',
         'NoVerifyRun',
         'Laptop1440',
         'DeployedLaptop1440',
@@ -278,24 +279,28 @@ export const NothingSelected: Story = {
  * the present tense, with the count that is the list beside it, and every seal
  * still grey: a node writing a receipt is a claim.
  */
+const RUNNING = {
+  verdict: undefined,
+  anchor: undefined,
+  anchorNote: undefined,
+  pinnedNote: undefined,
+  checks: [],
+  claim: verifyClaimOf(47, [], 's-cohort', '2026-12-28T20:39:04.000Z'),
+  rerunNote: product.receipts.rerunNote,
+  downloadNote: product.receipts.downloadNote,
+  load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
+} satisfies Partial<React.ComponentProps<typeof ReceiptsScreen>>;
+
 export const SessionRunning: Story = {
-  args: {
-    verdict: undefined,
-    anchor: undefined,
-    anchorNote: undefined,
-    pinnedNote: undefined,
-    checks: [],
-    claim: verifyClaimOf(47, [], 's-cohort', '2026-12-28T20:39:04.000Z'),
-    rerunNote: product.receipts.rerunNote,
-    downloadNote: product.receipts.downloadNote,
-    load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
-  },
+  args: RUNNING,
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />
     </Stage>
   ),
-  play: async ({ canvas }) => {
+  play: async (context) => {
+    const { canvas } = context;
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
     // Never the empty state, and never a verdict either.
     await expect(canvas.queryByText(product.receipts.noRun)).toBeNull();
     for (const word of [product.receipts.verdict.verified, product.receipts.verdict.notVerified]) {
@@ -320,24 +325,21 @@ export const SessionRunning: Story = {
  * screen becomes its verdict — no redeploy between the session ending and the
  * proof being on screen, which is what `COHORT_VERIFY_REPORT_PATH` used to demand.
  */
+const ENDED_ARGS = {
+  ...RUNNING,
+  claim: verifyClaimOf(68, [ENDED], 's-cohort', '2026-12-28T20:34:08.000Z'),
+} satisfies Partial<React.ComponentProps<typeof ReceiptsScreen>>;
+
 export const SessionEnded: Story = {
-  args: {
-    verdict: undefined,
-    anchor: undefined,
-    anchorNote: undefined,
-    pinnedNote: undefined,
-    checks: [],
-    claim: verifyClaimOf(68, [ENDED], 's-cohort', '2026-12-28T20:34:08.000Z'),
-    rerunNote: product.receipts.rerunNote,
-    downloadNote: product.receipts.downloadNote,
-    load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
-  },
+  args: ENDED_ARGS,
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />
     </Stage>
   ),
-  play: async ({ canvas }) => {
+  play: async (context) => {
+    const { canvas } = context;
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
     await expect(canvas.queryByText(product.receipts.noRun)).toBeNull();
     await expect(canvas.getByRole('heading', { level: 1 })).toHaveTextContent('68 receipts written');
     await expect(canvas.getByText('68 receipts · session opened 20:34 UTC')).toBeInTheDocument();
@@ -348,6 +350,29 @@ export const SessionEnded: Story = {
     const column = canvas.getByLabelText(product.receipts.checksTitle);
     const gap = column.getBoundingClientRect().bottom - (notes?.getBoundingClientRect().bottom ?? 0);
     await expect(gap).toBeGreaterThan(100);
+  },
+};
+
+/**
+ * The claim state at the narrower width, where the header is the tightest.
+ *
+ * `Load a verify report` joined the `ml-auto` cluster beside `Raw transcript`
+ * and the two notes' own actions, and at `@max-stage/screen` the header is
+ * `h-16 px-5` — so the state SUP-1355 added is the one most likely to push a
+ * header line past the frame (CTO, 2026-12-30). Same contract as `Laptop1440`:
+ * nothing cropped, nothing outside the frame, nothing over anything else.
+ */
+export const SessionEndedLaptop1440: Story = {
+  args: ENDED_ARGS,
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+    // The action is on the frame at this width too, not folded away.
+    await expect(context.canvas.getByRole('button', { name: product.receipts.load.action })).toBeInTheDocument();
   },
 };
 

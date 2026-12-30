@@ -136,6 +136,11 @@ that always shows the same verdict. They were the only way until SUP-1355, which
 a container between a session ending and the Receipts screen saying anything — on camera, in a film
 whose whole claim is *verify it yourself*, the screen read "No verify run yet".
 
+That path checks the session id and **not** the other two facts, and the asymmetry is deliberate:
+an operator who puts a report in the chart is vouching for it, and `e2e/screens-whole.spec.ts`
+mounts a verdict over the *recorded* `s-cohort` onto a live stand session of the same name — which
+the browser path refuses, correctly, as a verdict over another run.
+
 ### Until a report arrives
 
 The banner says what the session is doing — `Session running · 47 receipts written so far`, or
