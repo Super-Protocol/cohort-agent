@@ -191,8 +191,15 @@ that refused a number on its own behalf would be making it for them.
 "Who may ask, and under which version" — both halves the pack's. `approvedDigests` is what the
 officer approved for that peer on the build that collects its evidence; `observedDigest` and
 `outcome` are this node's own observations and are absent until it has one; `lastRequest` is the
-proposal of this peer's last admitted request as **this node recorded it**
-(`AdmittedExchangeStore`), never a value read off a message.
+proposal of this peer's last admitted request as **this node recorded it**, never a value read off a
+message.
+
+All three are read from the session projection and last as long as the session. `lastRequest` used
+to be read from the live agreement store (`AdmittedExchangeStore`) instead, which expires an entry
+with the gate's session lifetime — so the column was populated for fifteen minutes after an exchange
+and empty for the rest of the deployment's life, which is when a console is actually read
+(SUP-1347). An agreement a message may still be bound to and a record of what this node admitted are
+two facts with two lifetimes, and the console reads the second.
 
 A proposal is only ever about a peer the pack already names. Adding an organization is not a digest
 approval — it needs a hostname, a cloud and a pinned root for that cloud, each established out of

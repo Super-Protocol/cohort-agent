@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
 import { ConsoleService } from '../console/console.service.js';
+import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
 import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
 
 /**
@@ -254,6 +255,45 @@ describe('the console and the receipt stream a product frontend reads', () => {
 
       expect(response.status).toBe(400);
       expect(JSON.stringify(await response.json())).toContain('requestedBy');
+    });
+  });
+
+  /**
+   * Read after the session, which is when a console is read.
+   *
+   * It comes last because the state it is about is the one the opening act above left: Pharma
+   * handshook this Clinic through the product's own start endpoint, and the Clinic admitted it.
+   */
+  describe('the peers page, once the exchange is over', () => {
+    /**
+     * "Its last request" is a fact about an exchange that happened, and a person opens the console
+     * long after one. It used to be read from the live agreement store, which expires an entry with
+     * the gate's session lifetime — so the column was populated for fifteen minutes after an
+     * exchange and empty for the rest of the deployment's life, which is when the camera and every
+     * other reader see it (SUP-1347).
+     */
+    it('keeps a peer’s last request after the agreement the gate forwards on has expired', async () => {
+      const proposed = cohort.peer('pharma').pharmaAgent.proposal();
+
+      const page = await get<ConsolePeers>('clinic', '/internal/console/peers');
+      const pharma = page.peers.find((peer) => peer.organization === 'pharma');
+      expect(pharma?.outcome).toBe('ADMITTED');
+      expect(pharma?.lastRequest).toEqual(proposed);
+
+      const store = cohort.peer('clinic').admittedExchanges;
+      try {
+        // What the gate may still forward traffic on, gone — the state the deployment is in for
+        // all but the first fifteen minutes of its life.
+        expect(store.withTtl(0).live()).toEqual([]);
+
+        const after = await get<ConsolePeers>('clinic', '/internal/console/peers');
+        expect(after.peers.find((peer) => peer.organization === 'pharma')?.lastRequest).toEqual(proposed);
+        // And still only about a peer that asked: the Clinic put its own proposal to Lab C, and a
+        // request of this node's own is not a request of Lab C's.
+        expect(after.peers.find((peer) => peer.organization === 'lab-c')).not.toHaveProperty('lastRequest');
+      } finally {
+        store.withTtl(ADMITTED_EXCHANGE_TTL_MS);
+      }
     });
   });
 
