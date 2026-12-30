@@ -35,7 +35,14 @@ interface Classified extends VerifyLine {
   collapsed?: string;
 }
 
-const MARK: Record<VerifyLine['kind'], string> = {
+/**
+ * The two characters a line of the transcript is printed behind, mark included.
+ *
+ * Exported because a frame line is `MARK[kind] + text` and nothing else: a suite measuring the
+ * camera form against the frame's columns has to measure the line the terminal prints, and the
+ * dashboard draws the same marks from its own table on the other side of the process boundary.
+ */
+export const MARK: Record<VerifyLine['kind'], string> = {
   headline: '',
   ok: '✓ ',
   warn: '! ',
@@ -318,12 +325,28 @@ function wrap(mark: string, text: string, columns: number | undefined): string[]
 }
 
 /**
- * `--json`: the whole report, every finding of every step, plus the classified lines.
+ * `--json`: the whole report, every finding of every step, and the transcript in both its forms.
  *
- * Both, because they answer different questions. The findings are what a machine checks a bundle
- * against; the lines are what a screen shows, and recomputing them from the findings would be a
- * second place that decides what a reader sees.
+ * All three, because they answer different questions. The findings are what a machine checks a
+ * bundle against. `lines` is the long transcript — every finding, every value in full — and is what
+ * a reader copying a digest out of a report needs. `camera` is the default form, the one the CLI
+ * prints to a terminal: at most `CAMERA_LINES` lines of `CAMERA_COLUMNS` characters, enumerations
+ * folded whole, which is what a screen being filmed shows (SUP-1339).
+ *
+ * Both are carried rather than one, because neither can be derived from the other by a consumer:
+ * the fold rules are this module's, and the BUSL closure keeps this package out of the dashboard
+ * image (ADR-002, SUP-1260), so a screen that wanted the camera form could only re-implement them —
+ * a second place deciding what a reader sees. `lines` keeps its shape and its meaning for the
+ * consumers that already read it.
  */
 export function renderJson(report: VerifyReport, options: RenderOptions = {}): string {
-  return `${JSON.stringify({ ...report, lines: linesOf(report, { verbose: options.verbose ?? true }) }, null, 2)}\n`;
+  return `${JSON.stringify(
+    {
+      ...report,
+      lines: linesOf(report, { verbose: options.verbose ?? true }),
+      camera: linesOf(report, { verbose: false }),
+    },
+    null,
+    2,
+  )}\n`;
 }

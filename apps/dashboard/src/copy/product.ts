@@ -443,6 +443,26 @@ export const product = {
       transcript: 'Raw transcript',
       download: 'Download the bundle',
     },
+    /**
+     * The transcript screen's two forms of the same run (SUP-1339).
+     *
+     * The screen shows the camera form — the one the CLI prints to a terminal,
+     * folded to 24 lines so it fits the frame this shot is filmed in. Every value
+     * in full is one action away rather than gone, because a reader who came to
+     * copy a digest out of the transcript is the reason `--verbose` exists.
+     */
+    transcriptForm: {
+      everyFinding: 'Every finding',
+      everyFindingNote: 'Every check of the run, with every digest, span id and key in full.',
+      cameraNote: 'The transcript as the CLI printed it. Every value in full is one click away.',
+      /**
+       * The report predates the camera form, and the screen says so.
+       *
+       * The fold is the CLI's and this container cannot apply it, so an older
+       * report leaves one honest option: show the long transcript and name it.
+       */
+      noCameraForm: 'This report was written before verify carried the short form, so this is every finding in full.',
+    },
     checksTitle: 'What verify checked',
     checksHint: 'Ten steps, in the order the CLI runs them.',
     notCheckedTitle: 'Not checked, and the screen says so',
