@@ -1,15 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { product } from '../../copy/product';
-import { boundarySlots, cedarSource, requesterPeer, sessions } from '../../fixtures/product';
-import { admittedPeer, blockedPeer, clinic, declinedPeer, longTextClinic } from '../../fixtures/session';
+import { boundarySlots, peerRows, policyFiles, sessions } from '../../fixtures/product';
+import { clinic, longTextClinic } from '../../fixtures/session';
 import { OrganizationConsole } from './OrganizationConsole';
-
-const REQUESTS: Record<string, string> = {
-  Pharma: 'Cohort count, range, groups of 10',
-  'Lab A': 'Sealed overlap count, groups of 10',
-  'Lab B': 'Counter-proposal: groups of 50',
-  'Lab C': 'Handshake, stopped at the version check',
-};
 
 function Stage({
   children,
@@ -45,9 +38,8 @@ const meta = {
   args: {
     organization: clinic,
     slots: boundarySlots,
-    source: cedarSource,
-    peers: [requesterPeer, admittedPeer, declinedPeer, blockedPeer],
-    requests: REQUESTS,
+    source: policyFiles,
+    peers: peerRows,
   },
 } satisfies Meta<typeof OrganizationConsole>;
 
@@ -121,7 +113,7 @@ export const Sessions: Story = {
  * screen saying something false about a node that has one.
  */
 export const OfficerRules: Story = {
-  args: { slots: [], source: '', editable: false },
+  args: { slots: [], source: [], editable: false },
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />
@@ -131,7 +123,7 @@ export const OfficerRules: Story = {
 
 /** No signed set loaded at all: a node serves nothing before one is. */
 export const NoBoundary: Story = {
-  args: { organization: { ...clinic, rules: undefined }, slots: [], source: '', editable: false },
+  args: { organization: { ...clinic, rules: undefined }, slots: [], source: [], editable: false },
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />

@@ -11,6 +11,7 @@
  * drew the sponsor as a perimeter.
  */
 
+import type { PeerRow } from '@/lib/product/compose';
 import {
   type ActId,
   type BoundarySlot,
@@ -282,6 +283,44 @@ forbid (principal, action, resource)
 @id("clinic-no-free-text")
 forbid (principal, action, resource)
   when { context.freeText };`;
+
+/**
+ * The signed set as `GET /internal/console/boundary` serves it: one entry per
+ * `.cedar` file, under the name the officer signed it under.
+ */
+export const policyFiles = [{ file: 'clinic.cedar', text: cedarSource }];
+
+/**
+ * The peers table, as the officer-signed pack gives it — one row per approved
+ * peer, with this node's own observation where it has one.
+ */
+export const peerRows: PeerRow[] = [
+  {
+    name: 'Pharma',
+    request: 'range over diagnosis, biomarker, groups of 10+',
+    digest: '7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+    outcome: 'ADMITTED',
+  },
+  {
+    name: 'Lab A',
+    request: 'range over biomarker, groups of 10+',
+    digest: '7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+    outcome: 'ADMITTED',
+  },
+  {
+    name: 'Lab B',
+    digest: '7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4',
+    outcome: 'DECLINED',
+  },
+  {
+    name: 'Lab C',
+    digest: '4b18e2c7d9a03f6158b2c7e4d9a60f3b58172c4e9d0a6b3f81c5d2e7a4b90c63',
+    mismatch: true,
+    outcome: 'BLOCKED',
+  },
+  /** Approved by the officer and never asked: no decision, no observation. */
+  { name: 'Lab D', digest: '7f3a0b1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4' },
+];
 
 export const sessions: SessionSummary[] = [
   {

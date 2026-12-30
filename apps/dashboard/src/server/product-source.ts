@@ -1,38 +1,39 @@
 import {
   consoleBoundarySchema,
-  consoleSessionsSchema,
-  sessionReceiptsSchema,
-  verifyRunSchema,
+  consolePeersSchema,
+  sessionListSchema,
+  sessionReceiptStreamSchema,
 } from '@cohort-agent/schemas';
 
 import type { ProductRead, ProductState } from '@/lib/product/stream';
+import { readBundle } from './bundle';
 import type { DashboardConfig } from './config';
 import { readBoard, readDocument } from './node-source';
+import { readVerifyReport } from './verify-report';
 
 /**
  * One read of the product surface, from this organization's own node.
  *
- * The Session Room, the console and the receipts view are four documents beyond
- * the session the audit board already reads, and all five are read here on the
- * server — the node addresses stay where the chart put them, which is the same
- * reason `/api/board` exists (SUP-1249).
+ * Five documents of `docs/product-surface-contract.md`, the bundle the node
+ * publishes, and the verify report this deployment was handed — all read on the
+ * server, where the chart put the node's addresses, and all on one tick, because
+ * a rail a second ahead of the perimeter it belongs to would be two answers to
+ * one question.
  *
- * **Each document stands on its own.** The session is the one that decides
- * whether there is anything to render at all: without it the node has no session
- * and the screen says so. Every other read that comes back empty is rendered as
- * an absence of that one thing — an empty rail, a console with no sentence, a
- * receipts view with no verdict — and never as an unreachable node. That is what
- * lets this frontend be deployed against a node that has not yet grown the
- * routes SUP-1313 adds (`docs/node-contract.md`).
+ * **Each document stands on its own.** The session decides whether there is
+ * anything to render at all: without it the node has no session and the screen
+ * says so. Every other read that comes back empty is rendered as an absence of
+ * that one thing — an empty rail, a console with no sentence, a receipts view
+ * with no verdict — and never as an unreachable node.
  */
 export async function readProduct(config: DashboardConfig, fetcher: typeof fetch = fetch): Promise<ProductRead> {
   const board = await readBoard(config, fetcher);
   if ('unavailable' in board) return board;
 
-  const [receipts, boundary, sessions, verify] = await Promise.all([
+  const [receipts, boundary, peers, sessions, bundle, verify] = await Promise.all([
     readDocument(
       new URL('/internal/session/receipts', config.nodeUrl),
-      sessionReceiptsSchema.parse.bind(sessionReceiptsSchema),
+      sessionReceiptStreamSchema.parse.bind(sessionReceiptStreamSchema),
       config,
       fetcher,
     ),
@@ -43,25 +44,33 @@ export async function readProduct(config: DashboardConfig, fetcher: typeof fetch
       fetcher,
     ),
     readDocument(
-      new URL('/internal/console/sessions', config.nodeUrl),
-      consoleSessionsSchema.parse.bind(consoleSessionsSchema),
+      new URL('/internal/console/peers', config.nodeUrl),
+      consolePeersSchema.parse.bind(consolePeersSchema),
       config,
       fetcher,
     ),
     readDocument(
-      new URL('/internal/session/verify', config.nodeUrl),
-      verifyRunSchema.parse.bind(verifyRunSchema),
+      new URL('/internal/console/sessions', config.nodeUrl),
+      sessionListSchema.parse.bind(sessionListSchema),
       config,
       fetcher,
     ),
+    readBundle(config, fetcher),
+    readVerifyReport(config, fetcher),
   ]);
 
   const state: ProductState = {
     board: board.board,
     receipts: receipts?.receipts ?? [],
     ...(boundary === null ? {} : { boundary }),
+    ...(peers === null ? {} : { peers }),
     sessions: sessions?.sessions ?? [],
-    ...(verify === null ? {} : { verify }),
+    spans: bundle?.spans ?? [],
+    /* A verdict is about one bundle, and a bundle is one session. A report
+       handed to this container that describes another session is dropped rather
+       than rendered beside this one's receipts: the Receipts screen would
+       otherwise put somebody else's VERIFIED over this node's session. */
+    ...(verify === null || verify.sessionId !== board.board.header.sessionId ? {} : { verify }),
   };
   return { product: state };
 }

@@ -22,6 +22,18 @@ export interface DashboardConfig {
   peerStatusUrls: string[];
   /** Hostnames in the order the organizations should appear on screen. */
   order: string[];
+  /**
+   * Where the `cohort-agent verify --json` report of this session is, if there
+   * is one. A path the chart mounts, or a URL it can be read from.
+   *
+   * The dashboard does not run `verify` itself, for two reasons in
+   * `src/server/verify-report.ts`: the screen's claim is that the bundle was
+   * checked on a machine that was not part of the session, and `apps/verify` is
+   * the only package allowed to carry the BUSL-1.1 attestation code. Absent on a
+   * deployment nobody has checked yet, and the screen says so.
+   */
+  verifyReportPath?: string;
+  verifyReportUrl?: string;
   /** How often the node is read. The board is as live as this. */
   pollIntervalMs: number;
   /** How long a read may take before the node counts as unreachable. */
@@ -41,6 +53,8 @@ export function loadDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
     gateUrl: env.COHORT_GATE_URL ?? 'http://127.0.0.1:8080',
     peerStatusUrls: urls(env.COHORT_PEER_STATUS_URLS),
     order: list(env.COHORT_BOARD_ORDER),
+    ...(env.COHORT_VERIFY_REPORT_PATH ? { verifyReportPath: env.COHORT_VERIFY_REPORT_PATH } : {}),
+    ...(env.COHORT_VERIFY_REPORT_URL ? { verifyReportUrl: url(env.COHORT_VERIFY_REPORT_URL) } : {}),
     pollIntervalMs: integer(env.COHORT_BOARD_POLL_MS, 1_000, 'COHORT_BOARD_POLL_MS'),
     requestTimeoutMs: integer(env.COHORT_BOARD_TIMEOUT_MS, 2_000, 'COHORT_BOARD_TIMEOUT_MS'),
   };
@@ -52,6 +66,14 @@ function list(raw: string | undefined): string[] {
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item !== '');
+}
+
+function url(candidate: string): string {
+  try {
+    return new URL(candidate).toString();
+  } catch {
+    throw new DashboardConfigError(`COHORT_VERIFY_REPORT_URL holds "${candidate}", which is not a URL`);
+  }
 }
 
 function urls(raw: string | undefined): string[] {

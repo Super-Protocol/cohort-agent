@@ -2,18 +2,21 @@
 
 import { VerifyTerminal } from '@/components/verify/VerifyTerminal';
 import { product } from '@/copy/product';
-import { verifyLinesOf } from '@/lib/product/compose';
 import { ProductUnavailable } from './ProductUnavailable';
 import { useProduct } from './useProduct';
 
 /**
- * The verify run, in the camera form the CLI printed it (SUP-1287).
+ * The verify run, as the CLI printed it.
  *
  * Its own screen rather than a panel, because that is what the form is: a
  * transcript, framed, at a size a camera can read. Every line is the CLI's own,
- * with the mark and the tone the CLI classified it under — nothing here re-words
+ * with the mark and the tone it classified the line under — nothing here re-words
  * a line or re-colours one, which is the difference between showing a transcript
  * and showing a picture of one.
+ *
+ * `--json` carries the verbose form, every finding with every value in full
+ * (`renderJson` in `apps/verify`), so this is the long transcript rather than the
+ * 24-line camera abridgement the CLI prints to a terminal (SUP-1287).
  */
 export function LiveTranscript({ source }: { source?: string }) {
   const read = useProduct(source);
@@ -40,7 +43,7 @@ export function LiveTranscript({ source }: { source?: string }) {
       </a>
       <VerifyTerminal
         status="done"
-        lines={verifyLinesOf(verify.transcript)}
+        lines={verify.transcript}
         bundlePath={verify.bundlePath}
         className="min-h-0 flex-1"
       />

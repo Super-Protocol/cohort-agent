@@ -336,6 +336,20 @@ export const product = {
     changedTitle: 'What changed in this version',
     changedNote:
       'Running the matching protocol became a decision of its own, so a peer can be allowed to count an overlap without being allowed to receive an aggregate.',
+    /**
+     * The nouns for the two `forbid` slots of the boundary sentence.
+     *
+     * The node serves the Cedar context attribute each rule is keyed on —
+     * `rawRecords`, `freeText` — because a noun in that document would be English
+     * inside the measured node image (`docs/product-surface-contract.md`). This
+     * is where it becomes a word, like every other word on that screen.
+     */
+    slotNouns: {
+      raw: 'Raw records',
+      'free-text': 'free text',
+    } as Record<string, string | undefined>,
+    /** What a peer last asked for, out of the proposal this node admitted. */
+    lastRequest: '{kind} over {classes}, groups of {minimum}+',
     peersTitle: 'Who may ask, and under which version',
     peerColumns: {
       organization: 'Organization',
@@ -456,8 +470,16 @@ export const product = {
     noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
     /** Both actions name something that deliberately happens elsewhere. */
     rerunNote:
-      'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This node cannot run it.',
+      'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This deployment cannot run it.',
     downloadNote: 'The bundle is served by the node, one file per receipt, under the session it belongs to.',
+    /**
+     * Where the verdict on this screen came from.
+     *
+     * The dashboard renders a report it was handed; it does not produce one. A
+     * verdict computed by a container that shares a Pod with the node that wrote
+     * the receipts would make the sentence above it false.
+     */
+    ranElsewhere: 'Checked by a verify run outside this deployment',
   },
 
   state: {

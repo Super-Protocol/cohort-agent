@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { cedarSource } from '../../fixtures/product';
+import { cedarSource, policyFiles } from '../../fixtures/product';
 import { PolicySource } from './PolicySource';
 
 const meta = {
@@ -13,13 +13,14 @@ const meta = {
       },
     },
   },
-  args: { source: cedarSource },
+  args: { files: policyFiles },
 } satisfies Meta<typeof PolicySource>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
+  args: { files: policyFiles },
   render: (args) => (
     <div className="h-[32rem] w-[30rem]">
       <PolicySource {...args} />
@@ -27,9 +28,14 @@ export const Default: Story = {
   ),
 };
 
-/** A set longer than the panel scrolls; it is never truncated. */
+/** A set of several files: each under its own name, and the pane scrolls. */
 export const Long: Story = {
-  args: { source: `${cedarSource}\n\n${cedarSource}` },
+  args: {
+    files: [
+      { file: 'clinic.cedar', text: cedarSource },
+      { file: 'passport-ceiling.cedar', text: cedarSource },
+    ],
+  },
   render: (args) => (
     <div className="h-[32rem] w-[30rem]">
       <PolicySource {...args} />

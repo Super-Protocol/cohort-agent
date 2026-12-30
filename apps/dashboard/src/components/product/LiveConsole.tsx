@@ -2,7 +2,7 @@
 
 import { OrganizationConsole } from '@/components/console/OrganizationConsole';
 import { product } from '@/copy/product';
-import { boundarySlotsOf, lastRequestsOf, sessionSummariesOf } from '@/lib/product/compose';
+import { boundarySlotsOf, peerRowsOf, peerRowsOfBoard, sessionSummariesOf } from '@/lib/product/compose';
 import { ProductUnavailable } from './ProductUnavailable';
 import { useProduct } from './useProduct';
 
@@ -10,14 +10,14 @@ import { useProduct } from './useProduct';
  * The Organization Console, subscribed to this node (SUP-1312).
  *
  * The boundary page and the sessions list are one screen with two views, and
- * both are read-only. There is no write path in the node and this does not draw
- * one: a boundary change is a newly signed policy set the privacy officer
- * produces, so the sentence is rendered as the signed set gave it and the two
- * actions that would write say where the writing happens.
+ * both are read-only. The node's own write path over a boundary records a
+ * *proposal* and applies nothing — the boundary is a Cedar set under a privacy
+ * officer's signature — so the console renders the signed set and names where a
+ * change is made rather than offering to make one here.
  *
- * The organization is this node's own card off the board — the one whose
- * perimeter the session document describes — because a console is a screen about
- * the organization running it and nothing else.
+ * The organization is this node's own pack, not a card about it: a console is a
+ * screen about the organization running it, and that organization is known from
+ * the first moment of a session rather than from the first peer that verifies it.
  */
 export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' | 'sessions'; source?: string }) {
   const read = useProduct(source);
@@ -25,10 +25,7 @@ export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' |
   if (read === null) return <ProductUnavailable reason="loading" />;
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;
 
-  const { board, boundary, sessions, receipts } = read.product;
-  /* The node's own pack, not a card about it: a console is a screen about the
-     organization running it, and that organization is known from the first
-     moment of a session rather than from the first peer that verifies it. */
+  const { board, boundary, peers, sessions, verify } = read.product;
   const organization = board.self ?? board.organizations.find((node) => node.name === board.perimeter?.nodeName);
   if (organization === undefined) return <ProductUnavailable reason="unreachable" />;
 
@@ -36,10 +33,12 @@ export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' |
     <OrganizationConsole
       organization={organization}
       slots={boundary === undefined ? [] : boundarySlotsOf(boundary.slots)}
-      source={boundary?.cedarSource ?? ''}
-      peers={board.peers}
-      requests={lastRequestsOf(receipts)}
-      sessions={sessionSummariesOf(sessions)}
+      source={boundary?.source ?? []}
+      /* The pack's peers when the console document is served, and the ones this
+         node has handshaken when it is not: less than the pack's list, and still
+         only what the node knows. */
+      peers={peers === undefined ? peerRowsOfBoard(board.peers) : peerRowsOf(peers.peers)}
+      sessions={sessionSummariesOf(sessions, verify)}
       view={view}
       hrefs={{ home: '/', sessions: '/sessions', boundary: '/console', receipts: '/receipts' }}
       editable={false}

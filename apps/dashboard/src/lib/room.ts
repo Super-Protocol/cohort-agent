@@ -273,9 +273,7 @@ export type ChannelState = 'idle' | 'live' | 'declined' | 'cut';
 
 /**
  * How a channel's state follows from the handshake that produced it: an outcome
- * the screen does not have yet is `;
-idle`, and `;
-ERROR` is never a channel state —
+ * the screen does not have yet is `idle`, and `ERROR` is never a channel state —
  * a configuration fault must not look like a privacy decision (ADR-003).
  */
 export function channelStateOf(outcome: Outcome | undefined): ChannelState {
@@ -287,8 +285,7 @@ export function channelStateOf(outcome: Outcome | undefined): ChannelState {
 
 /* ------------------------------------------------------------ four checks */
 
-/** `;
-declined` is a rendering state, not a protocol one: the engine said no. */
+/** `declined` is a rendering state, not a protocol one: the engine said no. */
 export type CheckState = StepState | 'declined';
 
 /** The four checks, in the order the handshake runs them. */
@@ -307,8 +304,7 @@ export function checkStatesOf(steps: readonly HandshakeStep[], outcome?: Outcome
   });
 }
 
-/** The check that stopped a handshake, or `;
-undefined` if none did. */
+/** The check that stopped a handshake, or `undefined` if none did. */
 export function failedCheckOf(steps: readonly HandshakeStep[]): HandshakeStepId | undefined {
   return steps.find((step) => step.state === 'fail')?.id;
 }
@@ -349,12 +345,7 @@ export function reasonOf(peer: PeerHandshake, scope?: PassportScopeState['scope'
 
 /* ----------------------------------------------------------------- display */
 
-/** Two letters: `;
-Laboratory;
-A` → `;
-LA`, `;
-Clinic` → `;
-CL`. Roles, never brands. */
+/** Two letters: `Laboratory A` → `LA`, `Clinic` → `CL`. Roles, never brands. */
 export function markOf(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '??';
@@ -368,10 +359,8 @@ export function markOf(name: string): string {
  * A row of the sessions list — the page a person lands on (CEO, 2026-12-29).
  *
  * A session with three laboratories has three handshake outcomes and one
- * result, so there is no single "the outcome": `;
-end` is what the session itself
- * produced, and `;
-outcomes` counts the decisions that got it there.
+ * result, so there is no single "the outcome": `end` is what the session itself
+ * produced, and `outcomes` counts the decisions that got it there.
  */
 export interface SessionSummary {
   id: string;
@@ -381,30 +370,19 @@ export interface SessionSummary {
   end: 'range' | 'suppressed' | 'none';
   /** How the handshakes in it went. Every peer is in exactly one bucket. */
   outcomes: { admitted: number; declined: number; blocked: number };
-  /** The verdict of the last `;
-verify` run over this session, if one has run. */
+  /** The verdict of the last `verify` run over this session, if one has run. */
   verdict?: 'VERIFIED' | 'INCOMPLETE' | 'NOT VERIFIED';
   startedAt: string;
-  /** Rendered duration, e.g. `;
-4;
-m;
-38;
-s`. */
+  /** Rendered duration, e.g. `4 m 38 s`. */
   duration: string;
 }
 
 /**
- * One of the ten steps `;
-verify` runs, as a person reads it.
+ * One of the ten steps `verify` runs, as a person reads it.
  *
- * `;
-id` is the CLI's own step id, so the screen and the transcript can be lined
- * up; `;
-text` is this design's plain-language wording of it and lives in
- * `;
-src /
-  copy /
-  product.ts`, not in node state.
+ * `id` is the CLI's own step id, so the screen and the transcript can be lined
+ * up; `text` is this design's plain-language wording of it and lives in
+ * `src/copy/product.ts`, not in node state.
  */
 export interface VerifyCheck {
   id: string;
@@ -415,12 +393,9 @@ export interface VerifyCheck {
 /** One receipt in the receipts view. Attributes are rendered verbatim. */
 export interface ReceiptSpan {
   id: string;
-  /** Span name, e.g. `;
-handshake.outcome`. */
+  /** Span name, e.g. `handshake.outcome`. */
   name: string;
-  /** Who produced it and about whom, e.g. `;
-Clinic;
-→ Laboratory A · ADMITTED`. */
+  /** Who produced it and about whom, e.g. `Clinic → Laboratory A · ADMITTED`. */
   detail: string;
   /** Rendered duration, or an em dash for a span with no meaningful one. */
   duration: string;

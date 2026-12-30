@@ -2,7 +2,7 @@
 
 import { SessionRoom } from '@/components/room/SessionRoom';
 import { product } from '@/copy/product';
-import { elapsedOf, railReceiptsOf, sessionSubtitleOf } from '@/lib/product/compose';
+import { elapsedOf, sessionSubtitleOf } from '@/lib/product/compose';
 import { actIdOf, partiesOf, sessionEventsOf } from '@/lib/room';
 import { ProductUnavailable } from './ProductUnavailable';
 import { useProduct } from './useProduct';
@@ -26,7 +26,9 @@ export function LiveSessionRoom({ source }: { source?: string }) {
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;
 
   const { board, receipts } = read.product;
-  const events = sessionEventsOf(railReceiptsOf(receipts), actIdOf(board.act));
+  /* The stream is already the rail's own shape: one entry per receipt, the span
+     name verbatim and the four attributes a sentence may interpolate. */
+  const events = sessionEventsOf(receipts, actIdOf(board.act));
 
   return (
     <SessionRoom

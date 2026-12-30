@@ -1,8 +1,9 @@
 import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
+import type { PeerRow } from '@/lib/product/compose';
 import type { BoundarySlot, SessionSummary } from '@/lib/room';
-import type { PeerHandshake, SelfSummary } from '@/lib/session';
+import type { SelfSummary } from '@/lib/session';
 import { BoundarySentence } from './BoundarySentence';
 import { PeerTable } from './PeerTable';
 import { PolicySource } from './PolicySource';
@@ -39,7 +40,6 @@ export function OrganizationConsole({
   slots,
   source,
   peers,
-  requests,
   sessions = [],
   view = 'boundary',
   hrefs = {},
@@ -50,9 +50,9 @@ export function OrganizationConsole({
 }: {
   organization: SelfSummary;
   slots: readonly BoundarySlot[];
-  source: string;
-  peers: readonly PeerHandshake[];
-  requests: Record<string, string>;
+  /** The signed set, file by file, as the officer wrote it. */
+  source: readonly { file: string; text: string }[];
+  peers: readonly PeerRow[];
   /** The sessions list, for `view="sessions"`. */
   sessions?: readonly SessionSummary[];
   view?: 'boundary' | 'sessions';
@@ -190,17 +190,17 @@ export function OrganizationConsole({
                   </div>
                 </div>
 
-                <PeerTable peers={peers} requests={requests} />
+                <PeerTable peers={peers} />
               </main>
 
               <aside className="flex min-h-0 flex-col gap-4 border-l border-border bg-surface-1 p-6">
-                {source === '' ? (
+                {source.length === 0 ? (
                   <div className="min-h-0 flex-1 rounded-xl border border-dashed border-border-strong bg-surface-2 p-6">
                     <p className="text-base font-semibold">{product.console.sourceEmpty}</p>
                     <p className="mt-2 text-sm text-muted-foreground">{product.console.sourceEmptyNote}</p>
                   </div>
                 ) : (
-                  <PolicySource source={source} className="min-h-0 flex-1" />
+                  <PolicySource files={source} className="min-h-0 flex-1" />
                 )}
                 <div className="shrink-0 rounded-xl border border-border bg-surface-1 p-4">
                   <p className="text-eyebrow font-semibold uppercase text-faint-foreground">

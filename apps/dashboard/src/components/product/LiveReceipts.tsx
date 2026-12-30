@@ -11,14 +11,17 @@ import { useProduct } from './useProduct';
 /**
  * Receipts and Verify, subscribed to this node (SUP-1312).
  *
- * The receipts are this node's own, grouped by act and rendered one row per
- * receipt — the whole list, which is this screen's job, as against the rail's
- * window onto the end of the session.
+ * Two sources, and the split is the contract's: the **stream** is the list of
+ * receipts and their order, and the **published bundle** is where each one's
+ * attributes and duration come from — the attributes on this screen have to be
+ * the signed bytes a reader can re-hash.
  *
- * The verdict is drawn only when a `verify` run exists. Until then the banner
- * says so: verify runs on a machine that was not part of the session, which is
- * what its verdict is worth anything *for*, and a screen that invented one would
- * be the one surface in this application asserting something no receipt backs.
+ * The verdict is the `verify` report this deployment was handed, and the panel
+ * says so. The dashboard does not run `verify`: a verdict computed by a container
+ * that shares a Pod with the node that wrote the receipts would make the sentence
+ * under it false, and `apps/verify` is the only package allowed to carry the
+ * BUSL-1.1 attestation code (`src/server/verify-report.ts`). Until a report
+ * arrives the banner says there is none, and the receipts are shown either way.
  */
 export function LiveReceipts({ source }: { source?: string }) {
   const read = useProduct(source);
@@ -27,9 +30,9 @@ export function LiveReceipts({ source }: { source?: string }) {
   if (read === null) return <ProductUnavailable reason="loading" />;
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;
 
-  const { board, receipts, verify } = read.product;
+  const { board, receipts, spans, verify } = read.product;
   const self = board.perimeter?.nodeName ?? board.organizations[0]?.name ?? '';
-  const groups = receiptGroupsOf(receipts, { self, peers: board.peers });
+  const groups = receiptGroupsOf(receipts, { self, peers: board.peers, spans });
   /* The first receipt until a reader picks one: the third column is the point of
      the screen, and an empty one on arrival would hide it. */
   const selected = selectedId ?? groups[0]?.spans[0]?.id ?? '';
@@ -40,16 +43,13 @@ export function LiveReceipts({ source }: { source?: string }) {
         ? {}
         : {
             verdict: verify.verdict,
-            anchor: verify.anchor.digest,
+            anchor: verify.anchor,
             anchorNote: fill(product.receipts.anchorNote, {
               receipts: verify.counts.receipts,
               nodes: verify.counts.nodes,
               opened: board.header.startedAt.slice(11, 16),
             }),
-            pinnedNote:
-              verify.anchor.pinnedAt === undefined
-                ? product.receipts.anchorUnpinned
-                : fill(product.receipts.anchorPinned, { pinned: verify.anchor.pinnedAt.slice(0, 10) }),
+            pinnedNote: product.receipts.ranElsewhere,
           })}
       checks={verify === undefined ? [] : verifyChecksOf(verify.checks)}
       groups={groups}

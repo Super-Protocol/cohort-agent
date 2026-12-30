@@ -30,15 +30,15 @@ import { type Stand, startStand } from './stand';
  * One scene per act of the storyboard, each with a screenshot after it has
  * settled, and the video of the run beside them.
  *
- * ## What is not here yet
+ * ## The verdict
  *
- * The rail, the boundary sentence, the sessions list and the verdict are the
- * four documents SUP-1313 serves (`docs/node-contract.md`), and these nodes do
- * not serve them yet. So the scenes below are the Session Room's, and the last
- * case asserts the other half of the contract instead: each screen renders its
- * own absence, and a node that serves the session and nothing else is a working
- * screen and not an unreachable one. The sweep over the whole surface is
- * SUP-1314's, on the recording clouds, once the node serves all five.
+ * The one thing on this surface that is not here is a `verify` verdict, and that
+ * is a property of the deployment rather than of the suite: the dashboard renders
+ * a report produced **outside** it (`src/server/verify-report.ts`), and nothing
+ * hands one to this stand. So the Receipts screen is asserted with its receipts
+ * and without a verdict, which is exactly what a deployment that has not been
+ * checked yet shows. The verdict's own rendering is covered by the stories and by
+ * `src/server/verify-report.spec.ts` against a real `verify --json` report.
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results');
 const videoDirectory = join(results, 'product-video');
@@ -67,6 +67,11 @@ describe('the product surface on a live node', () => {
         datasets: { clinic: CLINIC_DATASET, 'lab-a': LAB_A_DATASET },
         studyBriefs: { pharma: PHARMA_BRIEF },
         models: { clinic: new DeterministicModel() },
+        // The production receipt transport: every span signed and written to a
+        // store, so the node publishes a bundle and the receipts view reads its
+        // attributes and durations out of the signed bytes rather than showing
+        // the stream's four fields and an em dash.
+        signedReceipts: true,
       },
     });
 
@@ -172,31 +177,55 @@ describe('the product surface on a live node', () => {
   }, 300_000);
 
   /**
-   * The other half of the contract: a node that serves the session and not the
-   * four documents SUP-1313 adds is a working screen, not a broken one.
+   * The console, the sessions list and the receipts, each off the node's own
+   * document (`docs/product-surface-contract.md`).
    */
-  it('renders each screen’s own absence rather than going dark', async () => {
+  it('renders the boundary, the sessions and the receipts the node serves', async () => {
     await page.goto(`${stand.url}/console`, { waitUntil: 'domcontentloaded' });
     await page.getByText(product.console.boundaryTitle).waitFor({ timeout: 60_000 });
-    // No console document, so no sentence — but this node *has* a boundary, and
-    // what it serves is the officer's own rules under the meaning hash. Saying
-    // "no boundary loaded" here would be the screen stating something false.
-    await page.getByText(product.console.boundaryRulesTitle).waitFor();
-    await expect(page.getByText(product.console.boundaryEmpty).count()).resolves.toBe(0);
-    // The peers table is the board's, so it is on screen either way.
+    // The sentence, read out of the signed Cedar set slot by slot — not the
+    // officer's rules, which is what the screen falls back to without it.
+    await page.getByText('Our records may answer').waitFor();
+    await expect(page.getByText(product.console.boundaryRulesTitle).count()).resolves.toBe(0);
+    // The two forbid slots carry a Cedar context attribute on the wire and a
+    // noun in the sentence: the slot reads "Raw records", and `rawRecords` is a
+    // word of the policy text beside it and of nothing else.
+    const forbids = page.locator('p', { hasText: 'never leave this perimeter' }).first();
+    await expect(forbids.innerText()).resolves.toContain('Raw records');
+    await expect(forbids.innerText()).resolves.not.toContain('rawRecords');
+    // The set beside it, file by file, under the name the officer signed it under.
+    await page
+      .getByText(/\.cedar$/)
+      .first()
+      .waitFor();
+    // Who may ask: the pack's peers, with what each last asked for.
     await page.getByText(product.console.peersTitle).waitFor();
     await page.screenshot({ path: join(results, 'product-5-console.png') });
 
     await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: product.console.sessionsTitle, exact: true }).waitFor({ timeout: 60_000 });
-    await page.getByText(product.console.sessionsEmpty).waitFor();
+    // The session this stand is running, not an empty list.
+    await expect(page.getByText(product.console.sessionsEmpty).count()).resolves.toBe(0);
+    await page.getByText(product.console.sessionEnd.range).first().waitFor();
     await page.screenshot({ path: join(results, 'product-6-sessions.png') });
 
     await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
-    // No verify has run over this session — it runs on a machine that was not part
-    // of it — so there is no verdict, and the banner says exactly that.
-    await page.getByText(product.receipts.noRun).first().waitFor({ timeout: 60_000 });
-    await page.getByText(product.receipts.empty).first().waitFor();
+    // Every receipt of the session, grouped by act, out of the stream; the
+    // attributes beside them are the bundle's own bytes.
+    await page.getByText(product.receipts.groups.handshake).first().waitFor({ timeout: 60_000 });
+    await page.getByText('handshake.outcome').first().waitFor();
+    await expect(page.getByText(product.receipts.empty).count()).resolves.toBe(0);
+    // Opening one, which is what the screen is for: the third column is the
+    // signed bytes of the bundle — the attribute keys the receipt carries,
+    // `cohort.` prefix and all, and the duration off its own two timestamps.
+    await page
+      .getByRole('button', { name: /handshake\.outcome/ })
+      .first()
+      .click();
+    await page.getByText('cohort.outcome', { exact: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByText('cohort.exchange.hash', { exact: true }).first().waitFor();
+    // No verify report was handed to this deployment, so there is no verdict.
+    await page.getByText(product.receipts.noRun).first().waitFor();
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
   }, 180_000);
 

@@ -76,7 +76,34 @@ COHORT_PEER_STATUS_URLS=https://pharma.example/public/status,…
 COHORT_BOARD_ORDER=pharma.example,clinic.example # left to right, for the two-card frame
 COHORT_BOARD_POLL_MS=1000                        # how live the board is
 COHORT_BOARD_TIMEOUT_MS=2000                     # when a node counts as unreachable
+COHORT_VERIFY_REPORT_PATH=/anchor/verify.json    # a verify report, if one was produced
+COHORT_VERIFY_REPORT_URL=https://…/verify.json   # …or where to read it from
 ```
+
+## The verdict
+
+Receipts and Verify renders a `cohort-agent verify --json` report; it does not produce one.
+
+```bash
+cohort-agent verify <bundle> --trust <anchor> --json > verify.json
+```
+
+Two reasons, and both are about the claim the screen makes:
+
+- **The screen says the bundle was checked "on a machine that was not part of the session".** The
+  dashboard container shares a Pod, a filesystem and a lifetime with the node that wrote the
+  receipts. A verdict it computed would make that line false on the one screen whose whole job is
+  not being taken on trust.
+- **`apps/verify` is the only package allowed to carry the BUSL-1.1 attestation code** (ADR-002,
+  SUP-1260), and CI fails the build if it reaches the production closure of a service image —
+  `@cohort-agent/dashboard` is on that list (`.github/scripts/check-busl-closure.sh`).
+
+So a run outside this deployment — the recording host, CI, an auditor's laptop — produces the
+report and the chart hands it over as a file or a URL. The screen states that it was checked
+elsewhere and names the anchor, and **a report about another session is not rendered**: a verdict
+is about one bundle, and a bundle is one session. Until a report arrives the banner says there is
+none, and the receipts are shown either way — the bundle they came from is served by the node, so a
+reader who does not want to take the report on trust runs the same command over it.
 
 ## Deploying it
 
