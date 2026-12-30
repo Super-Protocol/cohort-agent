@@ -1,4 +1,3 @@
-import { Identifier } from '@/components/primitives/Identifier';
 import { SyntheticDataBadge } from '@/components/primitives/SyntheticDataBadge';
 import { copy } from '@/copy/dashboard';
 import { cn } from '@/lib/cn';
@@ -44,9 +43,16 @@ export function DemoHeader({ state, now, className }: DemoHeaderProps) {
             <span className="font-mono text-xl leading-tight tabular-nums text-primary">{`×${state.speedFactor}`}</span>
           </div>
         ) : null}
-        <div className="flex flex-col">
+        <div className="flex min-w-0 flex-col">
           <span className="text-eyebrow font-medium uppercase text-muted-foreground">{copy.header.sessionLabel}</span>
-          <Identifier value={state.sessionId} kind="spanId" tone="muted" size="sm" className="px-0" />
+          {/* Whole, never shortened: a session id is a name somebody chose
+              (`s-${pack.organization}`, `COHORT_SESSION_ID`), not a hash. Drawn as a
+              span id it was cut to eight characters and grouped in fours, so `s-cohort`
+              read `s-co hort` and the one place a viewer reads which session they are
+              looking at showed a string no session is called (SUP-1350). Same rule as
+              the receipt attribute that is not a digest: shown whole, because a long
+              value wraps and a shortened one misleads (SUP-1349). */}
+          <span className="font-mono text-xs tracking-tight break-all text-muted-foreground">{state.sessionId}</span>
         </div>
       </div>
 

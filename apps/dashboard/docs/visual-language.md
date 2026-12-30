@@ -26,6 +26,25 @@ defined for light **and** dark in the same commit.
 The light theme is what gets filmed. Dark exists and is checked, because the dashboard is a
 read-only operations view that outlives the recording.
 
+### Which theme a node renders
+
+One decision, taken in CSS and nowhere else (SUP-1343):
+
+| The page says | Renders | Who says it |
+|---|---|---|
+| nothing | the reader's own `prefers-color-scheme` | a deployed node, read by people we never meet |
+| `class="light"` on any element | light, whatever the system asks | Storybook's light frame; anything that has to be certain |
+| `class="dark"` on any element | dark, whatever the system asks | Storybook's dark frame |
+
+The recording pins light at the browser instead of on the page — `colorScheme: 'light'` in every
+context under `e2e/` — so a videographer's own system setting can never reach a frame.
+
+It is deliberately not a script. A class written before hydration has to survive React rewriting
+`<html>`; a media query has nothing to survive, needs no inline script a CSP would have to allow,
+and never shows the wrong palette for a frame first. The cost is that the dark declarations appear
+twice — under `.dark` and under the media query — because CSS cannot apply one block under two
+conditions, and `scripts/check-contrast.mjs` fails the design check if the two sets ever differ.
+
 ### The three outcomes
 
 | Outcome | Token | Light | Dark | Meaning on screen |
@@ -60,8 +79,8 @@ rule holds for handshake steps (ring, dashed ring, tick, cross, dash) and for `v
 ### Contrast
 
 `pnpm design-check` runs `scripts/check-contrast.mjs` first: it parses the token file, resolves
-both themes and checks 33 text/background pairs per theme against WCAG 2.1 AA (4.5:1 for body,
-3:1 for large text and UI edges). 66 pairs, all passing. A token change that breaks a pair fails
+both themes and checks 65 text/background pairs per theme against WCAG 2.1 AA (4.5:1 for body,
+3:1 for large text and UI edges). 130 pairs, all passing. A token change that breaks a pair fails
 the check rather than reaching a reviewer.
 
 ## Typography
@@ -102,6 +121,14 @@ Rules live in `src/lib/identifiers.ts`; the `EveryKind` story is the table.
   PSI result hashes, grouped 4-4.
 - **Hostnames are never shortened** — the hostname is the trust domain, and truncating it would
   truncate the identity. Long ones truncate visually with the full value in `title`.
+- **A value that is not a digest is not shortened like one.** Only a digest has a head that
+  identifies it, so only a digest is cut to its head and grouped in fours. Where the call site does
+  not know what it has — a receipt attribute, served as a key and a string — `isDigest()` asks the
+  value (SUP-1349). Where it does, it still has to be right: the **session id** is a name somebody
+  chose (`s-<organization>`, or `COHORT_SESSION_ID`), and drawn as a span id `s-cohort` read
+  `s-co hort` on the one cell that says which session is on screen (SUP-1350). A name is rendered
+  whole, as plain monospace text — no `Identifier`, because there is nothing to shorten and nothing
+  to put in a tooltip.
 - **SPIFFE IDs** render as `trust-domain · role · digest12`. The instance segment is dropped: it
   changes every process start and adds nothing a viewer can check.
 - **A shortened value always carries its full value** — `title` for the pointer, `aria-label` for
@@ -201,7 +228,8 @@ a review wrapper, not a layout primitive: `DemoBoard` is fluid inside it and is 
 
 `pnpm design-check` is what the PR claims passed:
 
-1. `scripts/check-contrast.mjs` — 60 token pairs against WCAG AA, both themes.
+1. `scripts/check-contrast.mjs` — 130 token pairs against WCAG AA, both themes, and the two dark
+   blocks compared declaration by declaration.
 2. Every story mounted in real Chromium through Playwright (`@storybook/addon-vitest`), with
    `a11y: { test: 'error' }` so a serious or critical axe violation fails the run.
 3. `Narrow390` stories assert `scrollWidth <= clientWidth` on a 390px probe, which is the

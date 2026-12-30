@@ -1,7 +1,7 @@
 import type { ConsolePeer, SessionReceipt, SessionSummary as SessionSummaryView } from '@cohort-agent/schemas';
 
 import { product } from '@/copy/product';
-import { formatElapsed } from '@/lib/identifiers';
+import { formatElapsed, isDigest } from '@/lib/identifiers';
 import {
   type BoundarySlot,
   checkStatesOf,
@@ -11,8 +11,8 @@ import {
   type VerifyCheck,
 } from '@/lib/room';
 import type { BoardState, Outcome, PeerHandshake } from '@/lib/session';
+import type { ReportRefusal, VerifyReportRead } from '@/lib/verify-report';
 import type { BundleSpan } from '@/server/bundle';
-import type { VerifyReportRead } from '@/server/verify-report';
 
 /**
  * Everything the product surface renders out of the documents in
@@ -128,23 +128,33 @@ function detailOf(receipt: SessionReceipt, self: string): string {
   return parts.join(' · ');
 }
 
-/** Labels whose values are machine identifiers, and are shortened as such. */
-const IDENTIFIER_LABEL = /(hash|digest|span|jti|fingerprint|_id|\bid)$/i;
-
 /**
- * How one attribute is rendered, decided from its label.
+ * How one attribute is rendered.
  *
  * The node serves the label and the value and nothing about either's rendering,
  * which is what keeps a wording change out of the measured image. The label is
  * the receipt's own key, `cohort.` prefix and all: it is what a reader re-hashing
  * the bundle will find, and a screen that tidied it would be showing a key the
  * signed bytes do not carry.
+ *
+ * Which is also why the **value** decides whether it is drawn as a digest, and
+ * never the key. A label rule — any key ending in `hash`, `digest`, `jti` or `id`
+ * — reads the key's last two letters and gets the value wrong whenever they
+ * disagree: `cohort.evaluation.id` carries `clinic:responder:0`,
+ * `cohort.session_id` carries the session's name, `cohort.agent.dataset_id`
+ * carries `clinic-records`, and each of them was cut to twelve characters and
+ * grouped in fours as though it were a hash (SUP-1349). `isDigest()` asks the one
+ * question that matters, and an attribute it says no to is shown whole — which is
+ * what this column promises: the signed bytes, re-checkable against the bundle.
+ *
+ * Nothing is lost at the other end either. A digest arriving under a key no rule
+ * anticipated is still recognised, because it is still a digest.
  */
 function attributeOf(attribute: { label: string; value: string }): NonNullable<ReceiptSpan['attributes']>[number] {
   if (attribute.label.endsWith('outcome') && attribute.value !== 'ERROR' && OUTCOMES.has(attribute.value)) {
     return { ...attribute, kind: 'outcome' };
   }
-  if (IDENTIFIER_LABEL.test(attribute.label)) return { ...attribute, kind: 'identifier' };
+  if (isDigest(attribute.value)) return { ...attribute, kind: 'identifier' };
   return { ...attribute, kind: 'text' };
 }
 
@@ -178,9 +188,80 @@ export function formatDuration(durationMs?: number): string {
 export function verifyChecksOf(checks: readonly { id: string; state: VerifyCheck['state'] }[]): VerifyCheck[] {
   return checks.map((check) => ({
     id: check.id,
-    text: product.receipts.checks[check.id] ?? check.id,
+    /* `hasOwn` rather than a plain lookup: a step id comes out of a report a
+       reader chose, and `constructor` or `toString` would otherwise read a
+       member of `Object.prototype` as this release's wording of that step. */
+    text: Object.hasOwn(product.receipts.checks, check.id) ? (product.receipts.checks[check.id] ?? check.id) : check.id,
     state: check.state,
   }));
+}
+
+/**
+ * What the verdict area says when no `verify` report has reached the screen.
+ *
+ * The screen used to say "No verify run yet" here, on a live node, while the
+ * receipt list beside it filled up in front of the reader — and in a film whose
+ * whole claim is "verify it yourself" that reads as a product that cannot
+ * (SUP-1355). The state is not an absence: a session is running or it has ended,
+ * it has written a number of receipts that is on the screen already, and verify
+ * runs elsewhere afterwards. So the banner says *that*, in the present tense,
+ * out of the two node facts it takes.
+ *
+ * Which of the two sentences is said is the node's `endedAt` for this session and
+ * nothing inferred: it is the instant the `egress.message` receipt carrying the
+ * result left, so a node that has sent its answer says the session ended and one
+ * that has not says it is running. A node that *received* the answer is served no
+ * `endedAt` at all (`sessionSummarySchema`) and goes on saying it is running,
+ * which is true of it — its session is open and it closed nothing.
+ */
+export function verifyClaimOf(
+  receipts: number,
+  sessions: readonly SessionSummaryView[],
+  sessionId: string,
+  startedAt = '',
+): { headline: string; note: string; headerNote: string } {
+  const ended = sessions.some((session) => session.id === sessionId && session.endedAt !== undefined);
+  const claim = product.receipts.claim;
+  const written = plural(receipts, 'receipt');
+  return {
+    headline: fill(ended ? claim.ended : claim.running, { receipts: written }),
+    note: ended ? claim.endedNote : claim.runningNote,
+    /* The header's own line, the shape it has under a verdict: the sentence
+       belongs to the banner and saying it twice leaves the reader with one fact
+       and none of the bundle's (Design Engineer, 2026-12-30). */
+    headerNote: fill(claim.headerNote, { receipts: written, opened: startedAt.slice(11, 16) }),
+  };
+}
+
+/**
+ * A count and its noun, agreeing.
+ *
+ * The one grammatical rule this surface needs, and it needs it because every
+ * count on it is live: a session's first seconds are one receipt, and a node's
+ * own published bundle is one node. Both read "1 receipts" / "1 nodes" out of a
+ * template with the plural baked in (Design Engineer, 2026-12-30).
+ */
+export function plural(count: number, noun: string, many = `${noun}s`): string {
+  return `${count} ${count === 1 ? noun : many}`;
+}
+
+/**
+ * Why a report a reader loaded is not a verdict over the session on screen.
+ *
+ * One line, naming both sides of whatever did not match, because the refusal is
+ * what makes the action safe to offer at all: a screen that quietly ignored a
+ * report for another session would be a screen that might also quietly accept
+ * one. The codes are `matchReport`'s and the words are this file's, the same
+ * split every other sentence on this surface is built on.
+ */
+export function refusalOf(refused: ReportRefusal): string {
+  const load = product.receipts.load;
+  const sides = { theirs: refused.theirs ?? '', ours: refused.ours ?? '' };
+  if (refused.reason === 'other-session') return fill(load.otherSession, sides);
+  if (refused.reason === 'other-anchor') return fill(load.otherAnchor, sides);
+  if (refused.reason === 'other-run') return fill(load.otherRun, sides);
+  if (refused.reason === 'no-bundle') return load.noBundle;
+  return load.notAReport;
 }
 
 /* ------------------------------------------------------------------- sessions */
@@ -287,9 +368,13 @@ export function peerRowsOf(peers: readonly ConsolePeer[]): PeerRow[] {
 /**
  * The rows the board can draw when the console document is not served.
  *
- * Less than the pack's list — only the peers this node has a handshake with —
- * and it is what the Session Room already shows, so the table says nothing the
- * screen beside it does not.
+ * It is whatever the Session Room is drawing beside it, so the table says
+ * nothing the screen next to it does not: the peers this node has a handshake
+ * with, and — since SUP-1352 — the laboratories its own pack names and has not
+ * contacted, which arrive as a name and nothing else. A row with no version and
+ * no decision is the honest form of a peer nothing has been observed about; the
+ * approved version beside it is the console document's to serve, and this is the
+ * fallback for when that document is not there.
  */
 export function peerRowsOfBoard(peers: readonly PeerHandshake[]): PeerRow[] {
   return peers.map((peer) => ({

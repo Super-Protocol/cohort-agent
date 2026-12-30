@@ -1,7 +1,9 @@
-import { type ObservedPeer, PeerVerifier, verdictOf } from '@cohort-agent/peer-attestation';
+import { peerRoleOf } from '@cohort-agent/boundary';
+import { type ObservedPeer, type PackPeer, PeerVerifier, verdictOf } from '@cohort-agent/peer-attestation';
 import { PSI_PROTOCOL, PSI_ROUNDS } from '@cohort-agent/psi';
 import {
   type AgentAssessmentView,
+  type ApprovedPeer,
   type CedarRuleView,
   type CohortResultView,
   type FeasibilityVerdictView,
@@ -85,12 +87,7 @@ export class SessionViewService {
       observedAt: now.toISOString(),
       identity: this.#identity(),
       ...optional('policy', this.policyView()),
-      approvedPeers: this.config.peers.map((peer) => ({
-        organization: peer.organization,
-        displayName: peer.displayName,
-        hostname: peer.hostname,
-        cloudBuild: peer.cloudBuild,
-      })),
+      approvedPeers: this.config.peers.map((peer) => this.#approvedPeer(peer)),
       peerVerdicts: this.projection.peers.map((peer) => this.#verdict(peer)),
       handshakes: this.#handshakes(),
       crossings: [...this.projection.crossings],
@@ -233,6 +230,32 @@ export class SessionViewService {
       this.config.boundary.displayName,
       ...this.config.peers.filter((peer) => contacted.has(peer.hostname)).map((peer) => peer.displayName),
     ];
+  }
+
+  /**
+   * One peer the officer approved, before anything has been verified about it.
+   *
+   * The pack's own three facts — who the peer is, where it is and which cloud
+   * build its evidence comes from — plus the role the officer's `entities.json`
+   * gives that trust domain's agent. Both documents travel under this
+   * organization's own signature (the entity set is one of the files the policy
+   * set manifest hashes), so nothing here is a peer's word about itself, which
+   * is exactly why it can be served at start-up: the Session Room draws the
+   * laboratories a session is about to involve before a single handshake
+   * (SUP-1352).
+   *
+   * What stays off it is everything a verification produces — the observed
+   * digest, the signer binding, evidence freshness, a channel. Those are
+   * `peerVerdicts`, where the node that actually checked them says so.
+   */
+  #approvedPeer(peer: PackPeer): ApprovedPeer {
+    return {
+      organization: peer.organization,
+      displayName: peer.displayName,
+      hostname: peer.hostname,
+      cloudBuild: peer.cloudBuild,
+      ...optional('role', peerRoleOf(this.boundary.engine.entityStore, peer.hostname)),
+    };
   }
 
   #identity(): NodeIdentityView {

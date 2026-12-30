@@ -52,15 +52,15 @@ measured in the same version.
 
 ## `evidence.expectedDigest`
 
-Measured on 2026-12-28, on the recording clouds, and declared:
+Measured on 2026-12-30, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.1.6 | `6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5` |
-| `cohort-agent` 0.1.6-labc.1 | `a07a53b0a1669ff5ecb9bd9bac48cef602d436c15f2ab156d24a43a5f721061e` |
+| `cohort-agent` 0.1.7 | `9221d71d5e2c5cedd658477656b15fb6e4fd7590d353c78a74c23cdf50571b40` |
+| `cohort-agent` 0.1.7-labc.1 | `5632872854e786ebb3ff0cf2293a7a67a8048840a235d4970ea3d2d915c1c809` |
 
-Pinned to `main` at `9494f8d` (Images run 52345056342) and, for the Lab C
-version, to `demo/lab-c-patch` at `5f48138` (run 52346758899) — the same trunk
+Pinned to `main` at `7663b71` (Images run 52700783378) and, for the Lab C
+version, to `demo/lab-c-patch` at `f15617c` (run 52703378215) — the same trunk
 plus the one line.
 
 Earlier numbers and what they describe: 0.1.2 measured `7b69b70f…` and
@@ -68,74 +68,92 @@ Earlier numbers and what they describe: 0.1.2 measured `7b69b70f…` and
 measured `4e1ac523…` and `944883bf…` over a render that set no session; 0.1.4
 measured `8721cd64…` and `c9a2619…` on 0.1.3's images; 0.1.5 measured
 `4419bae1…` and `1fd2fd87…` on the images built from `3c4eeef`, whose node
-archives nothing from a Secret-mounted policy set. **0.1.6 renders byte for byte
-what 0.1.5 renders apart from four image references** — same chart, same values,
-the same nine resources and the same 9,976 bytes — and is a different number
-because those four references are in the render. One of them moved for a reason
-in the source and three were rebuilt from source that did not change
-(`listing/app.yaml`, the pin comment, which says how that was checked).
+archives nothing from a Secret-mounted policy set, so not one Cedar decision of
+SUP-1297's five-host session could be replayed and the report stopped at
+INCOMPLETE (SUP-1298) — which is the whole reason 0.1.6 exists; 0.1.6 measured
+`6aebb6db…` and `a07a53b0…` on the images built from `9494f8d`, which serve the
+audit board SUP-1312 replaced.
 
-**0.1.5 cannot be verified from**, which is why 0.1.6 exists at all: its node
-archives nothing from its policy set, because `recordPolicySet` filtered the
-directory listing on `Dirent.isFile()` and the chart mounts the set from a
-Secret, whose entries are symlinks into `..data/`. Every node of SUP-1297's
-five-host session published an empty policy archive, so not one Cedar decision
-of any node could be replayed and the report stopped at INCOMPLETE (SUP-1298).
-SUP-108 forbids changing a published version in place, so the fix is a
-version.
+**0.1.7 renders byte for byte what 0.1.6 renders apart from four image
+references** — same chart, same values, the same nine resources and the same
+9,976 bytes, diffed resource by resource against a live 0.1.6 deployment's own
+published snapshot — and is a different number because those four references are
+in the render. Three of them moved for a reason in the source and one was
+rebuilt from source that did not change (`listing/app.yaml`, the pin comment,
+which says which and how that was checked). What moved is the application: the
+board of 0.1.6 is gone and the Session Room, the Organization Console, Receipts
+and Verify are what the `dashboard` image now serves (SUP-1312), reading the
+session endpoints SUP-1313 added to the `node` (SUP-1309's design). That is a
+change to three of the four images, so the version the QA sweep and the
+recording run on has to be measured again; SUP-108 forbids changing a published
+version in place, so it is a version rather than an edit.
 
-The honest number comes from **three** deployments — a Pharma on `cohort-rec-a`,
-a Clinic and a Laboratory on `cohort-rec-b`: three organizations, two clouds,
-three namespaces, three pairs of hostnames, three officer keys, three signed
-packs and three policy sets. Their published snapshots are **byte-identical**: 9
-resources, 9,976 bytes. The demonstration version's comes from two, and the whole
-difference between its snapshot and the honest one is **four lines** — the four
-image references, and nothing else.
+The honest number comes from **two** deployments — a Clinic on `cohort-rec-a`
+and a Laboratory on `cohort-rec-b`: two organizations, two clouds, two
+namespaces, two pairs of hostnames, two officer keys, two signed packs and two
+policy sets. Their published snapshots are **byte-identical**: 9 resources,
+9,976 bytes. The demonstration version's comes from two more, one per cloud, and
+the whole difference between its snapshot and the honest one is **four lines** —
+the four image references, and nothing else. All four were then re-pointed at the
+version that declares their number with `adopt-listing-version` and all four
+report `matchesExpected: true`.
 
-**Give the measurement Clinic a real Router endpoint.** 0.1.5's measurement was
-the first that did, in `credentials` beside the signed `trust.model`, and it is
-what makes the five deployments a *session* rather than five nodes that greeted
-each other: the Clinic reasons, asks the laboratories, and the bundle then
-carries a `psi.run` span, the laboratories' archived evidence and 121
-`agent.model.call` receipts naming an endpoint whose own evidence `verify`
-re-checks offline. Without it the arc stops at the first handshake and nearly
-every part of the bundle is missing for a reason that has nothing to do with the
-listing (SUP-1293's measurement, `publish/logs/` on SUP-1297). It costs one
-`policy pin-root azure-prod.swarm.superprotocol.dev` and one approved digest, in
-the Clinic's pack only, and neither is in the render, so neither moves the
-number.
+**Give every Clinic a real Router endpoint — the measurement's as well as the
+recording's.** 0.1.5's measurement was the first that did, in `credentials`
+beside the signed `trust.model`, and it is what makes a set of deployments a
+*session* rather than a set of nodes that greeted each other: the Clinic reasons,
+asks the laboratories, and the bundle then carries a `psi.run` span, the
+laboratories' archived evidence and 121 `agent.model.call` receipts naming an
+endpoint whose own evidence `verify` re-checks offline. Without it the arc stops
+at the first handshake and nearly every part of the bundle is missing for a
+reason that has nothing to do with the listing (SUP-1293's measurement,
+`publish/logs/` on SUP-1297). It costs one `policy pin-root
+azure-prod.swarm.superprotocol.dev` and one approved digest, in the Clinic's pack
+only, and neither is in the render, so neither moves the number. A measurement
+that is not a full cohort — 0.1.7's was four deployments, two per version, and no
+sponsor — never runs an arc at all; what settles the version's own verdict there
+is `verify --from` over the recording set once it is redeployed, which is where
+0.1.7's VERIFIED above comes from.
 
-**The session reaches VERIFIED.** With the Router leg in place and the node
-SUP-1298 fixed, `cohort-agent verify --from <the five hostnames> --trust
-<the five published packs>` assembles `s-cohort` from five hosts and reports
-**VERIFIED**: 303 span signatures verify and are bound to each node's digest,
-every node's evidence chains to a root its officer pinned, all five policy sets
-are archived and signature-checked, **8 of 8 Cedar decisions are replayed** from
-the archived requests and entity sets, three passport chains narrow at every
-link, the PSI result hash matches the `CohortResult` provenance, six exchanges
-replay — four ADMITTED and the two laboratories on the demonstration version
-refused — and the Clinic's 121 calls to the Confidential Router name an endpoint
-whose own evidence is re-checked against the `azure-prod` root. 0.1.5's run
-stopped at `INCOMPLETE — 13 required parts missing`, all of them the empty
-policy archive; that is the whole of what this version changed.
+**The session reaches VERIFIED on this version too.** The five recording
+organizations redeployed from 0.1.7 ran one arc on 2026-12-30, and
+`cohort-agent verify --from <the five hostnames> --trust <the five published
+packs>` assembles `s-cohort` from five hosts and reports **VERIFIED**, exit code
+0: **337** span signatures verify and are bound to each node's digest, every
+node's evidence chains to a root its officer pinned, all five policy sets are
+archived and signature-checked, **17 of 17 Cedar decisions are replayed** from
+the archived requests and entity sets, passport chains narrow at every link, the
+PSI result hash matches the `CohortResult` provenance, seven exchanges replay —
+four ADMITTED, Laboratory B DECLINED on `within-passport-ceiling` and Laboratory
+C BLOCKED on `digest.not-approved` with 0 bytes of payload — and the Clinic's 121
+calls to the Confidential Router name an endpoint whose own evidence is
+re-checked against the `azure-prod` root. 0.1.6's run reported the same verdict
+over 303 spans and 8 decisions; the new node files more receipts and asks the
+boundary more questions, and nothing in the report regressed.
 
 Four of the report's lines are `!` rather than `×` and stay that way by design:
 the three pinned roots' TCB status, revocation and registry clauses need Intel's
 collateral and the measurement registry (`--collateral`, SUP-1268); the
 Confidential Router's signer is not hardware-bound and the requirement is waived
-for it alone; the two refused laboratories publish no archived evidence, because
-nothing admitted them; and 14 approved peers of four organizations were never
-asked, because this session is one arc rather than a full mesh.
+for it alone; Laboratory C publishes no archived evidence, because nothing
+admitted it; and one approved peer of one organization was never asked, because
+this session is one arc rather than a full mesh.
 
 **Which anchor `verify` is given decides what it can say, and only the published
 packs are an anchor.** Run with the default — this repository's `policies/` — the
-same assembly answers `INCOMPLETE — 11 required parts missing`, and every one of
-the eleven reads *"the trust anchor pins no root for cloud …, only its officer
-did"*. That is a true statement about the committed demonstration packs, which
-pin no root for a recording cloud: a bundle carries the key its own trust section
-is signed with, so without the officers' own published packs the strongest thing
-`verify` could say is that one party agrees with itself. The anchor to give it is
-each organization's published `pack.json` minus `credentials`.
+same assembly answers `NOT VERIFIED`, with one line per node reading *"its trust
+section is signed by a key the trust anchor does not publish"*. That is a true
+statement about the committed demonstration packs: they publish the officer keys
+of the committed templates, and a deployment is signed by the officer key its own
+privacy officer holds, which never enters this repository
+(`policies/README.md`). A bundle carries the key its own trust section is signed
+with, so without the officers' own published packs the strongest thing `verify`
+could say is that one party agrees with itself. The anchor to give it is each
+organization's published `pack.json` minus `credentials`. 0.1.6's session, whose
+officers pinned a recording cloud's root in the same way, stopped one step later
+at `INCOMPLETE — 11 required parts missing`, every one of them *"the trust anchor
+pins no root for cloud …, only its officer did"* — a different sentence about the
+same fact.
 
 Four things that are worth knowing before anybody measures this again.
 
@@ -158,12 +176,16 @@ Four things that are worth knowing before anybody measures this again.
   is not in the render, so the number a prerelease publishes is the real version's
   number. One version reaches the public catalog, which is what the recording and
   the catalog shipping the same listing version requires.
-- **Nothing in the pack moves the number.** All five measurement deployments had
-  their whole organization pack and policy set re-signed and swapped in
-  afterwards — `unpublish → reconfigure → publish`, a full re-render — and every
-  digest was unchanged. Role, dataset, peers, approved digests and officer all
-  differed between them to begin with. That is what `evidence.exclude` claims for
-  the hostname, witnessed for the whole of the pack.
+- **Nothing in the pack moves the number.** On 0.1.6 all five measurement
+  deployments had their whole organization pack and policy set re-signed and
+  swapped in afterwards — `unpublish → reconfigure → publish`, a full re-render —
+  and every digest was unchanged. Role, dataset, peers, approved digests and
+  officer all differed between them to begin with. That is what
+  `evidence.exclude` claims for the hostname, witnessed for the whole of the
+  pack, and it is why a measurement since then signs its packs with the real
+  numbers once they are known rather than re-signing afterwards: 0.1.7's four
+  measurement deployments carried 0.1.6's digests in their packs throughout and
+  published 0.1.7's number anyway.
 - **The exclusion entries name `cohort-agent-cohort-agent…`, not
   `cohort-agent…`.** The marketplace names a component's Helm release `<app
   name>-<component name>`, so this chart's `fullname` is
@@ -205,11 +227,16 @@ pods at all. Measured here, on a node that sat empty for ten minutes while its
 peers waited for it.
 
 **The listing's current version is restored with the publishing API**, not by
-re-seeding and not by hand:
+re-seeding and not by hand, and the path takes the version's **id**, not its
+label:
 
 ```
-POST /api/v1/organizations/<org>/apps/<listing>/versions/<version>/publish
+GET  /api/v1/organizations/<org>/apps/<listing>/versions        # find the id
+POST /api/v1/organizations/<org>/apps/<listing>/versions/<version-id>/publish
 ```
+
+A label in that position answers `400 Validation failed (uuid is expected)`,
+which is a confusing way to read "the version you asked for does not exist".
 
 That is what points the listing back at the honest version after the Lab C
 version has been seeded — ADR-007 item 7 called it "republishing the honest
@@ -217,26 +244,43 @@ version first" and assumed a new version was needed; it is not. It restores what
 a deployment renders and **not** the listing's own card: see "The Lab C version"
 below for the title and description the demo version leaves behind.
 
+**Seeding the honest version last does not always restore it, and SUP-1328 is
+the case where it did not.** A measurement declares its number under a
+prerelease and then seeds the real version so the measurement deployments can
+adopt it — which publishes the real version early. Seeding it again at the end
+of the Lab C sequence therefore meets a version that is already published and
+leaves it alone (`[seed] cohort-agent is already published at this version, left
+as it is`), so the listing's current version stays the Lab C one while the card's
+title and description — which the seeder rewrites unconditionally — read
+honestly. That combination is worse than either failure alone: the card says
+"Cohort Agent" and every new deployment renders the demonstration images. **Read
+the current version back after the last seed**, and restore it with the call
+above when the seed left it where it was.
+
 ## The Lab C version
 
 `versions/labc/app.yaml` is the same listing, one version later, with one line
 changed in `packages/egress/src/rules/k-threshold.ts` — the line that suppresses
 a count below the admitted minimum sample size. It exists for one scene: a node
 that approved the honest version refuses it, by digest, with the reason on
-screen. Confirmed on the stand on 2026-12-28, in one run of one node — the
-Clinic, whose officer approved `7b69b70f…` for every laboratory in its pack:
+screen. Confirmed on the stand again on 2026-12-30, on 0.1.7-labc.1, in the one
+arc the five redeployed recording organizations ran — the Clinic, whose officer
+approved `9221d71d…` for every laboratory in its pack:
 
 ```
-inbound   pharma  ADMITTED  boundary.admitted   Permitted by clinic-aggregates.
-outbound  lab-a   ADMITTED  boundary.admitted   Permitted by clinic-aggregates.
+inbound   pharma  ADMITTED  boundary.admitted           Permitted by clinic-aggregates.
+outbound  lab-a   ADMITTED  boundary.admitted           Permitted by clinic-aggregates.
+outbound  lab-b   DECLINED  boundary.counter-proposal   counter-proposal of 50:
+    Forbidden by within-passport-ceiling.
 outbound  lab-c   BLOCKED   attestation.digest
-    digest.not-approved: cohort-rec-m-lab-c… attests to abc21bdbf9f4…, which this
+    digest.not-approved: cohort-rec-lab-c… attests to 5632872854e7…, which this
     organization has not approved for cloud build api-pin-077ba74c
 ```
 
-Both laboratories were on the same cloud, at the same cloud build, with
-hardware-bound signers and fresh evidence; the only difference between the one
-that was admitted and the one that was refused is which listing version it runs.
+All three laboratories were on the same cloud, at the same cloud build, with
+hardware-bound signers and fresh evidence; the only difference between the two
+that got as far as the boundary and the one refused before it is which listing
+version each runs. Witnessed the same way on 0.1.2, 0.1.3 and 0.1.6.
 
 It is **stand only**. A public listing that disables a privacy control is a bad
 artefact even labelled, so it is seeded as a one-app slice to the recording
@@ -258,16 +302,17 @@ therefore here rather than in the ADR:
   **Re-cut it whenever the trunk's images move, before measuring either version.**
   The two listing versions have to differ in the one line and in nothing else, or
   the refusal on screen is a refusal of some other difference. SUP-1292 re-cut it
-  onto `5574899c`, SUP-1297 onto `3c4eeef` and SUP-1300 onto `9494f8d`, all with
-  `git merge`, which is conflict-free as long as the trunk does not touch
-  `k-threshold.ts`, and `git diff origin/main --stat` naming that one file is the
-  check that it worked. The honest version pins `main` at the same commit the
-  branch was cut from, so the two image sets are built from one tree plus one
-  line — and on 0.1.6 that was checked in the images themselves, not only in git:
-  of the layers whose blob digest differs between the two versions, unpacked and
-  compared entry by entry, `node` differs in `@cohort-agent/egress`'s
-  `k-threshold.ts` and its compiled output, `gate` and `records-mcp` differ in
-  two pnpm bookkeeping timestamps, and `dashboard` in the Next.js `BUILD_ID`.
+  onto `5574899c`, SUP-1297 onto `3c4eeef`, SUP-1300 onto `9494f8d` and SUP-1328
+  onto `7663b71`, all with `git merge`, which is conflict-free as long as the
+  trunk does not touch `k-threshold.ts`, and `git diff origin/main --stat` naming
+  that one file is the check that it worked. The honest version pins `main` at the
+  same commit the branch was cut from, so the two image sets are built from one
+  tree plus one line — and from 0.1.6 on that is checked in the images themselves,
+  not only in git: of the layers whose blob digest differs between the two
+  versions, unpacked and compared entry by entry, `node` differs in
+  `@cohort-agent/egress`'s `k-threshold.ts` and its compiled output, `gate` and
+  `records-mcp` differ in two pnpm bookkeeping timestamps, and `dashboard` in the
+  Next.js `BUILD_ID` and the 38 files that embed it.
 - **How its images are built.** `image.yml` publishes that branch under
   `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
   reach it, and `:main-<sha>` is unreachable from any branch but `main`. Its

@@ -1,8 +1,9 @@
 import type { CohortResultView } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
-
+import type { BoardState } from '@/lib/session';
 import {
   blockedAtDigest,
+  CLOUD_BUILD,
   digests,
   handshake,
   host,
@@ -42,13 +43,129 @@ describe('composing the board from node documents', () => {
     displayName: 'Clinic',
     role: 'clinic',
     datasetId: 'clinic-records',
+    /**
+     * The Clinic's own pack and entity set, as `policies/clinic/` hold them: four
+     * approved peers, one of them the sponsor, and the role of each from the
+     * signed `entities.json` the policy set manifest hashes.
+     */
     approvedPeers: [
-      { organization: 'pharma', displayName: 'Pharma', hostname: host('pharma'), cloudBuild: 'api-6d36444' },
-      { organization: 'lab-a', displayName: 'Lab A', hostname: host('lab-a'), cloudBuild: 'api-6d36444' },
-      { organization: 'lab-b', displayName: 'Lab B', hostname: host('lab-b'), cloudBuild: 'api-6d36444' },
-      { organization: 'lab-c', displayName: 'Lab C', hostname: host('lab-c'), cloudBuild: 'api-6d36444' },
+      {
+        organization: 'pharma',
+        displayName: 'Pharma',
+        hostname: host('pharma'),
+        cloudBuild: 'api-6d36444',
+        role: 'sponsor',
+      },
+      {
+        organization: 'lab-a',
+        displayName: 'Lab A',
+        hostname: host('lab-a'),
+        cloudBuild: 'api-6d36444',
+        role: 'laboratory',
+      },
+      {
+        organization: 'lab-b',
+        displayName: 'Lab B',
+        hostname: host('lab-b'),
+        cloudBuild: 'api-6d36444',
+        role: 'laboratory',
+      },
+      {
+        organization: 'lab-c',
+        displayName: 'Lab C',
+        hostname: host('lab-c'),
+        cloudBuild: 'api-6d36444',
+        role: 'laboratory',
+      },
     ],
   };
+
+  /** One laboratory of the panel, by the name the officer-signed pack gives it. */
+  const laboratory = (board: BoardState, name: string) => board.peers.find((peer) => peer.peer.name === name);
+
+  /**
+   * The opening act: a session has a first moment, and the node is not empty in it.
+   *
+   * What it holds then is its own signed pack — who it may ask, and, from the
+   * entity set the policy set manifest hashes, which of them are laboratories —
+   * so the column draws them with the four checks about to run and no outcome
+   * (SUP-1352). What it does not hold is anything a verification produces, and
+   * none of that is on a card here.
+   */
+  describe("the laboratories the node's own pack names", () => {
+    it('draws all three before a single handshake, with no outcome', () => {
+      const board = composeBoard({ own: session({ ...clinicStatus }), peers: [] });
+
+      expect(board.peers.map((peer) => [peer.peer.name, peer.peer.role])).toEqual([
+        ['Lab A', 'laboratory'],
+        ['Lab B', 'laboratory'],
+        ['Lab C', 'laboratory'],
+      ]);
+      for (const peer of board.peers) {
+        expect(peer.approvedOnly).toBe(true);
+        expect(peer.outcome).toBeUndefined();
+        expect(peer.spanId).toBeUndefined();
+        expect(peer.diagnostic).toBeUndefined();
+        expect(peer.digestMismatch).toBeUndefined();
+        expect(peer.steps.map((step) => step.state)).toEqual(['pending', 'pending', 'pending', 'pending']);
+      }
+      // Four organizations are approved and one of them is the sponsor. Nothing
+      // in the pack says who is about to ask, so the column draws the ones the
+      // officer's own entity set calls laboratories and no fourth card.
+      expect(board.peers.map((peer) => peer.peer.hostname)).not.toContain(host('pharma'));
+      expect(board.act).toBe('organizations');
+    });
+
+    it('states nothing a verification would have to establish', () => {
+      const board = composeBoard({ own: session({ ...clinicStatus }), peers: [] });
+
+      for (const peer of board.peers) {
+        // The cloud build its evidence will come from is the officer's; the
+        // digest of that evidence is nobody's until a node has observed one.
+        expect(peer.peer.cloudBuild).toBe(CLOUD_BUILD);
+        expect(peer.peer.evidenceDigest).toBe('');
+        expect(peer.peer.signerHardwareBound).toBe(false);
+        expect(peer.peer.evidenceFresh).toBe(false);
+        expect(peer.peer.channelEstablished).toBe(false);
+      }
+      // And no organization card and no pinned digest, which are the claims a
+      // peer's verification backs.
+      expect(board.organizations).toEqual([]);
+      expect(board.header.pinned).toEqual([]);
+    });
+
+    it('keeps a laboratory in its place when its own handshake arrives', () => {
+      const own = session({
+        ...clinicStatus,
+        peerVerdicts: [verified('lab-b')],
+        handshakes: [handshake('lab-b', { at: '2026-12-27T14:03:10.000Z' })],
+      });
+
+      const board = composeBoard({ own, peers: [] });
+
+      // Pack order, whichever laboratory answered first: a card that jumped to
+      // the front of the column when its handshake landed would move the other
+      // two on a screen that is being filmed.
+      expect(board.peers.map((peer) => [peer.peer.name, peer.outcome])).toEqual([
+        ['Lab A', undefined],
+        ['Lab B', 'ADMITTED'],
+        ['Lab C', undefined],
+      ]);
+      // One laboratory has been asked, so the session is in the laboratory act.
+      expect(board.act).toBe('labs');
+    });
+
+    it('draws no peer the signed entity set gives no role, because a column is a claim', () => {
+      const own = session({
+        ...clinicStatus,
+        approvedPeers: [
+          { organization: 'lab-a', displayName: 'Lab A', hostname: host('lab-a'), cloudBuild: CLOUD_BUILD },
+        ],
+      });
+
+      expect(composeBoard({ own, peers: [] }).peers).toEqual([]);
+    });
+  });
 
   describe('attestation claims are never self-reported', () => {
     it('leaves an organization off the board until somebody has verified it', () => {
@@ -130,9 +247,9 @@ describe('composing the board from node documents', () => {
     it('passes all four steps for an ADMITTED peer', () => {
       const board = composeBoard({ own: own([verified('lab-a')], [handshake('lab-a')]), peers: [] });
 
-      const admitted = board.peers[0];
+      const admitted = laboratory(board, 'Lab A');
       expect(admitted?.outcome).toBe('ADMITTED');
-      expect(admitted?.peer.name).toBe('Lab A');
+      expect(admitted?.approvedOnly).toBeUndefined();
       expect(admitted?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'pass', 'pass']);
       expect(admitted?.diagnostic).toBeUndefined();
       expect(admitted?.digestMismatch).toBeUndefined();
@@ -156,7 +273,7 @@ describe('composing the board from node documents', () => {
 
       const board = composeBoard({ own: own([verified('lab-b')], [declined]), peers: [] });
 
-      const peer = board.peers[0];
+      const peer = laboratory(board, 'Lab B');
       expect(peer?.outcome).toBe('DECLINED');
       expect(peer?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'pass', 'fail']);
       expect(peer?.steps.at(-1)?.detail).toBe('No boundary policy permits the proposed exchange.');
@@ -179,7 +296,7 @@ describe('composing the board from node documents', () => {
 
       const board = composeBoard({ own: own([blockedAtDigest('lab-c')], [blocked]), peers: [] });
 
-      const peer = board.peers[0];
+      const peer = laboratory(board, 'Lab C');
       expect(peer?.outcome).toBe('BLOCKED');
       expect(peer?.steps.map((step) => [step.id, step.state])).toEqual([
         ['evidence', 'pass'],
@@ -205,7 +322,7 @@ describe('composing the board from node documents', () => {
 
       const board = composeBoard({ own: own([verdict], [blocked]), peers: [] });
 
-      expect(board.peers[0]?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'fail', 'skipped']);
+      expect(laboratory(board, 'Lab C')?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'fail', 'skipped']);
     });
 
     it('renders an ERROR without an outcome, because an error is not a decision', () => {
@@ -217,18 +334,27 @@ describe('composing the board from node documents', () => {
 
       const board = composeBoard({ own: own([verified('lab-a')], [errored]), peers: [] });
 
-      expect(board.peers[0]?.outcome).toBeUndefined();
-      expect(board.peers[0]?.steps.at(-1)).toMatchObject({ state: 'fail' });
+      expect(laboratory(board, 'Lab A')?.outcome).toBeUndefined();
+      expect(laboratory(board, 'Lab A')?.steps.at(-1)).toMatchObject({ state: 'fail' });
     });
 
-    it('marks the step in flight while a handshake has not concluded', () => {
+    it('marks no step in flight while no handshake has been attempted', () => {
       const board = composeBoard({
         own: own([verified('lab-a', { outcome: 'VERIFIED', approvedDigests: [], observedDigest: digests.honest })], []),
         peers: [],
       });
 
-      // No handshake yet, so no card in the panel; the act has not moved either.
-      expect(board.peers).toEqual([]);
+      // The panel is the pack's laboratories and nothing more: a verdict without
+      // a handshake has told this node something about a peer, and the four
+      // checks of a handshake it has not run are all still ahead of it.
+      expect(board.peers.map((peer) => [peer.peer.name, peer.approvedOnly])).toEqual([
+        ['Lab A', true],
+        ['Lab B', true],
+        ['Lab C', true],
+      ]);
+      for (const peer of board.peers) {
+        expect(peer.steps.map((step) => step.state)).toEqual(['pending', 'pending', 'pending', 'pending']);
+      }
       expect(board.act).toBe('organizations');
     });
 
@@ -242,8 +368,8 @@ describe('composing the board from node documents', () => {
 
       const board = composeBoard({ own: own([verified('lab-b')], [first, second]), peers: [] });
 
-      expect(board.peers).toHaveLength(1);
-      expect(board.peers[0]?.outcome).toBe('ADMITTED');
+      expect(board.peers.filter((peer) => peer.approvedOnly !== true)).toHaveLength(1);
+      expect(laboratory(board, 'Lab B')?.outcome).toBe('ADMITTED');
     });
 
     /**
@@ -295,7 +421,13 @@ describe('composing the board from node documents', () => {
         peers: [],
       });
 
-      expect(board.peers.map((peer) => peer.peer.hostname)).toEqual([host('lab-a')]);
+      // Lab B and Lab C are the pack's, drawn with no outcome; the sponsor is on
+      // neither list, because the pack's laboratories are what this column draws
+      // and the organization that asked has a perimeter of its own.
+      expect(board.peers.map((peer) => peer.peer.hostname)).toEqual([host('lab-a'), host('lab-b'), host('lab-c')]);
+      expect(board.peers.filter((peer) => peer.approvedOnly !== true).map((peer) => peer.peer.hostname)).toEqual([
+        host('lab-a'),
+      ]);
     });
   });
 
@@ -753,8 +885,10 @@ describe('composing the board from node documents', () => {
 
       expect(board.requester?.peer.name).toBe('Pharma');
       expect(board.requester?.outcome).toBe('ADMITTED');
-      // The panel is the laboratories this node asked, and the sponsor is not one.
-      expect(board.peers.map((peer) => peer.peer.name)).toEqual(['Lab A', 'Lab B']);
+      // The panel is the laboratories, and the sponsor is not one of them — not
+      // the two this node asked, and not the third its pack still names.
+      expect(board.peers.map((peer) => peer.peer.name)).toEqual(['Lab A', 'Lab B', 'Lab C']);
+      expect(board.peers.map((peer) => peer.outcome)).toEqual(['ADMITTED', 'DECLINED', undefined]);
     });
 
     it('is absent on a node nobody has asked', () => {

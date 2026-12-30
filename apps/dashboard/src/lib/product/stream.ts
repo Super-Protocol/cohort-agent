@@ -1,8 +1,8 @@
 import type { ConsoleBoundary, ConsolePeers, SessionReceipt, SessionSummary } from '@cohort-agent/schemas';
 import type { BoardState } from '@/lib/session';
 import { type StreamSubscriptionOptions, subscribeToStream } from '@/lib/stream';
+import type { VerifyReportRead } from '@/lib/verify-report';
 import type { BundleSpan } from '@/server/bundle';
-import type { VerifyReportRead } from '@/server/verify-report';
 
 /**
  * Everything the product surface renders, as one read of this node.
@@ -29,6 +29,24 @@ export interface ProductState {
    * receipts view renders verbatim. Empty when the node publishes no bundle.
    */
   spans: BundleSpan[];
+  /**
+   * The organizations the published bundle carries, out of its own manifest.
+   *
+   * What a `verify` report a reader loads in the browser is matched against,
+   * beside the session id: the anchor is per-organization, so a report that does
+   * not name the organizations whose receipts are on this screen is a verdict
+   * over somebody else's bundle (SUP-1355). Empty when the node publishes none.
+   */
+  participants: string[];
+  /**
+   * When the published bundle's receipts begin, out of the same manifest.
+   *
+   * The other half of the match: a report whose bundle had closed before this
+   * instant is not a verdict over anything on this screen, whatever the session is
+   * called — which is what stops a tab open across a redeploy from keeping
+   * yesterday's verdict (SUP-1355). Empty when the node publishes no bundle.
+   */
+  bundleStartedAt: string;
   /** The last `verify` over this session, when one has been handed to this deployment. */
   verify?: VerifyReportRead;
 }

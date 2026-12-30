@@ -1,3 +1,4 @@
+import { ReceiptDocument } from '@/components/primitives/ReceiptDocument';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { SessionEvent } from '@/lib/room';
@@ -17,7 +18,7 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
   return (
     <section
       className={cn(
-        'flex min-h-0 flex-col gap-2.5 rounded-xl border border-border bg-surface-1 px-4.5 py-3.5',
+        '@max-stage/room:gap-2 @max-stage/room:px-4 @max-stage/room:py-2.5 flex min-h-0 flex-col gap-2.5 rounded-xl border border-border bg-surface-1 px-4.5 py-3.5',
         className,
       )}
       aria-label={product.room.timelineTitle}
@@ -40,7 +41,10 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
             opacity: a 45% overlay takes a legible token below 4.5:1, and the
             design check is right to fail that. */}
         {events.map((event) => (
-          <li key={event.id} className="relative flex min-w-0 flex-col gap-1.5 pr-3.5">
+          <li
+            key={event.id}
+            className="@max-stage/room:gap-1 @max-stage/room:pr-2 relative flex min-w-0 flex-col gap-1.5 pr-3.5"
+          >
             <span className={pin(event.state)} aria-hidden="true" />
             {/* A future step has no receipt and no time, because it has not
                 happened; a span this release has no sentence for is shown by
@@ -55,9 +59,21 @@ export function SessionTimeline({ events, className }: { events: readonly Sessio
             >
               {event.text ?? event.name}
             </p>
+            {/* The span name next to the document it names. The sheet is the
+                shape the explainer teaches for a receipt (SUP-1327 E4); it
+                stays grey here because nothing on this screen has verified
+                anything — a verdict is produced on another machine. */}
             {event.receipt ? (
-              <p className="w-max max-w-full truncate rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                {event.receipt}
+              <p className="flex w-max max-w-full items-center gap-1.5">
+                <ReceiptDocument state="claimed" label={product.receipts.document.claimed} />
+                {/* The one thing on the rail that keeps an ellipsis: a span name
+                    is the longest string in the entry and the shortest to find
+                    again — the Receipts screen lists all of them in full. The
+                    laptop entry is `pr-2` rather than `pr-3.5` so that more of
+                    it fits before the mark appears (SUP-1337). */}
+                <span className="min-w-0 truncate rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                  {event.receipt}
+                </span>
               </p>
             ) : null}
             <span className="sr-only">{event.state}</span>

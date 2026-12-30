@@ -48,20 +48,71 @@ import { SessionTopBar } from './SessionTopBar';
  * the column widths change, and they animate (`act-transition`). That is what
  * removes the "cropped fragments" reading: nothing appears or disappears, the
  * attention moves.
+ *
+ * ## Before anyone has asked (SUP-1353)
+ *
+ * A node does not know who is about to ask it. So there is no sponsor to draw
+ * in the left-hand column at the first moment of a session, and a placeholder
+ * one would be the single invented thing on a screen whose whole claim is that
+ * it invents nothing. What the composition does instead is give that column's
+ * width back — the sponsor's perimeter and its lane go to zero and the node's
+ * own room and its pack take the space — and animate it open when the inbound
+ * handshake lands. That is a column-width change, which is the one thing an act
+ * is already allowed to do, so the opening act is now inside the act rules
+ * rather than two thirds of an empty frame (`product-1-opening.png`, SUP-1334).
  */
-const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
-  variants: {
-    act: {
-      opening: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
-      question: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
-      laboratories: 'grid-cols-[minmax(0,22fr)_8rem_minmax(0,32fr)_8rem_minmax(0,49fr)]',
-      exchange: 'grid-cols-[minmax(0,30fr)_8rem_minmax(0,48fr)_8rem_minmax(0,25fr)]',
-      answer: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
-      proof: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
+/* The two channel lanes are a variable rather than a literal because a laptop
+   gives some of them back: at 1920 they are 8rem of drawn connection between
+   the walls, and at 1440 the same two lanes were 256px of a 1400px frame, paid
+   for by the perimeters they connect in truncated names (SUP-1337). 6.5rem is
+   as narrow as they go, because `channel open` is 99px and a lane narrower
+   than its own label puts the label on a perimeter's wall. The line is still a
+   line that runs wall to wall; it is shorter. */
+const band = cva(
+  'act-transition @max-stage/room:[--lane:6.5rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]',
+  {
+    variants: {
+      /**
+       * Which widths the band is on: one per act, plus the one layout that is
+       * not an act — nobody on the left yet.
+       *
+       * `awaited` keeps the five tracks and zeroes the first two, because the
+       * transition between two templates only interpolates when both name the
+       * same tracks in the same units. Its `60fr / 43fr` is the opening act's
+       * own `52 / 25` split widened in place: the node's room stays the widest
+       * thing on the frame and the laboratories its pack names get a column
+       * worth reading, and the 103fr total is unchanged so the act's `fr` stays
+       * the act's `fr`.
+       */
+      columns: {
+        awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_var(--lane)_minmax(0,43fr)]',
+        opening:
+          '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+        /* The clinic's column is the widest thing on these two acts at 1920 and
+           the one with the most room to give at 1440: what it holds while it
+           thinks is text, and the two columns beside it are paying for their
+           width in wrapped lines and folded blocks (SUP-1337). */
+        question:
+          '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+        /* The laboratories keep the widest column — they are the subject — and
+           on a laptop the clinic takes its width from the sponsor instead,
+           whose own column in this act is an orb and a boundary (SUP-1337). */
+        laboratories:
+          '@max-stage/room:grid-cols-[minmax(0,18fr)_var(--lane)_minmax(0,38fr)_var(--lane)_minmax(0,47fr)] grid-cols-[minmax(0,22fr)_var(--lane)_minmax(0,32fr)_var(--lane)_minmax(0,49fr)]',
+        exchange: 'grid-cols-[minmax(0,30fr)_var(--lane)_minmax(0,48fr)_var(--lane)_minmax(0,25fr)]',
+        /* On a laptop the two laboratories that did not answer are one line
+           each and the one that did has room to spare, so the clinic takes the
+           three `fr` it needs for its boundary row to read in two columns
+           without wrapping every count (SUP-1337). */
+        answer:
+          '@max-stage/room:grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,45fr)_var(--lane)_minmax(0,20fr)] grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+        proof:
+          '@max-stage/room:grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,45fr)_var(--lane)_minmax(0,20fr)] grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+      },
     },
+    defaultVariants: { columns: 'question' },
   },
-  defaultVariants: { act: 'question' },
-});
+);
 
 export interface SessionRoomProps {
   board: BoardState;
@@ -121,12 +172,29 @@ export function SessionRoom({
           onVerify={onVerify}
         />
         <ActHeader act={act} />
-        {/* A laptop keeps the composition and gives the room the space back: a
-          shorter rail and tighter padding, never a smaller type scale. */}
-        <div className="@max-stage/room:grid-rows-[minmax(0,1fr)_8.5rem] @max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
-          <div className={band({ act })}>
+        {/* A laptop keeps the composition and gives the room the space back:
+          tighter padding and tighter gaps, never a smaller type scale.
+          The rail is the one band that is **not** shortened on a laptop. Its
+          columns are a third narrower there, so a sentence that is one line at
+          1920 wraps to two, and `auto-cols-fr` gives every entry the height of
+          the tallest one: at 8.5 rem the rail had 80px for 113px of entry and
+          drew every receipt chip below its own wall (SUP-1340). A rail that
+          cannot show the receipt it names is not a shorter rail, it is a
+          cropped one — so the rail keeps its 11 rem at both breakpoints and the
+          laptop pays for it out of the perimeters, which scroll by design. */}
+        <div className="@max-stage/room:gap-4 @max-stage/room:p-5 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_11rem] gap-5 p-7">
+          <div className={band({ columns: requester === undefined ? 'awaited' : act })}>
             <RequesterColumn peer={requester} board={board} act={act} />
-            <Channel state={channelStateOf(requester?.outcome)} carrying={carryingOf(board)} />
+            {/* The sponsor's lane, and nothing in it until there is a sponsor:
+                a channel is a channel *to* somebody, and an idle line running
+                into an empty column says a peer is there. The lane clips only
+                while it is narrower than the label it carries, which is the
+                420 ms the band takes to open; at its 8 rem rest width nothing
+                is clipped and the live channel's glow reaches both walls as it
+                always has. */}
+            <div className="@container/lane @max-[7rem]/lane:overflow-hidden">
+              {requester ? <Channel state={channelStateOf(requester.outcome)} carrying={carryingOf(board)} /> : null}
+            </div>
             <SelfColumn self={self} board={board} act={act} />
             <div className="flex flex-col gap-4">
               {laboratories.map((peer) => (
@@ -175,15 +243,16 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
       state={act === 'laboratories' ? 'quiet' : 'normal'}
     >
       <PerimeterHead mark={markOf(peer.peer.name)} name={peer.peer.name} subtitle={roleOf(peer.peer.role, 'asked-us')}>
-        {/* On a laptop the badge gives the name back its room; the four-check
-            strip below carries the same outcome. */}
-        {peer.outcome ? <OutcomeBadge outcome={peer.outcome} className="@max-stage/room:hidden" /> : null}
+        {peer.outcome ? <OutcomeBadge outcome={peer.outcome} /> : null}
       </PerimeterHead>
       <PerimeterBody label={peer.peer.name}>
         {answered ? (
           <>
             <AnswerCard result={board.result} />
-            <div className="@max-stage/room:hidden rounded-xl border border-border bg-surface-1 p-4">
+            {/* Where the reader goes to check the number for themselves. It used
+                to fold away on a laptop, which left the sponsor's perimeter a
+                third empty on the one frame that carries the answer (SUP-1337). */}
+            <div className="@max-stage/room:p-3.5 rounded-xl border border-border bg-surface-1 p-4">
               <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
                 {product.answer.verifyPrompt}
               </p>
@@ -202,7 +271,7 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
             {question ? (
               <div
                 className={cn(
-                  'grid gap-2.5 rounded-xl border border-border bg-surface-1 p-4',
+                  '@max-stage/room:gap-2 @max-stage/room:p-3.5 grid gap-2.5 rounded-xl border border-border bg-surface-1 p-4',
                   /* While the laboratories are the subject, the question that
                      started the session is the first thing a laptop gives up. */
                   act === 'laboratories' && '@max-stage/room:hidden',
@@ -215,11 +284,18 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
                 <EnvelopeChip direction="in" schema={question.schema} note={product.room.exchanged} stamp="admitted" />
               </div>
             ) : null}
-            <AnswerCard />
+            {/* The slot the answer will land in, which on a laptop is the one
+                thing in this column that is about a *later* act: until the
+                result exists it is a card that says so, and the sponsor's four
+                checks and the question it asked are what this act is (SUP-1337). */}
+            <AnswerCard className="@max-stage/room:hidden" />
           </>
         )}
         {act === 'laboratories' ? null : (
-          <div className="@max-stage/room:hidden grid gap-2">
+          /* The four names, on every frame the four bars are on: at 1440 this
+             block folded away and took the vocabulary of the whole product with
+             it (CTO, 2026-12-29; SUP-1337). */
+          <div className="grid gap-2">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.checks.title}</p>
             <FourChecks states={checkStatesOf(peer.steps, peer.outcome)} />
           </div>
@@ -236,6 +312,15 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
   if (!self) return <div />;
   const thinking = act === 'question';
   const working = act === 'question' || act === 'laboratories';
+  /* The agent's conclusion is session state, not a moment: once the node has
+     concluded, the sentence stays on the frame for the rest of the session and
+     in the finished room. Drawing it only while the act was `question` made it a
+     flicker — the agent concludes *because* it needs a laboratory, and the first
+     handshake moves the act on in the same instant, so the one node-authored
+     sentence in the product was on screen for less than a poll interval and gone
+     afterwards (SUP-1341). The three-second hold the storyboard wants is the
+     camera's to take, and this is what gives it something to hold. */
+  const conclusion = perimeter?.agentConclusion;
   const crossing = perimeter?.crossing ?? [];
   /* The sealed exchange states the round it is on, so the same count as a tile
      would be the screen saying one thing twice. */
@@ -259,29 +344,93 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
             answered: board.result !== undefined,
           })}
           titleClassName={thinking ? 'text-xl' : undefined}
+          /* From the laboratories act on, a laptop reads the agent's second
+             line off the act header instead: by then the header, the boundary
+             row and the exchange say what it says, and the perimeter has all
+             three to hold in 406px (SUP-1337). While the agent is the subject
+             — the opening and the question — it keeps both lines. */
+          detailClassName={act === 'opening' || act === 'question' ? undefined : '@max-stage/room:hidden'}
         />
 
-        {thinking && perimeter?.agentConclusion ? (
-          <div className="grid gap-2 border-l-[3px] border-primary pl-4">
+        {conclusion ? (
+          /* The hinge of the question scene at the scale the storyboard films;
+             the same sentence, in the body scale, once the frame is about the
+             laboratories, the exchange and the answer.
+             A 1440 frame reads it in the two acts it is about — the agent is
+             concluding, and the laboratories are being asked because of it —
+             and folds it in the two after that, where it is the previous act's
+             material and the perimeter has a sealed exchange and a boundary row
+             to hold as well (CTO, 2026-12-30). Where it is on the frame it is
+             whole, caveat included: no receipt carries the text of a model call
+             and the sentence without that line would be a claim about a text
+             nobody can check (SUP-1341). */
+          <div
+            className={cn(
+              'grid gap-2 border-l-[3px] border-primary pl-4',
+              (act === 'exchange' || act === 'answer' || act === 'proof') && '@max-stage/room:hidden',
+            )}
+          >
             <p className="text-eyebrow font-semibold uppercase text-primary">{product.agent.concluded}</p>
-            <p className="text-3xl leading-tight font-semibold tracking-tight">{perimeter.agentConclusion}</p>
+            {/* The display scale is for the frame the storyboard films; a
+                laptop reads the same sentence at the scale the other four acts
+                already show it in, which is the 40px the question act's own
+                perimeter is short of (SUP-1337). */}
+            <p
+              className={cn(
+                'leading-tight font-semibold tracking-tight',
+                thinking ? '@max-stage/room:text-lg text-3xl' : 'text-lg',
+              )}
+            >
+              {conclusion}
+            </p>
             <p className="text-xs text-faint-foreground">{product.agent.conclusionCaveat}</p>
           </div>
         ) : null}
 
         {showingExchange && board.psi ? (
-          <SealedExchange psi={board.psi} selfLabel={product.sealed.selfLabel} peerLabel={product.sealed.peerLabel} />
+          /* Once the run is over the card is its facts in one row, at both
+             widths: the drawing belongs to the act that is over, and at 1920
+             the answer frame — the one the film is cut from — was slicing the
+             clinic's own tiles to make room for it (CTO, 2026-12-30). */
+          <SealedExchange
+            psi={board.psi}
+            selfLabel={product.sealed.selfLabel}
+            peerLabel={product.sealed.peerLabel}
+            settled={act === 'answer' || act === 'proof'}
+          />
         ) : null}
 
         {/* Two columns while the clinic is the widest thing on the frame; one
             while the laboratories are, because a truncated count is worse than
-            a taller list. */}
-        <div className={cn('grid gap-4 *:min-w-0', act === 'laboratories' ? 'grid-cols-1' : 'grid-cols-2')}>
+            a taller list — and two again on a laptop, where the count is no
+            longer truncated by a narrow column but wrapped (SUP-1337), and the
+            63px a single column costs is the boundary row's own bottom. */}
+        <div
+          className={cn(
+            'grid gap-4 *:min-w-0',
+            act === 'laboratories' ? '@max-stage/room:grid-cols-2 grid-cols-1' : 'grid-cols-2',
+          )}
+        >
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.staysInside}</p>
-            {inside.map((item) => (
-              <SealedTile key={item.kind} label={item.label} count={String(item.count)} />
-            ))}
+            {/* An eyebrow with nothing under it is a hole, and the column beside
+                this one has said `Nothing has crossed yet.` since SUP-1309. The
+                agent not having read anything is a fact about the session. */}
+            {inside.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{product.room.nothingInside}</p>
+            ) : (
+              /* A plinth each while the agent is reading its own records, and a
+                 line each after that act: the counts are what the question act
+                 is *about* — "nothing it reads can leave this perimeter" is its
+                 own header — and from the laboratories act on they are the
+                 perimeter's standing ledger under a frame that has moved on.
+                 Every fact stays, lock included; what folds is the surface the
+                 three of them stood on, which at 1920 was the clinic's own
+                 inside cut by its wall in two acts of five (SUP-1354). */
+              inside.map((item) => (
+                <SealedTile key={item.kind} label={item.label} count={String(item.count)} quiet={!thinking} />
+              ))
+            )}
           </div>
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.crosses}</p>

@@ -109,6 +109,16 @@ export const product = {
     detailsAction: 'Details',
     questionAsked: 'The question it asked',
     nothingCrossed: 'Nothing has crossed yet.',
+    /**
+     * The other half of the pair.
+     *
+     * "Crosses the boundary" has said `Nothing has crossed yet.` since SUP-1309;
+     * "Stays inside" had no such line, so in the opening act it was a heading
+     * with nothing under it — a hole where the column beside it had a sentence
+     * (SUP-1334, `product-1-opening.png`). The agent has not read anything yet,
+     * which is a fact about the session and not an absence of data.
+     */
+    nothingInside: 'Nothing has been read yet.',
     answerSent: 'What we sent back',
     exchanged: 'What crossed with this peer',
     thisOrganization: 'This organization',
@@ -349,6 +359,17 @@ export const product = {
     proposeChange: 'Propose a change',
     changeHistory: 'Change history',
     downloadSet: 'Download the signed set',
+    /**
+     * The headings the two notes below get when the deployment draws them as
+     * sentences instead of as actions (SUP-1344).
+     *
+     * A reason that only lives in a `title` attribute is invisible on a touch
+     * device, in a screenshot and in the video, and the button it sits on reads
+     * as an ordinary one. Where the action cannot happen here, the console says
+     * where it happens and draws no button at all.
+     */
+    changeTitle: 'How a change is made',
+    setTitle: 'Where the signed set is',
     changedTitle: 'What changed in this version',
     changedNote:
       'Running the matching protocol became a decision of its own, so a peer can be allowed to count an overlap without being allowed to receive an aggregate.',
@@ -389,6 +410,8 @@ export const product = {
       suppressed: 'Suppressed',
       none: 'No answer',
     } as Record<string, string>,
+    /** What a session row's link is, for a reader who cannot see the row. */
+    openSession: 'Open session',
     sessionsEmpty: 'No sessions yet',
     sessionsEmptyNote: 'A session appears here the moment a peer completes the four checks with this node.',
     /**
@@ -433,8 +456,37 @@ export const product = {
       transcript: 'Raw transcript',
       download: 'Download the bundle',
     },
+    /**
+     * The transcript screen's two forms of the same run (SUP-1339).
+     *
+     * The screen shows the camera form — the one the CLI prints to a terminal,
+     * folded to 24 lines so it fits the frame this shot is filmed in. Every value
+     * in full is one action away rather than gone, because a reader who came to
+     * copy a digest out of the transcript is the reason `--verbose` exists.
+     */
+    transcriptForm: {
+      everyFinding: 'Every finding',
+      everyFindingNote: 'Every check of the run, with every digest, span id and key in full.',
+      cameraNote: 'The transcript as the CLI printed it. Every value in full is one click away.',
+      /**
+       * The report predates the camera form, and the screen says so.
+       *
+       * The fold is the CLI's and this container cannot apply it, so an older
+       * report leaves one honest option: show the long transcript and name it.
+       */
+      noCameraForm: 'This report was written before verify carried the short form, so this is every finding in full.',
+    },
     checksTitle: 'What verify checked',
     checksHint: 'Ten steps, in the order the CLI runs them.',
+    /**
+     * The checks column with no run behind it.
+     *
+     * Its own line rather than the banner's: the banner above it already says
+     * that verify runs elsewhere and that nothing is shown until it has, and a
+     * screen that says one sentence twice reads as a screen that is padding
+     * (QA, SUP-1345). What this slot has to add is what will be in it.
+     */
+    checksNoRunNote: 'The ten steps appear here, each with how it came out.',
     notCheckedTitle: 'Not checked, and the screen says so',
     notCheckedNote:
       'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
@@ -447,6 +499,20 @@ export const product = {
     showInSession: 'Show in the session',
     empty: 'No receipts yet',
     emptyNote: 'The first receipt appears when the first check runs.',
+    /**
+     * What the receipt document says to somebody who cannot see it.
+     *
+     * The distinction the tile draws is the one the whole proof surface rests
+     * on: a node writing a receipt is a claim, and `verify` reading it on a
+     * machine that was not part of the session is what makes it a fact. A
+     * reader who gets that from the colour of a seal must be able to get it
+     * from a name as well.
+     */
+    document: {
+      claimed: 'Receipt, written by the node and not yet checked',
+      verified: 'Receipt, checked by verify',
+      awaited: 'No receipt for this step yet',
+    },
     /**
      * The acts the receipts are grouped under, in the narration's words. The
      * grouping is this frontend's, from the span name of each receipt: the node
@@ -477,14 +543,109 @@ export const product = {
       model: 'The model endpoint was verified before the first call',
       laboratories: 'All three laboratory outcomes are present, each with its reason',
     } as Record<string, string>,
-    /** What the bundle under the verdict holds: receipts, nodes, when. */
-    anchorNote: '{receipts} receipts · {nodes} nodes · session opened {opened} UTC',
+    /**
+     * What the bundle under the verdict holds: receipts, nodes, when.
+     *
+     * Both counts arrive already in words (`plural`), because a session's first
+     * seconds and a node's own bundle are both counts of one — "1 receipts",
+     * "1 nodes" (Design Engineer, 2026-12-30).
+     */
+    anchorNote: '{receipts} · {nodes} · session opened {opened} UTC',
     anchorPinned: 'pinned {pinned}, before the session opened',
     anchorUnpinned: 'the anchor this run was given',
-    /** No verify has run over this session yet, so there is no verdict to draw. */
+    /**
+     * No verify has run over this session yet, so there is no verdict to draw.
+     *
+     * A **picture** of that state, and only that: a story, the design review, a
+     * screen with no node behind it. A live deployment says what its own session
+     * is doing instead — `claim` below — because "No verify run yet" on a screen
+     * whose receipt list is filling up in front of the reader is the one sentence
+     * on this surface that is less true than the state it describes (SUP-1355).
+     */
     noRun: 'No verify run yet',
     noRunNote: 'Verify runs on a machine that was not part of the session. Nothing is shown here until one has.',
-    /** Both actions name something that deliberately happens elsewhere. */
+    /**
+     * What the verdict area says on a live node with no verdict yet (SUP-1355).
+     *
+     * Present tense, and every value in it is the node's: the count is the
+     * receipt list beside it, and which of the two sentences is shown is whether
+     * the node has served an end for this session. Neither claims anything about
+     * a verdict, because there is none — the seals on every receipt stay grey,
+     * which is the same distinction said in the one place a reader of this screen
+     * cannot miss it.
+     *
+     * The ended sentence names the action rather than an absence: after the
+     * session, loading the report a verify run produced elsewhere is a thing the
+     * reader can actually do, here, in this browser.
+     */
+    claim: {
+      running: 'Session running · {receipts} written so far',
+      runningNote:
+        'Verify runs on a machine that was not part of the session, once this one ends. Until a report from one is loaded, every receipt below is a claim and the seals stay grey.',
+      ended: 'Session ended · {receipts} written',
+      endedNote:
+        'Nothing outside the session has checked them yet. Load the report a verify run produced on another machine and this screen becomes its verdict.',
+      /**
+       * What the header carries while the banner carries the sentence.
+       *
+       * The same shape `anchorNote` has under a verdict — what is in this bundle,
+       * and when the session opened — because that is what the reader needs from a
+       * header, and a header repeating the H1 below it leaves them with one fact
+       * twice and the bundle's facts nowhere (Design Engineer, 2026-12-30).
+       */
+      headerNote: '{receipts} · session opened {opened} UTC',
+      /** What the grey sheet beside the sentence is, for a reader who cannot see it. */
+      document: 'Receipts written by the node and not yet checked',
+    },
+    /**
+     * Loading a `verify --json` report into the browser (SUP-1355).
+     *
+     * The one action on this screen that happens *here*, and it does not make
+     * this deployment the verifier: the run happened on another machine, the
+     * report is read in the reader's own browser, and nothing is uploaded, stored
+     * on the node or redeployed. What the screen does is check that the report is
+     * a verdict over the session in front of it, and refuse it in one line when it
+     * is not — the refusal is the whole reason the action is safe to offer, so it
+     * is a sentence on the frame and never a console message.
+     */
+    load: {
+      action: 'Load a verify report',
+      title: 'Load a verify report',
+      note: 'The JSON of cohort-agent verify --json, from the machine that ran it. It is read in this browser: nothing is uploaded, and nothing is redeployed.',
+      /**
+       * Our own picker, because the one piece of text on this panel we would not
+       * otherwise control is browser chrome: a native file input reads
+       * "Choose File / No file chosen" in Chrome, "Browse…" in Firefox, and in
+       * whatever language the OS is set to — in the middle of a panel that is
+       * filmed (Design Engineer, 2026-12-30). The input is still there and still
+       * the thing the label names; it is only not what a reader looks at.
+       */
+      file: 'The report, as a file',
+      choose: 'Choose a file',
+      noFile: 'No file chosen',
+      url: 'Or read it from a URL',
+      urlPlaceholder: 'https://…/verify.json',
+      submit: 'Load',
+      close: 'Close',
+      clear: 'Clear the loaded report',
+      /** Where the verdict on screen came from, once a reader loaded one. */
+      loaded: 'Loaded in this browser from a verify run outside this deployment',
+      /** Each refusal is one line, and names both sides of what did not match. */
+      notAReport: 'That file is not a verify report: it carries no verdict and no steps.',
+      unreadable: 'That URL could not be read in this browser: {reason}',
+      otherSession: 'That report is a verdict over session {theirs}. This node is serving {ours}.',
+      otherAnchor: 'That report anchored {theirs}, and this session’s receipts were written by {ours}.',
+      otherRun: 'That report read a bundle covering {theirs}. This node’s receipts begin at {ours}.',
+      noBundle: 'This node publishes no bundle yet, so there is nothing to check a report against.',
+    },
+    /**
+     * Both actions name something that deliberately happens elsewhere, so this
+     * screen draws neither as a button and says where instead (SUP-1344). The
+     * headings are what the reader was looking for when they looked for the
+     * action.
+     */
+    rerunTitle: 'Where verify runs',
+    downloadTitle: 'Where the bundle is',
     rerunNote:
       'Verify runs on a machine that was not part of the session — that is what makes its verdict worth anything. This deployment cannot run it.',
     downloadNote: 'The bundle is served by the node, one file per receipt, under the session it belongs to.',

@@ -15,6 +15,7 @@ import { BoundaryService } from '../boundary/boundary.service.js';
 import { PassportService } from '../passport/passport.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 
 /**
@@ -29,7 +30,8 @@ import { AdmittedExchangeStore } from './admitted-exchange.store.js';
  *
  * An ADMITTED decision is also recorded in `AdmittedExchangeStore`: the responder has to remember
  * what it agreed to, or a later message on the session can only be checked against itself
- * (SUP-1248).
+ * (SUP-1248). The proposal it admitted is recorded in the session projection too, because that
+ * store expires an agreement and the console reads what happened (SUP-1347).
  *
  * The order matters: the passport chain is checked **before** the engine. The
  * two `within-passport-*` policies decide on `context.passportKMin` and
@@ -45,6 +47,7 @@ export class InboundHandshakeService {
     @Inject(PassportService) private readonly passports: PassportService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionProjection) private readonly projection: SessionProjection,
   ) {}
 
   async decide(body: unknown): Promise<HandshakeDecision> {
@@ -155,7 +158,12 @@ export class InboundHandshakeService {
         // to its own contents (SUP-1248). The gate issues the session id after this answer, so the
         // id is not here; the caller, the exchange and the proposal are, and those are what an
         // inbound message is bound against.
-        this.admitted.record({ caller, request: exchangeRequest, decision });
+        const agreement = this.admitted.record({ caller, request: exchangeRequest, decision });
+        // And kept for as long as the session, where the console reads it. The store above expires
+        // an agreement with the gate's session lifetime, because an expired agreement is no longer
+        // something a message may be held to; what this node admitted does not expire, and the
+        // console is read long after the exchange (SUP-1347).
+        if (agreement !== null) this.projection.exchangeAdmitted(agreement.callerHost, agreement.proposal);
         return decision;
       }
 

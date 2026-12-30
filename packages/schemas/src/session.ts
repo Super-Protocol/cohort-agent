@@ -455,6 +455,39 @@ export const perimeterViewSchema = z
   .strict();
 
 /**
+ * One peer this organization's officer approved, as the signed pack and the
+ * signed entity set describe it — and no further.
+ *
+ * It is what a node holds about a peer **before** it has spoken to it, which is
+ * what lets a surface draw the peers a session is about to involve without
+ * waiting for a handshake (SUP-1352). Everything in it is this organization's own
+ * signed statement: the pack's display name, hostname and cloud build, and the
+ * role its `entities.json` gives the peer's agent.
+ *
+ * Nothing a peer may only assert about itself is in it, and nothing observed is
+ * either. An evidence digest, a signer binding, evidence freshness and a channel
+ * are verifications, and they live on {@link peerVerdictViewSchema}, which is
+ * what some node actually checked.
+ */
+export const approvedPeerSchema = z
+  .object({
+    organization: tokenSchema,
+    displayName: z.string().min(1),
+    hostname: hostnameSchema,
+    cloudBuild: tokenSchema,
+    /**
+     * The role the officer's own entity set gives this peer's agent — the same
+     * `Cohort::Agent` attribute a policy reads, and the same vocabulary
+     * `identity.role` uses (`sponsor`, `clinic`, `laboratory`).
+     *
+     * Absent when the entity set names no agent of this trust domain: a role is
+     * not a value to default, and a surface that needs one renders its absence.
+     */
+    role: tokenSchema.optional(),
+  })
+  .strict();
+
+/**
  * The reduced document a gate may publish.
  *
  * Nothing here is derived from a record: the identity and the boundary are the
@@ -476,18 +509,7 @@ export const publicNodeStatusSchema = z
     /** Absent until a signed policy set is loaded; a node serves nothing before that. */
     policy: nodePolicyViewSchema.optional(),
     /** The peers this organization's officer approved, from the pack. */
-    approvedPeers: z
-      .array(
-        z
-          .object({
-            organization: tokenSchema,
-            displayName: z.string().min(1),
-            hostname: hostnameSchema,
-            cloudBuild: tokenSchema,
-          })
-          .strict(),
-      )
-      .min(0),
+    approvedPeers: z.array(approvedPeerSchema).min(0),
     peerVerdicts: z.array(peerVerdictViewSchema),
     handshakes: z.array(handshakeViewSchema),
     /** Outbound and inbound typed messages, by schema and hash. No payload. */
@@ -541,5 +563,6 @@ export type HandshakeView = z.infer<typeof handshakeViewSchema>;
 export type PsiView = z.infer<typeof psiViewSchema>;
 export type CrossingView = z.infer<typeof crossingViewSchema>;
 export type PerimeterNodeView = z.infer<typeof perimeterViewSchema>;
+export type ApprovedPeer = z.infer<typeof approvedPeerSchema>;
 export type PublicNodeStatus = z.infer<typeof publicNodeStatusSchema>;
 export type NodeSessionState = z.infer<typeof nodeSessionSchema>;

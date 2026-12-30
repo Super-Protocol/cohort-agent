@@ -24,12 +24,28 @@ const banner = cva('flex items-center gap-5 rounded-xl border p-5', {
   defaultVariants: { verdict: 'VERIFIED' },
 });
 
-const seal = cva('flex size-13 shrink-0 items-center justify-center rounded-xl text-primary-foreground', {
-  variants: {
-    verdict: { VERIFIED: 'bg-admitted', INCOMPLETE: 'bg-declined', 'NOT VERIFIED': 'bg-blocked' },
+/**
+ * The verdict's mark, pressed into the stack of documents it was read over.
+ *
+ * SUP-1334: a receipt is a document in this language (SUP-1327 E4), and the
+ * verdict is what `verify` stamped on the whole pile — so the mark sits on a
+ * sheet rather than floating in a rounded square. The sheet is drawn, never
+ * written: its strokes are a pattern, and the receipts' own bytes are the third
+ * column of the screen below.
+ */
+const seal = cva(
+  'receipt-sheet relative flex size-13 shrink-0 items-center justify-center rounded-md border border-document-edge',
+  {
+    variants: {
+      verdict: {
+        VERIFIED: 'text-admitted',
+        INCOMPLETE: 'text-declined',
+        'NOT VERIFIED': 'text-blocked',
+      },
+    },
+    defaultVariants: { verdict: 'VERIFIED' },
   },
-  defaultVariants: { verdict: 'VERIFIED' },
-});
+);
 
 const WORD: Record<Verdict, string> = {
   VERIFIED: product.receipts.verdict.verified,
@@ -50,7 +66,12 @@ export function VerifyVerdict({
   className,
 }: {
   verdict: Verdict;
-  /** The pinned anchor the run was checked against. */
+  /**
+   * The trust anchor the run was checked against — a **directory**, as
+   * `--trust <dir>` was given it and as `VerifyReport.trustAnchor` carries it.
+   * Rendered as a path, never as a digest: the head of this value says whose
+   * machine the run happened on and the tail names the anchor (SUP-1336).
+   */
   anchor: string;
   anchorNote: string;
   className?: string;
@@ -58,7 +79,18 @@ export function VerifyVerdict({
   return (
     <section className={cn(banner({ verdict }), className)}>
       <span className={seal({ verdict })} aria-hidden="true">
-        <Glyph verdict={verdict} />
+        {/* The mark itself sits over the sheet's own strokes, bottom-right, the
+            way a seal is pressed onto a page rather than printed into it. */}
+        <span
+          className={cn(
+            'flex size-8 translate-x-1 translate-y-1 items-center justify-center rounded-full border-2 border-current',
+            verdict === 'VERIFIED' && 'bg-admitted-surface',
+            verdict === 'INCOMPLETE' && 'bg-declined-surface',
+            verdict === 'NOT VERIFIED' && 'bg-blocked-surface',
+          )}
+        >
+          <Glyph verdict={verdict} />
+        </span>
       </span>
       <div className="min-w-0 flex-1">
         <h1
@@ -79,7 +111,7 @@ export function VerifyVerdict({
         <span className="text-eyebrow font-semibold uppercase text-muted-foreground">
           {product.receipts.verdict.checkedAgainst}
         </span>
-        <Identifier value={anchor} kind="fingerprint" size="sm" />
+        <Identifier value={anchor} kind="path" size="sm" />
         <span className="text-xs text-muted-foreground">{anchorNote}</span>
       </div>
     </section>
@@ -89,7 +121,7 @@ export function VerifyVerdict({
 function Glyph({ verdict }: { verdict: Verdict }) {
   if (verdict === 'VERIFIED') {
     return (
-      <svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
         <path
           d="M3.2 8.4 6.3 11.5 12.8 4.8"
           fill="none"
@@ -103,13 +135,13 @@ function Glyph({ verdict }: { verdict: Verdict }) {
   }
   if (verdict === 'INCOMPLETE') {
     return (
-      <svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M4 8h8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
       </svg>
     );
   }
   return (
-    <svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );

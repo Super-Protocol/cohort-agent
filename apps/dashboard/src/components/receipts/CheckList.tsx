@@ -11,14 +11,17 @@ import type { VerifyCheck } from '@/lib/room';
  */
 export function CheckList({ checks, className }: { checks: readonly VerifyCheck[]; className?: string }) {
   return (
-    <section className={cn('grid min-h-0 gap-3', className)}>
+    <section className={cn('@max-stage/screen:gap-2.5 grid min-h-0 gap-3', className)}>
       <div>
         <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.receipts.checksTitle}</h2>
         <p className="mt-1 text-xs text-faint-foreground">{product.receipts.checksHint}</p>
       </div>
-      <ul className="grid gap-0.5">
+      <ul className="@max-stage/screen:gap-0 grid gap-0.5">
         {checks.map((check) => (
-          <li key={check.id} className="flex items-center gap-3 rounded-[0.5625rem] px-3 py-2.5 odd:bg-surface-2">
+          <li
+            key={check.id}
+            className="@max-stage/screen:py-2 flex items-center gap-3 rounded-[0.5625rem] px-3 py-2.5 odd:bg-surface-2"
+          >
             <Mark state={check.state} />
             <span className="min-w-0 flex-1 text-sm">{check.text}</span>
             <span className="shrink-0 rounded-sm border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-faint-foreground">

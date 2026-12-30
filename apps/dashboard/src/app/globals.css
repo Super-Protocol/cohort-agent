@@ -9,7 +9,22 @@
 @source "../../src";
 @source "../../review";
 
-@custom-variant dark (&:is(.dark *));
+/* The `dark:` variant and the `.dark` token block below answer the same two
+   triggers, and they have to stay in step: a utility that only reacted to the
+   class would be invisible on a node whose reader never touches a class. */
+@custom-variant dark {
+  &:is(.dark *) {
+    @slot;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    /* The same shape as the token blocks: the reader's setting is the default,
+       and a `.light` subtree is how a page refuses it. */
+    &:is(:root:not(.light) *):not(.light, .light *) {
+      @slot;
+    }
+  }
+}
 
 /* ---------------------------------------------------------------------------
    Layer 1 — primitives.
@@ -84,6 +99,20 @@
   --wall-width-strong: 3px;
   /* A channel is as thick as a wall is: the two are the same kind of line. */
   --channel-width: 3px;
+  /* How far apart the two ends of a cut channel stand. Wide enough to read as
+     a break at camera distance on a line a tenth of it thick, and narrow
+     enough that the two ends still read as one route that was severed. */
+  --channel-gap: 1.25rem;
+  /* Half the travelling envelope. The envelope is centred on the point it has
+     travelled to, so its lane starts and ends this far inside the line — which
+     is what keeps it whole at both ends instead of half over a wall. */
+  --envelope-half: 0.75rem;
+
+  /* The palisade: the wall of a perimeter is one you can see through. Its step
+     and its weight are tokens because the same wall is drawn at camera distance
+     and at laptop distance (`cohort-visual-language.css`, SUP-1310). */
+  --palisade-step: 26px;
+  --palisade-width: 1px;
 
   /* Motion. One scale for the product and for the explainer video (SUP-1310),
      so a shape that crosses a boundary moves at the same speed in both. */
@@ -92,6 +121,12 @@
   --motion-slow: 420ms;
   --motion-travel: 520ms;
   --motion-breath: 2200ms;
+  /* The kit's own three (`--cv-check-step`, `--cv-check-ring`, `--cv-think-orbit`):
+     a check resolving, the ring that marks the check a handshake stopped at, and
+     the motes going round the agent's core. */
+  --motion-check: 200ms;
+  --motion-ring: 280ms;
+  --motion-orbit: 9000ms;
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
   --stage-width: 1920px;
@@ -101,8 +136,21 @@
 /* ---------------------------------------------------------------------------
    Layer 2 — semantic. Theme switching remaps this layer only.
    Light is the theme that gets filmed; dark is maintained in parallel.
+
+   Three selectors carry the switch, and nothing else in the application decides
+   a theme: `:root` / `.light` is light, `.dark` is dark, and the media block
+   after it is the default position of the switch — a deployed node follows the
+   reader's own system setting, because it is read by people we never meet
+   (SUP-1343). `.light` is how a page refuses that default: the recording pins
+   it through the browser (`colorScheme: 'light'` in `e2e/`), Storybook pins it
+   per frame, and the class form is there for anything that has to be certain.
    --------------------------------------------------------------------------- */
-:root {
+:root,
+.light {
+  /* The native half of a theme — scrollbars, form controls, the canvas behind
+     the document — is the UA's, and it only follows if the scheme is named. */
+  color-scheme: light;
+
   --background: var(--n-50);
   --foreground: var(--n-900);
   --surface-1: var(--n-0);
@@ -162,8 +210,26 @@
   --agent-core: var(--blue-500);
   --agent-core-2: var(--blue-300);
   --agent-ring: color-mix(in oklab, var(--blue-500) 22%, transparent);
+  /* The explainer lights its agent from inside rather than with a lamp, and the
+     product's core is the same object (Denis, 2026-12-29). This is the falloff. */
+  --agent-glow: color-mix(in oklab, var(--blue-500) 34%, transparent);
   --sealed-surface: var(--n-100);
   --sealed-token: var(--n-300);
+
+  /* The palisade and the plinth: the wall you can see through, and the
+     confidential hardware the perimeter stands on. There is no second box
+     inside a perimeter — the perimeter *is* the hardware (SUP-1310 v1.2). */
+  --palisade: var(--n-200);
+  --palisade-live: color-mix(in oklab, var(--blue-500) 11%, transparent);
+  --plinth: var(--n-200);
+
+  /* A receipt is a document: a sheet, strokes where its text is, and a seal.
+     Grey while it is only claimed, green once verify has read it (SUP-1327 E4). */
+  --document: var(--n-0);
+  --document-rule: var(--n-300);
+  --document-edge: var(--n-400);
+  --seal: var(--n-500);
+  --seal-verified: var(--green-600);
 
   /* the verify terminal keeps one appearance in both themes: it is a terminal */
   --terminal-background: var(--n-950);
@@ -175,6 +241,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   --background: var(--n-950);
   --foreground: var(--n-50);
   --surface-1: var(--n-900);
@@ -226,8 +294,19 @@
   --agent-core: var(--blue-400);
   --agent-core-2: var(--blue-300);
   --agent-ring: color-mix(in oklab, var(--blue-400) 28%, transparent);
+  --agent-glow: color-mix(in oklab, var(--blue-400) 42%, transparent);
   --sealed-surface: var(--n-850);
   --sealed-token: var(--n-700);
+
+  --palisade: var(--n-800);
+  --palisade-live: color-mix(in oklab, var(--blue-400) 15%, transparent);
+  --plinth: var(--n-800);
+
+  --document: var(--n-850);
+  --document-rule: var(--n-700);
+  --document-edge: var(--n-600);
+  --seal: var(--n-400);
+  --seal-verified: var(--green-400);
 
   --terminal-background: oklch(0.128 0.01 255);
   --terminal-foreground: var(--n-100);
@@ -235,6 +314,88 @@
   --terminal-ok: var(--green-400);
   --terminal-warn: var(--amber-400);
   --terminal-fail: var(--red-400);
+}
+
+/* The default position of the switch (SUP-1343). CSS has no way to apply one
+   declaration block under two conditions, so these are the declarations of
+   `.dark` above, repeated; `scripts/check-contrast.mjs` fails the design check
+   if the two ever stop being the same set. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+
+    --background: var(--n-950);
+    --foreground: var(--n-50);
+    --surface-1: var(--n-900);
+    --surface-2: var(--n-850);
+    --surface-3: var(--n-800);
+    --muted-foreground: oklch(0.702 0.012 255);
+    --faint-foreground: var(--n-400);
+    --border: var(--n-800);
+    --border-strong: var(--n-700);
+    --ring: var(--blue-400);
+
+    --primary: var(--blue-400);
+    --primary-foreground: var(--n-950);
+    --primary-surface: var(--blue-surface-dark);
+    --primary-border: var(--blue-border-dark);
+
+    --admitted: var(--green-400);
+    --admitted-surface: var(--green-surface-dark);
+    --admitted-border: var(--green-border-dark);
+
+    --declined: var(--amber-400);
+    --declined-surface: var(--amber-surface-dark);
+    --declined-border: var(--amber-border-dark);
+
+    --blocked: var(--red-400);
+    --blocked-surface: var(--red-surface-dark);
+    --blocked-border: var(--red-border-dark);
+
+    --synthetic: var(--violet-400);
+    --synthetic-surface: var(--violet-surface-dark);
+    --synthetic-border: var(--violet-border-dark);
+
+    --perimeter: var(--n-700);
+    --perimeter-surface: var(--n-850);
+    --channel: var(--blue-400);
+    --sealed: oklch(0.702 0.012 255);
+
+    --canvas: var(--n-980);
+    --canvas-grid: var(--n-800);
+    --floor: var(--n-900);
+    --floor-2: var(--n-850);
+    --wall: var(--n-600);
+    --wall-live: var(--blue-400);
+    --wall-declined: var(--amber-400);
+    --wall-blocked: var(--red-400);
+    --halo: color-mix(in oklab, var(--blue-400) 18%, transparent);
+    --channel-idle: var(--n-700);
+    --channel-glow: color-mix(in oklab, var(--blue-400) 35%, transparent);
+    --agent-core: var(--blue-400);
+    --agent-core-2: var(--blue-300);
+    --agent-ring: color-mix(in oklab, var(--blue-400) 28%, transparent);
+    --agent-glow: color-mix(in oklab, var(--blue-400) 42%, transparent);
+    --sealed-surface: var(--n-850);
+    --sealed-token: var(--n-700);
+
+    --palisade: var(--n-800);
+    --palisade-live: color-mix(in oklab, var(--blue-400) 15%, transparent);
+    --plinth: var(--n-800);
+
+    --document: var(--n-850);
+    --document-rule: var(--n-700);
+    --document-edge: var(--n-600);
+    --seal: var(--n-400);
+    --seal-verified: var(--green-400);
+
+    --terminal-background: oklch(0.128 0.01 255);
+    --terminal-foreground: var(--n-100);
+    --terminal-dim: var(--n-400);
+    --terminal-ok: var(--green-400);
+    --terminal-warn: var(--amber-400);
+    --terminal-fail: var(--red-400);
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -289,6 +450,13 @@
   --color-agent-core-2: var(--agent-core-2);
   --color-sealed-surface: var(--sealed-surface);
   --color-sealed-token: var(--sealed-token);
+  --color-palisade: var(--palisade);
+  --color-plinth: var(--plinth);
+  --color-document: var(--document);
+  --color-document-rule: var(--document-rule);
+  --color-document-edge: var(--document-edge);
+  --color-seal: var(--seal);
+  --color-seal-verified: var(--seal-verified);
   --color-perimeter: var(--perimeter);
   --color-perimeter-surface: var(--perimeter-surface);
   --color-channel: var(--channel);
@@ -366,6 +534,59 @@
 }
 
 @layer utilities {
+  /* A scroll region that says it is one.
+     Chromium draws an overlay scrollbar that appears only while the pointer is
+     moving, so a pane with more below it looks exactly like a pane that was cut
+     off — at 1440 the Cedar set ended mid-policy with no visible way to reach
+     the rest (SUP-1337). Styling the scrollbar opts the region out of the
+     overlay: a thin permanent track in the design's own tokens, drawn whenever
+     there is something to scroll to, and on the still frame as much as on the
+     screen. `scrollbar-width` is the same statement for Firefox. */
+  .scroll-pane {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  .scroll-pane::-webkit-scrollbar {
+    width: 0.5rem;
+    height: 0.5rem;
+  }
+
+  .scroll-pane::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scroll-pane::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 9999px;
+  }
+
+  /* The same statement in the one channel a still frame has.
+     A Chromium scrollbar is an overlay: it takes no space, it is painted only
+     while the pointer moves, and it is on no screenshot and in no recording —
+     which is how `verify`'s Cedar set could end mid-policy at 1440 and read as
+     cropped (SUP-1337). This is the scroll-shadow in its place: two gradients
+     in the pane's own surface sit at the top and the bottom of the *content*
+     and scroll with it, uncovering two fixed shadows underneath exactly when
+     there is something above or below to reach. No script, no state, and right
+     the moment the content changes. `--shade-surface` is the surface the pane
+     is painted on, because those two gradients are the cover. */
+  .scroll-shade {
+    --shade: var(--shade-surface, var(--surface-1));
+    background-image:
+      linear-gradient(to bottom, var(--shade), transparent), linear-gradient(to top, var(--shade), transparent),
+      linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 16%, transparent), transparent),
+      linear-gradient(to top, color-mix(in oklab, var(--foreground) 16%, transparent), transparent);
+    background-repeat: no-repeat;
+    background-size:
+      100% 1.25rem,
+      100% 1.25rem,
+      100% 0.625rem,
+      100% 0.625rem;
+    background-position: top, bottom, top, bottom;
+    background-attachment: local, local, scroll, scroll;
+  }
+
   /* Step reveal used by the handshake and the verify terminal. Transform and
      opacity only; the stagger delay is passed as --reveal-delay. */
   @keyframes reveal-step {
@@ -416,15 +637,110 @@
     height: var(--channel-width);
   }
 
-  /* Bytes neither side can read. A pattern, never glyphs: it must not resolve
-     into anything readable at any zoom, because that is the whole claim. */
+  /* Bytes neither side can read. Dots, never bars (SUP-1310 v1.1): a bar is the
+     shape a readable field has, and a sealed token has nothing on it to read.
+     It must not resolve into anything legible at any zoom, in any frame — which
+     item matched is exactly what this protocol does not reveal. */
   .sealed-tokens {
-    background-image: repeating-linear-gradient(90deg, var(--sealed-token) 0 6px, transparent 6px 10px);
+    background-image: radial-gradient(circle at 2px 2px, var(--sealed-token) 1.5px, transparent 1.6px);
+    background-size: 7px 7px;
   }
 
-  .channel-cut-mark {
-    border-top-width: var(--channel-width);
-    border-left-width: var(--channel-width);
+  /* --- SUP-1334: the Videographer's kit in the Session Room ---------------- */
+
+  /* The wall of a perimeter is a palisade: evenly spaced verticals you can see
+     through, not a milky box (`perimeter.svg`).
+     It is painted into the element's **own background**, layered over the floor,
+     rather than onto a pseudo-element. A positioned pseudo-element would need a
+     `z-index` rule on the children to stay behind them, and that rule — `> *`,
+     setting `position: relative` — put the perimeter's tab back into the flow
+     and pushed every perimeter's contents down by the height of its own label.
+     A background has no stacking to get wrong.
+     The lines run the whole width of the room, as `perimeter.svg` draws them,
+     at a contrast low enough (`--palisade` on `--floor`, 1.1:1) that they are
+     the texture of a place rather than a pattern competing with its contents.
+     That is also what stops a sparsely filled perimeter reading as a half-empty
+     card: the space inside a wall is a floor, and a floor has a surface. */
+  .perimeter-palisade {
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        var(--palisade) 0 var(--palisade-width),
+        transparent var(--palisade-width) var(--palisade-step)
+      ),
+      linear-gradient(180deg, var(--floor) 0, var(--floor-2) 100%);
+  }
+
+  /* The hardware the perimeter stands on. One line under the wall, no second
+     box: the perimeter *is* the confidential hardware (SUP-1310 v1.2). */
+  .perimeter-plinth::before {
+    content: "";
+    position: absolute;
+    inset: auto -0.5rem -0.5rem;
+    z-index: 0;
+    height: 0.5rem;
+    pointer-events: none;
+    border-bottom-left-radius: 1rem;
+    border-bottom-right-radius: 1rem;
+    border: var(--palisade-width) solid var(--plinth);
+    border-top: 0;
+  }
+
+  /* A receipt is a document: a sheet with strokes where its text is, a drawn
+     edge and a seal in the corner (SUP-1327 E4, approved by Denis 2026-12-29).
+     The strokes are a background, never glyphs — a receipt tile is a picture of
+     a document, and the document's own bytes are the Receipts view's job. */
+  .receipt-sheet {
+    position: relative;
+    background-color: var(--document);
+    background-image:
+      linear-gradient(90deg, var(--document-rule) 0 55%, transparent 55%),
+      linear-gradient(90deg, var(--document-rule) 0 80%, transparent 80%),
+      linear-gradient(90deg, var(--document-rule) 0 40%, transparent 40%);
+    background-repeat: no-repeat;
+    background-position:
+      0.1875rem 0.3125rem,
+      0.1875rem 0.5625rem,
+      0.1875rem 0.8125rem;
+    background-size: calc(100% - 0.375rem) 1px;
+  }
+
+  /* The motes going round a core that is thinking. The orbit is the kit's
+     `--cv-think-orbit`, so the product and the film turn at the same rate. */
+  @keyframes agent-orbit {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .animate-agent-orbit {
+    animation: agent-orbit var(--motion-orbit) linear infinite;
+  }
+
+  /* The ring that marks the check a handshake stopped at. An outcome is not a
+     colour on a bar in this language — it is *where the row stopped*. */
+  @keyframes check-ring {
+    from {
+      opacity: 0;
+      transform: scaleX(0.6);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .animate-check-ring {
+    animation: check-ring var(--motion-ring) var(--ease-out) both;
+  }
+
+  /* One end of a cut channel. The break is drawn as absence: two segments stop
+     short of the middle and nothing at all is drawn between them.
+     The first version drew the top and left borders of a rotated square over an
+     unbroken line, and a chevron sitting on a continuous route reads as a bridge
+     with a kink in it rather than as a severed one (QA, SUP-1345). */
+  .channel-cut-end {
+    width: calc(50% - var(--channel-gap) / 2);
   }
 
   /* The plane the perimeters stand on. The grid is what makes it a place rather
@@ -487,10 +803,14 @@
 
   /* An envelope crossing a channel. The element is positioned on the line and
      moves along it; the distance is the line's own width, so one keyframe set
-     serves every channel length. */
+     serves every channel length.
+     The travel stops half an envelope short of each end, because the element is
+     centred on the point it has reached (`-translate-x-1/2`): running it from 0
+     to 100% put half of the 1.5 rem body outside the lane at both ends, and in
+     the answer frame the Clinic's wall cropped it (QA, SUP-1345). */
   @keyframes envelope-travel {
     from {
-      left: 0;
+      left: var(--envelope-half);
       opacity: 0;
     }
     12% {
@@ -500,7 +820,7 @@
       opacity: 1;
     }
     to {
-      left: 100%;
+      left: calc(100% - var(--envelope-half));
       opacity: 0;
     }
   }

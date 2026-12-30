@@ -15,6 +15,7 @@ import type { PeerRow } from '@/lib/product/compose';
 import {
   type ActId,
   type BoundarySlot,
+  CHECK_ORDER,
   isLaboratory,
   type ReceiptGroup,
   type SessionEvent,
@@ -35,6 +36,7 @@ import {
   labC,
   longTextClinic,
   passport,
+  perimeterQuestion,
   pharma,
   resultSuppressed,
 } from './session';
@@ -97,16 +99,79 @@ const withRequester = (board: BoardState): BoardState => ({
   peers: board.peers.filter((peer) => isLaboratory(peer.peer.role)),
 });
 
+/**
+ * The first moment of a session, as `main` draws it today.
+ *
+ * The node has written `policy.loaded` and nothing else: no handshake has come
+ * in, so there is no requester, and it has asked nobody. Both side columns are
+ * therefore empty, and at 1920 × 1080 that is two thirds of the frame
+ * (`product-1-opening.png`, SUP-1334). The design had no story for this act,
+ * which is why it reached the camera unexamined.
+ *
+ * Since SUP-1352 a node whose pack names laboratories draws them here, which is
+ * `roomOpeningWithPack` below. This frame is what is left when the pack names
+ * none — a laboratory's own screen, which asks nobody — and it stays a story
+ * because that deployment is one this application supports.
+ */
+export const roomOpening: BoardState = {
+  ...boardQuestion,
+  act: 'organizations',
+  perimeter: { ...perimeterQuestion, inside: [], crossing: [], agentConclusion: undefined, modelCall: undefined },
+  peers: [],
+};
+
+/**
+ * The same moment, with the peers the node's own pack names.
+ *
+ * Half (1) of the opening act, the Developer's wiring (SUP-1352), built: the
+ * board composes exactly this from a real node. It is not a new frame — it is
+ * the frame `roomQuestion` already draws, three laboratories with no outcome and
+ * four checks about to run, which is the state `PeerPerimeter` was built for in
+ * SUP-1309. The node knows these three before it has contacted any of them,
+ * because its own officer-signed pack names them, the signed entity set says
+ * which of its peers are laboratories, and the console already puts the same
+ * list on screen under "Who may ask".
+ *
+ * The left column is empty here as in every pre-handshake state, and since
+ * SUP-1353 the band gives its width away: see `roomOpeningSponsorArrived` for
+ * the frame the handshake animates into.
+ */
+export const roomOpeningWithPack: BoardState = {
+  ...roomOpening,
+  peers: [admittedPeer, declinedPeer, blockedPeer].map(notContactedYet),
+};
+
+/**
+ * The instant the inbound handshake lands, still in the opening act.
+ *
+ * The sponsor exists now — four checks passed, channel open — so the left-hand
+ * column and its lane take their width back and the band animates into the
+ * opening act's own `26 / 52 / 25`. The act has not moved on: the node's agent
+ * has not started, nothing has crossed, and the only difference from
+ * `roomOpeningWithPack` is that somebody asked.
+ */
+export const roomOpeningSponsorArrived: BoardState = withRequester(roomOpeningWithPack);
+
+/**
+ * A laboratory the pack names and the session has not contacted, exactly as
+ * `composeBoard` builds one: four checks still ahead of it, no outcome and no
+ * observation (SUP-1352).
+ */
+function notContactedYet(peer: PeerHandshake): PeerHandshake {
+  return {
+    peer: peer.peer,
+    steps: CHECK_ORDER.map((id) => ({ id, state: 'pending' as const })),
+    approvedOnly: true,
+  };
+}
+
 /** The clinic's own screen, act by act. */
 export const roomQuestion: BoardState = withRequester({
   ...boardQuestion,
   /* The passport arrives with the first typed message, so it exists from the
      act the agent starts working in — not only once a laboratory is involved. */
   passport,
-  peers: [admittedPeer, declinedPeer, blockedPeer].map((peer) => ({
-    peer: peer.peer,
-    steps: [],
-  })),
+  peers: [admittedPeer, declinedPeer, blockedPeer].map(notContactedYet),
 });
 
 /**
@@ -262,33 +327,82 @@ export const boundarySlots: BoundarySlot[] = [
   { id: 'free-text', value: 'free text', effect: 'forbid', source: 'clinic-no-free-text' },
 ];
 
-export const cedarSource = `@id("clinic-aggregates")
+/**
+ * The clinic's own `boundary.cedar`, byte for byte.
+ *
+ * Copied from `policies/clinic/boundary.cedar` rather than trimmed to the
+ * rules: a node serves the file the officer signed, comments and annotations
+ * included, and a fixture that served a tidier one was a story rehearsing a
+ * pane shorter than the product's (SUP-1337).
+ */
+export const cedarSource = `// Boundary of clinic, approved by its privacy officer.
+//
+// The exchange request is the Cedar request *context*; the entities are the
+// slow-changing facts this organization holds about itself and its approved
+// peers. Only a genuine Deny here is DECLINED — a pre-check or an engine failure
+// is an ERROR and never reaches a screen as a privacy decision (ADR-003 item 4).
+//
+// Every policy carries an @summary("…") annotation: the officer's own reading of
+// the rule, which is the line the dashboard renders (SUP-1249). It is part of the
+// Cedar AST, so it travels under the same meaning hash as the rule it describes.
+
+@id("clinic-aggregates")
+@summary("Release aggregates and ranges when the sample is at least 10 people, and only over the agreed attribute classes.")
 permit (
   principal,
   action == Cohort::Action::"Exchange",
   resource == Cohort::Dataset::"clinic-records"
 ) when {
-  context.outputKind == "aggregate" ||
-  context.outputKind == "range"
+  context.outputKind == "aggregate" || context.outputKind == "range"
 } when {
   context.minSampleSize >= 10 &&
-  resource.attributeClasses
-    .containsAll(context.attributeClasses)
+  resource.attributeClasses.containsAll(context.attributeClasses)
+};
+
+// Running the protocol is a boundary crossing of its own, so it is a policy
+// decision of its own (SUP-1274). \`psi-cardinality\` enters a session's scope
+// only on an ALLOW here, on both sides: the client before round 1 leaves and
+// the responder before it prepares its half. Without this policy the exchange
+// is admitted and the run is not, which is DECLINED with no round emitted.
+
+@id("clinic-psi-run")
+@summary("Run a private set intersection over the agreed attribute classes when the sample is at least 10 people, and learn nothing from it but a count.")
+permit (
+  principal,
+  action == Cohort::Action::"RunPsi",
+  resource == Cohort::Dataset::"clinic-records"
+) when {
+  context.outputKind == "psi-cardinality"
+} when {
+  context.minSampleSize >= 10 &&
+  resource.attributeClasses.containsAll(context.attributeClasses)
 };
 
 @id("clinic-no-raw-records")
-forbid (principal, action, resource)
-  when { context.rawRecords };
+@summary("Never release a raw record.")
+forbid (principal, action, resource) when { context.rawRecords };
 
 @id("clinic-no-free-text")
-forbid (principal, action, resource)
-  when { context.freeText };`;
+@summary("Never release free text.")
+forbid (principal, action, resource) when { context.freeText };
+
+// The passport scope, as policy. Present in every organization's set, so that
+// "the engine returned no matching permit" is true of the counter-proposal leg
+// too and \`verify\` can replay it (ADR-003 item 5).
+
+@id("within-passport-ceiling")
+@summary("Never act above the maximum sample size the presented passport carries.")
+forbid (principal, action, resource) when { context.minSampleSize > context.passportKMax };
+
+@id("within-passport-floor")
+@summary("Never act below the minimum sample size the presented passport carries.")
+forbid (principal, action, resource) when { context.minSampleSize < context.passportKMin };`;
 
 /**
  * The signed set as `GET /internal/console/boundary` serves it: one entry per
  * `.cedar` file, under the name the officer signed it under.
  */
-export const policyFiles = [{ file: 'clinic.cedar', text: cedarSource }];
+export const policyFiles = [{ file: 'boundary.cedar', text: cedarSource }];
 
 /**
  * The peers table, as the officer-signed pack gives it — one row per approved
@@ -379,7 +493,35 @@ export const receiptGroups: ReceiptGroup[] = [
       { id: 's2', name: 'handshake.peer.evidence', detail: 'Clinic → Lab A · proof verified', duration: '312 ms' },
       { id: 's3', name: 'handshake.peer.digest', detail: 'Clinic → Lab A · version approved', duration: '2 ms' },
       { id: 's4', name: 'handshake.peer.identity', detail: 'Clinic → Lab A · identity confirmed', duration: '6 ms' },
-      { id: 's5', name: 'handshake.policy.evaluate', detail: 'Clinic · requester side', duration: '8 ms' },
+      {
+        id: 's5',
+        name: 'handshake.policy.evaluate',
+        detail: 'Clinic · requester side',
+        duration: '8 ms',
+        /* The attributes the boundary engine writes (`packages/boundary/src/engine.ts`),
+           keys and all. Three of them are longer than the key column is wide, which is
+           the case the live screen has for most of the trail (SUP-1336). */
+        attributes: [
+          { label: 'cohort.cedar.action', value: 'Exchange' },
+          { label: 'cohort.cedar.decision', value: 'allow' },
+          { label: 'cohort.cedar.diagnostics', value: 'permit-lab-cohort-request' },
+          { label: 'cohort.cedar.engine_version', value: '4.16.0' },
+          { label: 'cohort.cedar.lang_version', value: '4.7' },
+          { label: 'cohort.cedar.mapping_version', value: '1' },
+          /* The organization that ran the evaluation, the side it ran and which
+             probe it was — a value a person wrote, under a key ending in `id`. It
+             has no `kind`, because it is not a digest and the screen no longer
+             guesses from the key that it is (SUP-1349). */
+          { label: 'cohort.evaluation.id', value: 'clinic:responder:0' },
+          {
+            label: 'cohort.policy.hash',
+            value: 'sha256/7d41b9e05c2a83f6194d7b0c5e8a2f63d1409b7e5c2a8f61034d7b9e0c5a2f68',
+            kind: 'identifier',
+          },
+          { label: 'cohort.side', value: 'requester' },
+          { label: 'cohort.round', value: '1' },
+        ],
+      },
       {
         id: 's6',
         name: 'handshake.outcome',
@@ -389,21 +531,22 @@ export const receiptGroups: ReceiptGroup[] = [
            ADMITTED outcome is the only one that draws four passes. */
         checks: ['pass', 'pass', 'pass', 'pass'],
         /* The attributes `handshake.outcome` actually carries
-           (apps/node/src/handshake/outbound-handshake.service.ts). There is no
-           "decided by" attribute, and a screen that showed one would be
-           inventing a field. */
+           (apps/node/src/handshake/outbound-handshake.service.ts), under the
+           `cohort.` prefix OTLP gives every one of them (`prefixedAttributes`,
+           ADR-006 decision 4) — which is the key a reader of the bundle finds, and
+           so the key this fixture has to carry. There is no "decided by"
+           attribute, and a screen that showed one would be inventing a field. */
         attributes: [
-          { label: 'outcome', value: 'ADMITTED', kind: 'outcome' },
-          { label: 'stage', value: 'boundary' },
-          { label: 'reason', value: 'both boundaries permit' },
-          { label: 'side', value: 'requester' },
-          { label: 'peer.hostname', value: 'lab-a.conf-apps.superprotocol.dev' },
+          { label: 'cohort.outcome', value: 'ADMITTED', kind: 'outcome' },
+          { label: 'cohort.stage', value: 'boundary' },
+          { label: 'cohort.reason', value: 'both boundaries permit' },
+          { label: 'cohort.side', value: 'requester' },
+          { label: 'cohort.peer.hostname', value: 'lab-a.conf-apps.superprotocol.dev' },
           {
-            label: 'exchange.hash',
+            label: 'cohort.exchange.hash',
             value: 'c0a81f47b29d6e35a7140b8c2d9e6f3148a05b7c2e9d4f61038a5b2c7d9e0f41',
             kind: 'identifier',
           },
-          { label: 'span', value: '4c1a7e93', kind: 'identifier' },
         ],
       },
       { id: 's7', name: 'handshake.outcome', detail: 'Clinic → Lab B · DECLINED', duration: '6 ms' },

@@ -14,6 +14,13 @@ import { CHECK_ORDER, type CheckState } from '@/lib/room';
  * 2. **"Bolts" is a design metaphor and never reaches the screen** (decision of
  *    2026-12-29). Every label a person reads comes from `copy.checks.labels`,
  *    written for somebody who has never heard the word attestation.
+ *
+ * SUP-1334 adds the kit's third rule: **an outcome is the check a handshake
+ * stopped at**, so the check that stopped it is ringed — amber for a refusal at
+ * the boundary, a double red ring for a handshake that stopped before it
+ * (`four-checks.svg`). Colour alone already carried this and colour alone is
+ * also the one channel a viewer may not have; the ring is the shape that says
+ * *here*, and it is what the explainer draws at the same moment.
  */
 const bar = cva('h-2 rounded-full transition-colors', {
   variants: {
@@ -44,30 +51,75 @@ export function FourChecks({ states, variant = 'labelled', className }: FourChec
     return (
       <div className={cn('flex gap-1.5', className)} role="img" aria-label={describe(resolved)}>
         {resolved.map((state, index) => (
-          <span key={CHECK_ORDER[index]} className={cn(bar({ state }), 'flex-1')} />
+          <span key={CHECK_ORDER[index]} className="relative flex-1">
+            <span className={cn(bar({ state }), 'block')} />
+            <StopRing state={state} />
+          </span>
         ))}
       </div>
     );
   }
+  /* The names answer to the width of the strip itself and to nothing else.
+     They used to fold away below the Session Room's laptop breakpoint, which
+     took them off the 1440 frame entirely — and the four names are the one
+     thing on that frame a non-engineer reads (SUP-1337). A strip too narrow
+     for four columns of text gets two rows of two instead, so every bar keeps
+     the name that belongs to it at every width the product is used at. */
   return (
-    <ul className={cn('grid grid-cols-4 gap-2.5', className)}>
-      {CHECK_ORDER.map((id, index) => (
-        <li key={id} className="grid gap-1.5">
-          <span className={bar({ state: resolved[index] })} />
-          {/* On a laptop the four names fold away: the row keeps its order and
-              its colours, and the card below it already says what happened. */}
-          <span
-            className={cn(
-              '@max-stage/room:hidden text-xs leading-snug',
-              resolved[index] === 'skipped' ? 'text-faint-foreground' : 'text-muted-foreground',
-            )}
-          >
-            {product.checks.labels[id]}
-          </span>
-          <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
-        </li>
-      ))}
-    </ul>
+    <div className={cn('@container/checks', className)}>
+      <ul className="@max-[17rem]/checks:grid-cols-2 grid grid-cols-4 gap-x-2.5 gap-y-2">
+        {CHECK_ORDER.map((id, index) => (
+          <li key={id} className="grid content-start gap-1.5">
+            <span className="relative block">
+              <span className={cn(bar({ state: resolved[index] }), 'block')} />
+              <StopRing state={resolved[index]} />
+            </span>
+            <span
+              className={cn(
+                'text-xs leading-snug',
+                resolved[index] === 'skipped' ? 'text-faint-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {product.checks.labels[id]}
+            </span>
+            <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The ring around the check a handshake stopped at.
+ *
+ * One ring for a refusal — the two sides did verify each other and the boundary
+ * said no — and a second, wider one for a handshake that stopped before the
+ * boundary was ever reached. That is `four-checks.svg`'s own distinction, and it
+ * is the one a reader needs: DECLINED and BLOCKED are not the same event.
+ */
+function StopRing({ state }: { state: CheckState }) {
+  if (state !== 'fail' && state !== 'declined') return null;
+  const tone = state === 'fail' ? 'border-blocked' : 'border-declined';
+  return (
+    <>
+      <span
+        className={cn(
+          'animate-check-ring pointer-events-none absolute -inset-x-1 -inset-y-1 rounded-full border',
+          tone,
+        )}
+        aria-hidden="true"
+      />
+      {state === 'fail' ? (
+        <span
+          className={cn(
+            'animate-check-ring pointer-events-none absolute -inset-x-2.5 -inset-y-2 rounded-full border opacity-55',
+            tone,
+          )}
+          aria-hidden="true"
+        />
+      ) : null}
+    </>
   );
 }
 

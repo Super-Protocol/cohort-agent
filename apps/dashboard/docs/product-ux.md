@@ -117,7 +117,7 @@ that a shape crossing a boundary moves at the same speed in the product and in t
 | Moment | What moves |
 |---|---|
 | Agent is thinking | `.animate-agent-breath` on the core, `.animate-agent-pulse` on the ring. The only thing on the frame moving on its own. |
-| Agent concludes | The conclusion rises into place; the orb settles (`settled`, no breath). |
+| Agent concludes | The conclusion rises into place and stays there for the rest of the session; the orb settles (`settled`, no breath). |
 | A message is born | The envelope fades in **inside** the perimeter, at the wall it will cross. |
 | The gate stamps it | The stamp appears on the chip; the wall flashes to the channel colour once. |
 | It crosses | `.animate-envelope-travel` carries the chip along the channel; only a live channel ever carries one. |
@@ -164,9 +164,14 @@ already writes. The rules that constrain the screens:
 - **The pre-rounding count (47) is rendered inside the requester's own wall and nowhere else.**
   The clinic is the PSI client and legitimately knows it; the sponsor never sees it, and the tile
   says so on its face (`product.sealed.insideThisPerimeter`).
-- **The agent's conclusion keeps its caveat in every state.** It is node session state, not a
-  receipt attribute: receipts carry the hash of each model call and never its text, so `verify`
-  does not check the sentence.
+- **The agent's conclusion keeps its caveat in every state, and stays on the frame once it
+  exists.** It is node session state, not a receipt attribute and not a moment: receipts carry the
+  hash of each model call and never its text, so `verify` does not check the sentence. The room
+  drew it only while the act was `question`, and in a real run the agent concludes *because* it
+  needs a laboratory — the first handshake moves the act on in the same instant, so the sentence
+  lived for less than one poll interval and was gone from the finished room (SUP-1341). It now
+  keeps its place through the laboratories, the exchange and the answer, at the body scale once
+  the frame is about them, and the three-second hold scene P3 wants is the camera's to take.
 - **A peer's boundary is never shown before its handshake.** Before contact a laboratory shows
   only the four checks that are about to run.
 - **The outcome sentence is keyed on the check that stopped the handshake** (`reasonOf`), never a
@@ -188,6 +193,13 @@ already writes. The rules that constrain the screens:
   decision (ADR-003).
 - **Receipts and Verify states what it does not check.** A proof surface that only listed its
   successes would be the one screen where a reader could not tell how far the proof reaches.
+- **No verdict is not an empty screen** (SUP-1355). A live node says what its session is doing —
+  `Session running · 47 receipts written so far`, `Session ended · 68 receipts written` — with the
+  count read off the receipt list beside it and every seal still grey. "No verify run yet" is the
+  picture of this screen with no node behind it, and nothing else. After the session, the verdict
+  arrives through `Load a verify report`: the JSON of a run on another machine, read in the browser
+  with no redeploy, and refused in one line if it is not a verdict over the session in front of the
+  reader.
 
 ## Hand-off
 
@@ -226,7 +238,7 @@ never needs a frontend release before it can tell the truth.
 | `ActHeader`, `SessionTopBar` | `components/room/…` | `ActId`, `SessionHeaderState` |
 | `OrganizationConsole` | `components/console/OrganizationConsole.tsx` | `NodeSummary`, `BoundarySlot[]`, Cedar text, peers |
 | `BoundarySentence`, `PolicySource`, `PeerTable`, `SessionsList` | `components/console/…` | as above |
-| `ReceiptsScreen`, `VerifyVerdict`, `CheckList` | `components/receipts/…` | verdict, `VerifyCheck[]`, `ReceiptGroup[]` |
+| `ReceiptsScreen`, `VerifyVerdict`, `VerifyClaim`, `CheckList`, `LoadReport` | `components/receipts/…` | verdict or the session's own claim, `VerifyCheck[]`, `ReceiptGroup[]` |
 
 Every one of them has a story next to it covering the states that carry risk — empty, loading,
 error, long text, overflowing number, and the laptop width. The design check (`pnpm design-check`)
@@ -273,3 +285,98 @@ session.
 
 Two things the Session Room gained, both from the copy this design already had: the second action
 on the top bar (`room.receiptsAction`), and the transcript screen behind `verdict.transcript`.
+
+## The Design Engineer's pass on the merged application (SUP-1334)
+
+Presentation only: no change to data, to contracts or to receipt-truth. Four parts, and the
+frame-by-frame sign-off that produced them is on the pull request.
+
+### The Videographer's kit, in the Session Room's asset slots
+
+The five shapes of SUP-1310 v1.3 (`perimeter.svg`, `agent.svg`, `envelope.svg`, `four-checks.svg`,
+`sealed-tokens.svg` and `cohort-visual-language.css`) are now the forms the product draws, so a
+viewer who learns the language in the 22-second explainer meets the same objects in the app:
+
+| Shape | What changed | Where |
+|---|---|---|
+| **Perimeter** | A **palisade** — the wall you can see through — painted across the floor, and a **plinth** under it, which is the confidential hardware. There is no second box inside a perimeter (SUP-1310 v1.2 retired the enclave). | `--palisade`, `--plinth`, `.perimeter-palisade`, `.perimeter-plinth` |
+| **Agent** | The core is lit **from inside** — a falloff, not a lamp — and three motes orbit it at the kit's own rate while it works. Denis chose the glowing core over the drawn robot on 2026-12-29; this is that same object at the explainer's intensity. | `--agent-glow`, `--motion-orbit`, `.animate-agent-orbit` |
+| **Envelope** | The chip leads with the kit's card: **three bars, never prose**. A sealed envelope draws dots in their place. | `EnvelopeChip`, `Channel` |
+| **Four checks** | An outcome is **the check a handshake stopped at**, so that check is ringed — once for a refusal, twice for a handshake that stopped before the boundary. Colour was carrying this alone, and colour is the one channel a viewer may not have. | `--motion-ring`, `.animate-check-ring` |
+| **Sealed tokens** | **Dots, never bars.** A bar is the shape a readable field has, and a sealed token has nothing on it to read. | `.sealed-tokens` |
+
+The palisade also does the work the blank frames needed: the space inside a wall now reads as a
+floor with a surface rather than as a half-empty card, which is what the explainer's own wide
+shots look like.
+
+### The receipt is a document
+
+A sheet, text-like strokes, a seal mark and a drawn edge (`ReceiptDocument`), in the Session Room
+timeline, in the Receipts list and detail, and under the verify verdict. Two rules travel with it:
+
+- **The strokes are never glyphs.** They are a background pattern at a size no zoom resolves. A
+  receipt's actual bytes are the third column of Receipts, where they are the content; drawing
+  fake text next to real attributes would be the one place this product invented something.
+- **Grey while it is only claimed, green once verify has read it.** A node writing a receipt is a
+  claim; `verify` running on a machine that was not part of the session is what makes it a fact.
+  A tile only seals green under a `VERIFIED` verdict — under `INCOMPLETE` or `NOT VERIFIED` the
+  screen does not know which receipts survived, so none of them does.
+
+### What the design draws in the blank areas of the opening frames
+
+Both named frames — `product-1-opening.png` and `product-2-verified.png` — are the **opening act**,
+and the opening act is the one act SUP-1309 never drew a story for. That is why it reached the
+camera unexamined. Three answers, in the order they matter:
+
+1. **The right-hand column should draw the peers the node's own pack names.** This is not new
+   design: it is the frame `SessionRoom.stories.tsx → Question` already draws — laboratories with
+   no outcome and four checks about to run, which is the state `PeerPerimeter` was built for. The
+   node holds that list before it has contacted anybody, and the console already puts the same
+   three on screen under "Who may ask". The built room keys its peers on handshakes instead, so
+   until one exists it draws nobody. Fixing it needs the pack's peer list in the Session Room's
+   payload, which is a wiring change and therefore not this PR's to make.
+2. **The left-hand column: nothing is right.** A node does not know who is about to ask it. A
+   placeholder sponsor would be the one invented thing on a screen whose whole claim is that it
+   invents nothing. The composition should give that column's width back until an inbound
+   handshake arrives and let the band animate it open — a width change, which is the one thing an
+   act is already allowed to do.
+3. **"Stays inside" now has the sentence its neighbour always had.** `Nothing has been read yet.`,
+   the mirror of `Nothing has crossed yet.` An eyebrow with nothing under it is a hole.
+
+(1) and (2) are visible changes with no agreed design behind them, so they are published as the
+`Opening` and `OpeningWithThePack` stories and put to Denis rather than shipped. (3) is the
+design's own rule — draw it rather than leave it blank — applied where it had been missed.
+
+### Two cropped things, fixed
+
+- **`CohortResult` was cut off by the floor of the Clinic's own wall** in the answer act at
+  1920 × 1080: the perimeter's body scrolls, and the column had outgrown it.
+- **The travelling marker rode out of its channel** and sat half-cropped on the Clinic's wall. A
+  box of text is wider than the 8 rem lane it travels. The kit's answer is better than clipping
+  it: an envelope crossing a channel is drawn as an envelope, and it names its schema once it is
+  inside a wall, on the chip that is already there.
+- **An envelope chip read `LabRequest LabRequest`.** A node that writes no `message.summary` gets
+  the schema name back as the summary, and a note that only repeats the schema is not a note.
+
+## No control that does nothing (SUP-1344)
+
+The QA sweep of the built application (SUP-1314) found four places on the console and the receipts
+screens where a person clicks and gets nothing. They are one rule, missed in four places: **a
+deployment draws a control only for something it can do.** None of them is a data or contract
+change; all four are what this design already says about absence, applied to actions.
+
+| What was there | What is there now |
+|---|---|
+| Five `disabled` buttons — `Propose a change`, `Change history`, `Download the signed set`, `Download the bundle`, `Run verify again` — each carrying its reason in a native `title` | No button, and the reason as text on the frame (`ElsewhereNote`, under `How a change is made`, `Where the signed set is`, `Where verify runs`, `Where the bundle is`) |
+| Four nav items with no `href`, rendered as `<span>` in the colour and size of the three that work | An item with nowhere to go is not drawn. The design's full nav is what a deployment serving all seven pages passes `hrefs` for (`EveryPage` story) |
+| A sessions row that is not a link, so "open a session" is a flow that does not exist | The row opens its session: the link spans the row (`after:inset-0`), and `LiveConsole` can open the one session the node holds |
+
+Why the reason had to leave the tooltip: a `title` does not exist on a touch device, in a
+screenshot or in the video, and the control under it reads as an ordinary button in every frame
+the pitch is cut from. The dashed card is the mark this product already uses for "nothing here,
+and here is why" — the empty rail, the receipts view before a run, the boundary a node has not
+served — and an action that happens somewhere else is exactly that.
+
+Two props changed meaning rather than shape: `proposeNote` / `downloadNote` / `rerunNote` no
+longer *disable* an action, they *replace* it. A screen given no note still draws the design's own
+buttons, which is what the stories show.

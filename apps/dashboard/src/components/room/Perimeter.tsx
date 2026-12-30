@@ -13,14 +13,29 @@ import { cn } from '@/lib/cn';
  *
  * Tone is a claim, never decoration: `live` means this perimeter has an open,
  * verified channel to another one, and it is the only state that glows.
+ *
+ * ## The palisade and the plinth (SUP-1334)
+ *
+ * The Videographer's kit draws the same shape the explainer does: a wall you can
+ * **see through** — evenly spaced verticals, fading towards the middle of the
+ * room — standing on a plinth, which is the confidential hardware. There is no
+ * second box inside it: the perimeter *is* the hardware (SUP-1310 v1.2).
+ *
+ * This is also what makes a sparsely filled perimeter read as a room with space
+ * in it rather than as a half-empty card, which is the reading the opening
+ * frames had at 1920 × 1080.
  */
 const perimeter = cva(
-  'relative flex min-h-0 min-w-0 flex-col rounded-2xl wall bg-linear-to-b from-floor to-floor-2 shadow-lg transition-colors',
+  /* `perimeter-palisade` paints the floor and its verticals in one background,
+     so the gradient utilities that used to do it are gone from here. */
+  'perimeter-palisade perimeter-plinth relative flex min-h-0 min-w-0 flex-col rounded-2xl wall shadow-lg transition-colors',
   {
     variants: {
       tone: {
         neutral: 'border-wall',
-        live: 'border-wall-live shadow-[0_0_0_6px_var(--halo)]',
+        /* A live perimeter's palisade takes the channel's own colour, which is
+           the kit's rule: the wall lights where the channel reaches it. */
+        live: 'border-wall-live shadow-[0_0_0_6px_var(--halo)] [--palisade:var(--palisade-live)]',
         declined: 'border-wall-declined',
         blocked: 'border-wall-blocked',
       },
@@ -33,8 +48,11 @@ const perimeter = cva(
          * 4.5:1 and the design check fails it, correctly — a quiet perimeter is
          * still a perimeter somebody has to be able to read. It recedes by
          * dropping its shadow and standing on the plane's own surface instead.
+         *
+         * It keeps its palisade: a quiet room is still a room, and taking the
+         * wall away would say the organization had left the session.
          */
-        quiet: 'shadow-none bg-none bg-surface-2',
+        quiet: 'shadow-none [--floor:var(--surface-2)] [--floor-2:var(--surface-2)]',
       },
     },
     defaultVariants: { tone: 'neutral', state: 'normal' },
@@ -89,12 +107,18 @@ export function PerimeterHead({
   subtitle: string;
   children?: React.ReactNode;
 }) {
+  /* The badge wraps under the name rather than squeezing it: in the answer act
+     at 1440 the laboratory column is 253px wide, and a row that kept the
+     monogram, the name and an `ADMITTED` badge side by side truncated the name
+     to `L…` — the admitted laboratory was the only nameless organization on the
+     frame (SUP-1337). `basis-32` is the width the name claims before anything
+     else gets a share; above it the row is the single line it has always been. */
   return (
-    <header className="flex items-start gap-3 px-5 pt-5 pb-3.5">
+    <header className="@max-stage/room:px-4 @max-stage/room:pt-4 @max-stage/room:pb-2.5 flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-5 pb-3.5">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-3 text-[0.9375rem] font-semibold">
         {mark}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-32">
         <h2 className="truncate text-xl leading-tight font-semibold tracking-tight">{name}</h2>
         <p className="truncate text-sm text-muted-foreground">{subtitle}</p>
       </div>
@@ -125,7 +149,10 @@ export function PerimeterBody({ label, className, ...rest }: React.HTMLAttribute
       aria-label={label}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll container reachable only by mouse fails axe scrollable-region-focusable
       tabIndex={0}
-      className={cn('flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5', className)}
+      className={cn(
+        'scroll-pane @max-stage/room:gap-1.5 @max-stage/room:px-4 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5',
+        className,
+      )}
       {...rest}
     />
   );
@@ -139,7 +166,7 @@ export function PerimeterBody({ label, className, ...rest }: React.HTMLAttribute
  */
 export function PerimeterBoundary({ label, hint, rule }: { label: string; hint: string; rule: string }) {
   return (
-    <footer className="mt-auto flex items-start gap-2.5 border-t border-dashed border-border px-5 pt-3.5 pb-4">
+    <footer className="@max-stage/room:px-4 @max-stage/room:pt-3 @max-stage/room:pb-3 mt-auto flex items-start gap-2.5 border-t border-dashed border-border px-5 pt-3.5 pb-4">
       <ShieldGlyph />
       <div className="min-w-0 flex-1">
         <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{label}</p>

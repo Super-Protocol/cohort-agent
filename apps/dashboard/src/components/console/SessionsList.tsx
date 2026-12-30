@@ -9,8 +9,24 @@ import type { SessionSummary } from '@/lib/room';
  * collaboration, with who took part, how it ended and whether a `verify` run has
  * confirmed it. The empty state says what will put a row here, because a console
  * on a node that has never been asked anything is the common first screen.
+ *
+ * An index whose rows do not open anything is not an index (SUP-1344), so a
+ * session this deployment can show is a link over its whole row. `hrefs` is
+ * keyed by session id rather than derived here: which sessions a deployment can
+ * open is the deployment's fact — a node holds one session and the Session Room
+ * is that one — and a row for a session nobody can open stays a row rather than
+ * a link to a page that would have to invent it.
  */
-export function SessionsList({ sessions, className }: { sessions: readonly SessionSummary[]; className?: string }) {
+export function SessionsList({
+  sessions,
+  hrefs = {},
+  className,
+}: {
+  sessions: readonly SessionSummary[];
+  /** Where each session opens, by session id. A session with no entry is not a link. */
+  hrefs?: Readonly<Record<string, string | undefined>>;
+  className?: string;
+}) {
   return (
     <section className={cn('grid gap-3', className)}>
       <div>
@@ -37,9 +53,31 @@ export function SessionsList({ sessions, className }: { sessions: readonly Sessi
             </thead>
             <tbody>
               {sessions.map((session) => (
-                <tr key={session.id} className="border-t border-border">
-                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium">
-                    {session.id.slice(0, 12)}
+                /* The row is the hit area, and the link in its first cell is
+                   what spans it (`after:inset-0`): one target, one tab stop, and
+                   the row itself answers the hover. */
+                <tr
+                  key={session.id}
+                  className="relative border-t border-border has-[a:hover]:bg-surface-2 has-[a:focus-visible]:bg-surface-2"
+                >
+                  {/* The id whole, in both branches, the same rule the header follows: a
+                      session id is a name a deployment chose (`s-${pack.organization}`,
+                      `COHORT_SESSION_ID`) and cutting it to twelve characters turned a
+                      row's own name into a prefix of it, with the rest reachable nowhere —
+                      no `title`, no tooltip (SUP-1350). `break-all` is what keeps a long
+                      one inside its column. */}
+                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium break-all">
+                    {hrefs[session.id] === undefined ? (
+                      session.id
+                    ) : (
+                      <a
+                        href={hrefs[session.id]}
+                        className="text-primary after:absolute after:inset-0 after:content-['']"
+                      >
+                        <span className="sr-only">{product.console.openSession}: </span>
+                        {session.id}
+                      </a>
+                    )}
                   </th>
                   <td className="px-4 py-3 text-muted-foreground">{session.participants.join(' · ')}</td>
                   <td className="px-4 py-3">

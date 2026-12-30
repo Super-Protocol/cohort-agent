@@ -130,6 +130,22 @@ export interface PeerHandshake {
   };
   /** `handshake.outcome.span_id`, so the viewer can find it in the receipts. */
   spanId?: string;
+  /**
+   * This peer is on screen because the node's own signed pack approves it, and
+   * for no other reason: no handshake with it has been attempted (SUP-1352).
+   *
+   * A session has a first moment, and a node knows before it that these are the
+   * organizations it may ask — its pack names them and its signed entity set
+   * says which of them are laboratories. So the opening act draws them with the
+   * four checks about to run, and everything a verification produces is absent:
+   * no outcome, no observed digest, no attestation badge, no channel.
+   *
+   * Anything counting what the session has actually done reads this flag rather
+   * than the length of `peers`: the act the board is in is the clearest case —
+   * a pack that named three laboratories would otherwise put every session in
+   * the laboratory act before it had asked anybody anything.
+   */
+  approvedOnly?: true;
 }
 
 export interface PerimeterItem {

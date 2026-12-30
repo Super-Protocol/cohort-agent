@@ -1,16 +1,12 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { MANIFEST_FILE } from '@cohort-agent/receipts';
+import { readFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { keyMaterialIn, loadTrustAnchor } from '../verify/anchor.js';
 import { isDirectory } from '../verify/bundle.js';
 import { renderText } from '../verify/render.js';
 import { verifyBundle } from '../verify/verify.js';
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const recordings = join(repoRoot, 'recordings');
+import { anchorOf, entriesOf, recordedBundles, recordings, repoRoot } from './fixtures/recordings.js';
 
 /**
  * `verify` over every receipt bundle committed under `recordings/` (ADR-007 item 3).
@@ -26,20 +22,14 @@ const recordings = join(repoRoot, 'recordings');
  */
 describe('verify over the committed recordings', () => {
   it('verifies every recorded session in the repository', async () => {
-    const bundles = await bundleDirectories();
+    const bundles = await recordedBundles();
     if (bundles.length === 0) {
       expect(bundles).toEqual([]);
       return;
     }
 
     for (const bundle of bundles) {
-      // A recording is held to what the repository published about the clouds it ran on. The
-      // committed `policies/` carries the officer keys and no roots — roots are pinned per cloud at
-      // deploy time — so a recording commits the deployed packs beside it as `anchor/`, and this is
-      // where a recording without one comes out INCOMPLETE rather than quietly VERIFIED.
-      const beside = join(bundle, '..', 'anchor');
-      const anchor = await loadTrustAnchor((await isDirectory(beside)) ? beside : join(repoRoot, 'policies'));
-      const report = await verifyBundle(bundle, { anchor });
+      const report = await verifyBundle(bundle, { anchor: await anchorOf(bundle) });
       const transcript = `${bundle}\n${renderText(report, { verbose: true })}`;
       expect(report.failures, transcript).toEqual([]);
       expect(report.missing, transcript).toEqual([]);
@@ -130,35 +120,5 @@ async function jsonFilesIn(directory: string): Promise<string[]> {
     if (await isDirectory(path)) found.push(...(await jsonFilesIn(path)));
     else if (entry.endsWith('.json')) found.push(path);
   }
-  return found.sort();
-}
-
-async function entriesOf(directory: string): Promise<string[]> {
-  try {
-    return await readdir(directory);
-  } catch {
-    return [];
-  }
-}
-
-/** Every directory under `recordings/` that holds a bundle manifest, at either nesting level. */
-async function bundleDirectories(): Promise<string[]> {
-  const found: string[] = [];
-  const walk = async (dir: string, depth: number): Promise<void> => {
-    let entries: string[];
-    try {
-      entries = await readdir(dir);
-    } catch {
-      return;
-    }
-    if (entries.includes(MANIFEST_FILE)) {
-      found.push(dir);
-      return;
-    }
-    if (depth === 0) return;
-    for (const entry of entries) await walk(join(dir, entry), depth - 1);
-  };
-  // `recordings/<date>/` holds one session, or several named directories inside it.
-  await walk(recordings, 2);
   return found.sort();
 }

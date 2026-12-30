@@ -24,7 +24,6 @@ import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
-import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
 
@@ -83,7 +82,6 @@ export class ConsoleService {
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
-    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(CohortDriverService) private readonly driver: CohortDriverService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
   ) {}
@@ -174,16 +172,19 @@ export class ConsoleService {
    * build that collects its evidence. What the session added is this node's own
    * observation — the digest it saw, the decision the last handshake reached, and
    * the proposal it admitted — and each of those is absent until there is one.
+   *
+   * All three are read from the session projection, which keeps what this node
+   * did for as long as the session. The last request used to be read from
+   * `AdmittedExchangeStore` instead, and that store expires an agreement with
+   * the gate's session lifetime — so the column was populated for fifteen minutes
+   * after an exchange and empty for the rest of the deployment's life, which is
+   * when a person actually opens the console (SUP-1347).
    */
   peersPage(now: Date = new Date()): ConsolePeers {
-    const live = this.admitted.live();
     const peers: ConsolePeer[] = this.config.peers.map((peer) => {
       const observed = this.projection.peers.find((candidate) => candidate.hostname === peer.hostname);
       // The last decision about this peer, in the order the receipts were written.
       const outcome = [...this.projection.outcomes].reverse().find((entry) => entry.hostname === peer.hostname);
-      const admitted = [...live]
-        .sort((left, right) => right.admittedAt - left.admittedAt)
-        .find((entry) => entry.callerHost === peer.hostname);
       return {
         organization: peer.organization,
         displayName: peer.displayName,
@@ -193,7 +194,7 @@ export class ConsoleService {
         approvedDigests: this.config.trust.approvedDigests(peer.hostname, peer.cloudBuild),
         ...optional('observedDigest', observed?.observedDigest),
         ...optional('outcome', outcomeOf(outcome?.outcome)),
-        ...optional('lastRequest', admitted?.proposal),
+        ...optional('lastRequest', this.projection.lastRequestOf(peer.hostname)),
       };
     });
 

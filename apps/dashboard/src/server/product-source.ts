@@ -66,10 +66,20 @@ export async function readProduct(config: DashboardConfig, fetcher: typeof fetch
     ...(peers === null ? {} : { peers }),
     sessions: sessions?.sessions ?? [],
     spans: bundle?.spans ?? [],
+    participants: bundle?.participants ?? [],
+    bundleStartedAt: bundle?.startedAt ?? '',
     /* A verdict is about one bundle, and a bundle is one session. A report
        handed to this container that describes another session is dropped rather
        than rendered beside this one's receipts: the Receipts screen would
-       otherwise put somebody else's VERIFIED over this node's session. */
+       otherwise put somebody else's VERIFIED over this node's session.
+
+       The session id and nothing else, where a report a *reader* loads in the
+       browser is held to three facts (`src/lib/verify-report.ts`). The asymmetry
+       is the trust: an operator who puts a report in this chart is vouching for
+       it, and the recording stand mounts a verdict over the recorded `s-cohort`
+       onto a live session of that name — a different run, which the browser path
+       refuses and should (`e2e/screens-whole.spec.ts`). Nobody vouches for a file
+       a reader picked, so the browser checks what it can. */
     ...(verify === null || verify.sessionId !== board.board.header.sessionId ? {} : { verify }),
   };
   return { product: state };
