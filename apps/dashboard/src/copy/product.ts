@@ -466,7 +466,16 @@ export const product = {
     selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
     worthTitle: 'What this receipt is worth',
     worthNote: 'An operator with root on the host can delete it, and cannot write a different one.',
-    rawAttributes: 'Raw attributes',
+    /**
+     * Where this receipt was written: the Session Room of the session it belongs
+     * to (SUP-1348).
+     *
+     * A deployment that can open that session passes `sessionHref` and the
+     * screen draws this as a link; one that cannot draws nothing. It was a
+     * button with no handler until SUP-1348 — and `Raw attributes` beside it was
+     * a second one, for the attributes this very column is already showing
+     * verbatim.
+     */
     showInSession: 'Show in the session',
     empty: 'No receipts yet',
     emptyNote: 'The first receipt appears when the first check runs.',

@@ -368,3 +368,46 @@ served — and an action that happens somewhere else is exactly that.
 Two props changed meaning rather than shape: `proposeNote` / `downloadNote` / `rerunNote` no
 longer *disable* an action, they *replace* it. A screen given no note still draws the design's own
 buttons, which is what the stories show.
+
+## The foot of the receipt detail column (SUP-1348)
+
+`Show in the session` and `Raw attributes` were the last two controls on the console and receipts
+screens that broke the rule above — enabled buttons, no handler, no destination, and unlike the
+five actions of SUP-1344 no reason either, because there is none to give: both name something the
+product genuinely has. The answer is one of each kind.
+
+**`Show in the session` goes somewhere.** A receipt is a record of a moment in a session, and the
+session is on this product at `/`. The screen takes a `sessionHref` — one for the whole screen,
+not one per receipt, because a receipts view is one session's bundle and that is exactly what the
+anchor above it counts — and `LiveReceipts` passes the Session Room, the same `/` the sessions row
+opens. A deployment that holds receipts for a session it has no room for passes nothing and the
+link is not drawn, the way `sessionHrefs` and `transcriptHref` already work.
+
+What it does **not** do is put the receipt's own act in the frame, and that is deliberate. The
+room's act is `board.act`, read from the node: it is the act the session is in **now**. A URL that
+told the room to draw a different one would be the room drawing a state the session has left, and
+nothing in `docs/node-contract.md` serves a past act's board — a replay is a different product
+from a live room. What the room does give a reader arriving from a receipt is the session rail,
+which already names every receipt by span id, so the receipt is in the frame on arrival. Marking
+that rail entry — "you came from this one" — is the obvious next move and was left out on purpose:
+it adds a visible state to the screen that gets filmed, for a reader who got there from a link,
+and that is its own design decision rather than a detail of this one.
+
+**`Raw attributes` does not exist.** Three reasons, and any one of them is enough:
+
+- The column it sits at the foot of **is** the raw attributes — "the only place on the whole
+  product where a raw attribute is the content rather than a detail", which is what the screen
+  says of itself. A button promising a reader what they are already reading is worse than a dead
+  one.
+- The file behind it is the bundle, and where the bundle is already has a sentence two columns to
+  the left: *Where the bundle is* — "served by the node, one file per receipt, under the session
+  it belongs to". An `ElsewhereNote` here would be that note said twice.
+- There is no URL to give it. The node serves receipt files on `GET /internal/receipts/:sessionId/*path`,
+  and the node's addresses stay on the server — the browser never holds one. Making this button
+  work means a new dashboard route proxying the bundle, which is a contract change and a different
+  issue.
+
+So the column ends on *What this receipt is worth*, pinned to the foot of the column the way the
+checks column ends on *Not checked, and the screen says so*, with the session link under it where
+a deployment gives one. The `rawAttributes` string is deleted rather than kept for later: a label
+with no screen behind it is how the first pair got drawn.

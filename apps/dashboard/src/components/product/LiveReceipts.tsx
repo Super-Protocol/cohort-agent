@@ -56,6 +56,11 @@ export function LiveReceipts({ source }: { source?: string }) {
       selectedId={selected}
       onSelect={setSelectedId}
       {...(verify === undefined || verify.transcript.length === 0 ? {} : { transcriptHref: '/receipts/transcript' })}
+      /* These receipts came out of this node's own session, and the Session Room
+         is that session — the same `/` the sessions row opens (SUP-1344). One
+         process is one session today; a deployment holding receipts for a
+         session it has no room for would pass nothing and get no link. */
+      sessionHref="/"
       rerunNote={product.receipts.rerunNote}
       downloadNote={product.receipts.downloadNote}
     />

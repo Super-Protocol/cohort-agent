@@ -66,6 +66,20 @@ export const Verified: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
+  /**
+   * The foot of the detail column, with nothing to do from it (SUP-1348).
+   *
+   * No `sessionHref`, so no link — and `Raw attributes` is gone for good, so
+   * the column ends on what the receipt is worth. Two buttons stood here with
+   * no handler between them until SUP-1348; this story is the one that would
+   * have caught them, and did not, because a button is a button in a picture.
+   */
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByText(product.receipts.showInSession)).toBeNull();
+    const worth = canvas.getByText(product.receipts.worthTitle).parentElement;
+    await expect(worth).toHaveTextContent(product.receipts.worthNote);
+    await expect(worth?.nextElementSibling).toBeNull();
+  },
 };
 
 /**
@@ -76,12 +90,17 @@ export const Verified: Story = {
  * in. Neither action can happen here: `verify` runs on a machine that was not
  * part of the session, and the bundle is served by the node. So neither is drawn
  * as a button, and both reasons are text under the checks.
+ *
+ * It is also the props that put a destination under `Show in the session`
+ * (SUP-1348): the receipts of this screen are one session's bundle, and
+ * `sessionHref` is where that session opens.
  */
 export const Deployed: Story = {
   args: {
     rerunNote: product.receipts.rerunNote,
     downloadNote: product.receipts.downloadNote,
     transcriptHref: '/receipts/transcript',
+    sessionHref: '/',
   },
   render: (args) => (
     <Stage>
@@ -102,6 +121,14 @@ export const Deployed: Story = {
       'href',
       '/receipts/transcript',
     );
+    // And so does the one at the foot of the detail column (SUP-1348): the
+    // session this receipt was written in.
+    await expect(canvas.getByRole('link', { name: product.receipts.showInSession })).toHaveAttribute('href', '/');
+    // Every control on the frame is a link or a receipt row; nothing is a
+    // button that waits for a handler.
+    for (const link of canvas.getAllByRole('link')) {
+      await expect(link).toHaveAttribute('href');
+    }
   },
 };
 
@@ -132,7 +159,7 @@ export const Laptop1440: Story = {
  * are documents, and nothing is cut off without a way to reach it.
  */
 export const DeployedLaptop1440: Story = {
-  args: { rerunNote: product.receipts.rerunNote, downloadNote: product.receipts.downloadNote },
+  args: { rerunNote: product.receipts.rerunNote, downloadNote: product.receipts.downloadNote, sessionHref: '/' },
   render: (args) => (
     <Stage width={1440} height={900}>
       <ReceiptsScreen {...args} />

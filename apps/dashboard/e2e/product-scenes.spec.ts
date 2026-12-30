@@ -272,6 +272,16 @@ describe('the product surface on a live node', () => {
       await expect(page.getByRole('button', { name: label }).count()).resolves.toBe(0);
     }
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
+
+    // The last control on this screen goes somewhere too (SUP-1348): the foot of
+    // the detail column opens the session this receipt was written in, and the
+    // `Raw attributes` button that stood beside it — over the attributes this
+    // column is already showing verbatim — is not drawn at all.
+    await expect(page.getByText('Raw attributes', { exact: true }).count()).resolves.toBe(0);
+    const inSession = page.getByRole('link', { name: product.receipts.showInSession });
+    await inSession.waitFor();
+    await inSession.click();
+    await page.getByText(product.act.answer.lead).waitFor({ timeout: 60_000 });
   }, 180_000);
 
   /** The one failure a screen making verifiable claims must not have. */

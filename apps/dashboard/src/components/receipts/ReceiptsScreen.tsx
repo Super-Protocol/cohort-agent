@@ -33,6 +33,7 @@ export function ReceiptsScreen({
   pinnedNote,
   onSelect,
   transcriptHref,
+  sessionHref,
   rerunNote,
   downloadNote,
   className,
@@ -59,6 +60,15 @@ export function ReceiptsScreen({
   onSelect?: (id: string) => void;
   /** Where the run's own transcript is, in the camera form the CLI printed it. */
   transcriptHref?: string;
+  /**
+   * Where the session these receipts came out of is, so a receipt can be read
+   * back where it was written (SUP-1348).
+   *
+   * One href for the screen, not one per receipt: a receipts view is one
+   * session's bundle — that is what the anchor above it counts. A deployment
+   * with nowhere to send the reader passes none and no link is drawn.
+   */
+  sessionHref?: string;
   /**
    * Why this screen cannot re-run verify. Its presence replaces the action with
    * the sentence, on the frame (SUP-1344), and it is the honest answer: verify
@@ -189,7 +199,7 @@ export function ReceiptsScreen({
             </Column>
 
             <Column scrolls label={product.receipts.selected}>
-              <SpanDetail span={selected} sealed={sealed} />
+              <SpanDetail span={selected} sealed={sealed} sessionHref={sessionHref} />
             </Column>
           </div>
         </div>
@@ -263,7 +273,16 @@ function SpanRow({
 }
 
 /** One receipt, verbatim. The only place a raw attribute is the headline. */
-function SpanDetail({ span, sealed }: { span?: ReceiptSpan; sealed: boolean }) {
+function SpanDetail({
+  span,
+  sealed,
+  sessionHref,
+}: {
+  span?: ReceiptSpan;
+  sealed: boolean;
+  /** Where this receipt's session opens. Absent where it cannot be opened. */
+  sessionHref?: string;
+}) {
   if (!span) {
     return (
       <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6 text-center">
@@ -306,24 +325,27 @@ function SpanDetail({ span, sealed }: { span?: ReceiptSpan; sealed: boolean }) {
           </div>
         ))}
       </dl>
-      <div className="rounded-xl border border-border bg-surface-2 p-4">
+      {/* The column ends on what the receipt is worth, and under it the one
+          thing a reader can do from here: read it back in the session it was
+          written in.
+
+          `Raw attributes` used to sit beside that link as a second button with
+          no handler (SUP-1348). It is gone rather than relocated: this column
+          *is* the raw attributes, and the file behind them is the bundle the
+          node serves, which the checks column already says in `Where the bundle
+          is`. */}
+      <div className="mt-auto rounded-xl border border-border bg-surface-2 p-4">
         <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.receipts.worthTitle}</p>
         <p className="mt-2 text-sm text-muted-foreground">{product.receipts.worthNote}</p>
       </div>
-      <div className="mt-auto flex gap-2.5">
-        <button
-          type="button"
-          className="flex h-9 flex-1 items-center justify-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3 text-sm font-semibold"
+      {sessionHref === undefined ? null : (
+        <a
+          href={sessionHref}
+          className="flex h-9 shrink-0 items-center justify-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3 text-sm font-semibold"
         >
           {product.receipts.showInSession}
-        </button>
-        <button
-          type="button"
-          className="flex h-9 flex-1 items-center justify-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3 text-sm font-semibold"
-        >
-          {product.receipts.rawAttributes}
-        </button>
-      </div>
+        </a>
+      )}
     </>
   );
 }
