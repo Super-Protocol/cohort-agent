@@ -117,23 +117,34 @@ export const roomOpening: BoardState = {
 /**
  * The same moment, with the peers the node's own pack names.
  *
- * The proposal SUP-1334 puts to Denis for the blank right-hand column. It is
- * not a new frame: it is the frame `roomQuestion` already draws — three
- * laboratories with no outcome and four checks about to run, which is the state
- * `PeerPerimeter` was built for in SUP-1309. The node knows these three before
- * it has contacted any of them, because its own officer-signed pack names them
- * and the console already puts the same list on screen under "Who may ask".
+ * Half (1) of the opening act, which is the Developer's wiring (SUP-1352): the
+ * pack's peer list has to reach the Session Room's payload before a real node
+ * draws this. It is not a new frame — it is the frame `roomQuestion` already
+ * draws, three laboratories with no outcome and four checks about to run, which
+ * is the state `PeerPerimeter` was built for in SUP-1309. The node knows these
+ * three before it has contacted any of them, because its own officer-signed pack
+ * names them and the console already puts the same list on screen under "Who
+ * may ask".
  *
- * The left column stays empty on purpose, and that is the second half of the
- * proposal: a node does **not** know who is about to ask it, so there is no
- * honest perimeter to draw there — the composition should give that column's
- * width back until an inbound handshake arrives, rather than hold a gap open
- * for it.
+ * The left column is empty here as in every pre-handshake state, and since
+ * SUP-1353 the band gives its width away: see `roomOpeningSponsorArrived` for
+ * the frame the handshake animates into.
  */
 export const roomOpeningWithPack: BoardState = {
   ...roomOpening,
   peers: [admittedPeer, declinedPeer, blockedPeer].map((peer) => ({ peer: peer.peer, steps: [] })),
 };
+
+/**
+ * The instant the inbound handshake lands, still in the opening act.
+ *
+ * The sponsor exists now — four checks passed, channel open — so the left-hand
+ * column and its lane take their width back and the band animates into the
+ * opening act's own `26 / 52 / 25`. The act has not moved on: the node's agent
+ * has not started, nothing has crossed, and the only difference from
+ * `roomOpening` is that somebody asked.
+ */
+export const roomOpeningSponsorArrived: BoardState = withRequester(roomOpening);
 
 /** The clinic's own screen, act by act. */
 export const roomQuestion: BoardState = withRequester({
