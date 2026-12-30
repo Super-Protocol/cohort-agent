@@ -59,28 +59,34 @@ export function FourChecks({ states, variant = 'labelled', className }: FourChec
       </div>
     );
   }
+  /* The names answer to the width of the strip itself and to nothing else.
+     They used to fold away below the Session Room's laptop breakpoint, which
+     took them off the 1440 frame entirely — and the four names are the one
+     thing on that frame a non-engineer reads (SUP-1337). A strip too narrow
+     for four columns of text gets two rows of two instead, so every bar keeps
+     the name that belongs to it at every width the product is used at. */
   return (
-    <ul className={cn('grid grid-cols-4 gap-2.5', className)}>
-      {CHECK_ORDER.map((id, index) => (
-        <li key={id} className="grid gap-1.5">
-          <span className="relative block">
-            <span className={cn(bar({ state: resolved[index] }), 'block')} />
-            <StopRing state={resolved[index]} />
-          </span>
-          {/* On a laptop the four names fold away: the row keeps its order and
-              its colours, and the card below it already says what happened. */}
-          <span
-            className={cn(
-              '@max-stage/room:hidden text-xs leading-snug',
-              resolved[index] === 'skipped' ? 'text-faint-foreground' : 'text-muted-foreground',
-            )}
-          >
-            {product.checks.labels[id]}
-          </span>
-          <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
-        </li>
-      ))}
-    </ul>
+    <div className={cn('@container/checks', className)}>
+      <ul className="@max-[17rem]/checks:grid-cols-2 grid grid-cols-4 gap-x-2.5 gap-y-2">
+        {CHECK_ORDER.map((id, index) => (
+          <li key={id} className="grid content-start gap-1.5">
+            <span className="relative block">
+              <span className={cn(bar({ state: resolved[index] }), 'block')} />
+              <StopRing state={resolved[index]} />
+            </span>
+            <span
+              className={cn(
+                'text-xs leading-snug',
+                resolved[index] === 'skipped' ? 'text-faint-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {product.checks.labels[id]}
+            </span>
+            <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

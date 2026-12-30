@@ -61,7 +61,12 @@ import { SessionTopBar } from './SessionTopBar';
  * is already allowed to do, so the opening act is now inside the act rules
  * rather than two thirds of an empty frame (`product-1-opening.png`, SUP-1334).
  */
-const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
+/* The two channel lanes are a variable rather than a literal because a laptop
+   gives them back: at 1920 they are 8rem of drawn connection between the walls,
+   at 1440 the same two lanes were 256px of a 1400px frame and the perimeters
+   they connect were paying for it in truncated names (SUP-1337). The line is
+   still a line that runs wall to wall; it is shorter. */
+const band = cva('act-transition @max-stage/room:[--lane:5rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]', {
   variants: {
     /**
      * Which widths the band is on: one per act, plus the one layout that is not
@@ -76,13 +81,19 @@ const band = cva('act-transition grid min-h-0 grid-rows-[minmax(0,1fr)]', {
      * act's `fr`.
      */
     columns: {
-      awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_8rem_minmax(0,43fr)]',
-      opening: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
-      question: 'grid-cols-[minmax(0,26fr)_8rem_minmax(0,52fr)_8rem_minmax(0,25fr)]',
-      laboratories: 'grid-cols-[minmax(0,22fr)_8rem_minmax(0,32fr)_8rem_minmax(0,49fr)]',
-      exchange: 'grid-cols-[minmax(0,30fr)_8rem_minmax(0,48fr)_8rem_minmax(0,25fr)]',
-      answer: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
-      proof: 'grid-cols-[minmax(0,39fr)_8rem_minmax(0,42fr)_8rem_minmax(0,23fr)]',
+      awaited: 'grid-cols-[minmax(0,0fr)_0rem_minmax(0,60fr)_var(--lane)_minmax(0,43fr)]',
+      opening:
+        '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+      /* The clinic's column is the widest thing on these two acts at 1920 and
+         the one with the most room to give at 1440: what it holds while it
+         thinks is text, and the two columns beside it are paying for their
+         width in wrapped lines and folded blocks (SUP-1337). */
+      question:
+        '@max-stage/room:grid-cols-[minmax(0,29fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,29fr)] grid-cols-[minmax(0,26fr)_var(--lane)_minmax(0,52fr)_var(--lane)_minmax(0,25fr)]',
+      laboratories: 'grid-cols-[minmax(0,22fr)_var(--lane)_minmax(0,32fr)_var(--lane)_minmax(0,49fr)]',
+      exchange: 'grid-cols-[minmax(0,30fr)_var(--lane)_minmax(0,48fr)_var(--lane)_minmax(0,25fr)]',
+      answer: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
+      proof: 'grid-cols-[minmax(0,39fr)_var(--lane)_minmax(0,42fr)_var(--lane)_minmax(0,23fr)]',
     },
   },
   defaultVariants: { columns: 'question' },
@@ -217,15 +228,16 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
       state={act === 'laboratories' ? 'quiet' : 'normal'}
     >
       <PerimeterHead mark={markOf(peer.peer.name)} name={peer.peer.name} subtitle={roleOf(peer.peer.role, 'asked-us')}>
-        {/* On a laptop the badge gives the name back its room; the four-check
-            strip below carries the same outcome. */}
-        {peer.outcome ? <OutcomeBadge outcome={peer.outcome} className="@max-stage/room:hidden" /> : null}
+        {peer.outcome ? <OutcomeBadge outcome={peer.outcome} /> : null}
       </PerimeterHead>
       <PerimeterBody label={peer.peer.name}>
         {answered ? (
           <>
             <AnswerCard result={board.result} />
-            <div className="@max-stage/room:hidden rounded-xl border border-border bg-surface-1 p-4">
+            {/* Where the reader goes to check the number for themselves. It used
+                to fold away on a laptop, which left the sponsor's perimeter a
+                third empty on the one frame that carries the answer (SUP-1337). */}
+            <div className="@max-stage/room:p-3.5 rounded-xl border border-border bg-surface-1 p-4">
               <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
                 {product.answer.verifyPrompt}
               </p>
@@ -244,7 +256,7 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
             {question ? (
               <div
                 className={cn(
-                  'grid gap-2.5 rounded-xl border border-border bg-surface-1 p-4',
+                  '@max-stage/room:gap-2 @max-stage/room:p-3.5 grid gap-2.5 rounded-xl border border-border bg-surface-1 p-4',
                   /* While the laboratories are the subject, the question that
                      started the session is the first thing a laptop gives up. */
                   act === 'laboratories' && '@max-stage/room:hidden',
@@ -261,7 +273,10 @@ function RequesterColumn({ peer, board, act }: { peer?: PeerHandshake; board: Bo
           </>
         )}
         {act === 'laboratories' ? null : (
-          <div className="@max-stage/room:hidden grid gap-2">
+          /* The four names, on every frame the four bars are on: at 1440 this
+             block folded away and took the vocabulary of the whole product with
+             it (CTO, 2026-12-29; SUP-1337). */
+          <div className="grid gap-2">
             <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.checks.title}</p>
             <FourChecks states={checkStatesOf(peer.steps, peer.outcome)} />
           </div>
@@ -327,7 +342,12 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
         ) : null}
 
         {showingExchange && board.psi ? (
-          <SealedExchange psi={board.psi} selfLabel={product.sealed.selfLabel} peerLabel={product.sealed.peerLabel} />
+          <SealedExchange
+            psi={board.psi}
+            selfLabel={product.sealed.selfLabel}
+            peerLabel={product.sealed.peerLabel}
+            settled={act === 'answer' || act === 'proof'}
+          />
         ) : null}
 
         {/* Two columns while the clinic is the widest thing on the frame; one

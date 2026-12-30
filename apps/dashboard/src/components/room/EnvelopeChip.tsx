@@ -16,16 +16,19 @@ import { cn } from '@/lib/cn';
  * meet in the product. A sealed envelope's bars are dots instead, for the same
  * reason a sealed token's are: there is nothing on it to read.
  */
-const envelope = cva('flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border px-3 py-2.5', {
-  variants: {
-    tone: {
-      crossed: 'border-primary-border bg-primary-surface',
-      sealed: 'border-border bg-sealed-surface',
-      pending: 'border-dashed border-border-strong bg-surface-2',
+const envelope = cva(
+  '@container/chip @max-stage/room:gap-y-1 @max-stage/room:py-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border px-3 py-2.5',
+  {
+    variants: {
+      tone: {
+        crossed: 'border-primary-border bg-primary-surface',
+        sealed: 'border-border bg-sealed-surface',
+        pending: 'border-dashed border-border-strong bg-surface-2',
+      },
     },
+    defaultVariants: { tone: 'crossed' },
   },
-  defaultVariants: { tone: 'crossed' },
-});
+);
 
 export interface EnvelopeChipProps extends VariantProps<typeof envelope> {
   /** `in` points at this perimeter, `out` points away from it. */
@@ -46,7 +49,15 @@ export function EnvelopeChip({ direction, schema, note, stamp, tone, className }
     <div className={cn(envelope({ tone }), className)}>
       <Envelope direction={direction} sealed={tone === 'sealed'} />
       <span className="shrink-0 font-mono text-sm font-semibold">{schema}</span>
-      {caption ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{caption}</span> : null}
+      {/* The summary is the first thing the chip gives up. In a narrow column
+          it had 44px of a 363px sentence, which is not a summary (SUP-1337);
+          the same words are on the rail and on the receipt, and the schema and
+          the stamp — the two claims — stay. */}
+      {caption ? (
+        <span className="@max-[16rem]/chip:hidden min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {caption}
+        </span>
+      ) : null}
       {/* The stamp gives way before the schema does: the schema is the claim —
           a message with no field for a record cannot carry one — and a stamp
           that ran past the perimeter's own wall is the cropped frame this

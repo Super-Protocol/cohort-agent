@@ -14,6 +14,7 @@ import {
   roomOpeningWithPack,
   roomQuestion,
 } from '../../fixtures/product';
+import { expectNothingCropped } from '../../test/narrow';
 import { SessionRoom } from './SessionRoom';
 
 const TITLE = 'Cohort feasibility — brief BRF-0042';
@@ -33,7 +34,10 @@ function Stage({
   height?: number;
 }) {
   return (
-    <div style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
+    /* The frame the composition has to fit in, and what `expectNothingCropped`
+       measures against: it hides what does not fit, the way a camera and a
+       laptop screen both do. */
+    <div data-testid="frame" style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
       {children}
     </div>
   );
@@ -55,6 +59,8 @@ const meta = {
         'Exchange',
         'Answer',
         'Laptop1440',
+        'Laptop1440Exchange',
+        'Laptop1440Answer',
         'Suppressed',
         'LongText',
       ],
@@ -255,7 +261,10 @@ export const Laboratories: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /** Act 4: the sealed exchange, with the count inside the clinic's wall only. */
@@ -266,7 +275,10 @@ export const Exchange: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /** Act 5: the answer, in the sponsor's perimeter. */
@@ -277,7 +289,10 @@ export const Answer: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectTheConclusion,
+  play: async (context) => {
+    await expectTheConclusion(context);
+    await expectNothingCropped(context);
+  },
 };
 
 /** The laptop breakpoint: same composition, third tier of detail folded away. */
@@ -325,7 +340,39 @@ export const Laptop1440: Story = {
     for (const entry of entries) {
       expect(entry.getBoundingClientRect().bottom).toBeLessThanOrEqual(wall.bottom);
     }
+
+    /* And the third: nothing on this frame is cropped, outside it, or over
+       anything else (SUP-1337). */
+    await expectNothingCropped(context);
   },
+};
+
+/** The laptop breakpoint on the act that fills the clinic's own perimeter. */
+export const Laptop1440Exchange: Story = {
+  play: expectNothingCropped,
+  args: { board: roomExchange, events: eventsAt('exchange'), elapsed: '04:02' },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
+};
+
+/**
+ * The laptop breakpoint on the act the video ends on.
+ *
+ * The answer act is the narrowest the laboratory column ever gets, and the
+ * fullest the clinic's own perimeter ever is — so it is the frame where a 1440
+ * screen either keeps the vocabulary or drops it (SUP-1337).
+ */
+export const Laptop1440Answer: Story = {
+  play: expectNothingCropped,
+  args: { board: roomAnswer, events: eventsAt('answer'), elapsed: '04:38', running: false },
+  render: (args) => (
+    <Stage width={1440} height={900}>
+      <SessionRoom {...args} />
+    </Stage>
+  ),
 };
 
 /** Below the agreed minimum: a legitimate answer, not an error. */

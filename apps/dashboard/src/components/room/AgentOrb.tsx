@@ -31,10 +31,12 @@ const orb = cva('relative shrink-0 rounded-full', {
       settled:
         'bg-radial-[at_34%_30%] from-agent-core-2 to-agent-core shadow-[0_0_0_6px_var(--agent-ring),0_0_18px_3px_var(--agent-glow)]',
     },
+    /* One step smaller on a laptop, which is the room giving its height back
+       where a shape costs the most of it and carries no text (SUP-1337). */
     size: {
       sm: 'size-11',
-      md: 'size-14',
-      lg: 'size-16',
+      md: '@max-stage/room:size-11 size-14',
+      lg: '@max-stage/room:size-14 size-16',
     },
   },
   defaultVariants: { state: 'waiting', size: 'md' },

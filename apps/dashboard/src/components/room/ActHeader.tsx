@@ -16,7 +16,12 @@ export function ActHeader({ act, className }: { act: ActId; className?: string }
   const index = ORDER.indexOf(act);
   const line = product.act[act];
   return (
-    <div className={cn('flex h-12 shrink-0 items-center gap-3.5 border-b border-border bg-surface-2 px-7', className)}>
+    <div
+      className={cn(
+        '@max-stage/room:h-10 @max-stage/room:px-5 flex h-12 shrink-0 items-center gap-3.5 border-b border-border bg-surface-2 px-7',
+        className,
+      )}
+    >
       <h1 className="text-[1.0625rem] leading-6 font-semibold tracking-tight">{line.lead}</h1>
       <p className="min-w-0 truncate text-base text-muted-foreground">{line.tail}</p>
       <div className="ml-auto flex shrink-0 items-center gap-2">

@@ -3,6 +3,7 @@ import { expect } from 'storybook/test';
 import { product } from '../../copy/product';
 import { boundarySlots, peerRows, policyFiles, sessions } from '../../fixtures/product';
 import { clinic, longTextClinic } from '../../fixtures/session';
+import { expectNothingCropped } from '../../test/narrow';
 import { OrganizationConsole } from './OrganizationConsole';
 
 function Stage({
@@ -15,7 +16,10 @@ function Stage({
   height?: number;
 }) {
   return (
-    <div style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
+    /* The frame the composition has to fit in, and what `expectNothingCropped`
+       measures against: it hides what does not fit, the way a camera and a
+       laptop screen both do. */
+    <div data-testid="frame" style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
       {children}
     </div>
   );
@@ -57,7 +61,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/* The page scrolls, and so does the signed set: `boundary.cedar` is sixty lines
+   and no frame holds it. What neither may do is scroll sideways, and what the
+   pane may not do is end mid-policy with nothing on the screen saying so. */
+const SCROLLS = ['main', product.console.sourceTitle];
+
 export const Boundary: Story = {
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage>
       <OrganizationConsole {...args} />
@@ -66,6 +76,7 @@ export const Boundary: Story = {
 };
 
 export const Laptop1440: Story = {
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage width={1440} height={900}>
       <OrganizationConsole {...args} />

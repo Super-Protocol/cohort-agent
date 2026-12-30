@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { product } from '../../copy/product';
 import { receiptGroups, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
+import { expectNothingCropped } from '../../test/narrow';
 import { ReceiptsScreen } from './ReceiptsScreen';
 
 /**
@@ -63,7 +64,10 @@ function Stage({
   height?: number;
 }) {
   return (
-    <div style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
+    /* The frame the composition has to fit in, and what `expectNothingCropped`
+       measures against: it hides what does not fit, the way a camera and a
+       laptop screen both do. */
+    <div data-testid="frame" style={{ width, height }} className="overflow-hidden rounded-xl border border-border">
       {children}
     </div>
   );
@@ -109,7 +113,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/* The list of receipts is as long as the session was, and the third column is
+   as long as the receipt it shows; the ten steps `verify` ran are neither, and
+   at 1440 two of them used to be off the panel altogether (SUP-1337). */
+const SCROLLS = [product.receipts.spansTitle, product.receipts.selected];
+
 export const Verified: Story = {
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
   render: (args) => (
     <Stage>
       <ReceiptsScreen {...args} />
@@ -204,7 +214,10 @@ export const Laptop1440: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
-  play: expectLegibleValues,
+  play: async (context) => {
+    await expectLegibleValues(context);
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
 };
 
 /**
