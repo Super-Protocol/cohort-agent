@@ -128,11 +128,13 @@ export function ReceiptsScreen({
           <div className="grid min-h-0 grid-cols-[minmax(0,34fr)_minmax(0,40fr)_minmax(0,28fr)] gap-5">
             <Column label={product.receipts.checksTitle}>
               {/* No run, no steps: the list of what verify checked is the run's, and
-                  an empty list of ten ticks would be a screen inventing one. */}
+                  an empty list of ten ticks would be a screen inventing one.
+                  Why this slot does not repeat the banner's sentence, which it
+                  used to: `checksNoRunNote` (SUP-1345). */}
               {checks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6">
                   <p className="text-base font-semibold">{product.receipts.checksTitle}</p>
-                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.noRunNote}</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{product.receipts.checksNoRunNote}</p>
                 </div>
               ) : (
                 <CheckList checks={checks} className="min-h-0" />
