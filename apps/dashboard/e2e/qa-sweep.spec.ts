@@ -412,11 +412,16 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
           .getByText(product.receipts.groups.handshake)
           .first()
           .waitFor({ timeout: patience(60) });
-        const verdict = await page.getByText(product.receipts.checksTitle).count();
-        if (verdict === 0) {
+        // Whether a verdict is on this screen is a fact about the deployment —
+        // a chart hands one over with `COHORT_VERIFY_REPORT_PATH` or it does
+        // not — so the scene reports it rather than requiring it.
+        if ((await page.getByText(product.receipts.noRun).count()) > 0) {
           note('08-verdict', `this board shows "${product.receipts.noRun}": no report was handed to it`);
         } else {
-          await page.getByText(product.receipts.ranElsewhere).first().waitFor();
+          await page
+            .getByText(product.receipts.ranElsewhere)
+            .first()
+            .waitFor({ timeout: patience(30) });
         }
         await page.waitForTimeout(DWELL_MS);
         await shot(page, '08-verdict');
