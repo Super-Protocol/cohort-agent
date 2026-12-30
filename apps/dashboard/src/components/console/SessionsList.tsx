@@ -60,16 +60,22 @@ export function SessionsList({
                   key={session.id}
                   className="relative border-t border-border has-[a:hover]:bg-surface-2 has-[a:focus-visible]:bg-surface-2"
                 >
-                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium">
+                  {/* The id whole, in both branches, the same rule the header follows: a
+                      session id is a name a deployment chose (`s-${pack.organization}`,
+                      `COHORT_SESSION_ID`) and cutting it to twelve characters turned a
+                      row's own name into a prefix of it, with the rest reachable nowhere —
+                      no `title`, no tooltip (SUP-1350). `break-all` is what keeps a long
+                      one inside its column. */}
+                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium break-all">
                     {hrefs[session.id] === undefined ? (
-                      session.id.slice(0, 12)
+                      session.id
                     ) : (
                       <a
                         href={hrefs[session.id]}
                         className="text-primary after:absolute after:inset-0 after:content-['']"
                       >
                         <span className="sr-only">{product.console.openSession}: </span>
-                        {session.id.slice(0, 12)}
+                        {session.id}
                       </a>
                     )}
                   </th>

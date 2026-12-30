@@ -121,6 +121,14 @@ Rules live in `src/lib/identifiers.ts`; the `EveryKind` story is the table.
   PSI result hashes, grouped 4-4.
 - **Hostnames are never shortened** — the hostname is the trust domain, and truncating it would
   truncate the identity. Long ones truncate visually with the full value in `title`.
+- **A value that is not a digest is not shortened like one.** Only a digest has a head that
+  identifies it, so only a digest is cut to its head and grouped in fours. Where the call site does
+  not know what it has — a receipt attribute, served as a key and a string — `isDigest()` asks the
+  value (SUP-1349). Where it does, it still has to be right: the **session id** is a name somebody
+  chose (`s-<organization>`, or `COHORT_SESSION_ID`), and drawn as a span id `s-cohort` read
+  `s-co hort` on the one cell that says which session is on screen (SUP-1350). A name is rendered
+  whole, as plain monospace text — no `Identifier`, because there is nothing to shorten and nothing
+  to put in a tooltip.
 - **SPIFFE IDs** render as `trust-domain · role · digest12`. The instance segment is dropped: it
   changes every process start and adds nothing a viewer can check.
 - **A shortened value always carries its full value** — `title` for the pointer, `aria-label` for
