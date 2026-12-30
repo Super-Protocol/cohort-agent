@@ -10,6 +10,11 @@
 # CI builds from a fresh checkout, where no artifact exists; only a local
 # `docker buildx build` on a machine that has the stale directory sees it, and
 # what it produces there is a working image with the wrong contents.
+#
+# Only `**/<pattern>` counts as coverage. A bare pattern in .dockerignore is
+# anchored to the context root, while the bare .gitignore entry it would be
+# compared against matches at any depth: a root-anchored `.env` leaves
+# `apps/dashboard/.env.local` in the context, which `next build` reads.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -29,9 +34,10 @@ while read -r ignore_file; do
     pattern=${entry%/}
     [[ ${pattern} == */* ]] && continue
 
-    if ! grep -qxF -e "${pattern}" -e "**/${pattern}" .dockerignore; then
+    if ! grep -qxF -e "**/${pattern}" .dockerignore; then
       echo "::error file=.dockerignore,title=Build context::${ignore_file} ignores" \
-           "'${entry}' but .dockerignore does not exclude it; add '**/${pattern}'"
+           "'${entry}' at any depth, and .dockerignore has no '**/${pattern}';" \
+           "add it — a bare '${pattern}' there would only cover the context root"
       status=1
     fi
   done < "${ignore_file}"

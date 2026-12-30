@@ -7,16 +7,23 @@
 # of starting from empty, and a dashboard whose `.next` predated the revision
 # being built served one route a stylesheet the build had not written (SUP-1338).
 # No build here consumes any of these paths, so excluding them costs nothing and
-# shrinks the context as well. `.github/scripts/check-dockerignore.sh` keeps this
-# list in step with the .gitignore files, because an omission is invisible in CI:
-# a fresh checkout has no artifacts to carry.
+# shrinks the context as well.
+#
+# Every pattern below carries `**/` on purpose. A bare pattern here is anchored
+# to the context root, while a bare .gitignore entry of the same spelling matches
+# at any depth, so a root-anchored `.env` leaves `apps/dashboard/.env.local` in
+# the context — and `next build` reads that file and inlines its `NEXT_PUBLIC_*`
+# into the bundle. `.github/scripts/check-dockerignore.sh` accepts only the
+# `**/` form for that reason, and keeps this list in step with the .gitignore
+# files, because an omission is invisible in CI: a fresh checkout has nothing to
+# carry.
 **/node_modules
 **/dist
 **/out-tsc
 **/coverage
 **/test-output
 **/*.tsbuildinfo
-.nx
+**/.nx
 .git
 
 # The dashboard: the Next.js build output, the artifacts of the story and
@@ -27,9 +34,11 @@
 **/test-results
 **/next-env.d.ts
 
+# Logs and environment files are the two that can carry a secret into an image.
+**/*.log
+**/.env
+**/.env.*
+
 spikes
 docs
 listing
-*.log
-.env
-.env.*
