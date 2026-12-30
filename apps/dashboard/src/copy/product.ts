@@ -445,6 +445,15 @@ export const product = {
     },
     checksTitle: 'What verify checked',
     checksHint: 'Ten steps, in the order the CLI runs them.',
+    /**
+     * The checks column with no run behind it.
+     *
+     * Its own line rather than the banner's: the banner above it already says
+     * that verify runs elsewhere and that nothing is shown until it has, and a
+     * screen that says one sentence twice reads as a screen that is padding
+     * (QA, SUP-1345). What this slot has to add is what will be in it.
+     */
+    checksNoRunNote: 'The ten steps appear here, each with how it came out.',
     notCheckedTitle: 'Not checked, and the screen says so',
     notCheckedNote:
       'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
