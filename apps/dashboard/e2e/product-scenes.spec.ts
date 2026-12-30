@@ -147,6 +147,25 @@ describe('the product surface on a live node', () => {
     const opening = ownRoom(page);
     expect((await boxOf(opening.room)).x - (await boxOf(opening.band)).x).toBeLessThan(2);
 
+    /* And what that width is given to: the three laboratories the Clinic's own
+       signed pack names, on screen before a single handshake (SUP-1352). The
+       node has not contacted any of them — it does not even know yet who is
+       about to ask it — and these are not a guess: the pack names them and the
+       entity set the officer signed says which of its peers are laboratories.
+       The sponsor is not among them, so the column is three cards and not four. */
+    for (const laboratory of ['Lab A', 'Lab B', 'Lab C']) {
+      await page.getByText(laboratory, { exact: true }).first().waitFor({ timeout: 60_000 });
+    }
+    await page.getByText(product.checks.willRun).first().waitFor();
+    await expect
+      .poll(() => page.getByText(product.outcome.waiting.label, { exact: true }).count(), { timeout: 60_000 })
+      .toBe(3);
+    // And no outcome anywhere on the frame: nothing has been decided about
+    // anybody, which is the whole claim of this act.
+    for (const outcome of [product.outcome.admitted, product.outcome.declined, product.outcome.blocked]) {
+      expect(await page.getByText(outcome.label, { exact: true }).count()).toBe(0);
+    }
+
     await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'product-1-opening.png') });
   }, 120_000);

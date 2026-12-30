@@ -25,3 +25,19 @@ Two things the node deliberately does not serve, and where the frontend gets the
 Every document is parsed against the published schema before anything is rendered, and a document
 that did not arrive, or arrived malformed, is read as **absent**: the screen renders the absence
 rather than a placeholder. `src/server/product-source.spec.ts` holds those cases.
+
+## The opening act draws the pack, not a handshake
+
+A session has a first moment, and the Session Room is not empty in it: the laboratories column is
+drawn from `approvedPeers` on `GET /internal/session` before anything has been contacted (SUP-1352).
+Two signed documents fill it and no third — the pack's peer list, and the role the officer's own
+`entities.json` gives each approved agent, which is one of the files the policy set's signed
+manifest hashes. So the column labelled *Laboratory* draws the peers this organization's officer
+called laboratories, and the organization that asks is not one of them, whoever that turns out to be.
+
+What a pack entry is **not** is a verification. `composeBoard` marks these entries `approvedOnly` and
+gives them four `pending` checks, no outcome, no observed digest and no channel; everything on that
+list is something a node had to check about somebody, and nothing has been checked yet. Anything
+counting what the session has done reads the flag rather than the length of the column — the act is
+the clearest case, because a pack of three laboratories would otherwise put every session in the
+laboratory act before it had sent a byte.

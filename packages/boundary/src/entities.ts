@@ -102,3 +102,32 @@ export function agentSpiffeId(args: { trustDomain: string; component: string; ev
 
 export const AGENT_TYPE = CEDAR_ENTITY_TYPES.agent;
 export const DATASET_TYPE = CEDAR_ENTITY_TYPES.dataset;
+
+/**
+ * The role this organization's officer gave an approved peer's agent.
+ *
+ * `entities.json` is one of the files the policy set's signed manifest hashes,
+ * so this is the **organization's own** statement about who its peers are, under
+ * the same officer signature as the rules — not a peer's statement about itself.
+ * That distinction is what makes the value publishable and what makes it usable
+ * before a handshake: a node may say "my officer approved this trust domain as a
+ * laboratory" at start-up, and may never say what a peer is on the peer's word
+ * (SUP-1352).
+ *
+ * `undefined` when the set names no agent of that trust domain, or names one
+ * with no role, because a role is not a value to default: the surface reading
+ * this renders the absence instead.
+ */
+export function peerRoleOf(store: EntityStore, trustDomain: string): string | undefined {
+  for (const entity of store.entities) {
+    const uid = '__entity' in entity.uid ? entity.uid.__entity : entity.uid;
+    if (uid.type !== AGENT_TYPE) continue;
+    if (TRUST_DOMAIN.exec(uid.id)?.[1] !== trustDomain) continue;
+    const role = entity.attrs.role;
+    if (typeof role === 'string' && role.length > 0) return role;
+  }
+  return undefined;
+}
+
+/** The trust domain of a SPIFFE ID, which is the hostname a pack records. */
+const TRUST_DOMAIN = /^spiffe:\/\/([^/]+)\//;

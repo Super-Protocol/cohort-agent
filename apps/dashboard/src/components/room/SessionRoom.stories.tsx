@@ -112,6 +112,25 @@ const expectNoSponsorColumn: NonNullable<Story['play']> = async ({ canvas }) => 
   expect(live.width).toBeGreaterThan(0);
 };
 
+/**
+ * The laboratories the node's own pack names, and not one decision about any of
+ * them.
+ *
+ * The other half of the same frame (SUP-1352). It is on screen before a byte has
+ * moved, so an outcome anywhere on it would be this surface claiming the one
+ * thing it has no receipt for.
+ */
+const expectThePack: NonNullable<Story['play']> = async ({ canvas, args }) => {
+  for (const peer of args.board.peers) {
+    await expect(canvas.getAllByText(peer.peer.name).length).toBeGreaterThan(0);
+  }
+  await expect(canvas.getAllByText(product.outcome.waiting.label)).toHaveLength(args.board.peers.length);
+  await expect(canvas.getByText(product.checks.willRun)).toBeVisible();
+  for (const outcome of [product.outcome.admitted, product.outcome.declined, product.outcome.blocked]) {
+    await expect(canvas.queryByText(outcome.label)).toBeNull();
+  }
+};
+
 /** The first three tracks of the band the node's own perimeter stands in. */
 function tracksOf(liveTab: HTMLElement): DOMRect[] {
   const live = liveTab.closest('section');
@@ -128,8 +147,12 @@ function tracksOf(liveTab: HTMLElement): DOMRect[] {
  * nobody, so there is no sponsor and no peer — and since SUP-1353 the band does
  * not hold the sponsor's column open for one: its width and its lane's go to the
  * node's own room, which is the only perimeter the node can honestly draw at
- * this moment. The right-hand column is half (1) of the same question and is the
- * Developer's wiring (SUP-1352); `OpeningWithThePack` is the frame it produces.
+ * this moment.
+ *
+ * With half (1) wired (SUP-1352), a board with no peers at all is a node whose
+ * pack names no laboratory — a laboratory's own screen, which asks nobody. It
+ * stays a story because that deployment is one this application supports; the
+ * frame a node with laboratories to ask draws is `OpeningWithThePack`.
  */
 export const Opening: Story = {
   args: { board: roomOpening, events: eventsEarly, elapsed: '00:04' },
@@ -142,13 +165,15 @@ export const Opening: Story = {
 };
 
 /**
- * The same moment with the peers the node's own pack names.
+ * The same moment with the peers the node's own pack names, which is what the
+ * room draws since SUP-1352.
  *
- * The frame once SUP-1352 has carried the pack's peer list into the Session
- * Room's payload: three laboratories with no outcome and four checks about to
- * run, which is what `Question` already draws. The node holds that list before
- * it has contacted any of them — its officer-signed pack names them and the
- * console puts the same three on screen under "Who may ask".
+ * Nothing here is new design. It is the frame `Question` already draws: three
+ * laboratories with no outcome and four checks about to run, which is the state
+ * `PeerPerimeter` was built for in SUP-1309. The node holds that list before it
+ * has contacted any of them — its officer-signed pack names them, its signed
+ * entity set says which of its peers are laboratories, and the console puts the
+ * same three on screen under "Who may ask".
  *
  * This is the opening frame the recording is meant to open on, and it is the one
  * that shows what the width the left column gave back is for: the laboratories'
@@ -161,7 +186,12 @@ export const OpeningWithThePack: Story = {
       <SessionRoom {...args} />
     </Stage>
   ),
-  play: expectNoSponsorColumn,
+  /* Both halves of the opening act on one frame: no sponsor column, and the
+     three laboratories the pack names with no decision about any of them. */
+  play: async (context) => {
+    await expectNoSponsorColumn(context);
+    await expectThePack(context);
+  },
 };
 
 /** The same first moment on a laptop: the same composition, 480px narrower. */
@@ -183,6 +213,9 @@ export const OpeningLaptop1440: Story = {
  * left-hand column and its lane back at the opening act's own widths. A story
  * cannot film the 420 ms between the two, so the pair is what pins it: this one
  * asserts the column it ends at, `Opening` the width it starts from.
+ *
+ * The laboratories stay where they were: the pack named them before the sponsor
+ * arrived and goes on naming them afterwards (SUP-1352).
  */
 export const OpeningSponsorArrived: Story = {
   args: { board: roomOpeningSponsorArrived, events: eventsEarly, elapsed: '00:11' },

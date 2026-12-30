@@ -15,6 +15,7 @@ import type { PeerRow } from '@/lib/product/compose';
 import {
   type ActId,
   type BoundarySlot,
+  CHECK_ORDER,
   isLaboratory,
   type ReceiptGroup,
   type SessionEvent,
@@ -102,10 +103,15 @@ const withRequester = (board: BoardState): BoardState => ({
  * The first moment of a session, as `main` draws it today.
  *
  * The node has written `policy.loaded` and nothing else: no handshake has come
- * in, so there is no requester, and it has asked nobody, so `BoardState.peers`
- * is empty. Both side columns are therefore empty, and at 1920 × 1080 that is
- * two thirds of the frame (`product-1-opening.png`, SUP-1334). The design had no
- * story for this act, which is why it reached the camera unexamined.
+ * in, so there is no requester, and it has asked nobody. Both side columns are
+ * therefore empty, and at 1920 × 1080 that is two thirds of the frame
+ * (`product-1-opening.png`, SUP-1334). The design had no story for this act,
+ * which is why it reached the camera unexamined.
+ *
+ * Since SUP-1352 a node whose pack names laboratories draws them here, which is
+ * `roomOpeningWithPack` below. This frame is what is left when the pack names
+ * none — a laboratory's own screen, which asks nobody — and it stays a story
+ * because that deployment is one this application supports.
  */
 export const roomOpening: BoardState = {
   ...boardQuestion,
@@ -117,14 +123,14 @@ export const roomOpening: BoardState = {
 /**
  * The same moment, with the peers the node's own pack names.
  *
- * Half (1) of the opening act, which is the Developer's wiring (SUP-1352): the
- * pack's peer list has to reach the Session Room's payload before a real node
- * draws this. It is not a new frame — it is the frame `roomQuestion` already
- * draws, three laboratories with no outcome and four checks about to run, which
- * is the state `PeerPerimeter` was built for in SUP-1309. The node knows these
- * three before it has contacted any of them, because its own officer-signed pack
- * names them and the console already puts the same list on screen under "Who
- * may ask".
+ * Half (1) of the opening act, the Developer's wiring (SUP-1352), built: the
+ * board composes exactly this from a real node. It is not a new frame — it is
+ * the frame `roomQuestion` already draws, three laboratories with no outcome and
+ * four checks about to run, which is the state `PeerPerimeter` was built for in
+ * SUP-1309. The node knows these three before it has contacted any of them,
+ * because its own officer-signed pack names them, the signed entity set says
+ * which of its peers are laboratories, and the console already puts the same
+ * list on screen under "Who may ask".
  *
  * The left column is empty here as in every pre-handshake state, and since
  * SUP-1353 the band gives its width away: see `roomOpeningSponsorArrived` for
@@ -132,7 +138,7 @@ export const roomOpening: BoardState = {
  */
 export const roomOpeningWithPack: BoardState = {
   ...roomOpening,
-  peers: [admittedPeer, declinedPeer, blockedPeer].map((peer) => ({ peer: peer.peer, steps: [] })),
+  peers: [admittedPeer, declinedPeer, blockedPeer].map(notContactedYet),
 };
 
 /**
@@ -142,9 +148,22 @@ export const roomOpeningWithPack: BoardState = {
  * column and its lane take their width back and the band animates into the
  * opening act's own `26 / 52 / 25`. The act has not moved on: the node's agent
  * has not started, nothing has crossed, and the only difference from
- * `roomOpening` is that somebody asked.
+ * `roomOpeningWithPack` is that somebody asked.
  */
-export const roomOpeningSponsorArrived: BoardState = withRequester(roomOpening);
+export const roomOpeningSponsorArrived: BoardState = withRequester(roomOpeningWithPack);
+
+/**
+ * A laboratory the pack names and the session has not contacted, exactly as
+ * `composeBoard` builds one: four checks still ahead of it, no outcome and no
+ * observation (SUP-1352).
+ */
+function notContactedYet(peer: PeerHandshake): PeerHandshake {
+  return {
+    peer: peer.peer,
+    steps: CHECK_ORDER.map((id) => ({ id, state: 'pending' as const })),
+    approvedOnly: true,
+  };
+}
 
 /** The clinic's own screen, act by act. */
 export const roomQuestion: BoardState = withRequester({
@@ -152,10 +171,7 @@ export const roomQuestion: BoardState = withRequester({
   /* The passport arrives with the first typed message, so it exists from the
      act the agent starts working in — not only once a laboratory is involved. */
   passport,
-  peers: [admittedPeer, declinedPeer, blockedPeer].map((peer) => ({
-    peer: peer.peer,
-    steps: [],
-  })),
+  peers: [admittedPeer, declinedPeer, blockedPeer].map(notContactedYet),
 });
 
 /**
