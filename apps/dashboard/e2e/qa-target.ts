@@ -1,6 +1,5 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -35,6 +34,13 @@ import { startStand } from './stand';
  * verdict screen makes: a report produced by a process that shares a Pod with
  * the node that wrote the receipts would make the sentence under it false
  * (`src/server/verify-report.ts`).
+ *
+ * How that report gets onto the screen is deliberately **not** on the table: the
+ * scene loads it into the browser on both targets (SUP-1355), because that is the
+ * only way a report reaches a deployment nobody is redeploying — and a stand that
+ * took the other way round would be rehearsing a path the cloud pass never takes,
+ * which is how a verdict scene that no live node could ever pass reached a
+ * recording (SUP-1362).
  */
 export interface SweepTarget {
   readonly kind: 'stand' | 'remote';
@@ -58,15 +64,6 @@ export interface SweepTarget {
    * cloud pass, `apps/verify` not built here).
    */
   readonly verify: (out: string) => Promise<VerifyRun>;
-  /**
-   * A board serving the same session **with that report mounted**, which is what
-   * a chart does with `COHORT_VERIFY_REPORT_PATH`.
-   *
-   * On a stand this is a second server of the same build; on a deployment it is
-   * the deployment itself, and whether a verdict is on its screen is a fact
-   * about the deployment that the sweep reports rather than arranges.
-   */
-  readonly boardWithVerdict: (report: string) => Promise<string>;
   readonly close: () => Promise<void>;
 }
 
@@ -140,7 +137,6 @@ export async function standTarget(options: StandTargetOptions): Promise<SweepTar
   });
 
   const peers = ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'].map((name) => stand.cohort.peer(name));
-  let second: ReturnType<typeof spawn> | undefined;
 
   return {
     kind: 'stand',
@@ -168,29 +164,7 @@ export async function standTarget(options: StandTargetOptions): Promise<SweepTar
       writeAnchor(peers, anchor);
       return await runVerify([VERIFY_CLI, 'verify', bundle, '--trust', anchor, '--json'], out);
     },
-    boardWithVerdict: async (report: string): Promise<string> => {
-      const port = await freePort();
-      second = spawn('node', ['node_modules/next/dist/bin/next', 'start'], {
-        cwd: dashboardRoot,
-        env: {
-          ...process.env,
-          PORT: String(port),
-          HOSTNAME: '127.0.0.1',
-          NODE_ENV: 'production',
-          COHORT_NODE_URL: stand.viewer.nodeOrigin,
-          COHORT_GATE_URL: stand.viewer.gateOrigin,
-          COHORT_PEER_STATUS_URLS: `${stand.cohort.peer('pharma').gateOrigin}/public/status`,
-          COHORT_BOARD_POLL_MS: '250',
-          COHORT_VERIFY_REPORT_PATH: report,
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const url = `http://127.0.0.1:${port}`;
-      await waitForServer(url);
-      return url;
-    },
     close: async () => {
-      second?.kill('SIGTERM');
       await stand.close();
     },
   };
@@ -245,10 +219,6 @@ export function remoteTarget(options: RemoteTargetOptions): SweepTarget {
       ];
       return await runVerify(argv, out);
     },
-    // A deployment renders the report its chart mounted, and nothing the sweep
-    // hands it from outside. Which verdict is on its screen is one of the facts
-    // the cloud pass is there to report.
-    boardWithVerdict: async (): Promise<string> => options.baseUrl.replace(/\/$/, ''),
     close: async (): Promise<void> => undefined,
   };
 }
@@ -388,30 +358,4 @@ function demonstrationRootPem(): string {
     trust: { roots: Array<{ pem: string }> };
   };
   return pack.trust.roots[0]?.pem ?? '';
-}
-
-async function freePort(): Promise<number> {
-  return await new Promise((done, fail) => {
-    const server = createServer();
-    server.on('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      server.close(() => done(port));
-    });
-  });
-}
-
-async function waitForServer(url: string): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    await new Promise((done) => setTimeout(done, 250));
-  }
-  throw new Error(`the second dashboard server did not start on ${url}`);
 }
