@@ -38,8 +38,13 @@ export function SessionsList({ sessions, className }: { sessions: readonly Sessi
             <tbody>
               {sessions.map((session) => (
                 <tr key={session.id} className="border-t border-border">
-                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium">
-                    {session.id.slice(0, 12)}
+                  {/* The id whole, the same rule the header follows: a session id is a
+                      name a deployment chose (`s-${pack.organization}`, `COHORT_SESSION_ID`)
+                      and cutting it to twelve characters turned a row's own name into a
+                      prefix of it, with the rest reachable nowhere — no `title`, no tooltip
+                      (SUP-1350). `break-all` is what keeps a long one inside its column. */}
+                  <th scope="row" className="px-4 py-3 text-left font-mono text-xs font-medium break-all">
+                    {session.id}
                   </th>
                   <td className="px-4 py-3 text-muted-foreground">{session.participants.join(' · ')}</td>
                   <td className="px-4 py-3">
