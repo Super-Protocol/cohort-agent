@@ -491,6 +491,52 @@ export const product = {
     notCheckedNote:
       'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
     spansTitle: 'Every receipt in this session',
+    /**
+     * Where a refusal stopped, in this screen's words, keyed by the bare stage.
+     *
+     * The row carried the outcome and nothing else until SUP-1363, and `BLOCKED`
+     * alone is the one word on this screen that cannot be read: a peer whose
+     * evidence could not be fetched and a peer running a version nobody approved
+     * are the same five letters, and the reader of a recorded session had no way
+     * to tell twenty-one of the first from one of the second.
+     *
+     * Both spellings of a stage map here — `tls-pin` off the verifier's own span
+     * and `attestation.tls-pin` off the node's outcome — because they are the
+     * same stage written by the two halves of one handshake. A stage with no
+     * phrase here is rendered by its name, for the same reason an unknown span
+     * name is: a node that gains a stage must be able to report it before this
+     * file has a line for it.
+     */
+    stages: {
+      'pre-check': 'peer not approved to be asked',
+      'tls-pin': 'evidence could not be read',
+      evidence: 'proof did not chain to a pinned root',
+      digest: 'version not approved',
+      identity: 'identity did not match the evidence',
+      'key-binding': 'signing key not bound to the hardware',
+      proof: 'the challenge was not answered',
+      'boundary.requester': 'our own boundary refused it',
+      'boundary.responder': 'its boundary refused it',
+      'boundary.counter-proposal': 'no version of the request both boundaries permit',
+    } as Record<string, string | undefined>,
+    /**
+     * A refusal that was not the last word about this peer (SUP-1363).
+     *
+     * On the chip rather than in the detail line, which truncates: the fact that
+     * makes a run of identical refusals legible is the first thing a narrow
+     * column would cut. `{outcome}` is the outcome the run of asks ended in —
+     * read off the last receipt of the run and never computed — so five BLOCKED
+     * rows above an ADMITTED peer read as the retry they were.
+     */
+    retried: 'asked again · ended {outcome}',
+    /**
+     * The same mark where the run ended in `ERROR`.
+     *
+     * A handshake that could not finish is not a decision (ADR-001 item 5), so
+     * the ending is withheld and the fact the row is unreadable without — that
+     * this refusal was not the last word — is still said.
+     */
+    retriedOnly: 'asked again',
     selected: 'Selected receipt',
     selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
     worthTitle: 'What this receipt is worth',

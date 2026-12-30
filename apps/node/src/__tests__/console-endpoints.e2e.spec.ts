@@ -88,6 +88,13 @@ describe('the console and the receipt stream a product frontend reads', () => {
       const outcome = stream.receipts.filter((receipt) => receipt.name === 'handshake.outcome').at(-1);
 
       expect(outcome).toMatchObject({ outcome: 'BLOCKED', peer: 'Lab C' });
+      /* Where it stopped, served beside the outcome (SUP-1363). `BLOCKED` alone
+         cannot tell a peer whose evidence could not be read from one running a
+         version nobody approved, and a reader of the Receipts screen has nothing
+         else to tell them apart by. The assertion is the stage and not its
+         spelling: the node's own outcome prefixes it and the peer verifier's
+         refusal does not, and both are receipts this node wrote. */
+      expect(outcome?.stage).toMatch(/^(attestation\.)?digest$/);
       // The attestation spans of the same handshake name the peer too, and carry
       // no boundary outcome: VERIFIED is a verdict about a proof, not a decision.
       const proof = stream.receipts.find((receipt) => receipt.name === 'handshake.peer.digest');

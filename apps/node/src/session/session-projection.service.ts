@@ -323,7 +323,7 @@ export interface ObservedPsiRun {
 /**
  * One receipt, as the projection kept it.
  *
- * The span name verbatim and the three attributes a sentence template may
+ * The span name verbatim and the typed attributes a sentence template may
  * interpolate, with `peer` still a hostname: the display name is the pack's, and
  * the pack is read by the view above this (`SessionViewService`), which is also
  * where a hostname the pack does not approve correctly yields no name at all.
@@ -340,6 +340,16 @@ export interface ObservedReceipt {
   hostname?: string;
   /** `outcome`, on `handshake.outcome`. */
   outcome?: string;
+  /**
+   * `stage`, on `handshake.outcome` — where the handshake stopped, verbatim.
+   *
+   * In whichever spelling the span carried: the node's own outcome writes
+   * `attestation.digest` and the peer verifier's refusal writes `digest`. The
+   * two are the same stage and the reader of this document normalises them; a
+   * projection that picked one spelling would be deciding which half of a
+   * session's refusals exists (SUP-1363).
+   */
+  stage?: string;
   /** `message.schema` of a message that actually crossed. */
   schema?: string;
   direction?: 'in' | 'out';
@@ -363,6 +373,7 @@ function receiptOf(span: NodeReceiptSpan, spanId: string, at: Date): ObservedRec
     at,
     ...pick('hostname', text(attributes['peer.hostname'])),
     ...pick('outcome', span.name === 'handshake.outcome' ? text(attributes.outcome) : undefined),
+    ...pick('stage', span.name === 'handshake.outcome' ? text(attributes.stage) : undefined),
     ...pick('schema', crossed ? text(attributes['message.schema']) : undefined),
     // Outbound, and only outbound: `egress.message` is what the gateway writes
     // when something leaves. An arriving message is bounded by the sender's own

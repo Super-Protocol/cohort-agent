@@ -302,9 +302,33 @@ function SpanRow({
         state={sealed ? 'verified' : 'claimed'}
         label={sealed ? product.receipts.document.verified : product.receipts.document.claimed}
       />
-      <span className="shrink-0 font-mono text-sm font-semibold">{span.name}</span>
-      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{span.detail}</span>
-      <span className="shrink-0 text-xs text-faint-foreground tabular-nums">{span.duration}</span>
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="flex min-w-0 items-center gap-2.5">
+          <span className="shrink-0 font-mono text-sm font-semibold">{span.name}</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{span.detail}</span>
+          <span className="shrink-0 text-xs text-faint-foreground tabular-nums">{span.duration}</span>
+        </span>
+        {/* What a refusal was, on a line of its own: where it stopped, and
+            whether it was asked again (SUP-1363).
+
+            Neither belongs in the line above. `detail` is the slot that
+            truncates, and the stage appended to it cost the row its `BLOCKED` at
+            1440; the chip beside it left `detail` 0px, which is below the width
+            at which a line should drop its text rather than tease three
+            characters of it (`ELLIPSIS_FLOOR`, CTO 2026-12-30). On its own line
+            each has the row's full width, which is what a run of twenty-one
+            identical refusals needs to be readable at all. */}
+        {span.refusal === undefined && span.retried === undefined ? null : (
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{span.refusal}</span>
+            {span.retried === undefined ? null : (
+              <span className="shrink-0 rounded-full border border-border-strong bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+                {span.retried}
+              </span>
+            )}
+          </span>
+        )}
+      </span>
     </>
   );
   if (onSelect === undefined) {

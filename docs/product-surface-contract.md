@@ -90,7 +90,8 @@ wrong.
 ### `GET /internal/session/receipts` — the session as a stream
 
 One entry per receipt **this node wrote**, ordered by receipt end time and then by span id, with
-`spanId`, `name`, `at`, and `peer` / `outcome` / `schema` / `direction` where the span carries them.
+`spanId`, `name`, `at`, and `peer` / `outcome` / `stage` / `schema` / `direction` where the span
+carries them.
 
 - **Why the span id is the second key.** Equal timestamps are the normal case, not the edge one: a
   handshake writes four peer checks and an outcome inside the same millisecond. A rail that
@@ -102,6 +103,12 @@ One entry per receipt **this node wrote**, ordered by receipt end time and then 
 - **`outcome` is on `handshake.outcome` and on nothing else.** The attestation spans of the same
   handshake carry an `outcome` of their own — `VERIFIED` is a verdict about a proof — and reading it
   here would put it in a column of three boundary decisions.
+- **`stage` is on `handshake.outcome`, verbatim and in either spelling.** The node's own outcome
+  carries the prefixed name (`attestation.digest`) and the peer verifier's refusal carries the bare
+  one (`digest`); they are the same stage written by the two halves of one handshake, and the reader
+  normalises them (`stepOfStage`). It is served because an outcome without it cannot be read: a
+  retried refusal and a final one both say `BLOCKED`, and only the stage says that one could not read
+  the peer's evidence while the other read it and found a version nobody approved (SUP-1363).
 - **`schema` and `direction` are only on an `egress.message` the gateway allowed.** The same span is
   written for a refusal, which carries `message.hash: ''` by construction, and a schema on it would
   let the rail say the message left the perimeter. The receipt stays in the stream either way: a rail
@@ -229,7 +236,7 @@ deliberately so. They are listed here because a reader of that table will come l
 | `VerifyCheck[]` — the ten steps and their state | `cohort-agent verify --json`, which already emits every check of every step | A verdict is what a reader concluded over a published bundle. A node that served its own would be asserting the one thing the proof surface exists not to take on trust — the same reason the sessions list has no `verdict` column of the node's own. |
 | `ReceiptGroup[]` — receipts grouped by act, attributes verbatim | the session bundle: `GET /internal/receipts/:sessionId/*path` on the node, or `/.well-known/cohort-agent/receipts/:sessionId/*path` on the gate (SUP-1269) | The attributes have to be the signed bytes a reader can re-hash, which is the bundle; a second copy of them shaped for a screen would be a document whose attributes nobody can check. Grouping them by act is the frontend's own act machine. |
 
-The receipt stream is deliberately *not* those attributes: it carries the four a
+The receipt stream is deliberately *not* those attributes: it carries the few a
 sentence may interpolate, and the Receipts view reads the bundle for the rest.
 
 ## Where SUP-1312 aligns to this

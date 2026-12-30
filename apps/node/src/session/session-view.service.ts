@@ -161,6 +161,11 @@ export class SessionViewService {
       // this surface, and a row with a bare host in it would read as the content.
       ...optional('peer', peer?.displayName),
       ...optional('outcome', outcomeOf(receipt.outcome)),
+      // Verbatim, in whichever spelling the span carried it: the reader
+      // normalises `digest` and `attestation.digest` to the one stage, and a
+      // stage this node does not publish a word for is still a stage a reader
+      // can line up against the bundle (SUP-1363).
+      ...optional('stage', receipt.stage),
       ...optional('schema', receipt.schema),
       ...optional('direction', receipt.direction),
     };

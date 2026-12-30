@@ -68,6 +68,22 @@ export const sessionReceiptSchema = z
     /** `outcome`, on `handshake.outcome` and on nothing else. */
     outcome: handshakeOutcomeSchema.optional(),
     /**
+     * `stage`, on `handshake.outcome` — where the handshake stopped.
+     *
+     * Typed as a plain string and not as `handshakeStageSchema`, because the
+     * attribute arrives in either spelling: the node's own outcome carries the
+     * prefixed name (`attestation.digest`) and the peer verifier's refusal
+     * carries the bare one (`digest`), and both are receipts this node wrote.
+     * The reader normalises them; a schema that rejected one spelling would drop
+     * half the refusals of a session.
+     *
+     * Served because an outcome without it cannot be read: a retried refusal and
+     * a final one carry the same `BLOCKED`, and only the stage says that one
+     * could not read the peer's evidence while the other read it and found a
+     * version nobody approved (SUP-1363).
+     */
+    stage: z.string().min(1).optional(),
+    /**
      * `message.schema`, on an `egress.message` whose decision was `allow`.
      *
      * Absent on a refused one: `egress.decision: reject` is a receipt of a message
