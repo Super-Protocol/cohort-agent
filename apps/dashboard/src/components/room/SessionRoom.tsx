@@ -66,7 +66,7 @@ import { SessionTopBar } from './SessionTopBar';
    at 1440 the same two lanes were 256px of a 1400px frame and the perimeters
    they connect were paying for it in truncated names (SUP-1337). The line is
    still a line that runs wall to wall; it is shorter. */
-const band = cva('act-transition @max-stage/room:[--lane:5rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]', {
+const band = cva('act-transition @max-stage/room:[--lane:6rem] grid min-h-0 grid-rows-[minmax(0,1fr)] [--lane:8rem]', {
   variants: {
     /**
      * Which widths the band is on: one per act, plus the one layout that is not

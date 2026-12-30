@@ -89,15 +89,51 @@ export async function expectNothingCropped({
 
   const edge = frame.getBoundingClientRect();
   const outside: string[] = [];
+  const words: { name: string; box: DOMRect }[] = [];
   for (const element of frame.querySelectorAll<HTMLElement>('*')) {
     const box = element.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) continue;
+    const pane = element.parentElement?.closest<HTMLElement>('.scroll-pane');
     /* Content scrolled out of a pane is below that pane's edge by definition;
        what this looks for is content below the *frame's*. */
-    if (element.parentElement?.closest('[style*="overflow"], .scroll-pane, [tabindex="0"]')) continue;
-    if (box.bottom > edge.bottom + 1 || box.right > edge.right + 1) {
-      outside.push(`${element.tagName.toLowerCase()}: ${(element.textContent ?? '').trim().slice(0, 40)}`);
+    if (pane === null || pane === undefined) {
+      if (box.bottom > edge.bottom + 1 || box.right > edge.right + 1) {
+        outside.push(`${element.tagName.toLowerCase()}: ${(element.textContent ?? '').trim().slice(0, 40)}`);
+      }
+    }
+    const text = (element.textContent ?? '').trim();
+    if (element.childElementCount === 0 && text !== '' && !element.classList.contains('sr-only')) {
+      /* A line of a policy file that has been scrolled past is not on the
+         screen at all; what is on the screen is the part of it the pane shows. */
+      const visible = pane === null || pane === undefined ? box : clip(box, pane.getBoundingClientRect());
+      if (visible !== null) words.push({ name: text.slice(0, 30), box: visible });
     }
   }
   expect(outside).toEqual([]);
+
+  /* Nothing is drawn on top of anything else that carries words. A channel's
+     label pill sitting on a peer's name is as unreadable as a cropped one, and
+     the acceptance for this frame names both (CTO, 2026-12-30). */
+  const overprinted: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    for (let j = i + 1; j < words.length; j += 1) {
+      const a = words[i];
+      const b = words[j];
+      if (a === undefined || b === undefined) continue;
+      const across = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+      const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+      if (across > 2 && down > 2) overprinted.push(`"${a.name}" over "${b.name}"`);
+    }
+  }
+  expect(overprinted).toEqual([]);
+}
+
+/** The part of `box` that `pane` actually shows, or `null` if none of it. */
+function clip(box: DOMRect, pane: DOMRect): DOMRect | null {
+  const top = Math.max(box.top, pane.top);
+  const bottom = Math.min(box.bottom, pane.bottom);
+  const left = Math.max(box.left, pane.left);
+  const right = Math.min(box.right, pane.right);
+  if (bottom - top < 1 || right - left < 1) return null;
+  return new DOMRect(left, top, right - left, bottom - top);
 }
