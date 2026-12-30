@@ -77,11 +77,13 @@ What a reader should take from them is the opposite of a fault: the gateway was
 flaky for two minutes and the session still produced one answer, and nothing was
 sent to anybody whose evidence had not been read first.
 
-One consequence is worth knowing before reading the transcript: the camera form
-of `verify` names Laboratory C's refusal as **pin transport**, because it shows
-the briefest reason among a pair's refusals and `pin.transport` is shorter than
-`digest.not-approved`. The decisive refusal — the only one that is a decision —
-is in the same bundle and in `--verbose`:
+One consequence is worth knowing before reading the transcript: the Clinic asked
+Laboratory C twenty-two times, and only the last of those is a decision. The
+camera form of `verify` names that one — **digest not approved** — because it
+reads a pair's reason off the round the pair ended on rather than off the
+twenty-one retries underneath it (SUP-1361; before that fix the line read `pin
+transport`, the briefest reason among all of the pair's refusals). The decisive
+refusal is in the bundle in full, and in `--verbose`:
 
 ```
 clinic -> cohort-rec-lab-c…: BLOCKED at attestation.digest — digest.not-approved:
