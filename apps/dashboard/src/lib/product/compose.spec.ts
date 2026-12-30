@@ -1,6 +1,7 @@
-import type { ConsolePeer, SessionReceipt } from '@cohort-agent/schemas';
+import type { ConsolePeer, SessionReceipt, SessionSummary as SessionSummaryView } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
 
+import { product } from '@/copy/product';
 import type { BoardState, PeerHandshake } from '@/lib/session';
 import type { BundleSpan } from '@/server/bundle';
 import {
@@ -11,9 +12,11 @@ import {
   peerRowsOf,
   peerRowsOfBoard,
   receiptGroupsOf,
+  refusalOf,
   sessionSubtitleOf,
   sessionSummariesOf,
   verifyChecksOf,
+  verifyClaimOf,
 } from './compose';
 
 const receipt = (name: string, extra: Partial<SessionReceipt> = {}): SessionReceipt => ({
@@ -247,6 +250,82 @@ describe('verifyChecksOf', () => {
     const [check] = verifyChecksOf([{ id: 'anchor-freshness', state: 'unproven' }]);
     expect(check.text).toBe('anchor-freshness');
     expect(check.state).toBe('unproven');
+  });
+});
+
+/**
+ * What the verdict area says on a live node with no verdict (SUP-1355).
+ *
+ * The screen said "No verify run yet" here while its own receipt list filled up
+ * in front of the reader. The replacement is not a softer absence: it is the
+ * session's own state, in the present tense, out of the two facts the node serves.
+ */
+describe('verifyClaimOf', () => {
+  const open: SessionSummaryView = {
+    id: 's-clinic',
+    participants: ['Clinic', 'Pharma'],
+    end: 'none',
+    outcomes: { admitted: 1, declined: 0, blocked: 0 },
+    startedAt: '2026-12-28T20:34:08.000Z',
+  };
+  const finished: SessionSummaryView = { ...open, end: 'range', endedAt: '2026-12-28T20:41:50.000Z' };
+
+  it('counts the receipts the screen is already showing, in the present tense', () => {
+    expect(verifyClaimOf(47, [open], 's-clinic').headline).toBe('Session running · 47 receipts written so far');
+  });
+
+  /** `endedAt` is the receipt that carried the answer out — the node's own fact. */
+  it('says the session ended once the node serves an end for it', () => {
+    expect(verifyClaimOf(68, [finished], 's-clinic').headline).toBe('Session ended · 68 receipts written');
+  });
+
+  /**
+   * An end is this session's or it is nobody's: a node holding a row for another
+   * session that finished says nothing about the one on screen.
+   */
+  it('reads the end of this session and not of another row', () => {
+    expect(verifyClaimOf(5, [{ ...finished, id: 's-other' }], 's-clinic').headline).toContain('Session running');
+    expect(verifyClaimOf(5, [], 's-clinic').headline).toContain('Session running');
+  });
+
+  /**
+   * Neither sentence claims a verdict, because there is none — and neither is the
+   * empty state it replaced: "No verify run yet" is for a screen with no node
+   * behind it, and a deployment always knows which of these two is true of it.
+   */
+  it('never says anything was verified, and never says nothing happened', () => {
+    for (const claim of [verifyClaimOf(1, [open], 's-clinic'), verifyClaimOf(1, [finished], 's-clinic')]) {
+      const said = `${claim.headline} ${claim.note}`;
+      expect(said).not.toMatch(/verified/i);
+      expect(said).not.toContain(product.receipts.noRun);
+      expect(claim.headline).toContain('1 receipts');
+    }
+  });
+});
+
+/** The refusal a reader reads when a loaded report is not about this session. */
+describe('refusalOf', () => {
+  it('names both sides of what did not match', () => {
+    expect(refusalOf({ reason: 'other-session', theirs: 's-cohort', ours: 's-clinic' })).toBe(
+      'That report is a verdict over session s-cohort. This node is serving s-clinic.',
+    );
+    expect(refusalOf({ reason: 'other-anchor', theirs: 'pharma, lab-a', ours: 'clinic' })).toContain(
+      'anchored pharma, lab-a',
+    );
+  });
+
+  it('has a line for a file that is not a report and for a node with no bundle', () => {
+    expect(refusalOf({ reason: 'not-a-report' })).toContain('not a verify report');
+    expect(refusalOf({ reason: 'no-bundle' })).toContain('no bundle');
+  });
+
+  /** One line each: the refusal is read off the frame, not out of a log. */
+  it('is one line, every time', () => {
+    for (const reason of ['not-a-report', 'other-session', 'other-anchor', 'no-bundle'] as const) {
+      const line = refusalOf({ reason, theirs: 'a', ours: 'b' });
+      expect(line).not.toContain('\n');
+      expect(line.length).toBeLessThanOrEqual(120);
+    }
   });
 });
 

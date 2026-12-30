@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { product } from '../../copy/product';
 import { receiptGroups, verifyChecks, verifyChecksIncomplete } from '../../fixtures/product';
+import { verifyClaimOf } from '../../lib/product/compose';
 import { expectNothingCropped } from '../../test/narrow';
+import { LoadReport } from './LoadReport';
 import { ReceiptsScreen } from './ReceiptsScreen';
 
 /**
@@ -33,6 +35,22 @@ async function expectLegibleValues({ canvasElement }: { canvasElement: HTMLEleme
     expect(anchor.textContent?.endsWith('/anchor')).toBe(true);
   }
 }
+
+/**
+ * The session the two live states are of, as `LiveReceipts` hands it over: the
+ * node's own session id and the organizations its published bundle carries.
+ */
+const SESSION = { sessionId: 's-cohort', participants: ['clinic'] };
+
+/** The same session once the node has served an end for it. */
+const ENDED = {
+  id: 's-cohort',
+  participants: ['Clinic', 'Pharma'],
+  end: 'range' as const,
+  outcomes: { admitted: 2, declined: 1, blocked: 1 },
+  startedAt: '2026-12-28T20:34:08.000Z',
+  endedAt: '2026-12-28T20:41:50.000Z',
+};
 
 /** The row both `PolicyEvaluate` stories read, as `fixtures/product.ts` carries it. */
 const EVALUATION_ID = { label: 'cohort.evaluation.id', value: 'clinic:responder:0' };
@@ -85,6 +103,8 @@ const meta = {
         'Incomplete',
         'PolicyEvaluate',
         'PolicyEvaluateLaptop1440',
+        'SessionRunning',
+        'SessionEnded',
         'NoVerifyRun',
         'Laptop1440',
         'DeployedLaptop1440',
@@ -246,6 +266,77 @@ export const NothingSelected: Story = {
       <ReceiptsScreen {...args} />
     </Stage>
   ),
+};
+
+/**
+ * A live node mid-session: the state that used to read "No verify run yet".
+ *
+ * The receipt list on this screen was filling up in front of the reader while the
+ * banner over it said nothing had happened — in a film whose whole claim is
+ * *verify it yourself*, the one frame that reads as a product that cannot
+ * (SUP-1355, raised by Denis). What is there instead is the session's own state in
+ * the present tense, with the count that is the list beside it, and every seal
+ * still grey: a node writing a receipt is a claim.
+ */
+export const SessionRunning: Story = {
+  args: {
+    verdict: undefined,
+    anchor: undefined,
+    anchorNote: undefined,
+    pinnedNote: undefined,
+    checks: [],
+    claim: verifyClaimOf(47, [], 's-cohort'),
+    rerunNote: product.receipts.rerunNote,
+    downloadNote: product.receipts.downloadNote,
+    load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
+  },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    // Never the empty state, and never a verdict either.
+    await expect(canvas.queryByText(product.receipts.noRun)).toBeNull();
+    for (const word of [product.receipts.verdict.verified, product.receipts.verdict.notVerified]) {
+      await expect(canvas.queryByRole('heading', { name: word })).toBeNull();
+    }
+    // The count is the receipt list's, said in the banner and in the header.
+    await expect(canvas.getAllByText(/47 receipts written so far/).length).toBeGreaterThan(1);
+    // And the one thing the reader can do about it, where the actions are.
+    await expect(canvas.getByRole('button', { name: product.receipts.load.action })).toBeInTheDocument();
+  },
+};
+
+/**
+ * The same screen after the session, which is when loading a report is the point.
+ *
+ * The sentence names the action rather than an absence: the run happened on
+ * another machine and its report is a file, so the reader loads it here and the
+ * screen becomes its verdict — no redeploy between the session ending and the
+ * proof being on screen, which is what `COHORT_VERIFY_REPORT_PATH` used to demand.
+ */
+export const SessionEnded: Story = {
+  args: {
+    verdict: undefined,
+    anchor: undefined,
+    anchorNote: undefined,
+    pinnedNote: undefined,
+    checks: [],
+    claim: verifyClaimOf(68, [ENDED], 's-cohort'),
+    rerunNote: product.receipts.rerunNote,
+    downloadNote: product.receipts.downloadNote,
+    load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
+  },
+  render: (args) => (
+    <Stage>
+      <ReceiptsScreen {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByText(product.receipts.noRun)).toBeNull();
+    await expect(canvas.getAllByText(/68 receipts written/).length).toBeGreaterThan(1);
+  },
 };
 
 /**

@@ -43,6 +43,16 @@ export interface BundleRead {
   sessionId: string;
   manifestHash: string;
   spans: BundleSpan[];
+  /**
+   * The organizations this bundle carries, as the manifest names them.
+   *
+   * A node's own bundle names itself; a recording merges every node's and names
+   * all of them (`packages/receipts/src/bundle.ts`). Either way it is the set a
+   * loaded `verify` report has to cover to be a verdict over the receipts on this
+   * screen, which is the one thing the Receipts screen checks a report against
+   * besides its session id (`src/lib/verify-report.ts`, SUP-1355).
+   */
+  participants: string[];
 }
 
 interface BundleManifest {
@@ -84,6 +94,10 @@ export async function readBundle(
   const manifestHash = JSON.stringify(manifest.files);
   if (cache.current?.sessionId === sessionId && cache.current.manifestHash === manifestHash) return cache.current;
 
+  const participants = Array.isArray(manifest.participants)
+    ? manifest.participants.filter((participant): participant is string => typeof participant === 'string')
+    : [];
+
   const spans: BundleSpan[] = [];
   for (const key of Object.keys(manifest.files)) {
     if (!key.startsWith('spans/') || !key.endsWith('.json')) continue;
@@ -92,7 +106,7 @@ export async function readBundle(
   }
   spans.sort((left, right) => left.endedAtMs - right.endedAtMs || (left.spanId < right.spanId ? -1 : 1));
 
-  const read: BundleRead = { sessionId, manifestHash, spans };
+  const read: BundleRead = { sessionId, manifestHash, spans, participants };
   cache.current = read;
   return read;
 }

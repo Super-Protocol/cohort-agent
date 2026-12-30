@@ -16,9 +16,15 @@ and this is not it; what follows is only the frontend's side of it.
 Two things the node deliberately does not serve, and where the frontend gets them instead:
 
 - **The verdict and the ten checks** come from `cohort-agent verify --json`, run **outside this
-  deployment**, and reach the dashboard as that report (`COHORT_VERIFY_REPORT_PATH` or
-  `COHORT_VERIFY_REPORT_URL`). See "The verdict" in `README.md` for why it is not run in this
-  container.
+  deployment**. A reader loads that report on the Receipts screen itself, in the browser and with
+  no redeploy (SUP-1355); `COHORT_VERIFY_REPORT_PATH` / `_URL` hand one to the container instead,
+  for a stand that should always show the same verdict. Either way the screen checks it is a
+  verdict over the session the node is serving — its session id, and the organizations the
+  bundle manifest names — before it renders anything. See "The verdict" in `README.md` for why it
+  is not run in this container.
+  Until a report arrives the screen says what the session **is** — running, or ended, with the
+  receipt count — and never that nothing has happened: the node's `sessionListSchema` row for this
+  session is where the end comes from.
 - **A receipt's attributes** come from the session bundle, because the attributes a reader can
   re-hash are the signed bytes and not a second copy shaped for a screen.
 

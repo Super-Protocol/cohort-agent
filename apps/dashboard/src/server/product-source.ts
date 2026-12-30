@@ -66,6 +66,7 @@ export async function readProduct(config: DashboardConfig, fetcher: typeof fetch
     ...(peers === null ? {} : { peers }),
     sessions: sessions?.sessions ?? [],
     spans: bundle?.spans ?? [],
+    participants: bundle?.participants ?? [],
     /* A verdict is about one bundle, and a bundle is one session. A report
        handed to this container that describes another session is dropped rather
        than rendered beside this one's receipts: the Receipts screen would

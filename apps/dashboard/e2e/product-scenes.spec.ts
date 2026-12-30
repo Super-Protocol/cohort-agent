@@ -32,13 +32,19 @@ import { type Stand, startStand } from './stand';
  *
  * ## The verdict
  *
- * The one thing on this surface that is not here is a `verify` verdict, and that
- * is a property of the deployment rather than of the suite: the dashboard renders
- * a report produced **outside** it (`src/server/verify-report.ts`), and nothing
- * hands one to this stand. So the Receipts screen is asserted with its receipts
- * and without a verdict, which is exactly what a deployment that has not been
- * checked yet shows. The verdict's own rendering is covered by the stories and by
- * `src/server/verify-report.spec.ts` against a real `verify --json` report.
+ * The dashboard never computes one: it renders a report produced **outside** it
+ * (`src/lib/verify-report.ts`), and nothing in this stand runs `verify` — the BUSL
+ * closure keeps `apps/verify` out of this image, and a verdict computed beside the
+ * node that wrote the receipts would make the sentence under it false.
+ *
+ * What the stand does drive is the path a reader takes after the session, which is
+ * the one the film takes: the JSON of a run that happened elsewhere, loaded into
+ * the browser and checked against the session on screen (SUP-1355). The report
+ * this suite loads is written here, from the node's own manifest, because the only
+ * `verify` run that could happen inside the stand is the one that must not: the
+ * shape is `verify --json`'s and is read by exactly the code the mounted report is
+ * read by (`src/lib/verify-report.spec.ts` checks that reading against a real
+ * report). What is asserted here is the screen — the seal, and the refusal.
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results');
 const videoDirectory = join(results, 'product-video');
@@ -196,6 +202,40 @@ describe('the product surface on a live node', () => {
     expect((await boxOf(verified.room)).x - (await boxOf(verified.band)).x).toBeGreaterThan(100);
 
     await page.screenshot({ path: join(results, 'product-2-verified.png') });
+  }, 120_000);
+
+  /**
+   * The Receipts screen mid-session: a present tense, never an empty state.
+   *
+   * It read "No verify run yet" here — on a live node, above a receipt list that
+   * was filling up in front of the reader — and on camera, in a film whose whole
+   * claim is *verify it yourself*, that is the one frame that reads as a product
+   * that cannot (SUP-1355, raised by Denis). The screen now says what the session
+   * is doing, with the count that is the list below it, and the seals stay grey:
+   * a node writing a receipt is a claim.
+   */
+  it('says what the session is doing, rather than that no verify has run', async () => {
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+    // The receipts of the handshake are already written, so there is a count.
+    await page
+      .getByText(/Session running · \d+ receipts written so far/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await expect.poll(() => page.getByText(product.receipts.noRun).count()).toBe(0);
+    // Nothing is sealed and nothing is verified: no run has read any of this.
+    await expect(page.getByRole('img', { name: product.receipts.document.verified }).count()).resolves.toBe(0);
+    await expect(
+      page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).count(),
+    ).resolves.toBe(0);
+    // And the action that will turn it into a verdict is on the frame.
+    await page.getByRole('button', { name: product.receipts.load.action }).waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-2b-receipts-running.png') });
+
+    // Back to the room, which is where the rest of the arc is filmed.
+    await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.room.perimeterTabLive, { exact: true }).first().waitFor({ timeout: 60_000 });
   }, 120_000);
 
   /**
@@ -366,8 +406,14 @@ describe('the product surface on a live node', () => {
     const shown = (await evaluationId.locator('xpath=following-sibling::dd[1]').innerText()).trim();
     expect([...signed]).toContain(shown);
 
-    // No verify report was handed to this deployment, so there is no verdict.
-    await page.getByText(product.receipts.noRun).first().waitFor();
+    // No verify report was handed to this deployment, so there is no verdict —
+    // and the screen says what the session is instead of that nothing happened
+    // (SUP-1355). The clinic sent the answer out, so its node served an end.
+    await page
+      .getByText(/Session ended · \d+ receipts written/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await expect(page.getByText(product.receipts.noRun).count()).resolves.toBe(0);
     // Neither of the two actions happens here, so neither is drawn as a button
     // and both reasons are on the frame (SUP-1344).
     for (const [title, note] of [
@@ -380,6 +426,62 @@ describe('the product surface on a live node', () => {
       await expect(page.getByRole('button', { name: label }).count()).resolves.toBe(0);
     }
     await page.screenshot({ path: join(results, 'product-7-receipts.png') });
+  }, 180_000);
+
+  /**
+   * The verdict reaching the screen with no redeploy (SUP-1355).
+   *
+   * `verify` ran on another machine — here, the report of such a run, written from
+   * this node's own manifest because the one place it must not run is inside this
+   * stand — and a reader loads its JSON into the browser. The screen checks it
+   * against the session in front of it and only then turns green and seals every
+   * receipt. The mismatched report goes first, because the refusal is what makes
+   * the action safe to offer: a screen that accepted somebody else's VERIFIED
+   * would be worse than the empty state this replaces.
+   */
+  it('turns VERIFIED on a report of this session, and refuses one of another', async () => {
+    const session = await publishedSession(stand);
+    expect(session.participants.length).toBeGreaterThan(0);
+    const report = reportFor(session);
+
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+    await page.getByText(product.receipts.groups.handshake).first().waitFor({ timeout: 60_000 });
+    await page.getByRole('button', { name: product.receipts.load.action }).click();
+    const chooser = page.locator('input[type="file"]');
+
+    // A verdict over another session: refused, in one line, on the frame.
+    await chooser.setInputFiles(asFile({ ...report, sessionId: `${session.sessionId}-other` }));
+    // Inside the panel: Next.js keeps a route announcer with the same role.
+    const refusal = page.getByLabel(product.receipts.load.title).getByRole('alert');
+    await refusal.waitFor({ timeout: 30_000 });
+    await expect(refusal.innerText()).resolves.toContain(session.sessionId);
+    await expect(
+      page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).count(),
+    ).resolves.toBe(0);
+    await page.screenshot({ path: join(results, 'product-7b-report-refused.png') });
+
+    // And the report of this session: the verdict, the ten steps, the seals.
+    await chooser.setInputFiles(asFile(report));
+    await page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).waitFor({
+      timeout: 30_000,
+    });
+    await expect
+      .poll(() => page.getByRole('img', { name: product.receipts.document.verified }).count())
+      .toBeGreaterThan(0);
+    await expect(page.getByRole('img', { name: product.receipts.document.claimed }).count()).resolves.toBe(0);
+    // Where the verdict came from, said on the screen that is showing it.
+    await page.getByText(product.receipts.load.loaded).first().waitFor();
+    // The transcript the CLI folded to the camera form, carried to its own route
+    // by the same loaded report rather than by a second read of it (SUP-1339).
+    const transcript = page.getByRole('link', { name: product.receipts.verdict.transcript });
+    await transcript.waitFor();
+
+    await page.waitForTimeout(DWELL_MS);
+    await page.screenshot({ path: join(results, 'product-7c-report-loaded.png') });
+
+    await transcript.click();
+    await page.getByText(report.camera[1].text).waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: join(results, 'product-7d-transcript-loaded.png') });
   }, 180_000);
 
   /** The one failure a screen making verifiable claims must not have. */
@@ -396,6 +498,80 @@ describe('the product surface on a live node', () => {
     await page.screenshot({ path: join(results, 'product-8-unreachable.png') });
   }, 120_000);
 });
+
+/**
+ * The session the node publishes a bundle for: its name and the organizations in it.
+ *
+ * Read off `/internal/receipts`, which is the same manifest the dashboard's own
+ * `readBundle` reads — so the report below is matched against the node's answer and
+ * not against anything this file decided.
+ */
+async function publishedSession(stand: Stand): Promise<{ sessionId: string; participants: string[] }> {
+  const origin = stand.viewer.nodeOrigin;
+  const read = async <T>(path: string): Promise<T> =>
+    (await (await fetch(new URL(path, origin), { signal: AbortSignal.timeout(10_000) })).json()) as T;
+
+  const { sessions } = await read<{ sessions: string[] }>('/internal/receipts');
+  const sessionId = sessions[0] ?? '';
+  const manifest = await read<{ participants?: string[] }>(
+    `/internal/receipts/${encodeURIComponent(sessionId)}/manifest.json`,
+  );
+  return { sessionId, participants: manifest.participants ?? [] };
+}
+
+/**
+ * The report of a `verify` run over that session, in the shape `--json` writes.
+ *
+ * Written here rather than produced by the CLI, for the reason in this file's
+ * header: the only `verify` run available inside this stand is the one the whole
+ * design forbids, beside the node that wrote the receipts. The fields are the ones
+ * the screen reads — the verdict, the steps, both transcripts, the anchor, and the
+ * two facts the screen matches a report on — and they are read by exactly the code
+ * an operator's mounted report is read by.
+ */
+function reportFor(session: { sessionId: string; participants: string[] }) {
+  return {
+    verdict: 'VERIFIED',
+    sessionId: session.sessionId,
+    participants: [...session.participants],
+    spans: 286,
+    mode: 'offline' as const,
+    bundleDir: `recordings/2026-12-28/${session.sessionId}`,
+    trustAnchor: '/home/auditor/cohort-agent/recordings/2026-12-28/anchor',
+    steps: STEP_IDS.map((id, index) => ({ number: index + 1, id, title: id, status: 'ok', findings: [] })),
+    lines: [
+      { kind: 'headline', text: 'VERIFIED', tone: 'ok' },
+      { kind: 'ok', text: 'clinic: span 5349c6569a475bfe signature verifies with receipt key 0b9f2c1d4e6a8b00' },
+    ],
+    camera: [
+      { kind: 'headline', text: 'VERIFIED', tone: 'ok' },
+      { kind: 'ok', text: '286 span signatures verify, bound to each node’s digest' },
+    ],
+  };
+}
+
+/** The ten steps the CLI runs, by the ids `src/copy/product.ts` has sentences for. */
+const STEP_IDS = [
+  'manifest',
+  'evidence',
+  'identity',
+  'signatures',
+  'cedar',
+  'passports',
+  'messages',
+  'psi',
+  'model',
+  'laboratories',
+] as const;
+
+/** The report as a file a reader picks, with no file ever touching the disk. */
+function asFile(report: unknown) {
+  return {
+    name: 'verify.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(report), 'utf8'),
+  };
+}
 
 /**
  * Every `cohort.evaluation.id` the session's signed bundle carries.

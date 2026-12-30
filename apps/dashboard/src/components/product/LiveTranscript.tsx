@@ -6,6 +6,7 @@ import { VerifyTerminal } from '@/components/verify/VerifyTerminal';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { ProductUnavailable } from './ProductUnavailable';
+import { useLoadedReport } from './useLoadedReport';
 import { useProduct } from './useProduct';
 
 /**
@@ -28,15 +29,25 @@ import { useProduct } from './useProduct';
  * The fold itself is never this screen's: `apps/verify` owns it, the BUSL closure
  * keeps that package out of this image (ADR-002), and a report written before the
  * CLI carried `camera` is shown as the long transcript it is, said out loud.
+ *
+ * Which report it is, is the Receipts screen's answer and not a second one: a
+ * reader who loaded a report there and followed the `Raw transcript` link reads
+ * that run's transcript, because both screens read the same loaded report
+ * (`useLoadedReport`, SUP-1355). The product and the terminal scene of the film
+ * therefore show the same text, which is the whole point of the camera form.
  */
 export function LiveTranscript({ source }: { source?: string }) {
   const read = useProduct(source);
   const [everyFinding, setEveryFinding] = useState(false);
+  const live = read !== null && !('unavailable' in read) ? read.product : null;
+  const loaded = useLoadedReport(
+    live === null ? null : { sessionId: live.board.header.sessionId, participants: live.participants },
+  );
 
   if (read === null) return <ProductUnavailable reason="loading" />;
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;
 
-  const { verify } = read.product;
+  const verify = loaded.report ?? read.product.verify;
   if (verify === undefined) {
     return (
       <div className="canvas-plane flex h-full min-h-dvh items-center justify-center p-10">

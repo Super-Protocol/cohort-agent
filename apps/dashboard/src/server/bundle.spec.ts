@@ -77,6 +77,26 @@ describe('reading the session bundle', () => {
     expect(read?.spans.map((item) => item.spanId)).toEqual(['a1', 'b2']);
     const first = read?.spans[0];
     expect((first?.endedAtMs ?? 0) - (first?.startedAtMs ?? 0)).toBe(41);
+    // The organizations the manifest names: what a loaded `verify` report has to
+    // cover to be a verdict over these receipts (SUP-1355).
+    expect(read?.participants).toEqual(['clinic']);
+  });
+
+  /**
+   * A manifest with no participants is a bundle naming no organization, and the
+   * Receipts screen refuses every loaded report while that is true — a session id
+   * is a name, and matching on it alone would accept another deployment's verdict.
+   */
+  it('names no organization rather than guessing one', async () => {
+    const { fetcher } = answering({
+      '/internal/receipts/s-demo/manifest.json': {
+        body: { ...manifest({ 'spans/clinic.otlp.json': 'a'.repeat(64) }), participants: undefined },
+      },
+      '/internal/receipts/s-demo/spans/clinic.otlp.json': { body: file(span('a1', 'policy.loaded', '1', '2')) },
+      '/internal/receipts': { body: { sessions: ['s-demo'] } },
+    });
+
+    expect((await readBundle(config, fetcher, fresh()))?.participants).toEqual([]);
   });
 
   /** The keys the receipt carries, `cohort.` prefix and all, and every scalar form. */
