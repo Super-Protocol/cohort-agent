@@ -53,6 +53,15 @@ export interface BundleRead {
    * besides its session id (`src/lib/verify-report.ts`, SUP-1355).
    */
   participants: string[];
+  /**
+   * When this bundle's receipts begin, as the manifest names it.
+   *
+   * The same field a `verify` report carries the window of the bundle it read in,
+   * which is what makes the two comparable: a run whose bundle had closed before
+   * this instant read none of these receipts (SUP-1355). Empty where the manifest
+   * has no start.
+   */
+  startedAt: string;
 }
 
 interface BundleManifest {
@@ -97,6 +106,7 @@ export async function readBundle(
   const participants = Array.isArray(manifest.participants)
     ? manifest.participants.filter((participant): participant is string => typeof participant === 'string')
     : [];
+  const startedAt = typeof manifest.startedAt === 'string' ? manifest.startedAt : '';
 
   const spans: BundleSpan[] = [];
   for (const key of Object.keys(manifest.files)) {
@@ -106,7 +116,7 @@ export async function readBundle(
   }
   spans.sort((left, right) => left.endedAtMs - right.endedAtMs || (left.spanId < right.spanId ? -1 : 1));
 
-  const read: BundleRead = { sessionId, manifestHash, spans, participants };
+  const read: BundleRead = { sessionId, manifestHash, spans, participants, startedAt };
   cache.current = read;
   return read;
 }

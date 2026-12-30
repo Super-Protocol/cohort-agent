@@ -19,8 +19,9 @@ Two things the node deliberately does not serve, and where the frontend gets the
   deployment**. A reader loads that report on the Receipts screen itself, in the browser and with
   no redeploy (SUP-1355); `COHORT_VERIFY_REPORT_PATH` / `_URL` hand one to the container instead,
   for a stand that should always show the same verdict. Either way the screen checks it is a
-  verdict over the session the node is serving — its session id, and the organizations the
-  bundle manifest names — before it renders anything. See "The verdict" in `README.md` for why it
+  verdict over the session the node is serving — its session id, the organizations the bundle
+  manifest names, and a window containing that manifest's `startedAt` — before it renders
+  anything. See "The verdict" in `README.md` for why it
   is not run in this container.
   Until a report arrives the screen says what the session **is** — running, or ended, with the
   receipt count — and never that nothing has happened: the node's `sessionListSchema` row for this

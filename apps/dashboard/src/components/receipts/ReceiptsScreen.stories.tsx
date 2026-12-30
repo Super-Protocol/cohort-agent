@@ -40,7 +40,7 @@ async function expectLegibleValues({ canvasElement }: { canvasElement: HTMLEleme
  * The session the two live states are of, as `LiveReceipts` hands it over: the
  * node's own session id and the organizations its published bundle carries.
  */
-const SESSION = { sessionId: 's-cohort', participants: ['clinic'] };
+const SESSION = { sessionId: 's-cohort', participants: ['clinic'], startedAt: '2026-12-28T20:36:00.000Z' };
 
 /** The same session once the node has served an end for it. */
 const ENDED = {

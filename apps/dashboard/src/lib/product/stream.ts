@@ -38,6 +38,15 @@ export interface ProductState {
    * over somebody else's bundle (SUP-1355). Empty when the node publishes none.
    */
   participants: string[];
+  /**
+   * When the published bundle's receipts begin, out of the same manifest.
+   *
+   * The other half of the match: a report whose bundle had closed before this
+   * instant is not a verdict over anything on this screen, whatever the session is
+   * called — which is what stops a tab open across a redeploy from keeping
+   * yesterday's verdict (SUP-1355). Empty when the node publishes no bundle.
+   */
+  bundleStartedAt: string;
   /** The last `verify` over this session, when one has been handed to this deployment. */
   verify?: VerifyReportRead;
 }

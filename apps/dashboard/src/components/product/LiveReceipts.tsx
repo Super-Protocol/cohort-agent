@@ -39,7 +39,13 @@ export function LiveReceipts({ source }: { source?: string }) {
      hook holds one and renders none. Hooks run on every path. */
   const live = read !== null && !('unavailable' in read) ? read.product : null;
   const loaded = useLoadedReport(
-    live === null ? null : { sessionId: live.board.header.sessionId, participants: live.participants },
+    live === null
+      ? null
+      : {
+          sessionId: live.board.header.sessionId,
+          participants: live.participants,
+          startedAt: live.bundleStartedAt,
+        },
   );
 
   if (read === null) return <ProductUnavailable reason="loading" />;
@@ -69,7 +75,11 @@ export function LiveReceipts({ source }: { source?: string }) {
           })}
       load={
         <LoadReport
-          session={{ sessionId: board.header.sessionId, participants: read.product.participants }}
+          session={{
+            sessionId: board.header.sessionId,
+            participants: read.product.participants,
+            startedAt: read.product.bundleStartedAt,
+          }}
           loaded={loaded.report !== null}
           onLoad={loaded.load}
           onClear={loaded.clear}

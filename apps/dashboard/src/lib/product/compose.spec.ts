@@ -319,9 +319,14 @@ describe('refusalOf', () => {
     expect(refusalOf({ reason: 'no-bundle' })).toContain('no bundle');
   });
 
+  /** The report of an earlier run of the same chart: same name, another session. */
+  it('says a run ended before these receipts began', () => {
+    expect(refusalOf({ reason: 'other-run', theirs: '20:34 – 20:41', ours: '21:10' })).toContain('20:34 – 20:41');
+  });
+
   /** One line each: the refusal is read off the frame, not out of a log. */
   it('is one line, every time', () => {
-    for (const reason of ['not-a-report', 'other-session', 'other-anchor', 'no-bundle'] as const) {
+    for (const reason of ['not-a-report', 'other-session', 'other-anchor', 'other-run', 'no-bundle'] as const) {
       const line = refusalOf({ reason, theirs: 'a', ours: 'b' });
       expect(line).not.toContain('\n');
       expect(line.length).toBeLessThanOrEqual(120);

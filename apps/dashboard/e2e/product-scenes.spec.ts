@@ -460,6 +460,14 @@ describe('the product surface on a live node', () => {
     ).resolves.toBe(0);
     await page.screenshot({ path: join(results, 'product-7b-report-refused.png') });
 
+    // And a run of this very session that closed before its first receipt: the
+    // report of an earlier deployment of the same chart, which carries the same
+    // session id and the same organizations and is a verdict over none of this.
+    await chooser.setInputFiles(
+      asFile({ ...report, startedAt: '2020-01-01T00:00:00.000Z', endedAt: '2020-01-01T00:01:00.000Z' }),
+    );
+    await expect.poll(() => refusal.innerText(), { timeout: 30_000 }).toContain('2020-01-01');
+
     // And the report of this session: the verdict, the ten steps, the seals.
     await chooser.setInputFiles(asFile(report));
     await page.getByRole('heading', { name: product.receipts.verdict.verified, exact: true }).waitFor({
@@ -506,17 +514,24 @@ describe('the product surface on a live node', () => {
  * `readBundle` reads — so the report below is matched against the node's answer and
  * not against anything this file decided.
  */
-async function publishedSession(stand: Stand): Promise<{ sessionId: string; participants: string[] }> {
+async function publishedSession(
+  stand: Stand,
+): Promise<{ sessionId: string; participants: string[]; startedAt: string; endedAt: string }> {
   const origin = stand.viewer.nodeOrigin;
   const read = async <T>(path: string): Promise<T> =>
     (await (await fetch(new URL(path, origin), { signal: AbortSignal.timeout(10_000) })).json()) as T;
 
   const { sessions } = await read<{ sessions: string[] }>('/internal/receipts');
   const sessionId = sessions[0] ?? '';
-  const manifest = await read<{ participants?: string[] }>(
+  const manifest = await read<{ participants?: string[]; startedAt?: string; endedAt?: string }>(
     `/internal/receipts/${encodeURIComponent(sessionId)}/manifest.json`,
   );
-  return { sessionId, participants: manifest.participants ?? [] };
+  return {
+    sessionId,
+    participants: manifest.participants ?? [],
+    startedAt: manifest.startedAt ?? '',
+    endedAt: manifest.endedAt ?? '',
+  };
 }
 
 /**
@@ -529,11 +544,13 @@ async function publishedSession(stand: Stand): Promise<{ sessionId: string; part
  * two facts the screen matches a report on — and they are read by exactly the code
  * an operator's mounted report is read by.
  */
-function reportFor(session: { sessionId: string; participants: string[] }) {
+function reportFor(session: { sessionId: string; participants: string[]; startedAt: string; endedAt: string }) {
   return {
     verdict: 'VERIFIED',
     sessionId: session.sessionId,
     participants: [...session.participants],
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
     spans: 286,
     mode: 'offline' as const,
     bundleDir: `recordings/2026-12-28/${session.sessionId}`,

@@ -610,6 +610,7 @@ export const product = {
       unreadable: 'That URL could not be read in this browser: {reason}',
       otherSession: 'That report is a verdict over session {theirs}. This node is serving {ours}.',
       otherAnchor: 'That report anchored {theirs}, and this session’s receipts were written by {ours}.',
+      otherRun: 'That report read a bundle covering {theirs}. This node’s receipts begin at {ours}.',
       noBundle: 'This node publishes no bundle yet, so there is nothing to check a report against.',
     },
     /**

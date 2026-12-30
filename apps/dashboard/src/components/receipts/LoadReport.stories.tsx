@@ -9,13 +9,15 @@ import { LoadReport } from './LoadReport';
  * name the node gave the session, and the organizations its own published bundle
  * carries.
  */
-const SESSION = { sessionId: 's-cohort', participants: ['clinic'] };
+const SESSION = { sessionId: 's-cohort', participants: ['clinic'], startedAt: '2026-12-28T20:36:00.000Z' };
 
 /** A `cohort-agent verify --json` report over that session, trimmed to what is read. */
 const report = {
   verdict: 'VERIFIED',
   sessionId: 's-cohort',
   participants: ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'],
+  startedAt: '2026-12-28T20:34:08.000Z',
+  endedAt: '2026-12-28T20:41:50.000Z',
   spans: 286,
   bundleDir: 'recordings/2026-12-28/s-cohort',
   trustAnchor: '/home/auditor/cohort-agent/recordings/2026-12-28/anchor',
@@ -30,7 +32,18 @@ const meta = {
   title: 'Receipts/Load a verify report',
   component: LoadReport,
   parameters: {
-    review: { order: ['Closed', 'Open', 'Accepted', 'AnotherSession', 'AnotherAnchor', 'NotAReport'] },
+    review: {
+      order: [
+        'Closed',
+        'Open',
+        'Accepted',
+        'TheSameFileTwice',
+        'AnotherSession',
+        'AnotherAnchor',
+        'NotAReport',
+        'AUrlThatCannotBeRead',
+      ],
+    },
     docs: {
       description: {
         component:
@@ -73,6 +86,29 @@ export const Accepted: Story = {
 };
 
 /**
+ * The same file, picked twice.
+ *
+ * A file input fires `change` on a value that changed, so a picker left holding
+ * the last file is a control that does nothing the second time it is used — and
+ * the second time is exactly a reader fixing what the refusal told them about and
+ * choosing the same report again.
+ */
+export const TheSameFileTwice: Story = {
+  play: async ({ args, canvas }) => {
+    const open = canvas.getByRole('button', { name: product.receipts.load.action });
+    const chosen = file(report);
+
+    await userEvent.click(open);
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), chosen);
+    await waitFor(() => expect(args.onLoad).toHaveBeenCalledOnce());
+
+    await userEvent.click(open);
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), chosen);
+    await waitFor(() => expect(args.onLoad).toHaveBeenCalledTimes(2));
+  },
+};
+
+/**
  * A verdict over another session, refused in one line.
  *
  * This is the failure the action exists to make impossible: a screen that
@@ -107,6 +143,24 @@ export const AnotherAnchor: Story = {
     await expect(alert).toHaveTextContent(
       refusalOf({ reason: 'other-anchor', theirs: 'pharma, lab-a', ours: 'clinic' }),
     );
+    await expect(args.onLoad).not.toHaveBeenCalled();
+  },
+};
+
+/**
+ * A URL the browser cannot read, submitted from the field with the return key.
+ *
+ * Both halves matter: the field is a control, so pressing return in it does what
+ * the button beside it does, and whatever the browser refused — a cross-origin
+ * read, a host that is not there — is said as the browser said it, because a
+ * reader who pasted a URL needs to know which of those it was.
+ */
+export const AUrlThatCannotBeRead: Story = {
+  play: async ({ args, canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
+    await userEvent.type(canvas.getByLabelText(product.receipts.load.url), 'http://127.0.0.1:1/verify.json{Enter}');
+
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('could not be read in this browser');
     await expect(args.onLoad).not.toHaveBeenCalled();
   },
 };

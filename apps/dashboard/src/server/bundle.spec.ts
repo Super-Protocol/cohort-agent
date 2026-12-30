@@ -80,6 +80,7 @@ describe('reading the session bundle', () => {
     // The organizations the manifest names: what a loaded `verify` report has to
     // cover to be a verdict over these receipts (SUP-1355).
     expect(read?.participants).toEqual(['clinic']);
+    expect(read?.startedAt).toBe(manifest({}).startedAt);
   });
 
   /**
@@ -96,7 +97,8 @@ describe('reading the session bundle', () => {
       '/internal/receipts': { body: { sessions: ['s-demo'] } },
     });
 
-    expect((await readBundle(config, fetcher, fresh()))?.participants).toEqual([]);
+    const read = await readBundle(config, fetcher, fresh());
+    expect(read?.participants).toEqual([]);
   });
 
   /** The keys the receipt carries, `cohort.` prefix and all, and every scalar form. */

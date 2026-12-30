@@ -42,12 +42,15 @@ export function useLoadedReport(session: SessionUnderVerify | null): LoadedRepor
   // The browser's own store, read after mount: the server renders no report, so
   // the first client render must not either (hydration).
   useEffect(() => {
-    const stored = window.sessionStorage.getItem(STORAGE_KEY);
-    if (stored === null) return;
+    /* Every access is guarded, not only the write: a browser with site data
+       blocked, and a page in a sandboxed iframe, throw on `sessionStorage`
+       itself — and a receipts screen that fell over on the way to reading an
+       optional report would lose the receipts, which are the screen. */
     try {
-      setRaw(JSON.parse(stored));
+      const stored = window.sessionStorage.getItem(STORAGE_KEY);
+      if (stored !== null) setRaw(JSON.parse(stored));
     } catch {
-      window.sessionStorage.removeItem(STORAGE_KEY);
+      forget();
     }
   }, []);
 
@@ -66,7 +69,16 @@ export function useLoadedReport(session: SessionUnderVerify | null): LoadedRepor
     },
     clear: () => {
       setRaw(null);
-      window.sessionStorage.removeItem(STORAGE_KEY);
+      forget();
     },
   };
+}
+
+/** Drops the stored report, where there is a store and it lets us. */
+function forget(): void {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // No store, or no access to it: there is nothing kept to drop.
+  }
 }

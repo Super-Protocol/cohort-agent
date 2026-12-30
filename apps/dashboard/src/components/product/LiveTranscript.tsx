@@ -41,7 +41,13 @@ export function LiveTranscript({ source }: { source?: string }) {
   const [everyFinding, setEveryFinding] = useState(false);
   const live = read !== null && !('unavailable' in read) ? read.product : null;
   const loaded = useLoadedReport(
-    live === null ? null : { sessionId: live.board.header.sessionId, participants: live.participants },
+    live === null
+      ? null
+      : {
+          sessionId: live.board.header.sessionId,
+          participants: live.participants,
+          startedAt: live.bundleStartedAt,
+        },
   );
 
   if (read === null) return <ProductUnavailable reason="loading" />;

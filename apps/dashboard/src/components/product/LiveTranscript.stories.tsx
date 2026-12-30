@@ -87,6 +87,7 @@ const state = (verify: VerifyReportRead): ProductState => ({
   sessions,
   spans: [],
   participants: ['clinic'],
+  bundleStartedAt: '2026-12-28T20:34:08.000Z',
   verify,
 });
 

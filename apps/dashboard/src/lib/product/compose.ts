@@ -188,7 +188,10 @@ export function formatDuration(durationMs?: number): string {
 export function verifyChecksOf(checks: readonly { id: string; state: VerifyCheck['state'] }[]): VerifyCheck[] {
   return checks.map((check) => ({
     id: check.id,
-    text: product.receipts.checks[check.id] ?? check.id,
+    /* `hasOwn` rather than a plain lookup: a step id comes out of a report a
+       reader chose, and `constructor` or `toString` would otherwise read a
+       member of `Object.prototype` as this release's wording of that step. */
+    text: Object.hasOwn(product.receipts.checks, check.id) ? (product.receipts.checks[check.id] ?? check.id) : check.id,
     state: check.state,
   }));
 }
@@ -238,6 +241,7 @@ export function refusalOf(refused: ReportRefusal): string {
   const sides = { theirs: refused.theirs ?? '', ours: refused.ours ?? '' };
   if (refused.reason === 'other-session') return fill(load.otherSession, sides);
   if (refused.reason === 'other-anchor') return fill(load.otherAnchor, sides);
+  if (refused.reason === 'other-run') return fill(load.otherRun, sides);
   if (refused.reason === 'no-bundle') return load.noBundle;
   return load.notAReport;
 }

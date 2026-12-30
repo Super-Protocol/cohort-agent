@@ -84,6 +84,13 @@ export interface VerifyReportRead {
   counts: { receipts: number; nodes: number };
   sessionId: string;
   /**
+   * The window of the bundle the run read, as its manifest names it.
+   *
+   * Absent on a report from a CLI that did not carry the two instants, in which
+   * case the screen checks what it has and says nothing about what it does not.
+   */
+  window?: { startedAt: string; endedAt: string };
+  /**
    * The organizations the run anchored, as the bundle manifest names them.
    *
    * An anchor in this application is a directory of `<organization>/pack.json`
@@ -107,6 +114,11 @@ export interface VerifyReportRead {
 export interface SessionUnderVerify {
   sessionId: string;
   participants: readonly string[];
+  /**
+   * When this node's own receipts begin, out of the same manifest field the report
+   * reads its window from. Empty where the node publishes no bundle.
+   */
+  startedAt: string;
 }
 
 /**
@@ -118,7 +130,7 @@ export interface SessionUnderVerify {
  * the screen shows.
  */
 export interface ReportRefusal {
-  reason: 'not-a-report' | 'other-session' | 'other-anchor' | 'no-bundle';
+  reason: 'not-a-report' | 'other-session' | 'other-anchor' | 'other-run' | 'no-bundle';
   /** What the report says, where the two disagree. */
   theirs?: string;
   /** What this node says. */
@@ -146,6 +158,18 @@ export type ReportMatch = { report: VerifyReportRead } | { refused: ReportRefusa
  *   node's, so this is containment and not equality: a verdict over the merged
  *   bundle of five organizations is exactly the verdict this screen wants, and
  *   one over a cohort this node was not in is not a verdict about anything on it.
+ * - **Was this node's first receipt inside the run's bundle?** The report carries
+ *   the window of the bundle it read, and this node carries the instant its own
+ *   receipts begin — both out of the same manifest field. A run whose bundle had
+ *   closed before this node wrote anything did not read any of these receipts,
+ *   whatever it is called. That is the check that survives a redeploy: a session
+ *   id is a *name*, `s-clinic` is what every deployment of this chart calls its
+ *   session, and the organizations do not change either — so without it, a tab
+ *   left open across a redeploy would keep yesterday's VERIFIED over today's
+ *   unchecked receipts, which is the one failure this screen exists to prevent.
+ *   Merged bundles still pass, because a window over five nodes contains each
+ *   node's own; a report from a CLI that carried no window is checked on the two
+ *   facts above and the screen says nothing about the one it does not have.
  *
  * It deliberately does **not** ask whether the report is recent, whether its span
  * count matches the receipt list, or whether the anchor is one this node approves
@@ -161,17 +185,39 @@ export function matchReport(raw: unknown, session: SessionUnderVerify): ReportMa
   }
   if (session.participants.length === 0) return { refused: { reason: 'no-bundle' } };
   const anchored = new Set(report.organizations);
-  const missing = session.participants.filter((participant) => !anchored.has(participant));
-  if (missing.length > 0) {
+  if (session.participants.some((participant) => !anchored.has(participant))) {
     return {
       refused: {
         reason: 'other-anchor',
         theirs: report.organizations.join(', '),
-        ours: missing.join(', '),
+        ours: session.participants.join(', '),
+      },
+    };
+  }
+  if (!covers(report.window, session.startedAt)) {
+    return {
+      refused: {
+        reason: 'other-run',
+        theirs: `${report.window?.startedAt ?? ''} – ${report.window?.endedAt ?? ''}`,
+        ours: session.startedAt,
       },
     };
   }
   return { report };
+}
+
+/**
+ * Whether the bundle the run read was open when this node's receipts began.
+ *
+ * `true` for a report that carries no window or an unparseable one, and for a node
+ * that serves no start: a check that cannot be made is not a check that failed,
+ * and the other two still have to hold.
+ */
+function covers(window: VerifyReportRead['window'], startedAt: string): boolean {
+  if (window === undefined || startedAt === '') return true;
+  const [from, to, ours] = [window.startedAt, window.endedAt, startedAt].map((at) => Date.parse(at));
+  if (Number.isNaN(from) || Number.isNaN(to) || Number.isNaN(ours)) return true;
+  return from <= ours && ours <= to;
 }
 
 /**
@@ -213,8 +259,10 @@ export function reportOf(raw: unknown): VerifyReportRead | null {
     spans?: unknown;
     participants?: unknown;
     sessionId?: unknown;
+    startedAt?: unknown;
+    endedAt?: unknown;
   };
-  const verdict = VERDICTS[String(report.verdict)];
+  const verdict = VERDICTS.get(String(report.verdict));
   if (verdict === undefined || !Array.isArray(report.steps)) return null;
 
   const everyFinding = transcriptOf(report.lines);
@@ -226,7 +274,7 @@ export function reportOf(raw: unknown): VerifyReportRead | null {
   return {
     verdict,
     checks: report.steps.flatMap((step) =>
-      typeof step.id === 'string' ? [{ id: step.id, state: STATES[String(step.status)] ?? 'pending' }] : [],
+      typeof step.id === 'string' ? [{ id: step.id, state: STATES.get(String(step.status)) ?? 'pending' }] : [],
     ),
     transcript: cameraForm ? transcriptOf(report.camera) : everyFinding,
     everyFinding,
@@ -238,6 +286,9 @@ export function reportOf(raw: unknown): VerifyReportRead | null {
       nodes: organizations.length,
     },
     sessionId: typeof report.sessionId === 'string' ? report.sessionId : '',
+    ...(typeof report.startedAt === 'string' && typeof report.endedAt === 'string'
+      ? { window: { startedAt: report.startedAt, endedAt: report.endedAt } }
+      : {}),
     organizations,
   };
 }
@@ -251,18 +302,24 @@ function transcriptOf(lines: { kind?: unknown; text?: unknown; tone?: unknown }[
   );
 }
 
-const VERDICTS: Record<string, VerifyReportRead['verdict'] | undefined> = {
-  VERIFIED: 'VERIFIED',
-  INCOMPLETE: 'INCOMPLETE',
-  FAILED: 'NOT VERIFIED',
-};
+/**
+ * Maps rather than object literals, because the keys come from a file a reader
+ * chose: `{"verdict":"constructor"}` indexes an object literal to `Object`'s own
+ * constructor, which is not `undefined` and would pass the guard above as a
+ * verdict with no word (`"toString"`, `"__proto__"` and the rest likewise).
+ */
+const VERDICTS = new Map<string, VerifyReportRead['verdict']>([
+  ['VERIFIED', 'VERIFIED'],
+  ['INCOMPLETE', 'INCOMPLETE'],
+  ['FAILED', 'NOT VERIFIED'],
+]);
 
-const STATES: Record<string, VerifyReportRead['checks'][number]['state'] | undefined> = {
-  ok: 'pass',
-  failed: 'fail',
-  missing: 'unproven',
-  'not-proven': 'unproven',
-};
+const STATES = new Map<string, VerifyReportRead['checks'][number]['state']>([
+  ['ok', 'pass'],
+  ['failed', 'fail'],
+  ['missing', 'unproven'],
+  ['not-proven', 'unproven'],
+]);
 
 const KINDS = new Set(['ok', 'warn', 'fail', 'dim', 'headline']);
 const TONES = new Set(['ok', 'warn', 'fail']);

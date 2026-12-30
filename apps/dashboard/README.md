@@ -113,15 +113,21 @@ nothing is redeployed; the verdict is on screen for as long as the tab is open, 
 `Raw transcript` link carries the same loaded report to `/receipts/transcript`.
 
 Before it renders anything, the screen checks the report is a verdict over the session in front of
-it (`src/lib/verify-report.ts`). Two facts, because they are the two a browser can honestly check:
+it (`src/lib/verify-report.ts`). Three facts, because they are the ones a browser can honestly
+check:
 
-- **the session id** the report names is the one the node is serving, and
+- **the session id** the report names is the one the node is serving;
 - **the organizations the run anchored** include every organization this node's own published
   bundle carries. An anchor is a directory of `<organization>/pack.json`, so those names *are* what
   the run was anchored to; the anchor's path is printed and never compared, because the whole point
-  of it is that the reader chose it.
+  of it is that the reader chose it;
+- **the bundle it read was open when this node's receipts begin** — the report's window against the
+  `startedAt` of this node's manifest. A session id is a *name*, and `s-clinic` is what every
+  deployment of this chart calls its session, so this is the fact that tells two runs apart: a run
+  that closed before this node wrote anything read none of these receipts. A merged bundle's window
+  contains each node's own, so a verdict over all five organizations still passes.
 
-A report failing either is refused in one line naming both sides. This is what makes the action
+A report failing any of them is refused in one line naming both sides. This is what makes the action
 safe to offer at all: a verdict is about one bundle, and a screen that accepted somebody else's
 VERIFIED over this node's receipts would be a worse failure than showing none.
 

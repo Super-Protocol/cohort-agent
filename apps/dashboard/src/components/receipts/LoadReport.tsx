@@ -73,7 +73,12 @@ export function LoadReport({
     onLoad(raw);
   }
 
-  async function fromFile(file: File | undefined): Promise<void> {
+  async function fromFile(picker: HTMLInputElement): Promise<void> {
+    const file = picker.files?.[0];
+    /* The picker is cleared whatever comes of it, so the same file can be chosen
+       again: a refusal a reader fixes on the node's side — a bundle that was not
+       published yet — would otherwise fire no `change` event the second time. */
+    picker.value = '';
     if (file === undefined) return;
     try {
       accept(JSON.parse(await file.text()));
@@ -130,7 +135,7 @@ export function LoadReport({
             <input
               type="file"
               accept="application/json,.json"
-              onChange={(event) => void fromFile(event.target.files?.[0])}
+              onChange={(event) => void fromFile(event.target)}
               className="mt-1.5 block w-full text-sm font-normal text-muted-foreground file:mr-3 file:h-9 file:cursor-pointer file:rounded-[0.5625rem] file:border file:border-border-strong file:bg-surface-2 file:px-3.5 file:text-sm file:font-semibold file:text-foreground"
             />
           </label>
@@ -145,6 +150,11 @@ export function LoadReport({
               value={url}
               placeholder={copy.urlPlaceholder}
               onChange={(event) => setUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                void fromUrl();
+              }}
               className="h-9 min-w-0 flex-1 rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3 text-sm"
             />
             <button

@@ -8,6 +8,8 @@ const report = {
   bundleDir: 'recordings/2026-12-28/s-cohort',
   sessionId: 's-cohort',
   participants: ['pharma', 'clinic', 'lab-a', 'lab-b', 'lab-c'],
+  startedAt: '2026-12-28T20:34:08.000Z',
+  endedAt: '2026-12-28T20:41:50.000Z',
   spans: 286,
   mode: 'offline',
   trustAnchor: 'recordings/2026-12-28/anchor',
@@ -41,6 +43,7 @@ describe('reading a verify report', () => {
     expect(read?.everyFinding[0]).toEqual({ kind: 'headline', text: 'VERIFIED', tone: 'ok' });
     expect(read?.counts).toEqual({ receipts: 286, nodes: 5 });
     expect(read?.anchor).toBe('recordings/2026-12-28/anchor');
+    expect(read?.window).toEqual({ startedAt: report.startedAt, endedAt: report.endedAt });
   });
 
   /**
@@ -131,7 +134,7 @@ describe('reading a verify report', () => {
  */
 describe('matching a loaded report against this node’s session', () => {
   /** The clinic's own published bundle: one organization, the one that wrote it. */
-  const clinic = { sessionId: 's-cohort', participants: ['clinic'] };
+  const clinic = { sessionId: 's-cohort', participants: ['clinic'], startedAt: '2026-12-28T20:36:00.000Z' };
 
   it('accepts a verdict over this session whose anchor covers this node', () => {
     const match = matchReport(report, clinic);
@@ -144,7 +147,7 @@ describe('matching a loaded report against this node’s session', () => {
    * over the five-organization bundle is exactly the one this screen wants.
    */
   it('accepts a verdict over a merged bundle this node is part of', () => {
-    const merged = { sessionId: 's-cohort', participants: ['clinic', 'lab-a'] };
+    const merged = { ...clinic, participants: ['clinic', 'lab-a'] };
     expect('report' in matchReport(report, merged)).toBe(true);
   });
 
@@ -161,10 +164,55 @@ describe('matching a loaded report against this node’s session', () => {
     });
   });
 
+  /**
+   * The check that survives a redeploy of the same chart.
+   *
+   * A session id is a name and the organizations do not change either, so a tab
+   * left open across a redeploy would otherwise keep yesterday's VERIFIED over
+   * today's unchecked receipts. A run whose bundle had closed before this node
+   * wrote anything read none of these receipts, whatever it is called.
+   */
+  it('refuses a verdict over a run that ended before this node’s receipts begin', () => {
+    const match = matchReport(report, { ...clinic, startedAt: '2026-12-29T09:00:00.000Z' });
+    expect('refused' in match && match.refused.reason).toBe('other-run');
+  });
+
+  /** A merged bundle's window contains each node's own, which is the common case. */
+  it('accepts a run whose bundle was open when this node’s receipts begin', () => {
+    expect('report' in matchReport(report, { ...clinic, startedAt: '2026-12-28T20:41:49.000Z' })).toBe(true);
+    expect('report' in matchReport(report, { ...clinic, startedAt: '2026-12-28T20:34:08.000Z' })).toBe(true);
+  });
+
+  /**
+   * A check that cannot be made is not a check that failed: an older CLI carried
+   * no window, and the other two facts still have to hold.
+   */
+  it('checks what it has when the report carries no window', () => {
+    const { startedAt: _startedAt, endedAt: _endedAt, ...older } = report;
+    expect('report' in matchReport(older, { ...clinic, startedAt: '2026-12-29T09:00:00.000Z' })).toBe(true);
+    expect('report' in matchReport({ ...report, startedAt: 'not a date' }, clinic)).toBe(true);
+  });
+
   it('refuses anything that is not a report at all', () => {
     expect(matchReport({ hello: 'world' }, clinic)).toEqual({ refused: { reason: 'not-a-report' } });
     expect(matchReport(null, clinic)).toEqual({ refused: { reason: 'not-a-report' } });
     expect(matchReport('{}', clinic)).toEqual({ refused: { reason: 'not-a-report' } });
+  });
+
+  /**
+   * The keys come out of a file a reader chose, so a lookup table that is an
+   * object literal answers `constructor` with `Object` — not `undefined`, and
+   * therefore a verdict that passes every guard and has no word on screen.
+   */
+  it('reads an inherited property name as no verdict and no step state', () => {
+    expect(matchReport({ ...report, verdict: 'constructor' }, clinic)).toEqual({
+      refused: { reason: 'not-a-report' },
+    });
+    expect(matchReport({ ...report, verdict: '__proto__' }, clinic)).toEqual({
+      refused: { reason: 'not-a-report' },
+    });
+    const read = reportOf({ ...report, steps: [{ id: 'manifest', status: 'toString' }] });
+    expect(read?.checks).toEqual([{ id: 'manifest', state: 'pending' }]);
   });
 
   /**
@@ -174,8 +222,6 @@ describe('matching a loaded report against this node’s session', () => {
    * `COHORT_SESSION_ID` calls its session.
    */
   it('refuses every report while this node publishes no bundle', () => {
-    expect(matchReport(report, { sessionId: 's-cohort', participants: [] })).toEqual({
-      refused: { reason: 'no-bundle' },
-    });
+    expect(matchReport(report, { ...clinic, participants: [] })).toEqual({ refused: { reason: 'no-bundle' } });
   });
 });
