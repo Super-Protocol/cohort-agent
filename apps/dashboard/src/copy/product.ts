@@ -543,8 +543,14 @@ export const product = {
       model: 'The model endpoint was verified before the first call',
       laboratories: 'All three laboratory outcomes are present, each with its reason',
     } as Record<string, string>,
-    /** What the bundle under the verdict holds: receipts, nodes, when. */
-    anchorNote: '{receipts} receipts · {nodes} nodes · session opened {opened} UTC',
+    /**
+     * What the bundle under the verdict holds: receipts, nodes, when.
+     *
+     * Both counts arrive already in words (`plural`), because a session's first
+     * seconds and a node's own bundle are both counts of one — "1 receipts",
+     * "1 nodes" (Design Engineer, 2026-12-30).
+     */
+    anchorNote: '{receipts} · {nodes} · session opened {opened} UTC',
     anchorPinned: 'pinned {pinned}, before the session opened',
     anchorUnpinned: 'the anchor this run was given',
     /**
@@ -573,12 +579,21 @@ export const product = {
      * reader can actually do, here, in this browser.
      */
     claim: {
-      running: 'Session running · {receipts} receipts written so far',
+      running: 'Session running · {receipts} written so far',
       runningNote:
         'Verify runs on a machine that was not part of the session, once this one ends. Until a report from one is loaded, every receipt below is a claim and the seals stay grey.',
-      ended: 'Session ended · {receipts} receipts written',
+      ended: 'Session ended · {receipts} written',
       endedNote:
         'Nothing outside the session has checked them yet. Load the report a verify run produced on another machine and this screen becomes its verdict.',
+      /**
+       * What the header carries while the banner carries the sentence.
+       *
+       * The same shape `anchorNote` has under a verdict — what is in this bundle,
+       * and when the session opened — because that is what the reader needs from a
+       * header, and a header repeating the H1 below it leaves them with one fact
+       * twice and the bundle's facts nowhere (Design Engineer, 2026-12-30).
+       */
+      headerNote: '{receipts} · session opened {opened} UTC',
       /** What the grey sheet beside the sentence is, for a reader who cannot see it. */
       document: 'Receipts written by the node and not yet checked',
     },
@@ -597,7 +612,17 @@ export const product = {
       action: 'Load a verify report',
       title: 'Load a verify report',
       note: 'The JSON of cohort-agent verify --json, from the machine that ran it. It is read in this browser: nothing is uploaded, and nothing is redeployed.',
-      file: 'Choose the JSON file',
+      /**
+       * Our own picker, because the one piece of text on this panel we would not
+       * otherwise control is browser chrome: a native file input reads
+       * "Choose File / No file chosen" in Chrome, "Browse…" in Firefox, and in
+       * whatever language the OS is set to — in the middle of a panel that is
+       * filmed (Design Engineer, 2026-12-30). The input is still there and still
+       * the thing the label names; it is only not what a reader looks at.
+       */
+      file: 'The report, as a file',
+      choose: 'Choose a file',
+      noFile: 'No file chosen',
       url: 'Or read it from a URL',
       urlPlaceholder: 'https://…/verify.json',
       submit: 'Load',

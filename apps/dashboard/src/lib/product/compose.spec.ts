@@ -11,6 +11,7 @@ import {
   formatDuration,
   peerRowsOf,
   peerRowsOfBoard,
+  plural,
   receiptGroupsOf,
   refusalOf,
   sessionSubtitleOf,
@@ -274,6 +275,25 @@ describe('verifyClaimOf', () => {
     expect(verifyClaimOf(47, [open], 's-clinic').headline).toBe('Session running · 47 receipts written so far');
   });
 
+  /**
+   * The header gets the shape it has under a verdict, not the banner's sentence:
+   * a header repeating the H1 100px below it leaves the reader with one fact twice
+   * and the bundle's facts nowhere (Design Engineer, 2026-12-30).
+   */
+  it('gives the header what the bundle holds and when the session opened', () => {
+    const claim = verifyClaimOf(47, [open], 's-clinic', '2026-12-28T20:34:08.000Z');
+    expect(claim.headerNote).toBe('47 receipts · session opened 20:34 UTC');
+    expect(claim.headerNote).not.toBe(claim.headline);
+  });
+
+  /** Every count on this screen is live, so every count has to agree with its noun. */
+  it('says one receipt rather than 1 receipts', () => {
+    expect(verifyClaimOf(1, [open], 's-clinic').headline).toBe('Session running · 1 receipt written so far');
+    expect(verifyClaimOf(1, [finished], 's-clinic', '2026-12-28T20:34:08.000Z').headerNote).toBe(
+      '1 receipt · session opened 20:34 UTC',
+    );
+  });
+
   /** `endedAt` is the receipt that carried the answer out — the node's own fact. */
   it('says the session ended once the node serves an end for it', () => {
     expect(verifyClaimOf(68, [finished], 's-clinic').headline).toBe('Session ended · 68 receipts written');
@@ -298,8 +318,21 @@ describe('verifyClaimOf', () => {
       const said = `${claim.headline} ${claim.note}`;
       expect(said).not.toMatch(/verified/i);
       expect(said).not.toContain(product.receipts.noRun);
-      expect(claim.headline).toContain('1 receipts');
+      expect(claim.headline).toContain('1 receipt');
     }
+  });
+});
+
+describe('plural', () => {
+  it('agrees the noun with the count', () => {
+    expect(plural(0, 'receipt')).toBe('0 receipts');
+    expect(plural(1, 'receipt')).toBe('1 receipt');
+    expect(plural(2, 'node')).toBe('2 nodes');
+  });
+
+  it('takes an irregular plural where there is one', () => {
+    expect(plural(1, 'party', 'parties')).toBe('1 party');
+    expect(plural(3, 'party', 'parties')).toBe('3 parties');
   });
 });
 

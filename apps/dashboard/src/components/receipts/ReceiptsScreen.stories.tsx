@@ -122,7 +122,7 @@ const meta = {
   args: {
     verdict: 'VERIFIED',
     anchor: ANCHOR,
-    anchorNote: '68 receipts · 5 nodes · 28 December 2026, 20:39–20:44 UTC',
+    anchorNote: '68 receipts · 5 nodes · session opened 20:39 UTC',
     pinnedNote: 'pinned 26 Dec, before the session opened',
     checks: verifyChecks,
     groups: receiptGroups,
@@ -285,7 +285,7 @@ export const SessionRunning: Story = {
     anchorNote: undefined,
     pinnedNote: undefined,
     checks: [],
-    claim: verifyClaimOf(47, [], 's-cohort'),
+    claim: verifyClaimOf(47, [], 's-cohort', '2026-12-28T20:39:04.000Z'),
     rerunNote: product.receipts.rerunNote,
     downloadNote: product.receipts.downloadNote,
     load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
@@ -301,8 +301,12 @@ export const SessionRunning: Story = {
     for (const word of [product.receipts.verdict.verified, product.receipts.verdict.notVerified]) {
       await expect(canvas.queryByRole('heading', { name: word })).toBeNull();
     }
-    // The count is the receipt list's, said in the banner and in the header.
-    await expect(canvas.getAllByText(/47 receipts written so far/).length).toBeGreaterThan(1);
+    // The banner owns the sentence and the header owns the bundle's facts: the
+    // same shape it has under a verdict, and never the H1 a second time
+    // (Design Engineer, 2026-12-30).
+    await expect(canvas.getByRole('heading', { level: 1 })).toHaveTextContent('47 receipts written so far');
+    await expect(canvas.getAllByText(/47 receipts written so far/).length).toBe(1);
+    await expect(canvas.getByText('47 receipts · session opened 20:39 UTC')).toBeInTheDocument();
     // And the one thing the reader can do about it, where the actions are.
     await expect(canvas.getByRole('button', { name: product.receipts.load.action })).toBeInTheDocument();
   },
@@ -323,7 +327,7 @@ export const SessionEnded: Story = {
     anchorNote: undefined,
     pinnedNote: undefined,
     checks: [],
-    claim: verifyClaimOf(68, [ENDED], 's-cohort'),
+    claim: verifyClaimOf(68, [ENDED], 's-cohort', '2026-12-28T20:34:08.000Z'),
     rerunNote: product.receipts.rerunNote,
     downloadNote: product.receipts.downloadNote,
     load: <LoadReport session={SESSION} loaded={false} onLoad={() => {}} onClear={() => {}} />,
@@ -335,7 +339,15 @@ export const SessionEnded: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.queryByText(product.receipts.noRun)).toBeNull();
-    await expect(canvas.getAllByText(/68 receipts written/).length).toBeGreaterThan(1);
+    await expect(canvas.getByRole('heading', { level: 1 })).toHaveTextContent('68 receipts written');
+    await expect(canvas.getByText('68 receipts · session opened 20:34 UTC')).toBeInTheDocument();
+    /* The three notes sit under the checks card rather than at the floor of the
+       column with 550px of nothing above them (Design Engineer, 2026-12-30):
+       with no run, the stack ends well before the column does. */
+    const notes = canvas.getByText(product.receipts.notCheckedTitle).closest('div');
+    const column = canvas.getByLabelText(product.receipts.checksTitle);
+    const gap = column.getBoundingClientRect().bottom - (notes?.getBoundingClientRect().bottom ?? 0);
+    await expect(gap).toBeGreaterThan(100);
   },
 };
 

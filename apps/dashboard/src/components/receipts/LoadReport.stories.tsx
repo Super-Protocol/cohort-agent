@@ -71,6 +71,32 @@ export const Open: Story = {
   play: async ({ canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
     await expect(canvas.getByRole('button', { name: product.receipts.load.submit })).toBeInTheDocument();
+    // Our picker, not the browser's: nothing on this panel is Chrome's string in
+    // Chrome's language. The input is still the thing the label names.
+    await expect(canvas.getByLabelText(product.receipts.load.choose)).toHaveAttribute('type', 'file');
+    await expect(canvas.getByText(product.receipts.load.noFile)).toBeInTheDocument();
+    // It overlays the column and closes like a dialog, and focus is inside it.
+    const dialog = canvas.getByRole('dialog', { name: product.receipts.load.title });
+    await expect(dialog).toHaveFocus();
+  },
+};
+
+/**
+ * Escape closes it, and focus comes back to the button that opened it.
+ *
+ * The panel reads as a dialog — it overlays the third column and carries a Close
+ * button — so a reader who opened it from the keyboard has to be able to leave it
+ * the same way (Design Engineer, 2026-12-30).
+ */
+export const EscapeCloses: Story = {
+  play: async ({ canvas }) => {
+    const open = canvas.getByRole('button', { name: product.receipts.load.action });
+    await userEvent.click(open);
+    await expect(canvas.getByRole('dialog', { name: product.receipts.load.title })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(canvas.queryByRole('dialog')).toBeNull());
+    await expect(open).toHaveFocus();
   },
 };
 
@@ -78,7 +104,7 @@ export const Open: Story = {
 export const Accepted: Story = {
   play: async ({ args, canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
-    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), file(report));
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.choose), file(report));
 
     await waitFor(() => expect(args.onLoad).toHaveBeenCalledOnce());
     await expect(canvas.queryByRole('button', { name: product.receipts.load.submit })).toBeNull();
@@ -99,11 +125,11 @@ export const TheSameFileTwice: Story = {
     const chosen = file(report);
 
     await userEvent.click(open);
-    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), chosen);
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.choose), chosen);
     await waitFor(() => expect(args.onLoad).toHaveBeenCalledOnce());
 
     await userEvent.click(open);
-    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), chosen);
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.choose), chosen);
     await waitFor(() => expect(args.onLoad).toHaveBeenCalledTimes(2));
   },
 };
@@ -118,7 +144,7 @@ export const AnotherSession: Story = {
   play: async ({ args, canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
     await userEvent.upload(
-      canvas.getByLabelText(product.receipts.load.file),
+      canvas.getByLabelText(product.receipts.load.choose),
       file({ ...report, sessionId: 's-other' }),
     );
 
@@ -135,7 +161,7 @@ export const AnotherAnchor: Story = {
   play: async ({ args, canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
     await userEvent.upload(
-      canvas.getByLabelText(product.receipts.load.file),
+      canvas.getByLabelText(product.receipts.load.choose),
       file({ ...report, participants: ['pharma', 'lab-a'] }),
     );
 
@@ -169,7 +195,7 @@ export const AUrlThatCannotBeRead: Story = {
 export const NotAReport: Story = {
   play: async ({ args, canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: product.receipts.load.action }));
-    await userEvent.upload(canvas.getByLabelText(product.receipts.load.file), file({ hello: 'world' }));
+    await userEvent.upload(canvas.getByLabelText(product.receipts.load.choose), file({ hello: 'world' }));
 
     const alert = await canvas.findByRole('alert');
     await expect(alert).toHaveTextContent(refusalOf({ reason: 'not-a-report' }));

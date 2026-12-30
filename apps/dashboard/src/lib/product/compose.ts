@@ -218,13 +218,31 @@ export function verifyClaimOf(
   receipts: number,
   sessions: readonly SessionSummaryView[],
   sessionId: string,
-): { headline: string; note: string } {
+  startedAt = '',
+): { headline: string; note: string; headerNote: string } {
   const ended = sessions.some((session) => session.id === sessionId && session.endedAt !== undefined);
   const claim = product.receipts.claim;
+  const written = plural(receipts, 'receipt');
   return {
-    headline: fill(ended ? claim.ended : claim.running, { receipts }),
+    headline: fill(ended ? claim.ended : claim.running, { receipts: written }),
     note: ended ? claim.endedNote : claim.runningNote,
+    /* The header's own line, the shape it has under a verdict: the sentence
+       belongs to the banner and saying it twice leaves the reader with one fact
+       and none of the bundle's (Design Engineer, 2026-12-30). */
+    headerNote: fill(claim.headerNote, { receipts: written, opened: startedAt.slice(11, 16) }),
   };
+}
+
+/**
+ * A count and its noun, agreeing.
+ *
+ * The one grammatical rule this surface needs, and it needs it because every
+ * count on it is live: a session's first seconds are one receipt, and a node's
+ * own published bundle is one node. Both read "1 receipts" / "1 nodes" out of a
+ * template with the plural baked in (Design Engineer, 2026-12-30).
+ */
+export function plural(count: number, noun: string, many = `${noun}s`): string {
+  return `${count} ${count === 1 ? noun : many}`;
 }
 
 /**

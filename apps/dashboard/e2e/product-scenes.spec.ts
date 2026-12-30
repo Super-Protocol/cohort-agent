@@ -13,6 +13,7 @@ import { type Browser, type BrowserContext, chromium, type Locator, type Page } 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
+import { verifyTranscript } from '../src/fixtures/verify-transcript';
 import { type Stand, startStand } from './stand';
 
 /**
@@ -488,7 +489,13 @@ describe('the product surface on a live node', () => {
     await page.screenshot({ path: join(results, 'product-7c-report-loaded.png') });
 
     await transcript.click();
-    await page.getByText(report.camera[1].text).waitFor({ timeout: 30_000 });
+    /* The whole camera form, after the terminal has finished revealing it:
+       `animate-reveal-step` staggers each line by 45ms, so a shot taken the
+       instant the last line's text node exists catches two lines in a 1080 frame
+       and reads as a transcript that is not arriving (Design Engineer, 2026-12-30). */
+    const last = report.camera.at(-1)?.text ?? '';
+    await page.getByText(last).waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(DWELL_MS);
     await page.screenshot({ path: join(results, 'product-7d-transcript-loaded.png') });
   }, 180_000);
 
@@ -556,14 +563,13 @@ function reportFor(session: { sessionId: string; participants: string[]; started
     bundleDir: `recordings/2026-12-28/${session.sessionId}`,
     trustAnchor: '/home/auditor/cohort-agent/recordings/2026-12-28/anchor',
     steps: STEP_IDS.map((id, index) => ({ number: index + 1, id, title: id, status: 'ok', findings: [] })),
-    lines: [
-      { kind: 'headline', text: 'VERIFIED', tone: 'ok' },
-      { kind: 'ok', text: 'clinic: span 5349c6569a475bfe signature verifies with receipt key 0b9f2c1d4e6a8b00' },
-    ],
-    camera: [
-      { kind: 'headline', text: 'VERIFIED', tone: 'ok' },
-      { kind: 'ok', text: '286 span signatures verify, bound to each node’s digest' },
-    ],
+    /* `src/fixtures/verify-transcript.ts` is not fixture data: it is what the CLI
+       classified over a real five-node bundle, kept so the closing scene is
+       reviewed against the thing that will be filmed. Carrying it here is what
+       makes the transcript frame of this run representative — two invented lines
+       in a 1080 frame say nothing about the form the camera will see. */
+    lines: verifyTranscript,
+    camera: verifyTranscript,
   };
 }
 

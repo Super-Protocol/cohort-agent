@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { LoadReport } from '@/components/receipts/LoadReport';
 import { ReceiptsScreen } from '@/components/receipts/ReceiptsScreen';
 import { product } from '@/copy/product';
-import { fill, receiptGroupsOf, verifyChecksOf, verifyClaimOf } from '@/lib/product/compose';
+import { fill, plural, receiptGroupsOf, verifyChecksOf, verifyClaimOf } from '@/lib/product/compose';
 import { ProductUnavailable } from './ProductUnavailable';
 import { useLoadedReport } from './useLoadedReport';
 import { useProduct } from './useProduct';
@@ -62,13 +62,20 @@ export function LiveReceipts({ source }: { source?: string }) {
   return (
     <ReceiptsScreen
       {...(verify === undefined
-        ? { claim: verifyClaimOf(receipts.length, read.product.sessions, board.header.sessionId) }
+        ? {
+            claim: verifyClaimOf(
+              receipts.length,
+              read.product.sessions,
+              board.header.sessionId,
+              board.header.startedAt,
+            ),
+          }
         : {
             verdict: verify.verdict,
             anchor: verify.anchor,
             anchorNote: fill(product.receipts.anchorNote, {
-              receipts: verify.counts.receipts,
-              nodes: verify.counts.nodes,
+              receipts: plural(verify.counts.receipts, 'receipt'),
+              nodes: plural(verify.counts.nodes, 'node'),
               opened: board.header.startedAt.slice(11, 16),
             }),
             pinnedNote: loaded.report === null ? product.receipts.ranElsewhere : product.receipts.load.loaded,

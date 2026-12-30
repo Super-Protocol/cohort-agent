@@ -62,7 +62,7 @@ export function ReceiptsScreen({
    * empty state is still drawn, because a deployment always knows which of the
    * two sentences is true of it.
    */
-  claim?: { headline: string; note: string };
+  claim?: { headline: string; note: string; headerNote: string };
   /**
    * The control that loads a `verify` report into the browser, in the header.
    *
@@ -113,12 +113,14 @@ export function ReceiptsScreen({
           <span className="text-base font-semibold">{product.app.name}</span>
           <span className="min-w-0 border-l border-border pl-6">
             <span className="block truncate text-base font-semibold">{product.receipts.title}</span>
-            {/* The header says what the banner says, because a header reading
-                "No verify run yet" over a receipt list filling up in front of the
-                reader was half of SUP-1355. With a verdict it is the bundle; with
-                none it is the session's own present tense. */}
+            {/* The same shape in both states: what is in this bundle and when the
+                session opened. A header reading "No verify run yet" over a receipt
+                list filling up in front of the reader was half of SUP-1355 — and a
+                header repeating the banner's own sentence 100px below it was the
+                first fix for it (Design Engineer, 2026-12-30), which left the
+                reader with the one fact twice and the bundle's facts nowhere. */}
             <span className="block truncate text-xs text-muted-foreground">
-              {anchorNote ?? claim?.headline ?? product.receipts.noRun}
+              {anchorNote ?? claim?.headerNote ?? product.receipts.noRun}
             </span>
           </span>
           <div className="ml-auto flex items-center gap-3">
@@ -192,8 +194,14 @@ export function ReceiptsScreen({
                 <CheckList checks={checks} className="shrink-0" />
               )}
               {/* What this screen does not do, and where it is done instead —
-                  the column that is already about the reach of the proof. */}
-              <div className="mt-auto grid shrink-0 gap-3.5">
+                  the column that is already about the reach of the proof.
+
+                  Pinned to the bottom only once the ten checks are above it: with
+                  no run the column was a card at the top, 550px of nothing, and
+                  three notes at the floor — on the screen that exists to stop
+                  looking unfinished mid-session, that gap was the last thing still
+                  saying "nothing here yet" (Design Engineer, 2026-12-30). */}
+              <div className={cn('grid shrink-0 gap-3.5', checks.length > 0 && 'mt-auto')}>
                 {rerunNote === undefined ? null : (
                   <ElsewhereNote title={product.receipts.rerunTitle} note={rerunNote} />
                 )}

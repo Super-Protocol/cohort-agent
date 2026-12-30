@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
@@ -59,8 +59,46 @@ export function LoadReport({
   const copy = product.receipts.load;
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState('');
+  const [chosen, setChosen] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const urlField = useId();
+  const fileField = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  /**
+   * Closes the panel, and puts focus back where the reader left it.
+   *
+   * `returnFocus` is false for a pointer outside: focus belongs to whatever was
+   * just clicked, and pulling it back to a button the reader has moved away from
+   * is the one thing a non-modal panel must not do.
+   */
+  const dismiss = useCallback((returnFocus: boolean): void => {
+    setOpen(false);
+    setRefused(null);
+    if (returnFocus) trigger.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss(true);
+    };
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target === null) return;
+      // The trigger's own click toggles; closing here as well would reopen it.
+      if (panel.current?.contains(target) || trigger.current?.contains(target)) return;
+      dismiss(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [open, dismiss]);
 
   function accept(raw: unknown): void {
     const match = matchReport(raw, session);
@@ -68,8 +106,7 @@ export function LoadReport({
       setRefused(refusalOf(match.refused));
       return;
     }
-    setRefused(null);
-    setOpen(false);
+    dismiss(true);
     onLoad(raw);
   }
 
@@ -80,6 +117,7 @@ export function LoadReport({
        published yet — would otherwise fire no `change` event the second time. */
     picker.value = '';
     if (file === undefined) return;
+    setChosen(file.name);
     try {
       accept(JSON.parse(await file.text()));
     } catch {
@@ -109,9 +147,11 @@ export function LoadReport({
   return (
     <div className={cn('relative', className)}>
       <button
+        ref={trigger}
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((shown) => !shown)}
+        aria-haspopup="dialog"
+        onClick={() => (open ? dismiss(true) : setOpen(true))}
         className={cn(
           'flex h-9 items-center rounded-[0.5625rem] border px-3.5 text-sm font-semibold',
           /* The one thing to do on a screen with no verdict, and an ordinary
@@ -123,22 +163,37 @@ export function LoadReport({
         {copy.action}
       </button>
       {open ? (
-        <section
+        <div
+          ref={panel}
+          role="dialog"
           aria-label={copy.title}
-          className="absolute right-0 top-11 z-20 w-128 rounded-xl border border-border-strong bg-surface-1 p-5 text-left shadow-lg"
+          tabIndex={-1}
+          className="absolute right-0 top-11 z-20 w-128 rounded-xl border border-border-strong bg-surface-1 p-5 text-left shadow-lg outline-none"
         >
           <h2 className="text-base font-semibold">{copy.title}</h2>
           <p className="mt-1.5 text-sm text-muted-foreground">{copy.note}</p>
 
-          <label className="mt-4 block text-sm font-semibold">
-            {copy.file}
+          <p className="mt-4 text-sm font-semibold">{copy.file}</p>
+          {/* The input is still a file input — it is what the label names, what a
+              screen reader operates and what the keyboard focuses — and it is the
+              `<label>` beside it that a reader sees and clicks, so none of the text
+              on this panel is the browser's (Design Engineer, 2026-12-30). */}
+          <div className="mt-1.5 flex items-center gap-3">
             <input
+              id={fileField}
               type="file"
               accept="application/json,.json"
               onChange={(event) => void fromFile(event.target)}
-              className="mt-1.5 block w-full text-sm font-normal text-muted-foreground file:mr-3 file:h-9 file:cursor-pointer file:rounded-[0.5625rem] file:border file:border-border-strong file:bg-surface-2 file:px-3.5 file:text-sm file:font-semibold file:text-foreground"
+              className="peer sr-only"
             />
-          </label>
+            <label
+              htmlFor={fileField}
+              className="flex h-9 shrink-0 cursor-pointer items-center rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3.5 text-sm font-semibold peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary"
+            >
+              {copy.choose}
+            </label>
+            <span className="min-w-0 truncate text-sm text-muted-foreground">{chosen ?? copy.noFile}</span>
+          </div>
 
           <label htmlFor={urlField} className="mt-4 block text-sm font-semibold">
             {copy.url}
@@ -180,8 +235,8 @@ export function LoadReport({
               <button
                 type="button"
                 onClick={() => {
-                  setRefused(null);
-                  setOpen(false);
+                  setChosen(null);
+                  dismiss(true);
                   onClear();
                 }}
                 className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
@@ -193,13 +248,13 @@ export function LoadReport({
             )}
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => dismiss(true)}
               className="flex h-9 items-center rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3.5 text-sm font-semibold"
             >
               {copy.close}
             </button>
           </div>
-        </section>
+        </div>
       ) : null}
     </div>
   );
