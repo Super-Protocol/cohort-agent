@@ -274,6 +274,95 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
     });
   });
 
+  it('serves the whole arc as a receipt stream, with the messages that crossed and nothing else', () => {
+    // What the Session Room animates (SUP-1313). Over a run that actually happened,
+    // because the two things it has to get right are only visible here: that the
+    // stream is the receipts — every entry a span this node wrote — and that a
+    // message appears in it exactly when the gateway let it out.
+    const stream = clinic.node.get(SessionViewService).receiptStream();
+
+    // Ordered, and ordered the same way twice: the rail re-reads it every poll.
+    const order = stream.receipts.map((receipt) => receipt.spanId);
+    expect(
+      clinic.node
+        .get(SessionViewService)
+        .receiptStream()
+        .receipts.map((entry) => entry.spanId),
+    ).toEqual(order);
+    expect(new Set(order).size).toBe(order.length);
+
+    // Every receipt this node wrote is in it, and nothing else is.
+    expect(stream.receipts).toHaveLength(clinic.receipts.spans.length);
+
+    // The three outcomes, each named with the peer as the signed pack names it.
+    const outcomes = stream.receipts.filter((receipt) => receipt.name === SPAN.handshakeOutcome);
+    expect(outcomes.map((receipt) => [receipt.peer, receipt.outcome])).toEqual(
+      expect.arrayContaining([
+        ['Lab A', 'ADMITTED'],
+        ['Lab B', 'DECLINED'],
+        ['Lab C', 'BLOCKED'],
+      ]),
+    );
+
+    // The messages, in the order they left this perimeter: the laboratory leg, the
+    // Clinic's own blinded round, and the answer. Round 2 is Lab A's receipt and is
+    // on Lab A's stream — a node's stream is its own receipts and nobody else's.
+    expect(
+      stream.receipts
+        .filter((receipt) => receipt.name === SPAN.egressMessage && receipt.schema !== undefined)
+        .map((receipt) => [receipt.schema, receipt.direction]),
+    ).toEqual([
+      ['LabRequest', 'out'],
+      ['PsiRound', 'out'],
+      ['CohortResult', 'out'],
+    ]);
+    expect(
+      labA.node
+        .get(SessionViewService)
+        .receiptStream()
+        .receipts.filter((receipt) => receipt.schema !== undefined)
+        .map((receipt) => receipt.schema),
+    ).toEqual(['PsiRound']);
+
+    // And not one sentence anywhere in it. The glossary is the frontend's.
+    for (const receipt of stream.receipts) {
+      expect(receipt).not.toHaveProperty('text');
+    }
+  });
+
+  it('reports the session as one row: what it produced, apart from how its handshakes went', () => {
+    // The page a person lands on. A session with three laboratories has three
+    // outcomes and one result, so `end` is the session's own end state and the
+    // decisions are counts beside it (CTO, 2026-12-29).
+    const session = clinic.node.get(SessionViewService).sessions().sessions.at(0);
+
+    expect(session?.end).toBe('range');
+    // Three admitted: the exchange Pharma opened, the session the Clinic opened
+    // back to carry the answer, and the laboratory leg. Every handshake decision of
+    // this session, in both directions — which is what the column counts.
+    expect(session?.outcomes).toEqual({ admitted: 3, declined: 1, blocked: 1 });
+    // Pharma asked and three laboratories answered: every organization a handshake
+    // of this session reached, in pack order, and none it did not.
+    expect(session?.participants).toEqual(['Clinic', 'Pharma', 'Lab A', 'Lab B', 'Lab C']);
+    // The window the row reports: when the session started and when it reached its
+    // end, both read off receipts rather than timed. `endedAt` is the `at` of the
+    // receipt that carried the result out, so it is the Clinic's own last crossing.
+    const released = clinic.node
+      .get(SessionViewService)
+      .receiptStream()
+      .receipts.filter((receipt) => receipt.schema === 'CohortResult')
+      .at(-1);
+    expect(session?.endedAt).toBe(released?.at);
+    expect(Date.parse(session?.endedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(session?.startedAt ?? ''));
+
+    // The sponsor received that same result, and times the arrival of nothing: a
+    // receipt is written when something leaves. Its row says the session produced a
+    // range and leaves the end of the window absent rather than inventing one.
+    const [sponsor] = pharma.node.get(SessionViewService).sessions().sessions;
+    expect(sponsor?.end).toBe('range');
+    expect(sponsor).not.toHaveProperty('endedAt');
+  });
+
   it('serves the Clinic the answer it released and the count it is allowed to hold', () => {
     // The two things the filmed board shows at the end of the arc, from the node that produced
     // them (SUP-1284). Neither is in the public document: the bucket is a statement between the

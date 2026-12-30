@@ -29,6 +29,7 @@ describe('the session projection', () => {
     expect(projection.psi).toBeNull();
     expect(projection.modelCalls).toBe(0);
     expect(projection.inside.size).toBe(0);
+    expect(projection.receipts).toEqual([]);
   });
 
   it('starts the session at the first span it sees, whatever that span is', () => {
@@ -344,6 +345,127 @@ describe('the session projection', () => {
       projection.countInside('note', 120);
 
       expect(projection.inside.get('note')).toBe(120);
+    });
+  });
+
+  /**
+   * The receipt log the Session Room animates (SUP-1313).
+   *
+   * The other fields of the projection are facts read *out of* the receipts; this
+   * is the receipts themselves, so the cases here are about completeness and order
+   * rather than about meaning — the one thing a stream must not do is leave out a
+   * step, reorder two of them, or claim an attribute the span does not carry.
+   */
+  describe('the receipt stream', () => {
+    const peer = 'lab-a.conf-apps.superprotocol.dev';
+
+    it('keeps one entry per receipt, whatever the span was', () => {
+      const projection = new SessionProjection();
+
+      observe(projection, { name: 'policy.loaded', attributes: { 'policy.hash': 'sha256/x' } }, at, 'a1');
+      // A span the projection reads nothing else out of is still a receipt.
+      observe(projection, { name: 'passport.issue', attributes: {} }, at, 'a2');
+      observe(projection, { name: 'agent.model.call', attributes: {} }, later, 'a3');
+
+      expect(projection.receipts.map((receipt) => [receipt.name, receipt.spanId])).toEqual([
+        ['policy.loaded', 'a1'],
+        ['passport.issue', 'a2'],
+        ['agent.model.call', 'a3'],
+      ]);
+    });
+
+    it('orders by the time the receipt was written, then by span id', () => {
+      // Equal timestamps are the normal case, not the edge one: a handshake writes
+      // four peer checks and an outcome inside the same millisecond. A rail that
+      // reshuffled them between two reads would re-enter rows mid transition.
+      const projection = new SessionProjection();
+
+      observe(projection, { name: 'handshake.peer.digest', attributes: {} }, at, 'c');
+      observe(projection, { name: 'handshake.peer.tls', attributes: {} }, later, 'a');
+      observe(projection, { name: 'handshake.peer.evidence', attributes: {} }, at, 'b');
+
+      expect(projection.receipts.map((receipt) => receipt.spanId)).toEqual(['b', 'c', 'a']);
+      expect(projection.receipts.map((receipt) => receipt.spanId)).toEqual(['b', 'c', 'a']);
+    });
+
+    it('carries the peer hostname of every span that names one', () => {
+      const projection = new SessionProjection();
+
+      observe(projection, { name: 'handshake.peer.tls', attributes: { 'peer.hostname': peer } }, at, 'a1');
+
+      expect(projection.receipts.at(0)).toMatchObject({ name: 'handshake.peer.tls', hostname: peer });
+      expect(projection.receipts.at(0)?.outcome).toBeUndefined();
+    });
+
+    it('carries the outcome of a `handshake.outcome` and of nothing else', () => {
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'handshake.outcome',
+          attributes: { 'peer.hostname': peer, outcome: 'ADMITTED', 'exchange.hash': 'sha256/x', side: 'requester' },
+        },
+        at,
+        'a1',
+      );
+      // `handshake.peer.digest` carries an `outcome` of its own — the attestation
+      // verdict — and reading it here would put VERIFIED in a column of three
+      // boundary decisions.
+      observe(
+        projection,
+        { name: 'handshake.peer.digest', attributes: { 'peer.hostname': peer, outcome: 'VERIFIED' } },
+        later,
+        'a2',
+      );
+
+      expect(projection.receipts.at(0)).toMatchObject({ outcome: 'ADMITTED', hostname: peer });
+      expect(projection.receipts.at(1)?.outcome).toBeUndefined();
+    });
+
+    it('names the schema and the direction of a message that crossed', () => {
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'egress.message',
+          attributes: {
+            'egress.decision': 'allow',
+            'message.schema': 'CohortResult',
+            'message.hash': 'e'.repeat(64),
+          },
+        },
+        at,
+        'a1',
+      );
+
+      expect(projection.receipts.at(0)).toMatchObject({ schema: 'CohortResult', direction: 'out' });
+    });
+
+    it('keeps a refused message in the stream and gives it no schema', () => {
+      // `egress.decision: reject` is a receipt of a message that did **not** cross
+      // — it carries `message.hash: ''` by construction — so a schema here would
+      // let the rail say it left the perimeter. Dropping the receipt instead would
+      // make a rail that cannot show a refusal at all.
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'egress.message',
+          attributes: { 'egress.decision': 'reject', 'message.schema': 'CohortResult', 'message.hash': '' },
+        },
+        at,
+        'a1',
+      );
+
+      expect(projection.receipts).toHaveLength(1);
+      expect(projection.receipts.at(0)?.name).toBe('egress.message');
+      expect(projection.receipts.at(0)?.schema).toBeUndefined();
+      expect(projection.receipts.at(0)?.direction).toBeUndefined();
+      // And it is not a crossing either, which is the other half of the same fact.
+      expect(projection.crossings).toEqual([]);
     });
   });
 });

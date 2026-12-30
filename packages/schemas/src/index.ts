@@ -16,6 +16,8 @@
 // SUP-1243 — the handshake and boundary documents.
 export * from './authzen.js';
 export * from './common.js';
+// SUP-1313 — the receipt stream and the console documents of the product surface.
+export * from './console.js';
 // SUP-1244 — the A2A messages.
 export * from './envelope.js';
 export * from './handshake.js';

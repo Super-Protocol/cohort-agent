@@ -7,6 +7,7 @@ import {
   type NodeSessionState,
   type PublicNodeStatus,
   SCHEMA_NAMES,
+  type SessionReceiptStream,
   sharedValidator,
 } from '@cohort-agent/schemas';
 import {
@@ -14,6 +15,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   HttpStatus,
@@ -116,6 +118,29 @@ export class InternalController {
   @Get('session')
   session(): NodeSessionState {
     return this.#orNoSession(() => this.sessions.session());
+  }
+
+  /**
+   * Every receipt of this session, in one stable order (SUP-1313).
+   *
+   * What the Session Room animates. A pure projection of the receipts this node
+   * wrote: the span name verbatim and the typed attributes a sentence template may
+   * interpolate, ordered by receipt end time and then by span id so that two
+   * receipts of the same millisecond keep one order across every read.
+   *
+   * No sentence is in it. The node serves receipts and the glossary serves
+   * sentences (CTO, 2026-12-29), which is what keeps every word on that screen in
+   * `apps/dashboard/src/copy/product.ts` and out of the measured node image, where
+   * a copy edit would move the image digest and re-pin the listing (SUP-1292).
+   *
+   * Unlike the two documents around it this does not refuse before the first
+   * receipt: an empty stream is the honest answer to "what has happened so far",
+   * and the rail renders the acts still ahead from it.
+   */
+  @Get('session/receipts')
+  @Header('cache-control', 'no-store')
+  receipts(): SessionReceiptStream {
+    return this.sessions.receiptStream();
   }
 
   /**

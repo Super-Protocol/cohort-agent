@@ -127,6 +127,9 @@ spikes/      the stage-1 spikes, kept for the record
   deployment supplies, in what order, and what moves its evidence digest.
 - **[Write your own policy bundle](docs/write-a-policy-bundle.md)** — the Cedar
   policy set and the organization pack a privacy officer signs.
+- **[The product surface contract](docs/product-surface-contract.md)** — what a
+  node serves its own console and Session Room, and why no sentence is in any of
+  it.
 - **[FAQ](docs/faq.md)** — why Cedar; why a private set intersection when both
   sides already run in a TEE; what "compatible with the WIMSE draft" means; what
   the receipts prove and what they do not.
