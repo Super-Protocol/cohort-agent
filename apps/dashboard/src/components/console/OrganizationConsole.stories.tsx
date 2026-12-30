@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
 import { product } from '../../copy/product';
 import { boundarySlots, peerRows, policyFiles, sessions } from '../../fixtures/product';
 import { clinic, longTextClinic } from '../../fixtures/session';
@@ -92,6 +93,24 @@ export const ReadOnly: Story = {
       <OrganizationConsole {...args} />
     </Stage>
   ),
+  /**
+   * The notes land where they are about (SUP-1335).
+   *
+   * This story is the product's own props, and the card under "what changed in
+   * this version" once rendered the download note instead — a card that
+   * contradicted its heading on every deployment while the stories that left
+   * `downloadNote` out looked right. The note about the download belongs to the
+   * download button, and nowhere else.
+   */
+  play: async ({ canvas }) => {
+    const card = canvas.getByText(product.console.changedTitle).parentElement;
+    await expect(card).toHaveTextContent(product.console.changedNote);
+    await expect(card).not.toHaveTextContent(product.console.downloadNote);
+    await expect(canvas.getByRole('button', { name: product.console.downloadSet })).toHaveAttribute(
+      'title',
+      product.console.downloadNote,
+    );
+  },
 };
 
 /** The other page behind the same chrome: the sessions this organization was in. */

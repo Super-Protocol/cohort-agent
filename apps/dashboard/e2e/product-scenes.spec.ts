@@ -198,6 +198,12 @@ describe('the product surface on a live node', () => {
       .getByText(/\.cedar$/)
       .first()
       .waitFor();
+    // The card headed "what changed in this version" says what changed, not
+    // where the set is downloaded from (SUP-1335). The download note is the
+    // button's own, and the live server is the only place the two ever met.
+    const changed = page.getByText(product.console.changedTitle).locator('..');
+    await expect(changed.innerText()).resolves.toContain(product.console.changedNote);
+    await expect(changed.innerText()).resolves.not.toContain(product.console.downloadNote);
     // Who may ask: the pack's peers, with what each last asked for.
     await page.getByText(product.console.peersTitle).waitFor();
     await page.screenshot({ path: join(results, 'product-5-console.png') });
