@@ -1,5 +1,12 @@
-import type { HandshakeView, NodeSessionState, PeerVerdictView, PublicNodeStatus } from '@cohort-agent/schemas';
+import type {
+  ApprovedPeer,
+  HandshakeView,
+  NodeSessionState,
+  PeerVerdictView,
+  PublicNodeStatus,
+} from '@cohort-agent/schemas';
 
+import { CHECK_ORDER, isLaboratory } from '@/lib/room';
 import type {
   BoardAct,
   BoardState,
@@ -116,7 +123,11 @@ export function composeBoard({ own, peers, order }: BoardSources): BoardState {
     },
     act: 'organizations',
     organizations,
-    peers: handshakes.map((handshake) => peerHandshake(handshake, statuses, verdicts, own)),
+    peers: laboratoryColumn(
+      own,
+      asked,
+      handshakes.map((handshake) => peerHandshake(handshake, statuses, verdicts, own)),
+    ),
   };
   if (inbound !== undefined) board.requester = peerHandshake(inbound, statuses, verdicts, own);
 
@@ -176,9 +187,85 @@ function actOf(board: BoardState, own: NodeSessionState): BoardAct {
   if (board.result !== undefined) return 'result';
   if (own.crossings.some((crossing) => crossing.schema === 'CohortResult')) return 'result';
   if (board.psi !== undefined) return 'exchange';
-  if (board.peers.length > 0) return 'labs';
+  // A laboratory this node has actually asked, and never one its pack merely
+  // names: the opening act draws the three the officer approved (SUP-1352), and
+  // an act read off the column's length would report the laboratories act on a
+  // session that had not sent a byte.
+  if (board.peers.some((peer) => peer.approvedOnly !== true)) return 'labs';
   if (board.perimeter !== undefined) return 'question';
   return 'organizations';
+}
+
+/**
+ * The laboratories column, in the order this node's own pack lists them.
+ *
+ * Two sources, one order. A peer this node has handshaked is that handshake; a
+ * peer it has not is the pack entry alone, drawn with no outcome and the four
+ * checks about to run (SUP-1352). The pack decides the order of both, so a
+ * laboratory keeps its place on the screen when its handshake arrives instead of
+ * jumping to the front of the column mid-session.
+ *
+ * Which pack entries are drawn is the one judgement here, and it is made from a
+ * signed document rather than from a role a peer published about itself: the
+ * officer's own `entities.json` gives each approved agent a role, and a column
+ * labelled *Laboratory* draws the ones it calls laboratories. A peer the officer
+ * named differently — the sponsor of this session, before it has asked — is not
+ * a laboratory waiting to be asked, and drawing it as one would be the screen
+ * inventing the one thing a node cannot know yet: who is about to ask it.
+ *
+ * The organization that **did** ask is excluded for a second reason as well: it
+ * is drawn as a perimeter of its own on the other side of the frame, and a peer
+ * on both sides of the room would read as two organizations.
+ */
+function laboratoryColumn(
+  own: NodeSessionState,
+  asked: ReadonlySet<string>,
+  handshakes: readonly PeerHandshake[],
+): PeerHandshake[] {
+  const contacted = new Map(handshakes.map((peer) => [peer.peer.hostname, peer]));
+  const column: PeerHandshake[] = [];
+  for (const approved of own.approvedPeers) {
+    const handshake = contacted.get(approved.hostname);
+    if (handshake !== undefined) {
+      column.push(handshake);
+      contacted.delete(approved.hostname);
+      continue;
+    }
+    if (asked.has(approved.hostname) || approved.hostname === own.identity.hostname) continue;
+    if (!isLaboratory(approved.role ?? '')) continue;
+    column.push(approvedPeer(approved));
+  }
+  // A handshake with a host the pack does not list cannot happen — a node
+  // verifies against its pack before it connects — but a column built from the
+  // pack alone would silently drop one if it did, and a handshake this node
+  // performed is not something its own screen may leave out.
+  return [...column, ...contacted.values()];
+}
+
+/**
+ * A peer the pack approves and the session has not contacted.
+ *
+ * Its name, its role and the cloud build its evidence will come from — the three
+ * things the officer signed — and nothing else. The digest is empty rather than
+ * the approved one: this card states what a peer was observed attesting to, and
+ * nothing has been observed. The three attestation claims are `false` for the
+ * same reason the four checks are `pending`: none of them has been made.
+ */
+function approvedPeer(approved: ApprovedPeer): PeerHandshake {
+  return {
+    peer: {
+      name: approved.displayName,
+      role: approved.role ?? 'peer',
+      hostname: approved.hostname,
+      evidenceDigest: '',
+      cloudBuild: approved.cloudBuild,
+      signerHardwareBound: false,
+      evidenceFresh: false,
+      channelEstablished: false,
+    },
+    steps: CHECK_ORDER.map((id) => ({ id, state: 'pending' as const })),
+    approvedOnly: true,
+  };
 }
 
 /**
@@ -301,16 +388,19 @@ function isOnALiveChannel(
  * A card for a peer the board does not subscribe to — a laboratory in the
  * handshake panel.
  *
- * Its name comes from the viewing organization's own signed pack, where the
- * officer approved both who the peer is and what it is called, rather than from
- * the peer's own status page: a peer that was blocked is exactly the peer whose
- * self-description should not be the label on the screen that blocked it.
+ * Its name and its role come from the viewing organization's own signed pack and
+ * entity set, where the officer approved who the peer is, what it is called and
+ * what it is, rather than from the peer's own status page: a peer that was
+ * blocked is exactly the peer whose self-description should not be the label on
+ * the screen that blocked it. A peer the signed set says nothing about keeps the
+ * bare `peer`, and the line under its name becomes the relation the protocol
+ * told this node instead (`roleOf`).
  */
 function peerCard(verdict: PeerVerdictView, own: NodeSessionState): NodeSummary {
   const approved = own.approvedPeers.find((peer) => peer.hostname === verdict.hostname);
   return {
     name: approved?.displayName ?? verdict.hostname,
-    role: 'peer',
+    role: approved?.role ?? 'peer',
     hostname: verdict.hostname,
     evidenceDigest: verdict.observedDigest ?? '',
     cloudBuild: verdict.cloudBuild ?? approved?.cloudBuild ?? '',

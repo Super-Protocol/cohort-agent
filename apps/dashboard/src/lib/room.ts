@@ -251,12 +251,13 @@ export function isLaboratory(role: string): boolean {
 /**
  * The line under an organization's name.
  *
- * Its role when the node has one — a peer's role reaches this node only through
- * the peer's own published status, because a pack names its peers' hostnames and
- * display names and nothing about what they are. Where it does not, the line is
- * the **relation**, which the protocol does tell this node: who asked it, and
- * who it asked. A board that filled the gap with "Sponsor" would be claiming a
- * role nobody published.
+ * Its role when the node has one. It reaches this node two ways, and both are
+ * somebody's signature: the peer's own published status, and — since SUP-1352 —
+ * this organization's own signed entity set, which gives every approved agent a
+ * role and is what lets the opening act name a laboratory before it has spoken
+ * to one. Where there is neither, the line is the **relation**, which the
+ * protocol does tell this node: who asked it, and who it asked. A board that
+ * filled the gap with "Sponsor" would be claiming a role nobody signed.
  */
 export function roleOf(role: string, relation: 'self' | 'asked-us' | 'we-asked'): string {
   const known = product.roles[role];
@@ -470,6 +471,10 @@ export interface BoundarySlot {
  * Everyone in the session: the organizations this node holds a pack entry for,
  * plus every peer it has actually spoken to. `live` is an open channel, which is
  * the only "is something happening with them" a node can honestly assert.
+ *
+ * A laboratory the pack names and the session has not contacted is one of them,
+ * because the opening act draws it (SUP-1352) and the count under the title is a
+ * count of the perimeters on the frame. It is not live, and its chip says so.
  *
  * It lives here rather than in the Session Room because two things count the
  * same people — the chips on the top bar and the subtitle under the title — and

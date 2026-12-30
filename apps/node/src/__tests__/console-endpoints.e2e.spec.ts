@@ -2,6 +2,7 @@ import type {
   BoundaryProposal,
   ConsoleBoundary,
   ConsolePeers,
+  NodeSessionState,
   SessionList,
   SessionReceiptStream,
 } from '@cohort-agent/schemas';
@@ -92,6 +93,38 @@ describe('the console and the receipt stream a product frontend reads', () => {
       const proof = stream.receipts.find((receipt) => receipt.name === 'handshake.peer.digest');
       expect(proof?.peer).toBe('Lab C');
       expect(proof?.outcome).toBeUndefined();
+    });
+  });
+
+  /**
+   * The Session Room draws the laboratories a session is about to involve before
+   * it has contacted any of them, and this is where it reads them (SUP-1352).
+   *
+   * Both halves come from documents this organization's officer signed — the
+   * pack's peer list and the entity set the policy set manifest hashes — so the
+   * node can serve them at start-up, with nothing verified about anybody yet.
+   */
+  describe('the approved peers on the session document', () => {
+    it('names every peer the officer approved, with the role its own entity set gives it', async () => {
+      const document = await get<NodeSessionState>('clinic', '/internal/session');
+
+      expect(document.approvedPeers.map((peer) => [peer.organization, peer.role])).toEqual([
+        ['pharma', 'sponsor'],
+        ['lab-a', 'laboratory'],
+        ['lab-b', 'laboratory'],
+        ['lab-c', 'laboratory'],
+      ]);
+      // Lab A and Lab B are not even running in this suite: who may be asked is
+      // the pack's answer, not a reachability check.
+      expect(document.approvedPeers.map((peer) => peer.hostname)).toContain('lab-a.conf-apps.superprotocol.dev');
+    });
+
+    it('states nothing about a peer that a verification would have to establish', async () => {
+      const document = await get<NodeSessionState>('clinic', '/internal/session');
+
+      for (const peer of document.approvedPeers) {
+        expect(Object.keys(peer).sort()).toEqual(['cloudBuild', 'displayName', 'hostname', 'organization', 'role']);
+      }
     });
   });
 

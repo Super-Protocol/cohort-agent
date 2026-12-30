@@ -297,9 +297,13 @@ export function peerRowsOf(peers: readonly ConsolePeer[]): PeerRow[] {
 /**
  * The rows the board can draw when the console document is not served.
  *
- * Less than the pack's list — only the peers this node has a handshake with —
- * and it is what the Session Room already shows, so the table says nothing the
- * screen beside it does not.
+ * It is whatever the Session Room is drawing beside it, so the table says
+ * nothing the screen next to it does not: the peers this node has a handshake
+ * with, and — since SUP-1352 — the laboratories its own pack names and has not
+ * contacted, which arrive as a name and nothing else. A row with no version and
+ * no decision is the honest form of a peer nothing has been observed about; the
+ * approved version beside it is the console document's to serve, and this is the
+ * fallback for when that document is not there.
  */
 export function peerRowsOfBoard(peers: readonly PeerHandshake[]): PeerRow[] {
   return peers.map((peer) => ({

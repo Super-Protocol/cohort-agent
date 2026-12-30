@@ -11,6 +11,7 @@
  * `apps/dashboard/e2e/three-outcomes.spec.ts`; this is the fast half.
  */
 import {
+  type ApprovedPeer,
   type HandshakeView,
   type NodeSessionState,
   nodeSessionSchema,
@@ -44,7 +45,7 @@ export interface StatusOptions {
   withPolicy?: boolean;
   peerVerdicts?: PeerVerdictView[];
   handshakes?: HandshakeView[];
-  approvedPeers?: { organization: string; displayName: string; hostname: string; cloudBuild: string }[];
+  approvedPeers?: ApprovedPeer[];
 }
 
 export function publicStatus(options: StatusOptions): PublicNodeStatus {
