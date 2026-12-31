@@ -53,10 +53,22 @@ export function actGroupOf(name: string): keyof typeof product.receipts.groups {
   if (name.startsWith('agent.')) return 'agent';
   if (name.startsWith('psi.')) return 'sealed';
   if (name === 'egress.message') return 'crossed';
+  if (APPLIED_PREFIXES.some((prefix) => name.startsWith(prefix))) return 'applied';
   return 'other';
 }
 
-const GROUP_ORDER = ['handshake', 'agent', 'sealed', 'crossed', 'other'] as const;
+/**
+ * The receipts a *person* is behind (SUP-1389, ADR-010 §3.8).
+ *
+ * Prefixes rather than the ten span names, for the same reason `agent.` is a
+ * prefix: a record this release does not know about joins the group it belongs to
+ * without a frontend change. `policy.loaded` is deliberately **not** here — it is
+ * a node saying which set it started with, not a person applying one — and stays
+ * where it has always been.
+ */
+const APPLIED_PREFIXES = ['boundary.', 'peers.', 'settings.', 'session.', 'key.', 'console.', 'state.', 'set.'];
+
+const GROUP_ORDER = ['handshake', 'agent', 'sealed', 'crossed', 'applied', 'other'] as const;
 
 /**
  * Every receipt of the session, grouped by the act it belongs to.

@@ -1,0 +1,356 @@
+/**
+ * FIXTURE DATA for the operator console (SUP-1389) — stories and the design
+ * check only, never a deployment.
+ *
+ * The rules of `src/fixtures/session.ts` apply unchanged: every value is made
+ * up, nothing here is a real digest, hash, token, subject or hostname, and no
+ * story introduces a value a node could not produce itself. The people are
+ * invented too, and that one matters more here than anywhere else in this
+ * repository — a console under review is published at a **public URL**, and a
+ * real name or a real e-mail in a screenshot is a leak with a design review
+ * attached to it.
+ */
+
+import { cedarDiffOf, draftOf } from '@/lib/boundary-draft';
+import type {
+  AgentSettings,
+  ApprovedPeer,
+  BoundaryGeneration,
+  BoundaryPreview,
+  Dataset,
+  DraftSlot,
+  Identity,
+  OrganizationState,
+  PeerEvidence,
+  SessionTemplate,
+} from '@/lib/operator';
+import { boundarySlots, cedarSource } from './product';
+
+export const PROVIDER = 'Clinic ID';
+
+/* ---------------------------------------------------------------- identities */
+
+export const officer: Identity = {
+  name: 'M. Halvorsen',
+  role: 'officer',
+  provider: PROVIDER,
+  subjectHash: '9f2b7c10a4d6e835b1c70f94d62a8e53',
+  authenticatedMinutesAgo: 2,
+  expiresInMinutes: 28,
+};
+
+export const operatorIdentity: Identity = {
+  ...officer,
+  name: 'J. Okonkwo',
+  role: 'operator',
+  subjectHash: '4c81e7b02d95a3f61b0d8c74e29f5a08',
+};
+
+export const viewer: Identity = {
+  ...officer,
+  name: 'A. Ferreira',
+  role: 'viewer',
+  subjectHash: '7a0d3e91c6b24f58a9e1d0b73c45f862',
+};
+
+/** The longest name and provider that still have to fit the header. */
+export const longNameOfficer: Identity = {
+  ...officer,
+  name: 'Dr M.-A. Halvorsen-Lindqvist',
+  provider: 'Universitetssykehuset identity provider',
+};
+
+/** Four minutes left: the banner that says a draft is not lost. */
+export const expiringOfficer: Identity = { ...officer, expiresInMinutes: 4 };
+/** Nothing left: the node will not accept a change under this token. */
+export const expiredOfficer: Identity = { ...officer, expiresInMinutes: 0 };
+/** Signed in half an hour ago: the node wants a fresh authentication first. */
+export const staleAuthOfficer: Identity = { ...officer, authenticatedMinutesAgo: 34 };
+
+/* ------------------------------------------------------------------ boundary */
+
+/** The values each slot of the sentence may take, as the templates define them. */
+export const slotChoices: Record<string, readonly string[]> = {
+  aggregate: ['aggregate'],
+  range: ['range', 'count'],
+  classes: ['diagnosis', 'biomarker', 'demographics', 'medication'],
+  minimum: ['5', '10', '25', '50', '100'],
+};
+
+/** The sentence as the clinic is running it, with nothing changed. */
+export const draftUnchanged: DraftSlot[] = draftOf(boundarySlots, {}, slotChoices);
+
+/** The same sentence with the one change this concept walks through. */
+export const draftChanged: DraftSlot[] = draftOf(boundarySlots, { minimum: '25' }, slotChoices);
+
+/** Two slots moved at once, which is what the change line has to fit. */
+export const draftTwoChanges: DraftSlot[] = draftOf(
+  boundarySlots,
+  { minimum: '25', classes: 'diagnosis, biomarker' },
+  slotChoices,
+);
+
+export const HASH_NOW = 'b907e4c1d5a28f36019b7c4e2a6d8f05';
+export const HASH_NEXT = '4d11a7f0c38e526b9a0cf1d74e82b3a6';
+
+/**
+ * The set the node compiled out of that one change.
+ *
+ * Produced by replacing the floor in the clinic's committed file, which is what
+ * the compiler does to it: raising the smallest group by one word rewrites a line
+ * inside **two** different rules, because running the matching protocol is a
+ * decision of its own (SUP-1274). It is the whole argument for showing the Cedar
+ * beside the sentence — a console that showed only the sentence would be asking
+ * an officer to apply a diff they were never shown.
+ */
+const compiledCedar = cedarSource.replaceAll('>= 10', '>= 25').replaceAll('at least 10 people', 'at least 25 people');
+
+export const preview: BoundaryPreview = {
+  lines: cedarDiffOf(cedarSource, compiledCedar),
+  hashNow: HASH_NOW,
+  hashNext: HASH_NEXT,
+  validation: 'ok',
+};
+
+/**
+ * The preview of a draft that has moved nothing.
+ *
+ * It exists because the `Draft` frame used to pair "Nothing has moved yet" with
+ * an aside showing four added and four removed lines — the preview of a
+ * *different* draft, carried over because there was only one preview fixture.
+ * The node compiles whatever is in the sentence, so a sentence nobody has
+ * touched compiles to the set already running, and the aside says so.
+ */
+export const previewUnchanged: BoundaryPreview = {
+  lines: cedarDiffOf(cedarSource, cedarSource),
+  hashNow: HASH_NOW,
+  hashNext: HASH_NOW,
+  validation: 'ok',
+};
+
+/** The same draft, refused by the schema check. No hash, because there is none. */
+export const previewInvalid: BoundaryPreview = {
+  lines: cedarDiffOf(cedarSource, compiledCedar),
+  hashNow: HASH_NOW,
+  validation: 'failed',
+  validationMessage:
+    'validation error on policy `clinic-aggregates`: attribute `minSampleSize` for entity type `Cohort::Dataset` not found in the schema\n  --> boundary.cedar:21:3\n   |\n21 |   context.minSampleSize >= 25 &&\n   |   ^^^^^^^^^^^^^^^^^^^^^',
+};
+
+/** The applied set, as the node serves it: one entry per file it signed. */
+export const policyFiles = [{ file: 'boundary.cedar', text: cedarSource }];
+
+/** The same set with the draft's change in it, for the advanced editor. */
+export const compiledFiles = [{ file: 'boundary.cedar', text: compiledCedar }];
+
+export const cedarText = cedarSource;
+
+/**
+ * The change history, read from `boundary.applied` receipts, newest first.
+ *
+ * Generation 0 is the pack's: nobody applied it through a console, so it has no
+ * actor, no issuer and no previous hash, and the row says `From the pack`.
+ */
+export const generations: BoundaryGeneration[] = [
+  {
+    generation: 4,
+    hash: HASH_NOW,
+    previousHash: '77c0b1e9a4d35f82610c9b7d4e2a8f31',
+    who: 'M. Halvorsen',
+    role: 'officer',
+    issuer: PROVIDER,
+    when: '27 Dec 2026, 09:14 UTC',
+    moved: 'kind of answer aggregate → aggregate, range',
+    receiptSpanId: '0f2a91c4',
+    current: true,
+  },
+  {
+    generation: 3,
+    hash: '77c0b1e9a4d35f82610c9b7d4e2a8f31',
+    previousHash: '2b6d4af018c73e95a2f10d8b6c4e7a09',
+    who: 'M. Halvorsen',
+    role: 'officer',
+    issuer: PROVIDER,
+    when: '19 Dec 2026, 16:02 UTC',
+    moved: 'attribute classes diagnosis, biomarker → diagnosis, biomarker, demographics',
+    receiptSpanId: '0c8714b2',
+  },
+  {
+    generation: 2,
+    hash: '2b6d4af018c73e95a2f10d8b6c4e7a09',
+    previousHash: 'e4a7c2b91f0d6835a4c7e1b920d5f863',
+    who: 'K. Devi',
+    role: 'officer',
+    issuer: PROVIDER,
+    when: '11 Dec 2026, 11:47 UTC',
+    moved: 'smallest group 5 → 10',
+    receiptSpanId: '0a4432e7',
+  },
+  {
+    generation: 1,
+    hash: 'e4a7c2b91f0d6835a4c7e1b920d5f863',
+    previousHash: 'c1b84e2079a6d3f5b0c7a1e94d82f630',
+    who: 'K. Devi',
+    role: 'officer',
+    issuer: PROVIDER,
+    when: '04 Dec 2026, 08:31 UTC',
+    moved: 'raw records never left; free text added to the same rule',
+    receiptSpanId: '0911074a',
+  },
+  {
+    generation: 0,
+    hash: 'c1b84e2079a6d3f5b0c7a1e94d82f630',
+    who: 'c1b84e2079a6',
+    role: 'officer',
+    when: '02 Dec 2026, 07:02 UTC',
+    moved: 'the boundary this deployment started from',
+    anchored: true,
+  },
+];
+
+/* --------------------------------------------------------------------- peers */
+
+/** A host the console has just fetched evidence from, approved by nobody yet. */
+export const fetchedPeer: PeerEvidence = {
+  hostname: 'lab-d.conf-apps.superprotocol.dev',
+  name: 'Lab D',
+  cloud: 'Confidential cloud, eu-west',
+  versionDigest: 'sha256:5a1c7e30b9d24f86c0b7a3e1d82f4059c6b7d8e9f0a1b2c3d4e5f60718293a4b',
+  boundaryHash: '9c2e71a0b4d58f36c1a9e7b2d4f80a65',
+  evidenceFresh: true,
+  hardwareGenuine: true,
+  rootPinned: true,
+  rootName: 'Confidential cloud root, eu-west',
+  rootKid: 'f10c7a2e93b4d85601af7c2e94d8b350',
+  rootPinnedAt: '02 Dec 2026',
+};
+
+/** The same host, with evidence older than the maximum age. */
+export const stalePeer: PeerEvidence = { ...fetchedPeer, evidenceFresh: false };
+
+/** A host on a cloud whose root nobody has pinned: not approvable here. */
+export const unpinnedPeer: PeerEvidence = {
+  ...fetchedPeer,
+  hostname: 'lab-e.conf-apps.superprotocol.dev',
+  name: 'Lab E',
+  cloud: 'Confidential cloud, ap-south',
+  rootPinned: false,
+  rootName: undefined,
+  rootKid: undefined,
+  rootPinnedAt: undefined,
+};
+
+export const approvedPeers: ApprovedPeer[] = [
+  {
+    name: 'Sponsor',
+    hostname: 'pharma.conf-apps.superprotocol.dev',
+    cloud: 'Confidential cloud, eu-west',
+    versionDigest: 'sha256:3f8b1d20a7c64e95b0d8c2f1e73a4068b5c6d7e8f9a0b1c2d3e4f5061728394a',
+    approvedBy: 'M. Halvorsen',
+    approvedWhen: '19 Dec 2026',
+    receiptSpanId: '0c8714b2',
+  },
+  {
+    name: 'Lab A',
+    hostname: 'lab-a.conf-apps.superprotocol.dev',
+    cloud: 'Confidential cloud, eu-west',
+    versionDigest: 'sha256:7c2a9e10b8d35f74c9a0e6b1d42f8035a7b8c9d0e1f2a3b4c5d6e7f809a1b2c3',
+    approvedBy: 'M. Halvorsen',
+    approvedWhen: '19 Dec 2026',
+    receiptSpanId: '0c8714b3',
+  },
+  {
+    name: 'Lab B',
+    hostname: 'lab-b.conf-apps.superprotocol.dev',
+    cloud: 'Confidential cloud, us-east',
+    versionDigest: 'sha256:1e9d7c40a2b68f35c0d9a7e3b51f4082d6c7b8a9e0f1d2c3b4a5968778695a4b',
+    approvedBy: 'K. Devi',
+    approvedWhen: '11 Dec 2026',
+    receiptSpanId: '0a4432e8',
+  },
+];
+
+/* ------------------------------------------------------------------ sessions */
+
+export const sessionTemplate: SessionTemplate = {
+  outputKind: 'aggregate',
+  outputKinds: ['aggregate', 'range', 'psi-cardinality'],
+  classes: [
+    { id: 'diagnosis', selected: true, declared: true },
+    { id: 'biomarker', selected: true, declared: true },
+    { id: 'demographics', selected: false, declared: true },
+    { id: 'medication', selected: false, declared: false },
+  ],
+  minimum: 10,
+  kMin: 10,
+  kMax: 50,
+  peers: [
+    { name: 'Lab A', hostname: 'lab-a.conf-apps.superprotocol.dev', selected: true, approved: true },
+    { name: 'Lab B', hostname: 'lab-b.conf-apps.superprotocol.dev', selected: true, approved: true },
+    { name: 'Lab D', hostname: 'lab-d.conf-apps.superprotocol.dev', selected: false, approved: false },
+  ],
+};
+
+export const agentSettings: AgentSettings = {
+  endpoint: 'https://model.clinic.svc.cluster.local/v1',
+  endpointDigest: 'sha256:8b1c4e70a2d96f35b0c8a7e1d49f2603c5b6a7d8e9f0c1b2a3948576e8d9f0a1',
+  model: 'llama-3.1-8b-instruct',
+  temperature: '0',
+  topP: '1',
+  seed: '7',
+  apiKeySet: true,
+};
+
+/* --------------------------------------------------------------- the records */
+
+export const RECORDS_SERVER = 'http://records.clinic.svc.cluster.local:8080/mcp';
+
+export const datasets: Dataset[] = [
+  {
+    datasetId: 'clinic-records',
+    declaredInBoundary: true,
+    attributeClasses: ['age.band', 'biomarker.x.presence', 'dx.c50'],
+    synthetic: true,
+    bound: true,
+  },
+  {
+    datasetId: 'clinic-records-2025',
+    declaredInBoundary: false,
+    attributeClasses: ['age.band', 'dx.c50', 'medication.class'],
+    synthetic: true,
+  },
+];
+
+/** The same source, bound to a dataset the records server reports as real. */
+export const realDatasets: Dataset[] = datasets.map((dataset) =>
+  dataset.bound === true ? { ...dataset, synthetic: false } : dataset,
+);
+
+/* ---------------------------------------------------------- the organization */
+
+export const organization: OrganizationState = {
+  displayName: 'Clinic',
+  provider: {
+    name: PROVIDER,
+    issuer: 'https://id.clinic.conf-apps.superprotocol.dev/realms/clinic',
+    clientId: 'cohort-console',
+    roleClaim: '/realm_access/roles',
+    evidenceDigest: 'sha256:2d7f1a90c4b63e85a0d7c1b94e82f3605a6b7c8d9e0f1a2b3c4d5e6f70819a2b',
+    adminHref: 'https://id.clinic.conf-apps.superprotocol.dev/admin/clinic/console/',
+  },
+  people: [
+    { name: 'M. Halvorsen', role: 'officer' },
+    { name: 'K. Devi', role: 'officer' },
+    { name: 'J. Okonkwo', role: 'operator' },
+    { name: 'A. Ferreira', role: 'viewer' },
+  ],
+  key: { kid: '0d7e2a91c3b85f46a0c7e1b9d24f8350', since: '02 Dec 2026' },
+  retiredKeys: [{ kid: 'a91c3b85f460d7e20c7e1b9d24f83506', retired: 'retired 19 Dec 2026' }],
+  generation: 4,
+};
+
+/** The same organization with the identity provider's own version not pinned. */
+export const organizationUnpinned: OrganizationState = {
+  ...organization,
+  provider: { ...organization.provider, evidenceDigest: undefined },
+};

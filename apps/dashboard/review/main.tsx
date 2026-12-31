@@ -31,8 +31,11 @@ type Entry = { title: string; stories: { name: string; Story: React.ComponentTyp
 
 /** Scenes first: the storyboard is what the review is about. */
 const ORDER = [
-  /* SUP-1309 first: the product surface is what this review is about. The audit
-     board below it is what it replaces, kept so the two can be compared. */
+  /* SUP-1389 first: the operator console is what this review is about. The
+     product surface of SUP-1309 is below it, unchanged, so the two can be
+     compared — the console these frames grow out of is the console a reader
+     already knows. */
+  'Operator console/',
   'Session Room/',
   'Console/',
   'Receipts/',
@@ -96,12 +99,14 @@ function Review() {
   return (
     <div className="min-h-dvh bg-neutral-100 text-neutral-900">
       <header className="border-b border-neutral-300 bg-white px-6 py-8">
-        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">SUP-1245 · design review</p>
-        <h1 className="mt-1 text-3xl font-semibold">Cohort Agent — demo dashboard</h1>
+        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">SUP-1389 · design review</p>
+        <h1 className="mt-1 text-3xl font-semibold">Cohort Agent — the operator console</h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-neutral-700">
-          Every component and every state, each rendered twice: light above, dark below. Light is the theme that gets
-          filmed. The five scene frames at the top are the storyboard, at 1920×1080. All values are fixtures — no
-          patient data, no real digests, no keys.
+          Every component and every state, each rendered twice: light above, dark below. The{' '}
+          <strong>Operator console</strong> section is the concept under review — sign-in, the boundary from draft to
+          signed, peers, sessions, data sources and organization settings, at 1920×1080 and at 1440×900. Everything
+          below it is the product surface as it ships today, unchanged, so the two can be compared. All values are
+          fixtures — no patient data, no real digests, no keys, no real names.
         </p>
         <nav className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
           {entries.map((entry) => (
