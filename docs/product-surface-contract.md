@@ -271,7 +271,7 @@ each entry is a fact or `null`.
 | `mcp` | the records server's own name and version, the client's SDK version, the tools it advertises | the MCP initialize result and tool list, over loopback |
 | `a2a` | SDK version, the Agent Card's protocol version and URL, the schemas this node accepts | the installed `@a2a-js/sdk`, `A2A_PROTOCOL_VERSION`, `SCHEMA_NAMES` |
 | `spiffe` | the stable SPIFFE id and this process's instance | `identity.json` |
-| `guardrails` | `null` — no deployment runs the rails yet (SUP-1394) | §8 |
+| `guardrails` | the library version, the configuration hash the officer signed, and what the last completion's rails did; `null` where the pack signs no rails | `GuardrailsService.facts` (§8, SUP-1394) |
 
 Three properties hold over the whole document, and each is what a row on an evidence screen has to
 earn:
@@ -290,6 +290,13 @@ earn:
 3. **No sentence is in it.** Rule 1 again: the node serves `tools: ["search_notes", …]` and
    `receipts: 412`, and `3 tools` and `412 receipts` are composed by the dashboard
    (`apps/dashboard/src/lib/standards.ts`). Every value on the document is one word.
+
+The `guardrails` entry is `guardrailsFactsSchema` of `guardrails.ts` verbatim — the shape SUP-1394
+declared for this table and for `verify` — rather than a second shape for the same rails, and it is
+served by the service that loads them: the hash is recomputed over the mounted configuration at
+start-up and the node refuses to start when it differs from the one the officer signed, so a version
+on that row is a version this Pod is running. Its `lastOutcome` is served and not drawn on the
+Overview: what the rails did to one completion is a receipt.
 
 Two facts ADR-010 §9 lists are deliberately not served. The **attestation type** (`challengeType`)
 lives in the evidence document the cloud serves, which peers read and this process never does — a

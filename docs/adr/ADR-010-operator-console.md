@@ -617,6 +617,10 @@ build and reviewed with it:
   caller read this node's evidence over a pinned channel and accepted it.
 - **No `generation` yet.** It arrives with the sealed state of §3 (SUP-1380). Until a node keeps
   generations the field is absent, because `0` would claim a history it does not have.
+- **The `guardrails` entry is `guardrailsFactsSchema` of `packages/schemas/src/guardrails.ts`**, the
+  shape SUP-1394 declared for this table and for `verify`, served from `GuardrailsService.facts`.
+  The row was `null` on every deployment while the rails were nobody's; it is a fact wherever the
+  pack signs them, and `null` is still the answer where it signs none.
 
 The version read also departs from the recipe above, which does not work in this repository:
 pnpm's layout puts a transitive dependency out of reach of `apps/node`, two of the four packages
