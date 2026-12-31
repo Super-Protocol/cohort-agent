@@ -119,7 +119,7 @@ sentence can describe*, and the way to change it is the way it was written.
 | On screen | Cause | What to do |
 | --- | --- | --- |
 | *The compiled set did not pass the schema check* | cedar-wasm refused the compiled set | The validator's own message names the part of the sentence; fix it in the draft |
-| *Somebody else applied a change while this draft was open* | `basePolicyHash` is no longer the hash in force — a 409 | Reload the applied sentence and make the change again on top of it |
+| *Somebody else applied a change while this draft was open* | `baseGeneration` is no longer the generation in force — a 409 naming the generation to re-read against. The generation and not the meaning hash, because an apply that narrows only the attribute catalogue leaves that hash exactly where it was | Reload the applied sentence and make the change again on top of it |
 | *Your sign-in expired between the review and the apply* | `auth_time` older than ten minutes — a 403 | Sign in again and apply the same draft |
 | *The node could not finish writing the new generation* | A failure before the engine swap | Nothing changed. The previous set is still running and no receipt was written |
 

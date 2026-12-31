@@ -184,13 +184,6 @@ export class BoundaryApplyService {
     // generation enters the manifest's `version`, which is in neither hash — so the
     // set `build` compiles inside the lock means the same thing.
     const probe = await this.#compile(request.slots, request.summaries, this.state.inForce.generation + 1);
-    /* The second half of that pair, built from the probe's own bytes. The `classes`
-       slot compiles into `entities.json` and not into the policies, so two
-       narrowings of the catalogue are two different sets under one meaning hash and
-       the hash alone cannot tell a retry from a second change (SUP-1414). */
-    const probeEntities = await buildStore(
-      JSON.parse((probe.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as never,
-    );
     const reasonHash = await sha256OfText(request.reason);
     const previousHash = this.state.inForce.set.hash;
     /* Read before the append, which is what moves `inForce`. On the receipt beside
@@ -209,7 +202,12 @@ export class BoundaryApplyService {
       replay: {
         ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
         policyHash: probe.set.hash,
-        entitiesHash: probeEntities.hash,
+        // The second half of that pair, from the store `#compile` built rather than
+        // a second one over the same bytes: the `classes` slot compiles into
+        // `entities.json` and not into the policies, so two narrowings of the
+        // catalogue are two different sets under one meaning hash and the hash alone
+        // cannot tell a retry from a second change (SUP-1414).
+        entitiesHash: probe.entities.hash,
       },
       build: async (generation) => {
         built = await this.#build(request, generation);
