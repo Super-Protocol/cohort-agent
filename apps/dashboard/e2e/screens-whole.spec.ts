@@ -58,6 +58,20 @@ interface Measurement {
   overprinted: string[];
 }
 
+/** The part of a streamed product state this suite reads. */
+interface StreamedState {
+  board?: { act?: BoardAct };
+  receipts?: { name: string }[];
+}
+
+/** What the arc left behind: a frame per act, and the receipts it was written by. */
+interface Recording {
+  /** The first state of each act, by `ActId`, as the stream served it. */
+  readonly acts: Map<string, string>;
+  /** Every receipt span name the session had written, latest state. */
+  receipts: string[];
+}
+
 /** The two frames the product is used at: the recording's, and a laptop's. */
 const FRAMES = [
   { width: 1920, height: 1080 },
@@ -136,6 +150,18 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * and 40px of its inside behind its own wall, with the `BOUNDARY` footer
    * drawn over the bottom of the boundary row and a styled scrollbar that draws
    * nothing on a still — on camera, a cropped panel (SUP-1354).
+   *
+   * **Recording a stream is still sampling it.** `/api/product` is served from a
+   * poll of the node (`src/server/sse.ts`), so the acts this reads are the ones a
+   * tick happened to land on, and the exchange act is the shortest of the arc: on
+   * this stand the `psi.run` receipt and the `CohortResult` that ends the act are
+   * 30–230ms apart, against a 250ms poll. Two docs-only pull requests went red on
+   * exactly that — an act that ran and was never sampled (SUP-1395). So the arc is
+   * held at the act instead of chased through it: `holdTheAnswer` keeps the
+   * clinic's own result at its boundary until the stream has served an `exchange`
+   * state. Waiting changes no document — the node writes the same receipts in the
+   * same order — and it is bounded, so a session that never reaches the act still
+   * finishes its arc and fails on an assertion that names what the receipts saw.
    */
   it('walks the arc at 1920 with every act whole', async () => {
     /* The lead sentence of the act header is the act (`product.act`), and it is
@@ -144,21 +170,30 @@ describe('every screen whole, at 1920 and at 1440', () => {
       Object.entries(product.act).flatMap(([id, line]) => (typeof line === 'string' ? [] : [[id, line.lead]])),
     );
 
-    const recorded = new Map<string, string>();
+    const recorded: Recording = { acts: new Map<string, string>(), receipts: [] };
     const recorder = new AbortController();
     const recording = record(`${stand.url}/api/product`, recorder.signal, recorded);
+    const answer = holdTheAnswer(stand.viewer);
 
-    const decision = await stand.cohort.peer('pharma').handshake.initiate({
-      peerOrganization: 'clinic',
-      datasetId: 'clinic-records',
-      proposal: { ...CLINIC_PROPOSAL },
-    });
-    expect(decision.outcome).toBe('ADMITTED');
+    try {
+      const decision = await stand.cohort.peer('pharma').handshake.initiate({
+        peerOrganization: 'clinic',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL },
+      });
+      expect(decision.outcome).toBe('ADMITTED');
 
-    const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
-    expect(outcome?.stage).toBe('criteria-sent');
+      const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
+      expect(outcome?.stage).toBe('criteria-sent');
 
-    await expect.poll(() => recorded.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
+      /* The act, or an arc that got past it without the hold engaging — which is
+         itself something the assertion below has to report rather than hang on. */
+      await until(() => recorded.acts.has('exchange') || recorded.acts.has('answer'), 120_000);
+    } finally {
+      answer.release();
+    }
+
+    await expect.poll(() => recorded.acts.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
     recorder.abort();
     await recording;
 
@@ -196,7 +231,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
     const page = await context.newPage();
     const findings: string[] = [];
     try {
-      for (const [act, recordedState] of recorded) {
+      for (const [act, recordedState] of recorded.acts) {
         replayed = recordedState;
         await page.goto(`${replayUrl}/`, { waitUntil: 'domcontentloaded' });
         await page.getByText(leads.get(act) ?? act).waitFor({ timeout: 60_000 });
@@ -233,8 +268,18 @@ describe('every screen whole, at 1920 and at 1440', () => {
 
     expect(findings).toEqual([]);
     /* The two acts this test was added for, and the one the session ends on.
-       `proof` is a screen rather than an act of this arc. */
-    expect([...recorded.keys()]).toEqual(expect.arrayContaining(['laboratories', 'exchange', 'answer']));
+       `proof` is a screen rather than an act of this arc.
+
+       The acts that were recorded and the receipts the session wrote travel with
+       the failure, because they are the two things that tell the next reader of a
+       CI log which bug this is: an act the stream never served, with the receipts
+       of the act on the list, is this harness; an act whose receipts are missing
+       too is the session, and a product bug (SUP-1395). */
+    const missing = ['laboratories', 'exchange', 'answer'].filter((act) => !recorded.acts.has(act));
+    expect(
+      missing,
+      `acts recorded: ${[...recorded.acts.keys()].join(' → ')}; receipts written: ${tally(recorded.receipts)}`,
+    ).toEqual([]);
   }, 600_000);
 
   for (const frame of FRAMES) {
@@ -328,8 +373,14 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * `/api/product` sends an event whenever the node's five documents change, so
    * reading it from here is reading exactly what the browser would have drawn —
    * including the acts it is through before its next frame.
+   *
+   * The receipt names ride along because they are what a missing act has to be
+   * read against (SUP-1395). The document is the session's whole receipt stream
+   * so far, so they are read off one state rather than accumulated — the longest
+   * one seen, because two overlapping polls can deliver a state that is older
+   * than the one before it.
    */
-  async function record(source: string, signal: AbortSignal, into: Map<string, string>): Promise<void> {
+  async function record(source: string, signal: AbortSignal, into: Recording): Promise<void> {
     try {
       const response = await fetch(source, { signal });
       const reader = response.body?.getReader();
@@ -344,20 +395,81 @@ describe('every screen whole, at 1920 and at 1440', () => {
         buffer = events.pop() ?? '';
         for (const event of events) {
           const payload = event.replace(/^data: /, '');
-          let act: BoardAct | undefined;
+          let state: StreamedState | undefined;
           try {
-            act = (JSON.parse(payload) as { product?: { board?: { act?: BoardAct } } }).product?.board?.act;
+            state = (JSON.parse(payload) as { product?: StreamedState }).product;
           } catch {
             continue;
           }
-          if (act === undefined) continue;
+          const act = state?.board?.act;
+          if (state === undefined || act === undefined) continue;
+          if (state.receipts !== undefined && state.receipts.length >= into.receipts.length) {
+            into.receipts = state.receipts.map((receipt) => receipt.name);
+          }
           const id = actIdOf(act);
-          if (!into.has(id)) into.set(id, payload);
+          if (!into.acts.has(id)) into.acts.set(id, payload);
         }
       }
     } catch {
       // The recorder was aborted, which is how it is meant to stop.
     }
+  }
+
+  /**
+   * Hold this node's own answer at its boundary until the act it comes out of has
+   * been served, and release it whatever happened.
+   *
+   * The exchange act is `board.psi` set and no `CohortResult` across the boundary
+   * yet (`src/lib/board/compose.ts`), and the clinic's node reaches both within a
+   * few tens of milliseconds: the result is reported as soon as the rounds are
+   * in. So the one thing that makes the act a frame rather than a coin toss is
+   * the result waiting — which is what a camera operator does to a scene, and
+   * what the suite already does to the browser by replaying the state.
+   *
+   * Only `CohortResult` waits. The `PsiRound` messages of the run cross through
+   * the same method and are the first half of the act; holding those would hold
+   * the act's own cause. Nothing else about the gateway changes: the rules run on
+   * the message the driver built, the receipt records the crossing it always
+   * recorded, and the wait is in front of all of it.
+   */
+  function holdTheAnswer(peer: Stand['viewer']): { release: () => void } {
+    const egress = peer.egress;
+    const send = egress.sendToPeer.bind(egress);
+    let open = (): void => undefined;
+    const served = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    egress.sendToPeer = async (args: Parameters<typeof send>[0]) => {
+      if (args.request.schema === 'CohortResult') await served;
+      return await send(args);
+    };
+    return {
+      release: (): void => {
+        egress.sendToPeer = send;
+        open();
+      },
+    };
+  }
+
+  /**
+   * Returns once `reached()` is true, or at the deadline — and never throws.
+   *
+   * What a deadline means is the assertion's business: a wait that threw here
+   * would end the arc on a timeout instead of on the message that names the acts
+   * and the receipts, which is the whole point of SUP-1395.
+   */
+  async function until(reached: () => boolean, timeout: number): Promise<void> {
+    const deadline = Date.now() + timeout;
+    while (!reached() && Date.now() < deadline) {
+      await new Promise((next) => setTimeout(next, 25));
+    }
+  }
+
+  /** `egress.message ×3, psi.run ×1, …` — a receipt stream a failure message can carry. */
+  function tally(names: readonly string[]): string {
+    const counted = new Map<string, number>();
+    for (const name of names) counted.set(name, (counted.get(name) ?? 0) + 1);
+    return [...counted].map(([name, count]) => `${name} ×${count}`).join(', ');
   }
 
   /**
