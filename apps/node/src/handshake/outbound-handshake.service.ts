@@ -76,7 +76,17 @@ export class OutboundHandshakeService {
   readonly #logger = new Logger(OutboundHandshakeService.name);
   /**
    * What this node put to a peer, by the **hex** spelling of the exchange hash — the spelling an
-   * A2A message names, so a caller asks with the one it has (`admitted-session.ts`).
+   * A2A message names, so a caller asks with the one it has (`admitted-session.ts`) — **and the
+   * peer it was put to**.
+   *
+   * The peer is half the key because one exchange is one question and a pass puts it to every
+   * laboratory the pack names: the proposal is built once and carries nothing peer-specific
+   * (`CohortDriverService.#laboratoryProposal`), so every handshake of a pass has the same hash.
+   * Keyed on the hash alone, each handshake overwrote the one before it and the pass left one
+   * entry — the last peer's — which every peer's lookup then answered with (SUP-1399). What is
+   * presented is not the same for two peers, though: the passport is addressed to the workload
+   * this node just attested, so a chain answered for the wrong peer is a credential issued to
+   * somebody else.
    */
   readonly #presented = new Map<string, PresentedExchange>();
 
@@ -263,12 +273,12 @@ export class OutboundHandshakeService {
    * it again: `LabRequest` names the chain the responder admitted and the gateway compares it
    * against the session's (`request-basis`).
    *
-   * `undefined` for an exchange this node did not initiate, or one whose chain has been evicted —
-   * both of which make a `LabRequest` unsendable rather than sendable with a chain nobody agreed
-   * to, which is the fail-closed direction.
+   * `undefined` for an exchange this node did not initiate, one it did not put to *this* peer, or
+   * one whose chain has been evicted — all of which make a `LabRequest` unsendable rather than
+   * sendable with a chain nobody agreed to, which is the fail-closed direction.
    */
-  presentedChain(exchangeHash: string): PassportChain | undefined {
-    return this.#presented.get(hexDigest(exchangeHash))?.chain;
+  presentedChain(exchangeHash: string, peerHostname: string): PassportChain | undefined {
+    return this.#presented.get(keyOf(exchangeHash, peerHostname))?.chain;
   }
 
   /**
@@ -281,23 +291,25 @@ export class OutboundHandshakeService {
    * requester that rebuilt the document from a proposal would be stating a scope again, and a
    * second statement of a scope is a second thing that can be wrong.
    *
-   * `undefined` for an exchange this node did not initiate, or one whose entry has been evicted,
-   * which makes the run undecidable rather than decidable against a document nobody agreed to.
+   * `undefined` for an exchange this node did not initiate, one it did not put to *this* peer, or
+   * one whose entry has been evicted, which makes the run undecidable rather than decidable
+   * against a document nobody agreed to.
    */
-  presentedRequest(exchangeHash: string): ExchangeRequest | undefined {
-    return this.#presented.get(hexDigest(exchangeHash))?.request;
+  presentedRequest(exchangeHash: string, peerHostname: string): ExchangeRequest | undefined {
+    return this.#presented.get(keyOf(exchangeHash, peerHostname))?.request;
   }
 
   /**
-   * Keep what was presented for one round, bounded.
+   * Keep what was presented to one peer for one round, bounded.
    *
    * A node runs a handful of exchanges at a time and presents one chain per handshake round, so
    * the cap is simply what stops a long-lived process from holding entries it will never use
-   * again. Insertion order is eviction order; a re-admission of the same exchange replaces its
-   * entry rather than adding one.
+   * again. Insertion order is eviction order; a re-admission of the same exchange **to the same
+   * peer** replaces its entry rather than adding one, and a second peer on the same exchange is a
+   * second entry — the bound is per entry, so a pass of three laboratories spends three of it.
    */
-  #remember(exchangeHash: string, entry: PresentedExchange): void {
-    const key = hexDigest(exchangeHash);
+  #remember(exchangeHash: string, peerHostname: string, entry: PresentedExchange): void {
+    const key = keyOf(exchangeHash, peerHostname);
     this.#presented.delete(key);
     this.#presented.set(key, entry);
     while (this.#presented.size > PRESENTED_CHAIN_LIMIT) {
@@ -333,7 +345,7 @@ export class OutboundHandshakeService {
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
-      this.#remember(hash, { chain: passportChain, request });
+      this.#remember(hash, hostname, { chain: passportChain, request });
     } catch (cause) {
       return this.errorFrom(cause, hash);
     }
@@ -529,6 +541,18 @@ export class OutboundHandshakeService {
   }
 }
 
+/**
+ * How one presented round is addressed: the exchange, and the peer it was put to.
+ *
+ * `hexDigest` is idempotent over the hex spelling, so a caller may ask with either framing — the
+ * `sha256/<base64url>` a decision carries or the 64 hex an A2A session carries. The hostname is
+ * the evidence hostname, which is also the SPIFFE trust domain (architecture 1.2), so the two
+ * callers that hold a SPIFFE id rather than a pack entry can name the same peer.
+ */
+function keyOf(exchangeHash: string, peerHostname: string): string {
+  return `${hexDigest(exchangeHash)}@${peerHostname}`;
+}
+
 /** One round this node put to a peer: the scope it presented and the document it presented it for. */
 interface PresentedExchange {
   readonly chain: PassportChain;
@@ -591,5 +615,9 @@ function transportReason(what: string, cause: unknown): string {
 
 const UNKNOWN_HASH = `sha256/${'A'.repeat(43)}`;
 
-/** How many presented exchanges one node keeps. Exchanges are few and short-lived. */
+/**
+ * How many presented rounds one node keeps — one per exchange **and peer**, since that is what an
+ * entry is. Exchanges are few and short-lived, and a pass asks every laboratory the pack names, so
+ * the bound is spent a pack at a time rather than an exchange at a time.
+ */
 const PRESENTED_CHAIN_LIMIT = 64;

@@ -1,5 +1,6 @@
 import { SESSION_HEADER } from '@cohort-agent/gate';
 import { SPAN } from '@cohort-agent/receipts';
+import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
@@ -250,6 +251,45 @@ describe('three peers, three outcomes', () => {
         .named(SPAN.handshakePolicyEvaluate)
         .filter((span) => span.attributes.side === 'responder');
       expect(responderEvaluations).toHaveLength(0);
+    });
+  });
+
+  /**
+   * One pass, three laboratories, and the chain the Clinic still holds for each of them.
+   *
+   * The `LabRequest` that opens the data leg carries the chain its responder admitted, and the
+   * Clinic reads it back out of the handshake by exchange **and peer**. Keyed on the exchange
+   * alone it could not be read back at all: the proposal is one document for every laboratory of a
+   * pass, so each handshake overwrote the one before it and every peer's lookup answered with the
+   * last one's passport — a token addressed to another laboratory's workload (SUP-1399).
+   */
+  describe('what the Clinic holds after a pass', () => {
+    it('answers each laboratory with the passport addressed to that laboratory', async () => {
+      const clinic = cohort.peer('clinic');
+      // The pass the driver makes, in pack order: Lab A admits, Lab B counter-proposes and is
+      // refused by the Clinic's own ceiling, Lab C is blocked at its digest.
+      const [labA, labB, labC] = [await propose('lab-a'), await propose('lab-b'), await propose('lab-c')];
+      expect([labA.outcome, labB.outcome, labC.outcome]).toEqual(['ADMITTED', 'DECLINED', 'BLOCKED']);
+
+      // One question, so one hash: Lab A's and Lab C's decisions name it, and Lab B's first round
+      // was put under it before the counter-proposal raised it.
+      const hash = labA.exchangeHash;
+      expect(labC.exchangeHash).toBe(hash);
+
+      // Each entry is the passport this node issued for that peer's workload, and the two are
+      // different tokens. Decoded here because `aud` is the whole point: a passport is addressed to
+      // the SVID of the deployment that was just attested (ADR-005 item 1).
+      const audienceFor = (hostname: string): string | undefined => {
+        const chain = clinic.handshake.presentedChain(hash, hostname);
+        const leaf = chain?.at(-1);
+        return leaf === undefined ? undefined : String(decodeJwt(leaf).aud);
+      };
+      expect(audienceFor(cohort.peer('lab-a').hostname)).toBe(cohort.peer('lab-a').svid);
+      expect(audienceFor(cohort.peer('lab-b').hostname)).toBe(cohort.peer('lab-b').svid);
+
+      // And Lab C has no entry at all: it was refused at the digest, so nothing was issued for it
+      // and nothing is sendable to it — the fail-closed direction.
+      expect(clinic.handshake.presentedChain(hash, cohort.peer('lab-c').hostname)).toBeUndefined();
     });
   });
 
