@@ -380,3 +380,196 @@ served — and an action that happens somewhere else is exactly that.
 Two props changed meaning rather than shape: `proposeNote` / `downloadNote` / `rerunNote` no
 longer *disable* an action, they *replace* it. A screen given no note still draws the design's own
 buttons, which is what the stories show.
+
+## The operator console (SUP-1389)
+
+Denis ruled on 2026-12-31 that the console stops recording proposals and becomes a real operator
+product: a person signs in with their organization's identity provider, holds one of three roles,
+and what they apply is signed by the node and written as a receipt. The architecture is
+`docs/adr/ADR-010-operator-console.md`; this section is the design of the screens it implies, and
+the artefact is the code under `src/components/operator`, the copy in `src/copy/operator.ts` and the
+stories beside each component.
+
+Everything here is **fixture-driven and beside the running application**. `src/app/*` is untouched:
+the screens that are filmed today keep working, and nothing visible changes in a deployment until
+Denis has agreed to the design and SUP-1391 wires it.
+
+### The one sentence the whole surface rests on
+
+> **Applied by *who* · signed by the node.**
+
+ADR-010 §2.6 fixes it, and `src/copy/wording.spec.ts` fails the build if any string in
+`src/copy/operator.ts` or `src/copy/product.ts` drifts back towards "signed by the officer". The
+list it enforces is ADR-008's plus ADR-010's four additions, and the test walks the **values** of
+the copy trees rather than the files, so the prose that explains each banned phrase can contain it.
+
+The distinction the test is narrow about is worth stating, because it is the whole chain of custody:
+the officer's own key *does* sign the organization pack and the policy set inside it, out of band,
+and that set is generation 0. What may never be said is that an officer signed a set **this console
+applied** — the node signed that one, inside the perimeter, on an authorized request, and the
+receipt binds the two. So "the set the officer signed" is allowed and "signed by the officer" is
+not.
+
+### Sign-in, the header, and the three roles
+
+| Screen | What it is |
+|---|---|
+| `SignInScreen` | What the console is for, the way in, and what stays public. The public half is not a courtesy: the proofs, the receipts and `verify` need no sign-in by design, and a login page that implied otherwise would be the product's first screen contradicting the product. |
+| `SignedInAs` | The header strip: name, provider, role as a **word**. Three roles in three tints is a legend a reader has to learn; the word fits in the space the tint would have taken. |
+| `WhoAmI` | The whole of `whoami` as a panel, including the subject hash and the sentence that says a published receipt carries that hash and no name. |
+| `SessionBanner` | A session running out, or out. Keycloak's access tokens live five minutes and the dashboard refreshes silently while it can — what a person has to be told is the moment it stops, and that their draft is not lost. |
+| `StepUpNote` | ADR-010 §6's ten-minute `auth_time` rule, as a panel where the apply would be, naming how long ago they actually authenticated. |
+
+**Four sign-in failures, four screens**, because a person can act on each and it is a different
+person each time: no role (an officer grants it in the provider), provider unreachable (nobody —
+it is the node's own connection), token rejected (the deployment's issuer settings disagree with
+the provider's), and **no provider at all**, which is not a failure but the pack flow ADR-010 §7.4
+keeps. That last one is the only state whose action is a link, to the read-only console this
+deployment correctly serves.
+
+**The nav does not change with the role.** Every role may read every page, so a nav that hid pages
+would hide readable things from somebody allowed to read them. What changes with the role is which
+controls the page inside draws, and SUP-1344's rule is unchanged: a control a role may not use is
+not rendered as a working button, and `RoleNote` stands where it would have been, naming the role
+the reader actually has. What the nav still hides is a page this deployment does not serve.
+
+### The boundary, from draft to signed
+
+Nine stages in one component, because they are one screen — the officer never leaves the page the
+sentence is on, and only the aside beside it changes:
+
+`applied` → `draft` → `review` → `signing` → `signed`, with `invalid` (the schema check refused it),
+`refused` (expired / stale / failed), `advanced` (the Cedar text edited directly through the same
+compile), and `unrecognised` (ADR-010 Q19).
+
+Four decisions in it are worth keeping:
+
+1. **The confirmation is the page, not a dialog.** The thing being confirmed is the diff, and a
+   modal that covers the diff asks the question with the answer hidden behind it — the officer ends
+   up pressing the second button on the strength of having pressed the first. `review` is therefore
+   the page itself: the sentence as it will read, the compiled set beside it, both hashes, what it
+   closes for peers, whose authority the receipt carries, and one filled button under all of it.
+2. **The diff is not green and red.** `docs/visual-language.md` spends green, amber and red on the
+   three outcomes and nothing else, and this diff sits on a console where a peer's outcome is drawn
+   in exactly those three. The marks are structural instead and survive grayscale and the camera: a
+   `+` or `−` in its own gutter, a left rule, the added line at full weight on a raised surface, the
+   removed line struck through in the faint tone. Each carries its state as screen-reader text.
+3. **No hash where there is none.** The node compiles, *then* validates, *then* hashes (§2.2), so a
+   set that failed the schema check has no meaning hash and `HashChange` draws nothing to the right
+   of the arrow. A placeholder would be a number no peer will ever see.
+4. **A set the sentence cannot describe is never rewritten** (Q19). A console that reshaped a
+   hand-written rule into its own template would produce a sentence that is true of a set nobody
+   signed — the one failure on this surface an auditor could not catch. There is no sentence, the
+   Cedar is beside it in full, and the way to change it is the way it was written.
+
+The **change history** is the other half of "applied, not proposed": one row per generation, read
+from the `boundary.applied` receipts, as ADR-010 §2.6's line in table form — *when · who · what
+moved · meaning hash old → new*. The hash column carries **both** halves, which is what makes the
+chain readable down the column: this row's previous hash is the row below it, to generation 0,
+which is the set in the pack. A rollback is a new generation whose meaning is an older one; nothing
+is ever rewound.
+
+### Peers, sessions, data sources, organization
+
+- **Peers** — hostname, fetch, decision. Two of the four checks are answered by the fetch; the
+  third is this organization's own decision and is what the button is for; the fourth happens
+  between two enclaves at the handshake and cannot happen on a console. The last two stay `pending`
+  — the existing rule is that a check which never ran is neutral and never red, and the rule this
+  screen adds is that it is never green either. The checks are the Session Room's own component and
+  its own four names. **This console cannot pin a cloud root** (ADR-010 item 6): a host whose
+  evidence chains to an unpinned root is not approvable, the reason is on the frame, and the
+  signed pinned-root document is imported beside it rather than discovered from a refusal.
+- **Sessions** — the template offers only what the applied sentence permits, with k inside the
+  passport's own floor and ceiling, and states the bound on the label rather than enforcing it
+  silently. The list is the read-only console's own `SessionsList`, unchanged; what this release
+  changes is that there are many rows, which is a story and not a design.
+- **Agent settings** — one page, two owners (§5.2): the endpoint is a trust decision and an
+  officer's, the sampling is an operator's. The model credential is **set or not set**, never its
+  value, at any role, in any state.
+- **Data sources** — the records server is a container of this Pod and is not a setting; what an
+  operator binds is the dataset. Its attribute classes and its synthetic flag are attributes of the
+  signed entity set, so they are read-only here with a link to the editor, and a dataset the set
+  does not declare cannot be bound at all. The synthetic flag says its consequence in words: a
+  dataset reported as real carries no marker, and the first session after that is a session about
+  people.
+- **Organization** — name, identity provider, the people list (**informational**, and it says so:
+  authority is the role claim, and granting the officer role happens in the provider's admin
+  console, which is a link out), the signing key with its retired predecessors, three exports, the
+  import, and **the recovery story as one paragraph on the screen**. That last one is on the page
+  rather than in a runbook because it is the first question an operator asks about an application
+  holding signed state, and an answer they have to go and find is an answer they will assume.
+
+### Destructive actions are two steps, not red
+
+Revoke, stop and rotate take something away, and every convention outside this product would paint
+them red. They are not red here: colour on these screens means an outcome, and a red `Revoke` beside
+a red `BLOCKED` would teach a reader that it means two things. What guards them is stronger than a
+tint and works in grayscale — each is **two steps**, and the second is a sentence saying what the
+first will do. `Action`'s `undo` tone is the shape the first step takes, named so a grep for
+destructive actions finds them.
+
+### The new receipt types
+
+Span names are ADR-010's, not the shorter spellings SUP-1389's description used: one record covers
+approving **and** revoking a peer, one covers every settings section including the data source, and
+the key rotation is `key.rotated`. A sentence per *outcome* would have been three sentences for a
+span whose attributes say which it was.
+
+| This issue asked for | ADR-010's record | Sentence in `product.ts` |
+|---|---|---|
+| `boundary.applied` | `boundary.applied` | An officer applied a new boundary, and the node signed it |
+| `peer.approved`, `peer.revoked` | `peers.applied` | An officer changed who may ask, and the node signed it |
+| `settings.applied`, `source.bound` | `settings.applied` | A setting was changed, and the node signed it |
+| `session.started`, `session.stopped` | the same, plus `session.closed` | …started with signed parameters / stopped by an operator / an agreement was closed |
+| `organization.key.rotated` | `key.rotated` | The organization’s signing key was rotated |
+| — | `console.initialised`, `state.restored`, `set.imported` | the three start-up and recovery records of §3 |
+
+They get a group of their own in the Receipts view — **What this organization applied** — because
+they are the only receipts on that screen a *person* is behind; every other row is something the
+protocol did, and a reader looking for "who changed the rule" should not have to read "everything
+else this node wrote". `policy.loaded` deliberately stays where it is: a node saying which set it
+started with is not a person applying one.
+
+### Hand-off — for SUP-1391 and the rest of stage 2
+
+Every component below is driven by props only and holds no state. The endpoint column is the
+ADR-010 appendix row the screen reads or writes.
+
+| Component | File | Props | Endpoint |
+|---|---|---|---|
+| `SignInScreen` | `components/operator/SignInScreen.tsx` | `organizationName`, `provider`, `state`, `verifyHref?`, `consoleHref?` | `GET /internal/console/identity-provider` (public on loopback); `/auth/login`, `/auth/callback`, `/auth/logout` |
+| `ConsoleShell`, `ConsoleMain`, `PageHead` | `components/operator/ConsoleShell.tsx` | `identity`, `organizationName`, `evidenceDigest?`, `active`, `hrefs` | `GET /internal/console/whoami` |
+| `SignedInAs`, `WhoAmI`, `SessionBanner`, `StepUpNote`, `RoleBadge` | `components/operator/SignedInAs.tsx` | `identity` | `GET /internal/console/whoami` |
+| `Action`, `ActionLink`, `RoleNote`, `Confirm` | `components/operator/Action.tsx` | `tone`, `size`; `note` + `role`; `title`/`note`/`confirm`/`cancel`/`busy` | — |
+| `BoundaryPage` | `components/operator/BoundaryPage.tsx` | `identity`, `slots`, `draft?`, `preview?`, `source`, `appliedBy`, `appliedWhen?`, `issuer?`, `appliedHash`, `generation`, `anchored?`, `cedarText?`, `openSlot?`, `stage`, `refusal`, `receiptSpanId?`, `receiptHref?`, `historyHref?` | `GET /internal/console/boundary`; `POST /internal/console/boundary/apply` |
+| `DraftSentence` | `components/operator/DraftSentence.tsx` | `slots: DraftSlot[]`, `openSlot?` | — (the draft never leaves the browser until it is compiled) |
+| `CedarPreview`, `HashChange`, `ValidationFailure` | `components/operator/CedarPreview.tsx` | `lines: CedarLine[]`; `now`, `next?`; `message?` | the compile half of `POST …/boundary/apply` |
+| `HistoryPage` | `components/operator/HistoryPage.tsx` | `identity`, `generations`, `receiptHrefs?` | `GET /internal/console/ledger`, filtered to `boundary.applied` |
+| `PeersPage` | `components/operator/PeersPage.tsx` | `identity`, `approved`, `evidence?`, `revoking?`, `stage`, `hostname?`, `boundaryHref?` | `GET /internal/console/peers`; `POST …/peers/inspect`; `POST …/peers/apply` |
+| `SessionsPage` | `components/operator/SessionsPage.tsx` | `identity`, `sessions`, `template?`, `stage`, `running?`, `sessionHrefs?`, `roomHref?`, `boundaryHref?` | `GET /internal/console/sessions`; `POST …/sessions`; `POST …/sessions/<id>/stop` |
+| `AgentSettingsPage` | `components/operator/AgentSettings.tsx` | `identity`, `settings` | `GET /internal/console/settings`; `POST …/settings/apply` (`model.endpoint`, `model.sampling`) |
+| `SourcesPage` | `components/operator/SourcesPage.tsx` | `identity`, `server`, `datasets`, `stage`, `boundaryHref?` | `GET /internal/console/data-sources`; `POST …/settings/apply` (`data.source`) |
+| `OrganizationPage` | `components/operator/OrganizationPage.tsx` | `identity`, `organization`, `stage` | `GET /internal/console/settings`; `POST …/settings/apply` (`organization`, `identityProvider`); `POST …/keys/rotate`; `GET …/export`; `POST …/import` |
+
+The logic, and it is tested rather than reviewed:
+
+| Function | File | What it decides |
+|---|---|---|
+| `may`, `requiredRole` | `lib/operator.ts` | ADR-010 §1.4's table as **one** ladder. The node is the only enforcement point; this is the convenience derived from `whoami`, and a convenience that drifts from the enforcement point draws a button the node answers 403 to. `operator.spec.ts` asserts the ladder, the officer/operator split on the agent settings, that a viewer may nothing whatever is added to the table, and that `requiredRole` names the floor. |
+| `sessionStateOf`, `stepUpNeeded` | `lib/operator.ts` | five minutes to the warning, zero to expired; ten minutes of `auth_time` for an officer write, and **never** a step-up offered to somebody who may not do the thing at all. |
+| `checksOfEvidence` | `lib/operator.ts` | which of the four checks a public fetch can answer: two, ever. |
+| `draftOf`, `isChanged`, `movedOf` | `lib/boundary-draft.ts` | which slots moved, and the §2.6 line. A value set back to the applied one is not a change — an apply that changed nothing would still be a generation, a signature and a receipt. |
+| `cedarDiffOf`, `diffCountOf` | `lib/boundary-draft.ts` | which lines of the compiled text differ from the applied one. A longest-common-subsequence diff, because a set that gained a policy shifts every line after it and a positional comparison would report the rest of the file as changed on the one screen where the diff is what is being applied. |
+
+**What this deliberately does not do**, and why:
+
+- **It does not wire anything.** No node changes, no routes, no session middleware; `src/app/*` is
+  untouched and the filmed screens are the filmed screens. SUP-1391 does the OIDC half.
+- **It does not compile Cedar or compute a hash in the browser.** Both are the node's (§2.2). The
+  screen marks the difference between two texts the node served, which is presentation.
+- **It does not redraw the Overview.** The standards table and the contextual chips are SUP-1387's,
+  and a second design of the same page would make that review about the wrong thing.
+- **It does not design four-eyes approval.** ADR-010 Q20 defers it past stage 2.
+- **No new tokens.** Every surface here is composed from the set `globals.css` already has; the
+  contrast gate still reports 130 pairs passing, and there was no colour to add that would not have
+  been a second meaning for one of the three outcomes.

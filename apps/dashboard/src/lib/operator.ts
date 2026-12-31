@@ -1,0 +1,328 @@
+/**
+ * The state the operator console is drawn from (SUP-1389, design of record
+ * ADR-010).
+ *
+ * Types, plus the four pure functions that decide something no component may
+ * decide for itself. Every value here is served by the node — the applied
+ * boundary, the generations it has signed, the evidence it fetched from a host,
+ * the dataset it is bound to — or comes out of the person's own token. Nothing in
+ * this file is computed in the browser that the node would have had to sign, and
+ * nothing in it is a second copy of a fact the node holds.
+ *
+ * ## The one thing this file is the authority on
+ *
+ * **What a role may do.** ADR-010 §1.2 is explicit that the node is the only
+ * enforcement point and that the console's role-aware rendering is "a convenience
+ * derived from `GET /internal/console/whoami`, never a control". That is exactly
+ * why it lives in one table here: a convenience that drifts from the enforcement
+ * point draws a button the node will answer 403 to, which is the same dead
+ * control SUP-1344 removed, re-introduced with a role on it.
+ */
+
+import { CHECK_ORDER, type CheckState } from '@/lib/room';
+
+export type Role = 'officer' | 'operator' | 'viewer';
+
+/**
+ * The three roles as a ladder, which is what ADR-010 §1.4's table says: an
+ * operator may everything a viewer may, an officer everything an operator may.
+ *
+ * A ladder rather than three independent sets, because the table is written that
+ * way and because the node's 403 names **the role a path needs** — one value per
+ * capability, which only makes sense if the roles are ordered.
+ */
+const RANK: Record<Role, number> = { viewer: 0, operator: 1, officer: 2 };
+
+/**
+ * The role each write needs, straight off ADR-010 §1.4 and the appendix's table.
+ *
+ * Read is missing from this table on purpose: every role reads every screen, so
+ * there is no capability for it and no screen has to ask.
+ */
+export const REQUIRED = {
+  /** `POST /internal/console/boundary/apply`. */
+  'boundary.apply': 'officer',
+  /** `POST /internal/console/peers/inspect` and `…/peers/apply`. */
+  'peers.apply': 'officer',
+  /** `POST /internal/console/sessions` and `…/<id>/stop`. */
+  'sessions.run': 'operator',
+  /** `settings.section: data.source`. */
+  'data.source': 'operator',
+  /** `settings.section: model.sampling`. */
+  'model.sampling': 'operator',
+  /** `settings.section: model.endpoint` — a trust decision, so an officer's. */
+  'model.endpoint': 'officer',
+  /** `settings.section: organization`, the officers list and the identity provider. */
+  organization: 'officer',
+  /** `POST /internal/console/keys/rotate`. */
+  'keys.rotate': 'officer',
+  /** `GET /internal/console/export` of the receipts alone. */
+  'export.receipts': 'operator',
+  /** `GET /internal/console/export` of the signed set and the state archive. */
+  'export.state': 'officer',
+  /** `POST /internal/console/import`. */
+  'import.set': 'officer',
+} as const satisfies Record<string, Role>;
+
+export type Capability = keyof typeof REQUIRED;
+
+/** The role a capability needs — the value the node's own 403 names. */
+export function requiredRole(capability: Capability): Role {
+  return REQUIRED[capability];
+}
+
+export function may(role: Role, capability: Capability): boolean {
+  return RANK[role] >= RANK[REQUIRED[capability]];
+}
+
+/** Who is signed in, and on whose authority. */
+export interface Identity {
+  /**
+   * The display name out of the session, never out of a receipt.
+   *
+   * ADR-010 §2.6: a receipt carries `actor.subject_hash` and no name, so the name
+   * on screen comes from the dashboard's own session and the node's private
+   * store. A screen that read it off a published receipt would be reading a field
+   * that is deliberately not there.
+   */
+  name: string;
+  role: Role;
+  /** The identity provider's display name, as the signed pack names it. */
+  provider: string;
+  /** `actor.subject_hash` — what the receipt of this person's change carries. */
+  subjectHash: string;
+  /**
+   * How long ago this person actually authenticated, in minutes.
+   *
+   * `auth_time`, not `iat`: ADR-010 §6 requires it inside ten minutes for an
+   * officer write, and a silently refreshed token moves `iat` without anybody
+   * having proved anything again.
+   */
+  authenticatedMinutesAgo: number;
+  /** Minutes until the access token expires. Negative once it has. */
+  expiresInMinutes: number;
+}
+
+/** How much of a session is left, as the header and the banner read it. */
+export type SessionState = 'active' | 'expiring' | 'expired';
+
+/** Under five minutes left is a session a person should be warned about. */
+const EXPIRING_WITHIN_MINUTES = 5;
+
+export function sessionStateOf(identity: Identity): SessionState {
+  if (identity.expiresInMinutes <= 0) return 'expired';
+  return identity.expiresInMinutes <= EXPIRING_WITHIN_MINUTES ? 'expiring' : 'active';
+}
+
+/** ADR-010 §6: an officer write needs an authentication no older than this. */
+const STEP_UP_AFTER_MINUTES = 10;
+
+/**
+ * Whether this person has to authenticate again before the node will sign.
+ *
+ * Only for an officer write, and only on `auth_time`: the node re-checks it on
+ * the apply, so a console that did not ask first would let an officer compose a
+ * whole change and meet the refusal at the one moment it costs the most. A role
+ * that cannot do the thing at all is not "stepping up" — it is the wrong person,
+ * and `may` is what says so.
+ */
+export function stepUpNeeded(identity: Identity, capability: Capability): boolean {
+  if (REQUIRED[capability] !== 'officer') return false;
+  if (!may(identity.role, capability)) return false;
+  return identity.authenticatedMinutesAgo > STEP_UP_AFTER_MINUTES;
+}
+
+/** One slot of the sentence while it is being edited. */
+export interface DraftSlot {
+  id: string;
+  value: string;
+  effect: 'permit' | 'forbid';
+  /** The Cedar rule the value comes out of, as the node named it. */
+  source: string;
+  /** The values this policy template defines. A slot with none is not editable. */
+  choices?: readonly string[];
+  /** This slot differs from the applied set. */
+  changed?: boolean;
+  /** What the applied set has in this slot, when this one differs from it. */
+  previous?: string;
+}
+
+/** A line of the compiled set, as the preview marks it. */
+export interface CedarLine {
+  text: string;
+  state?: 'added' | 'removed';
+}
+
+/**
+ * What the node compiled out of a draft, validated, with the hash it would have.
+ *
+ * `validation` is cedar-wasm's answer, not ours: ADR-010 §2.2 has the node
+ * compile, validate against the schema and compute the meaning hash in that
+ * order, so a draft that does not validate has no hash and the screen must not
+ * draw one. `hashNext` is therefore optional and absent exactly when
+ * `validation` failed.
+ */
+export interface BoundaryPreview {
+  lines: readonly CedarLine[];
+  /** The hash this node is running now. */
+  hashNow: string;
+  /** The hash the compiled set would have. The node's, never computed here. */
+  hashNext?: string;
+  /** What the validator said. `ok` is the only state that can be applied. */
+  validation: 'ok' | 'failed';
+  /** The validator's own message, rendered verbatim where it failed. */
+  validationMessage?: string;
+}
+
+/**
+ * One generation of the boundary, as the change history renders it.
+ *
+ * Every field is an attribute of the generation's own `boundary.applied` record
+ * (ADR-010 §2.3) except `who`, which comes from the private store (§3.3): the
+ * published receipt carries `actor.subject_hash` and no name, and this screen is
+ * the one place allowed to resolve the two.
+ */
+export interface BoundaryGeneration {
+  /** `change.generation`. Monotonic, append-only. */
+  generation: number;
+  /** `policy.hash`. */
+  hash: string;
+  /** `policy.previous_hash`. Absent on generation 0, which the pack anchored. */
+  previousHash?: string;
+  /** The display name behind `actor.subject_hash`, or the hash where there is none. */
+  who: string;
+  /** `actor.role` — which role authorized it. */
+  role: Role;
+  /** `idp.issuer`, as the signed pack's display name for it. */
+  issuer?: string;
+  when: string;
+  /** What moved, in the sentence's own words: `smallest group 10 → 25`. */
+  moved: string;
+  /** The `boundary.applied` span id. `This change is receipt <span id>`. */
+  receiptSpanId?: string;
+  /** Generation 0: signed by the officer key out of band, not by the node. */
+  anchored?: boolean;
+  current?: boolean;
+}
+
+/**
+ * What a host said about itself when the console asked it.
+ *
+ * A fetch is a public request to a well-known endpoint over a pinned channel
+ * (`POST /internal/console/peers/inspect`): it answers what the host is running
+ * and what its own proof says, and it cannot answer either of the two checks that
+ * are not about the host alone.
+ */
+export interface PeerEvidence {
+  hostname: string;
+  /** The organization name in its own identity document. */
+  name: string;
+  cloud: string;
+  /** The digest of the version it is running. */
+  versionDigest: string;
+  /** The meaning hash of its boundary, as its own status page serves it. */
+  boundaryHash: string;
+  evidenceFresh: boolean;
+  hardwareGenuine: boolean;
+  /** Whether this node already has the cloud root its evidence chains to. */
+  rootPinned: boolean;
+}
+
+/**
+ * The four checks, as a *fetch* can answer them.
+ *
+ * Only the first two are about the host by itself. The third is this
+ * organization's own decision and has not been taken yet; the fourth happens
+ * between two enclaves at the handshake and cannot happen here at all. Both stay
+ * `pending` — the design's rule is that a check which never ran is neutral and
+ * never red, and the rule this release adds is that it is never green either.
+ */
+export function checksOfEvidence(evidence: PeerEvidence): CheckState[] {
+  return CHECK_ORDER.map((id) => {
+    if (id === 'evidence') return evidence.evidenceFresh ? 'pass' : 'fail';
+    if (id === 'chain') return evidence.hardwareGenuine && evidence.rootPinned ? 'pass' : 'fail';
+    return 'pending';
+  });
+}
+
+/** A peer this organization has approved, as the applied trust carries it. */
+export interface ApprovedPeer {
+  name: string;
+  hostname: string;
+  cloud: string;
+  versionDigest: string;
+  /** The display name behind the `peers.applied` record's `actor.subject_hash`. */
+  approvedBy: string;
+  approvedWhen: string;
+  /** The `peers.applied` span id this approval was written by. */
+  receiptSpanId?: string;
+}
+
+/**
+ * The parameters a session is started with (`POST /internal/console/sessions`).
+ *
+ * Every option is one the applied boundary permits and the passport scope
+ * bounds: ADR-010 §5.1 has the node mint the id and sign the parameters, so a
+ * form that offered a value outside them would be a form whose submit is a 422.
+ */
+export interface SessionTemplate {
+  /** `context.outputKind`. */
+  outputKind: string;
+  outputKinds: readonly string[];
+  classes: readonly { id: string; selected: boolean; declared: boolean }[];
+  /** `context.minSampleSize`, within the passport's own floor and ceiling. */
+  minimum: number;
+  /** The passport scope this session would act under: k is bounded by it. */
+  kMin: number;
+  kMax: number;
+  peers: readonly { name: string; hostname: string; selected: boolean; approved: boolean }[];
+}
+
+/** One dataset the records server lists over MCP (`records.listDatasets`). */
+export interface Dataset {
+  datasetId: string;
+  /** Whether the signed entity set declares a `Cohort::Dataset` for it. */
+  declaredInBoundary: boolean;
+  attributeClasses: readonly string[];
+  synthetic: boolean;
+  bound?: boolean;
+}
+
+/** The agent's own settings, split by who may change which half. */
+export interface AgentSettings {
+  /** Officer: the endpoint, its pinned root and its approved digest. */
+  endpoint: string;
+  endpointDigest: string;
+  model: string;
+  /** Operator: sampling. */
+  temperature: string;
+  topP: string;
+  seed: string;
+  /** The Router key: set or not set. Never shown, at any role. */
+  apiKeySet: boolean;
+}
+
+/** The organization itself, as the signed settings and the token carry it. */
+export interface OrganizationState {
+  displayName: string;
+  provider: {
+    /** The display name the signed pack gives the issuer. */
+    name: string;
+    issuer: string;
+    clientId: string;
+    /** The JSON pointer the roles are read from (`trust.identityProvider.roleClaim`). */
+    roleClaim: string;
+    /** The provider's own approved digest, where §6 pins one. */
+    evidenceDigest?: string;
+    /** Where the provider's own admin console is, for brokering and role grants. */
+    adminHref?: string;
+  };
+  /** Informational: authority comes from the role claim, never from this list. */
+  people: readonly { name: string; role: Role }[];
+  /** The organization signing key: `kid` and when it came into use. */
+  key: { kid: string; since: string };
+  /** Retired signing keys, which old documents still verify under. */
+  retiredKeys: readonly { kid: string; retired: string }[];
+  /** The newest generation on the state claim. */
+  generation: number;
+}

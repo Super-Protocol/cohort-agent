@@ -293,6 +293,32 @@ export const product = {
       'agent.tool.call': 'The agent read its own records',
       'agent.model.call': 'The agent called the model',
       'agent.conclusion': 'The agent reached a conclusion',
+      /**
+       * The receipts of the operator console (SUP-1389, ADR-010 §2.3 and §3.8).
+       *
+       * Every change a person applies is one of these, and each is published
+       * under the organization's own ledger as well as in the session it
+       * happened during — which is why they get a sentence here like every other
+       * span: the rail of a session a boundary changed during has to be able to
+       * say so in the same words the Receipts screen does.
+       *
+       * The span names are ADR-010's, not the issue's shorter spellings: one
+       * record covers approving *and* revoking a peer (`peers.applied`), one
+       * covers every settings section including the data source
+       * (`settings.applied`), and the key rotation is `key.rotated`. A sentence
+       * per *outcome* rather than per record would have been three sentences for
+       * a span whose attributes say which it was.
+       */
+      'boundary.applied': 'An officer applied a new boundary, and the node signed it',
+      'peers.applied': 'An officer changed who may ask, and the node signed it',
+      'settings.applied': 'A setting was changed, and the node signed it',
+      'session.started': 'A session was started with signed parameters',
+      'session.stopped': 'The session was stopped by an operator',
+      'session.closed': 'An agreement was closed and the peer will handshake again',
+      'key.rotated': 'The organization\u2019s signing key was rotated',
+      'console.initialised': 'The console started from the set and the peers in the signed pack',
+      'state.restored': 'The applied state was restored and its chain was checked',
+      'set.imported': 'A signed archive of this organization was imported',
     } as Record<string, string>,
     /** What has not happened yet, one line per act still ahead. */
     ahead: {
@@ -569,6 +595,15 @@ export const product = {
       agent: 'The agent, inside the perimeter',
       sealed: 'The sealed exchange',
       crossed: 'What crossed',
+      /**
+       * The changes a person applied, which did not exist before SUP-1389.
+       *
+       * Their own group rather than the last one, because they are the only
+       * receipts on this screen a *person* is behind: every other row is
+       * something the protocol did. A reader looking for "who changed the rule"
+       * should not have to read "everything else this node wrote".
+       */
+      applied: 'What this organization applied',
       other: 'Everything else this node wrote',
     } as Record<string, string>,
     /**

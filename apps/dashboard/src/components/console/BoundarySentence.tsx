@@ -15,28 +15,42 @@ import type { BoundarySlot } from '@/lib/room';
  * Slots are rendered as controls because they are editable in the product: a
  * change produces a new signed pack, which is the console's one write path.
  */
-const slot = cva('mx-0.5 inline-flex items-center gap-2 rounded-[0.625rem] border px-3 py-1 font-semibold', {
-  variants: {
-    effect: {
-      permit: 'border-primary-border bg-primary-surface text-primary',
-      forbid: 'border-blocked-border bg-blocked-surface text-blocked',
+export const slotStyle = cva(
+  'mx-0.5 inline-flex items-center gap-2 rounded-[0.625rem] border px-3 py-1 font-semibold',
+  {
+    variants: {
+      effect: {
+        permit: 'border-primary-border bg-primary-surface text-primary',
+        forbid: 'border-blocked-border bg-blocked-surface text-blocked',
+      },
     },
+    defaultVariants: { effect: 'permit' },
   },
-  defaultVariants: { effect: 'permit' },
-});
+);
 
 export function BoundarySentence({
   slots,
   editable = true,
+  renderSlot,
   className,
 }: {
   slots: readonly BoundarySlot[];
   /** A boundary a reader may not change is still a boundary they must read. */
   editable?: boolean;
+  /**
+   * How each slot is drawn, where the default is not enough.
+   *
+   * The sentence itself — which words surround the slots, and in what order —
+   * exists in this one file and must go on existing in one file: the operator
+   * console of SUP-1377 edits the same sentence, and a second copy of it would
+   * be a second boundary to keep in step with the signed set. So the draft passes
+   * its own slot renderer and reads the sentence from here (`DraftSentence`).
+   */
+  renderSlot?: (slot: BoundarySlot | undefined, id: string) => React.ReactNode;
   className?: string;
 }) {
   const find = (id: string) => slots.find((candidate) => candidate.id === id);
-  const permit = (id: string) => <Slot slot={find(id)} editable={editable} />;
+  const permit = (id: string) => (renderSlot ? renderSlot(find(id), id) : <Slot slot={find(id)} editable={editable} />);
 
   return (
     <div className={cn('rounded-xl border border-border bg-surface-1 p-6', className)}>
@@ -61,15 +75,15 @@ function Slot({ slot: value, editable }: { slot?: BoundarySlot; editable: boolea
       <span className="sr-only"> ({value.source})</span>
     </>
   );
-  if (!editable) return <span className={slot({ effect: value.effect })}>{content}</span>;
+  if (!editable) return <span className={slotStyle({ effect: value.effect })}>{content}</span>;
   return (
-    <button type="button" className={slot({ effect: value.effect })} title={value.source}>
+    <button type="button" className={slotStyle({ effect: value.effect })} title={value.source}>
       {content}
     </button>
   );
 }
 
-function Caret() {
+export function Caret() {
   return (
     <svg width="9" height="6" viewBox="0 0 10 6" aria-hidden="true" className="opacity-70">
       <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />

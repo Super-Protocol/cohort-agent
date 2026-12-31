@@ -52,9 +52,27 @@ describe('actGroupOf', () => {
     expect(actGroupOf('egress.message')).toBe('crossed');
   });
 
+  /**
+   * The ten records of the operator console (SUP-1389, ADR-010 §3.8): their own
+   * group, because they are the only receipts a *person* is behind.
+   */
+  it('groups what a person applied under its own heading', () => {
+    expect(actGroupOf('boundary.applied')).toBe('applied');
+    expect(actGroupOf('peers.applied')).toBe('applied');
+    expect(actGroupOf('settings.applied')).toBe('applied');
+    expect(actGroupOf('session.started')).toBe('applied');
+    expect(actGroupOf('session.closed')).toBe('applied');
+    expect(actGroupOf('key.rotated')).toBe('applied');
+    expect(actGroupOf('console.initialised')).toBe('applied');
+    expect(actGroupOf('state.restored')).toBe('applied');
+    expect(actGroupOf('set.imported')).toBe('applied');
+  });
+
   /** A span this release has never seen is filed, never dropped. */
   it('files a span it does not know rather than losing it', () => {
     expect(actGroupOf('agent.rehearsal')).toBe('agent');
+    /* A node saying which set it started with is not a person applying one, so
+       it stays where it has always been (SUP-1389). */
     expect(actGroupOf('policy.loaded')).toBe('other');
     expect(actGroupOf('something.new')).toBe('other');
   });
