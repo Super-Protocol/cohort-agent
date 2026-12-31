@@ -131,6 +131,41 @@ describe('reading the board from the nodes', () => {
     expect(read).toEqual({ unavailable: 'unreachable' });
   });
 
+  /**
+   * A refusal is not an absence (CTO review of PR #97).
+   *
+   * These three used to be the same answer — `null`, then "node unreachable" — so
+   * an account holding only `default-roles-<realm>` was told the node was down
+   * while the node was answering, about that very account. They are three
+   * different sentences in front of the door and the reason has to survive the
+   * read to reach them.
+   */
+  describe('a node that refuses this session rather than failing to answer', () => {
+    it('reports the role the provider never granted, by the node’s own reason', async () => {
+      const refused = answering({
+        '/internal/session': { status: 403, body: { status: 'forbidden', reason: 'no-role' } },
+      });
+
+      await expect(readBoard(config, refused)).rejects.toMatchObject({ name: 'NodeRefused', refusal: 'no-role' });
+    });
+
+    it('reports a token it would not accept as rejected, not as no role', async () => {
+      const refused = answering({
+        '/internal/session': { status: 401, body: { status: 'unauthorized', reason: 'expired' } },
+      });
+
+      await expect(readBoard(config, refused)).rejects.toMatchObject({ name: 'NodeRefused', refusal: 'rejected' });
+    });
+
+    it('reports a 403 it cannot read a reason out of as rejected', async () => {
+      // The honest default: a refusal nobody can parse is not one to tell somebody
+      // to go and ask an officer about.
+      const refused = answering({ '/internal/session': { status: 403, body: { status: 'forbidden' } } });
+
+      await expect(readBoard(config, refused)).rejects.toMatchObject({ refusal: 'rejected' });
+    });
+  });
+
   it('refuses a document that does not match the published schema', async () => {
     const read = await readBoard(
       config,

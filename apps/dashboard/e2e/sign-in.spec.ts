@@ -175,6 +175,97 @@ describe('signing in to the operator console', () => {
     });
   });
 
+  /**
+   * The most common thing SUP-1384 will meet, and the one the first version of
+   * this got wrong (CTO review of PR #97).
+   *
+   * A Keycloak account that holds only `default-roles-<realm>` signs in
+   * perfectly: the provider issues a token, the dashboard keeps a session, and the
+   * node verifies that token and answers 403 `no-role`. Every read behind the
+   * screens then failed, and the reader was told **the node was unreachable** —
+   * about a node that was answering, and about a problem only an officer in the
+   * identity provider can fix. The `noRole` screen existed and nothing reached it.
+   */
+  describe('an account the provider signed in and the node has no role for', () => {
+    it('is sent to the screen that names the provider, not to "node unreachable"', async () => {
+      await signOut();
+      idp.signInAs({ roles: [], name: 'N. Orole' });
+      await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('link', { name: fill(operator.signIn.action, { provider: 'Clinic identity' }) }).click();
+
+      // The sign-in itself succeeds — this browser holds a session — and the
+      // screen behind it has nothing on it, so the stream reports the node's own
+      // reason and the browser goes back to the door.
+      await page.waitForURL(/\/sign-in\?state=noRole/, { timeout: 30_000 });
+      await page
+        .getByText(fill(operator.signIn.errors.noRole.title, { provider: 'Clinic identity' }), { exact: true })
+        .waitFor({ timeout: 15_000 });
+    });
+
+    it('is never told the node is unreachable', async () => {
+      await signOut();
+      idp.signInAs({ roles: [] });
+      await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('link', { name: fill(operator.signIn.action, { provider: 'Clinic identity' }) }).click();
+      await page.waitForURL(/\/sign-in/, { timeout: 30_000 });
+
+      await expect(page.getByText(product.state.unreachable, { exact: true }).count()).resolves.toBe(0);
+    });
+
+    it('is told the same thing by the node itself, which is the enforcement point', async () => {
+      await signOut();
+      idp.signInAs({ roles: [] });
+      await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('link', { name: fill(operator.signIn.action, { provider: 'Clinic identity' }) }).click();
+      await page.waitForURL(/\/sign-in/, { timeout: 30_000 });
+
+      const who = await page.request.get(`${stand.url}/api/whoami`);
+      expect(who.status()).toBe(403);
+      await expect(who.json()).resolves.toMatchObject({ reason: 'no-role' });
+    });
+  });
+
+  /**
+   * Login CSRF, which `state` alone does not stop (RFC 6749 §10.12; CTO review of
+   * PR #97).
+   *
+   * The attacker's browser starts the sign-in and finishes it at the provider;
+   * the victim's browser is handed the resulting callback URL. Without the
+   * binding cookie the victim is signed in as the attacker.
+   */
+  it('refuses a finished callback URL opened by a browser that did not start it', async () => {
+    await signOut();
+    const attacker = await browser.newContext();
+    const attackerPage = await attacker.newPage();
+    try {
+      idp.signInAs({ roles: ['officer'], preferredUsername: 'attacker' });
+      // The attacker's own sign-in, completed: this is the URL they would send.
+      let callback = '';
+      attackerPage.on('request', (request) => {
+        const url = request.url();
+        if (url.startsWith(`${stand.url}/auth/callback`)) callback = url;
+      });
+      await attackerPage.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
+      await attackerPage
+        .getByRole('link', { name: fill(operator.signIn.action, { provider: 'Clinic identity' }) })
+        .click();
+      await attackerPage.waitForURL((url) => !url.pathname.startsWith('/sign-in'), { timeout: 30_000 });
+      expect(callback).toContain('/auth/callback?');
+
+      // The victim's browser opens it. It has the `state` and the code; what it
+      // does not have is the cookie the authorization request was issued with.
+      await page.goto(callback, { waitUntil: 'domcontentloaded' });
+
+      await page.waitForURL(/\/sign-in\?state=rejected/, { timeout: 30_000 });
+      const session = (await context.cookies(stand.url)).find((c) => c.name === 'cohort_console_session');
+      expect(session?.value ?? '').toBe('');
+      // And nobody is signed in on this browser, as the node sees it.
+      expect((await page.request.get(`${stand.url}/api/whoami`)).status()).toBe(401);
+    } finally {
+      await attacker.close();
+    }
+  });
+
   describe('the four screens in front of the door', () => {
     it('says the provider did not answer, rather than blaming the token', async () => {
       await signOut();

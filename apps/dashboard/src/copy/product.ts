@@ -755,6 +755,19 @@ export const product = {
      */
     signedOut: 'Your session has ended',
     signedOutNote: 'Taking you back to the sign-in page. Nothing is shown here without one.',
+    /**
+     * The node verified the token and the account holds none of the three roles
+     * (ADR-010 §1.2), or refused the token outright.
+     *
+     * Both are said here for the moment before the browser reaches the sign-in
+     * page, which is where each gets its own screen and its own next step. What
+     * they must not say is "node unreachable": the node answered, and it answered
+     * about the person.
+     */
+    noRole: 'Your account has no role here',
+    noRoleNote: 'The node answered, and it has no role for this account. Taking you to the sign-in page.',
+    rejected: 'The node rejected that token',
+    rejectedNote: 'The node answered and would not accept this session. Taking you to the sign-in page.',
     retry: 'Try again',
   },
 } as const;

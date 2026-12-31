@@ -69,6 +69,14 @@ A pack with no `identityProvider` is a deployment with no door, which is what
 every `0.1.8` deployment is: the console reads the boundary and records
 proposals, and a change is a new policy set you sign out of band.
 
+One consequence worth knowing before you read the Pod's mounts: since `0.2.0`
+the **pack Secret is mounted into the dashboard container too**, because that
+container is the OIDC client and the client secret travels in the pack. It
+therefore also has the Router key on disk, as the other three containers do. All
+four are the same Pod and the same perimeter — ADR-008 already treats a
+compromise of any of them as "approved code or not" — but a reader counting which
+containers can see `credentials` should count four, not three.
+
 Three things about the provider are worth checking before you sign the pack,
 because each of them breaks in a way that reads as something else:
 

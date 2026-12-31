@@ -130,6 +130,59 @@ describe('the access token the node verifies', () => {
     expect(await unreachable.verify(await idp.token())).toEqual({ ok: false, refusal: 'provider-unreachable' });
   });
 
+  /**
+   * The case the discovery test above does **not** cover (CTO review of PR #97).
+   *
+   * Once discovery has succeeded its result is cached for the life of the
+   * process, and the key set is fetched later, from inside `jwtVerify`, whenever
+   * a token arrives with a `kid` the cache does not hold. A provider that has
+   * gone away by then fails *there*, and `jose` reports it as a raw
+   * `TypeError: fetch failed` with no code — which landed in the default branch
+   * and was answered as `malformed`: a 401 telling a person their deployment's
+   * issuer settings disagree with the provider, for an outage. On a realm that was
+   * restarted or restored, the unknown `kid` and the outage arrive together.
+   */
+  it('reports a provider that goes away after discovery as unreachable, not as a bad token', async () => {
+    const provider = await startIdentityProvider();
+    const validator = new TokenValidator(provider.pack, { jwksCooldownMs: 0 });
+
+    // Discovery and the first key set, both cached from here on.
+    expect((await validator.verify(await provider.token({ roles: ['viewer'] }))).ok).toBe(true);
+
+    // The realm is restored under the same issuer with new keys, and is down at
+    // the moment a token signed by one of them arrives.
+    await provider.rotate();
+    const rotated = await provider.token({ roles: ['officer'] });
+    await provider.close();
+
+    expect(await validator.verify(rotated)).toEqual({ ok: false, refusal: 'provider-unreachable' });
+  });
+
+  it('reports a key set the provider answers with a status for as unreachable', async () => {
+    // The other half of the same case: the issuer is up and its key set is not.
+    // `jose` raises `ERR_JOSE_GENERIC` for a non-200 there, which is as far from
+    // "this token is malformed" as the fetch failure is.
+    const provider = await startIdentityProvider();
+    try {
+      const refusing: typeof fetch = async (input, init) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.endsWith('/protocol/openid-connect/certs')) return new Response('nope', { status: 503 });
+        return await fetch(input, init);
+      };
+      const validator = new TokenValidator(provider.pack, { fetch: refusing, jwksCooldownMs: 0 });
+
+      expect(await validator.verify(await provider.token({ roles: ['viewer'] }))).toEqual({
+        ok: false,
+        refusal: 'provider-unreachable',
+      });
+      // And the injected fetch is the one the key set went through, which is the
+      // point of passing it to `jose` rather than only to discovery.
+      expect(provider.jwksFetches).toBe(0);
+    } finally {
+      await provider.close();
+    }
+  });
+
   it('refuses a provider whose discovery document names a different issuer', async () => {
     // The pack says one issuer and the document says another: a provider that
     // disagrees with the signed pack about who it is has nothing more to say.

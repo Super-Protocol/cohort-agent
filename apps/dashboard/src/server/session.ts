@@ -11,7 +11,7 @@ import {
   refreshTokens,
   type TokenSet,
 } from './oidc';
-import { SESSION_COOKIE } from './session-cookie';
+import { PENDING_COOKIE, SESSION_COOKIE } from './session-cookie';
 
 /**
  * The server-side session: where the tokens live, which is not the browser
@@ -48,6 +48,20 @@ interface PendingSignIn {
   readonly nonce: string;
   readonly codeVerifier: string;
   readonly next: string;
+  /**
+   * What the browser that started this request has to present to redeem it.
+   *
+   * The other half of the `state`, and the half an attacker cannot hand over:
+   * `state` travels through the provider and back in a URL, so a callback URL
+   * completed with an attacker's own account is a URL anybody can be given. PKCE
+   * does not help — the verifier is server-side under the same `state` — so
+   * without this the victim's browser receives a session as the attacker (RFC
+   * 6749 §10.12 and the OAuth 2.0 security BCP; CTO review of PR #97).
+   *
+   * It is sent to the browser as an `HttpOnly` cookie, so the script that would
+   * read it cannot, and the URL never carries it.
+   */
+  readonly browser: string;
   readonly startedAt: number;
 }
 
@@ -70,22 +84,53 @@ const REFRESH_MARGIN_MS = 30_000;
 const sessions = new Map<string, ConsoleSession>();
 const pending = new Map<string, PendingSignIn>();
 
-export function rememberPendingSignIn(request: Omit<PendingSignIn, 'startedAt'>): void {
+/**
+ * One refresh in flight per session, shared by whoever asks next.
+ *
+ * The product stream's tick and the `whoami` poll both resolve the session, and
+ * both can find the same access token about to expire in the same second. Two
+ * calls then go out with one refresh token — which Keycloak's default tolerates
+ * and a realm with "Revoke Refresh Token" on does not: the second call is refused
+ * as a replay, this file deletes the session, and the person is signed out while
+ * everything was working (CTO review of PR #97). The realms SUP-1378 deployed
+ * have single-use refresh tokens, so this is the realm the console will actually
+ * meet.
+ */
+const refreshing = new Map<string, Promise<ConsoleSession | null>>();
+
+/**
+ * Keep one authorization request, and return the value its browser must bring
+ * back.
+ *
+ * The caller sets that value as a cookie; nothing else ever sees it.
+ */
+export function rememberPendingSignIn(request: Omit<PendingSignIn, 'startedAt' | 'browser'>): string {
   sweep();
-  pending.set(request.state, { ...request, startedAt: Date.now() });
+  const browser = randomToken();
+  pending.set(request.state, { ...request, browser, startedAt: Date.now() });
+  return browser;
 }
 
 /**
- * Take the request this `state` belongs to, once.
+ * Take the request this `state` belongs to, once, and only for the browser that
+ * started it.
  *
- * Once, because a `state` that could be redeemed twice is a `state` that no
- * longer binds a callback to the browser that started it.
+ * Once, because a `state` that could be redeemed twice is a `state` that binds
+ * nothing. And only for that browser, because `state` alone is a value that
+ * travelled through a URL: the cookie is what says the callback arrived in the
+ * user agent that made the authorization request.
+ *
+ * The entry is removed whichever way this goes. A callback that failed the
+ * binding check has burned its `state`, which is the right outcome — the
+ * authorization code in that URL was issued for somebody else's sign-in and the
+ * browser holding it should start its own.
  */
-export function takePendingSignIn(state: string | null): PendingSignIn | undefined {
+export function takePendingSignIn(state: string | null, browser: string | undefined): PendingSignIn | undefined {
   if (state === null) return undefined;
   const found = pending.get(state);
   pending.delete(state);
   if (found === undefined || Date.now() - found.startedAt > PENDING_TTL_MS) return undefined;
+  if (browser === undefined || browser !== found.browser) return undefined;
   return found;
 }
 
@@ -107,6 +152,7 @@ export function endSession(id: string | undefined): ConsoleSession | undefined {
 export function forgetAllSessions(): void {
   sessions.clear();
   pending.clear();
+  refreshing.clear();
 }
 
 /**
@@ -146,23 +192,57 @@ export async function sessionContext(
     return { provider, session: existing, accessToken: existing.tokens.accessToken };
   }
 
-  const refreshToken = existing.tokens.refreshToken;
-  if (refreshToken === undefined) {
-    sessions.delete(existing.id);
-    return { provider, session: null };
-  }
+  const refreshed = await refreshOnce(existing, provider, config, fetcher);
+  if (refreshed === null) return { provider, session: null };
+  return { provider, session: refreshed, accessToken: refreshed.tokens.accessToken };
+}
+
+/**
+ * Refresh this session's tokens, or join the refresh already in flight for it.
+ *
+ * Single-flight per session id, which is the whole point: a refresh token the
+ * realm will accept only once has to be presented once, however many readers of
+ * this session notice at the same moment that it is about to expire. The product
+ * stream's tick and the `whoami` poll are exactly two such readers, and the
+ * realms SUP-1378 deployed have single-use refresh tokens — so without this the
+ * second call is refused as a replay, the session is dropped below, and a person
+ * is signed out while everything was working (CTO review of PR #97).
+ */
+async function refreshOnce(
+  session: ConsoleSession,
+  provider: IdentityProvider,
+  config: DashboardConfig,
+  fetcher: typeof fetch,
+): Promise<ConsoleSession | null> {
+  const inFlight = refreshing.get(session.id);
+  if (inFlight !== undefined) return await inFlight;
+
+  const attempt = (async (): Promise<ConsoleSession | null> => {
+    const refreshToken = session.tokens.refreshToken;
+    if (refreshToken === undefined) {
+      sessions.delete(session.id);
+      return null;
+    }
+    try {
+      const discovery = await discover(provider, fetcher);
+      const tokens = await refreshTokens(discovery, provider, { refreshToken, ...(await secretOf(config)) }, fetcher);
+      // The refreshed set keeps `auth_time`: nobody authenticated again, and an
+      // officer's step-up must not be satisfied by a refresh (§6).
+      const next: ConsoleSession = { ...session, tokens };
+      sessions.set(session.id, next);
+      return next;
+    } catch (cause) {
+      if (!(cause instanceof OidcError)) throw cause;
+      sessions.delete(session.id);
+      return null;
+    }
+  })();
+
+  refreshing.set(session.id, attempt);
   try {
-    const discovery = await discover(provider, fetcher);
-    const tokens = await refreshTokens(discovery, provider, { refreshToken, ...(await secretOf(config)) }, fetcher);
-    // The refreshed set keeps `auth_time`: nobody authenticated again, and an
-    // officer's step-up must not be satisfied by a refresh (§6).
-    const refreshed: ConsoleSession = { ...existing, tokens };
-    sessions.set(existing.id, refreshed);
-    return { provider, session: refreshed, accessToken: tokens.accessToken };
-  } catch (cause) {
-    if (!(cause instanceof OidcError)) throw cause;
-    sessions.delete(existing.id);
-    return { provider, session: null };
+    return await attempt;
+  } finally {
+    refreshing.delete(session.id);
   }
 }
 
@@ -178,7 +258,38 @@ export async function discoveryFor(provider: IdentityProvider, fetcher: typeof f
 }
 
 /** `Set-Cookie` for a session, and for ending one. */
-export { SESSION_COOKIE };
+export { PENDING_COOKIE, SESSION_COOKIE };
+
+/**
+ * The cookie that binds a callback to this browser.
+ *
+ * Scoped to `/auth` because that is the only place it is read, and ten minutes
+ * because that is how long a person spends on the provider's login page, second
+ * factor included. `SameSite=Lax` for the reason the session cookie is: the
+ * provider sends the browser back with a top-level GET, and a `Strict` cookie is
+ * not sent on one — the callback would have nothing to check against.
+ */
+export function pendingCookie(browser: string, config: DashboardConfig): string {
+  return [
+    `${PENDING_COOKIE}=${browser}`,
+    'Path=/auth',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(PENDING_TTL_MS / 1_000)}`,
+    ...(config.secureCookies === false ? [] : ['Secure']),
+  ].join('; ');
+}
+
+export function clearedPendingCookie(config: DashboardConfig): string {
+  return [
+    `${PENDING_COOKIE}=`,
+    'Path=/auth',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    ...(config.secureCookies === false ? [] : ['Secure']),
+  ].join('; ');
+}
 
 export function sessionCookie(id: string, config: DashboardConfig): string {
   return [

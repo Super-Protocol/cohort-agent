@@ -1,6 +1,6 @@
 import { loadDashboardConfig } from '@/server/config';
 import { authorizationRequest, OidcError, readIdentityProvider } from '@/server/oidc';
-import { discoveryFor, rememberPendingSignIn } from '@/server/session';
+import { discoveryFor, pendingCookie, rememberPendingSignIn } from '@/server/session';
 
 /**
  * The way in: an authorization request with PKCE, built on the server
@@ -18,6 +18,9 @@ import { discoveryFor, rememberPendingSignIn } from '@/server/session';
  * `?next=` is where to land afterwards, and it is **a path on this origin or
  * nothing**: an open redirect on a sign-in route is how a provider's own
  * credibility gets borrowed to send somebody somewhere else.
+ *
+ * It also sets the one cookie that makes the callback safe — see
+ * `PendingSignIn.browser` in `src/server/session.ts`.
  */
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -39,13 +42,20 @@ export async function GET(request: Request): Promise<Response> {
     const authorization = authorizationRequest(discovery, provider, config, {
       ...(parameters.get('prompt') === 'login' ? { prompt: 'login' as const } : {}),
     });
-    rememberPendingSignIn({
+    /* The browser binding: `state` travels through the provider in a URL, so the
+       callback has to prove it arrived in the user agent that started this
+       request. The cookie is that proof and is `HttpOnly`, so the script that
+       would read it cannot (RFC 6749 §10.12). */
+    const browser = rememberPendingSignIn({
       state: authorization.state,
       nonce: authorization.nonce,
       codeVerifier: authorization.codeVerifier,
       next: pathWithin(parameters.get('next')),
     });
-    return new Response(null, { status: 303, headers: { location: authorization.url } });
+    return new Response(null, {
+      status: 303,
+      headers: { location: authorization.url, 'set-cookie': pendingCookie(browser, config) },
+    });
   } catch (cause) {
     return signInWith(cause instanceof OidcError && cause.reason === 'unreachable' ? 'unreachable' : 'rejected');
   }

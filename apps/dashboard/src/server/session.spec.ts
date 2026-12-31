@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { DashboardConfig } from './config';
 import {
+  clearedPendingCookie,
   clearedSessionCookie,
   createSession,
   endSession,
   forgetAllSessions,
+  PENDING_COOKIE,
+  pendingCookie,
   rememberPendingSignIn,
   SESSION_COOKIE,
   sessionCookie,
@@ -40,18 +43,56 @@ beforeEach(() => {
 });
 
 describe('an authorization request in flight', () => {
-  it('is redeemed by its state exactly once', () => {
-    rememberPendingSignIn({ state: 's1', nonce: 'n1', codeVerifier: 'v1', next: '/console' });
+  it('is redeemed by its state exactly once, by the browser that started it', () => {
+    const browser = rememberPendingSignIn({ state: 's1', nonce: 'n1', codeVerifier: 'v1', next: '/console' });
 
-    expect(takePendingSignIn('s1')).toMatchObject({ nonce: 'n1', codeVerifier: 'v1', next: '/console' });
-    // A `state` that could be redeemed twice would stop binding a callback to
-    // the browser that started it.
-    expect(takePendingSignIn('s1')).toBeUndefined();
+    expect(takePendingSignIn('s1', browser)).toMatchObject({ nonce: 'n1', codeVerifier: 'v1', next: '/console' });
+    // A `state` that could be redeemed twice is a `state` that binds nothing.
+    expect(takePendingSignIn('s1', browser)).toBeUndefined();
   });
 
-  it('is unknown for a callback this browser never started', () => {
-    expect(takePendingSignIn('never-issued')).toBeUndefined();
-    expect(takePendingSignIn(null)).toBeUndefined();
+  it('is unknown for a state nobody here issued', () => {
+    expect(takePendingSignIn('never-issued', 'anything')).toBeUndefined();
+    expect(takePendingSignIn(null, 'anything')).toBeUndefined();
+  });
+
+  /**
+   * Login CSRF (RFC 6749 §10.12; CTO review of PR #97).
+   *
+   * The attack is not a stolen code: it is a **finished** callback URL. An
+   * attacker starts a sign-in on this console, completes it at the provider with
+   * their own account, and sends the victim the resulting
+   * `/auth/callback?code=…&state=…`. Without a browser binding the victim's
+   * browser redeems it and is signed in as the attacker — every change the victim
+   * then makes is recorded against the attacker's subject hash, and every record
+   * the victim reads is the attacker's organization's. PKCE does not help,
+   * because the verifier is server-side under the same `state`.
+   */
+  it('refuses a callback from a browser that did not start the request', () => {
+    rememberPendingSignIn({ state: 's2', nonce: 'n2', codeVerifier: 'v2', next: '/console' });
+
+    // The victim's browser has the URL, so it has the `state`, and it has no
+    // cookie for it — or one from a sign-in of its own.
+    expect(takePendingSignIn('s2', undefined)).toBeUndefined();
+    expect(takePendingSignIn('s2', 'a-binding-from-another-sign-in')).toBeUndefined();
+  });
+
+  it('burns the state even when the binding fails, so a second attempt has nothing', () => {
+    const browser = rememberPendingSignIn({ state: 's3', nonce: 'n3', codeVerifier: 'v3', next: '/' });
+
+    expect(takePendingSignIn('s3', 'wrong')).toBeUndefined();
+    /* The code in that URL was issued for somebody else's sign-in; the browser
+       holding it should start its own rather than be able to retry with the
+       cookie it eventually gets. */
+    expect(takePendingSignIn('s3', browser)).toBeUndefined();
+  });
+
+  it('gives every request a binding of its own', () => {
+    const first = rememberPendingSignIn({ state: 'a', nonce: 'n', codeVerifier: 'v', next: '/' });
+    const second = rememberPendingSignIn({ state: 'b', nonce: 'n', codeVerifier: 'v', next: '/' });
+
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(first).not.toBe(second);
   });
 });
 
@@ -102,5 +143,27 @@ describe('the cookie', () => {
     expect(header).toContain('Max-Age=0');
     expect(header).toContain('HttpOnly');
     expect(header).toContain('Path=/');
+  });
+
+  describe('the one that binds a callback to this browser', () => {
+    it('is HttpOnly, scoped to /auth and short-lived', () => {
+      const header = pendingCookie('a-binding', CONFIG);
+
+      expect(header).toContain(`${PENDING_COOKIE}=a-binding`);
+      expect(header).toContain('HttpOnly');
+      // Lax, because the provider sends the browser back with a top-level GET and
+      // a Strict cookie is not sent on one — the callback would have nothing to
+      // check against.
+      expect(header).toContain('SameSite=Lax');
+      expect(header).toContain('Path=/auth');
+      expect(header).toContain('Max-Age=600');
+    });
+
+    it('is cleared on the same path, or the next callback presents a stale one', () => {
+      const header = clearedPendingCookie(CONFIG);
+
+      expect(header).toContain('Max-Age=0');
+      expect(header).toContain('Path=/auth');
+    });
   });
 });

@@ -13,3 +13,14 @@
  * tokens are (`session.ts`).
  */
 export const SESSION_COOKIE = 'cohort_console_session';
+
+/**
+ * The cookie that binds a callback to the browser that started the sign-in.
+ *
+ * Separate from the session cookie because it has a different life: it is set at
+ * `/auth/login`, lives ten minutes, is scoped to `/auth`, and is cleared the
+ * moment the callback redeems it. Without it a `state` is a bearer value —
+ * anybody who can hand a victim a finished callback URL signs that victim in as
+ * themselves (RFC 6749 §10.12; CTO review of PR #97).
+ */
+export const PENDING_COOKIE = 'cohort_console_pending';

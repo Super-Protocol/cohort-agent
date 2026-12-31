@@ -1,6 +1,13 @@
 import { sha256OfText } from '@cohort-agent/peer-attestation';
 import { CONSOLE_ROLES, type ConsoleRole, type PackIdentityProvider } from '@cohort-agent/schemas';
-import { createRemoteJWKSet, decodeProtectedHeader, type JWTPayload, jwtVerify } from 'jose';
+import {
+  createRemoteJWKSet,
+  customFetch,
+  decodeProtectedHeader,
+  type FetchImplementation,
+  type JWTPayload,
+  jwtVerify,
+} from 'jose';
 
 import type { ConsoleActor } from './console-actor.js';
 
@@ -81,7 +88,7 @@ export class TokenValidator {
   readonly #provider: PackIdentityProvider;
   readonly #fetch: typeof fetch;
   readonly #cooldownMs: number;
-  #keys?: ReturnType<typeof createRemoteJWKSet>;
+  #keys?: KeySet;
   #discovery?: Promise<URL>;
 
   constructor(
@@ -112,7 +119,7 @@ export class TokenValidator {
   async verify(token: string | undefined): Promise<TokenVerdict> {
     if (token === undefined || token.trim() === '') return { ok: false, refusal: 'no-token' };
 
-    let jwks: ReturnType<typeof createRemoteJWKSet>;
+    let jwks: KeySet;
     try {
       jwks = await this.#jwks();
     } catch {
@@ -193,10 +200,33 @@ export class TokenValidator {
     return Array.isArray(audience) && audience.includes(expected);
   }
 
-  async #jwks(): Promise<ReturnType<typeof createRemoteJWKSet>> {
+  /**
+   * The issuer's key set, wrapped so that "the provider did not answer" stays
+   * distinguishable from "this token does not verify".
+   *
+   * `jose` resolves the key inside `jwtVerify`, so without the wrapper every
+   * failure of the fetch arrives at `refusalOf` looking like a bad token. The two
+   * refusals the resolver is allowed to make about the **token** pass through
+   * untouched — a `kid` the issuer does not publish, and a key set with two keys
+   * matching one header — and everything else is the issuer being unreadable.
+   */
+  async #jwks(): Promise<KeySet> {
     if (this.#discovery === undefined) this.#discovery = this.#discover();
     const uri = await this.#discovery;
-    if (this.#keys === undefined) this.#keys = createRemoteJWKSet(uri, { cooldownDuration: this.#cooldownMs });
+    if (this.#keys === undefined) {
+      // The injected `fetch`, so a suite that drives the key set drives the path
+      // the node actually takes to it.
+      const fetcher: FetchImplementation = (url, options) => this.#fetch(url, options);
+      const keys = createRemoteJWKSet(uri, { cooldownDuration: this.#cooldownMs, [customFetch]: fetcher });
+      this.#keys = Object.assign(async (...args: Parameters<KeySet>) => {
+        try {
+          return await keys(...args);
+        } catch (cause) {
+          if (TOKEN_SIDE_JWKS_CODES.has((cause as { code?: string }).code ?? '')) throw cause;
+          throw new JwksUnavailable(cause);
+        }
+      }, keys);
+    }
     return this.#keys;
   }
 
@@ -230,6 +260,44 @@ export class TokenValidator {
   }
 }
 
+/**
+ * The issuer did not answer when its key set was needed.
+ *
+ * Its own type because the key set is fetched **inside** `jwtVerify`, where a
+ * failure is indistinguishable from a bad token unless it is marked: `jose` 6
+ * lets a network failure in the resolver propagate as the raw `TypeError: fetch
+ * failed` with no `code`, and a non-200 as a `JOSEError` with
+ * `ERR_JOSE_GENERIC`. Both landed in `refusalOf`'s default branch and were
+ * reported as `malformed` — a 401 telling a person their deployment's issuer
+ * settings disagree with the provider, for an outage (CTO review of PR #97).
+ *
+ * The case is not the discovery path, which was already covered: it is the
+ * re-fetch `jose` makes when a token arrives with an unknown `kid`, or when the
+ * cached key set has aged past `cacheMaxAge`. On a realm that was restarted or
+ * restored, that is exactly when it happens.
+ */
+/**
+ * The resolver `jose` calls to turn a JWS header into a key.
+ *
+ * Named because this file wraps one: `jose` 6.1 types it inline on
+ * `createRemoteJWKSet`'s return and exports no name for it.
+ */
+type KeySet = ReturnType<typeof createRemoteJWKSet>;
+
+/**
+ * The two things the key set may conclude about a **token** rather than about the
+ * issuer: a `kid` it does not publish, and a key set in which two keys match one
+ * header. Everything else out of the resolver is the issuer being unreadable.
+ */
+const TOKEN_SIDE_JWKS_CODES = new Set(['ERR_JWKS_NO_MATCHING_KEY', 'ERR_JWKS_MULTIPLE_MATCHING_KEYS']);
+
+class JwksUnavailable extends Error {
+  constructor(cause: unknown) {
+    super(`the issuer's key set could not be read: ${(cause as Error)?.message ?? String(cause)}`);
+    this.name = 'JwksUnavailable';
+  }
+}
+
 /** ADR-010 §1.2: an officer's write needs an authentication inside ten minutes. */
 export function authenticationIsFresh(actor: ConsoleActor, now: Date = new Date()): boolean {
   if (actor.authTime === undefined) return false;
@@ -250,6 +318,7 @@ function nowSeconds(): number {
  * has run out.
  */
 function refusalOf(cause: unknown): TokenRefusal {
+  if (cause instanceof JwksUnavailable) return 'provider-unreachable';
   const code = (cause as { code?: string }).code;
   switch (code) {
     case 'ERR_JWT_EXPIRED':
