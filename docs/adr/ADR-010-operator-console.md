@@ -598,6 +598,28 @@ Two further corrections, both outside §4, were forced by writing the suite:
   start-up; it became a lie the moment an officer could approve or revoke at runtime. Every reader
   goes through `TrustStore.peers`, which is the section in force.
 
+#### 4b. Amendment from the implementation (SUP-1412, 2026-12-31)
+
+**The boundary an agreement was reached under is a pair, not the meaning hash.** §4.2 says the node
+drops every `AdmittedExchangeStore` entry "whose `policyHash` is not the new hash". That is one
+half of a fact. The officer's sentence compiles into the policies *and* into `entities.json`, and
+the `classes` slot lands only in the second — so an apply that narrows the attribute catalogue
+moves the entity store and leaves the meaning hash exactly where it was (SUP-1408's suite asserts
+that about the same apply, for the archive). Keyed on the meaning hash the closure saw equal hashes
+on both sides and closed nothing: an exchange admitted under three classes stayed in force after
+the officer took one out, a later message on that session was answered out of an agreement the
+boundary in force would refuse, and the preview screen's "this would close N agreements" showed 0 —
+true in the code and false in the meaning.
+
+An agreement therefore records both hashes, taken from the one `BoundaryEvaluation` that permitted
+it, and an apply closes the agreements whose **pair** differs from the pair in force. The
+alternative of keying on the applied generation number is simpler and closes agreements on an apply
+that changed nothing material — a summary edit moves the meaning hash and nothing a peer proposed
+depends on it — so the pair is what decides. The `session.closed` receipt a boundary change writes
+names `entities.previous_hash` and `entities.hash` beside the policy pair, because for a
+classes-only apply the policy pair is one hash written twice and a reader of the rail would have no
+fact on the record for why the agreement stopped existing.
+
 ### 5. Sessions, agent settings, data sources, organization settings, key rotation
 
 1. **A session is signed state.** `POST /internal/console/sessions` (operator) takes the
