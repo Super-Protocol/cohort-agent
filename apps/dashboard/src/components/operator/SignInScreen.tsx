@@ -3,7 +3,7 @@ import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { fill } from '@/lib/product/compose';
-import { Action, ActionLink } from './Action';
+import { Action, ActionLink, type ActionProps } from './Action';
 
 /**
  * The one screen in front of the door.
@@ -33,6 +33,7 @@ export function SignInScreen({
   organizationName,
   provider,
   state = 'idle',
+  signInHref,
   verifyHref,
   consoleHref,
   className,
@@ -41,6 +42,17 @@ export function SignInScreen({
   /** The provider's display name, as the signed pack names it. */
   provider: string;
   state?: SignInState;
+  /**
+   * Where the way in is — `/auth/login`, which redirects to the provider.
+   *
+   * A link and not a handler, because the authorization request is built on the
+   * server: the `state`, the `nonce` and the PKCE verifier are kept there, and a
+   * browser that composed the URL itself would be a browser holding half of the
+   * exchange (ADR-010 §1.1). Absent in the stories, where the screen is a screen
+   * and not a door, and absent on a deployment with no provider, where there is
+   * nothing to link to.
+   */
+  signInHref?: string;
   /** Where the public verify page is. Absent on a deployment that does not serve it. */
   verifyHref?: string;
   /** Where the read-only console is, for a deployment with no provider. */
@@ -71,13 +83,14 @@ export function SignInScreen({
                   <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                     {fill(operator.signIn.signedOutNote, { provider })}
                   </p>
-                  <Action tone="signing" size="lg" className="mt-4 w-full">
+                  <SignIn href={signInHref} tone="signing" size="lg" className="mt-4 w-full">
                     {operator.signIn.signedOutAction}
-                  </Action>
+                  </SignIn>
                 </>
               ) : (
                 <>
-                  <Action
+                  <SignIn
+                    href={state === 'signing' ? undefined : signInHref}
                     tone="signing"
                     size="lg"
                     className="w-full"
@@ -87,7 +100,7 @@ export function SignInScreen({
                     {state === 'signing'
                       ? fill(operator.signIn.signing, { provider })
                       : fill(operator.signIn.action, { provider })}
-                  </Action>
+                  </SignIn>
                   <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
                     {state === 'signing'
                       ? fill(operator.signIn.signingNote, { provider })
@@ -109,9 +122,12 @@ export function SignInScreen({
                   </ActionLink>
                 )
               ) : (
-                <Action tone="quiet" className="mt-4">
+                /* Every one of the three is "try this again", and trying it again
+                   is the same door: a provider that was unreachable may be up, and
+                   a token the node rejected is re-issued by signing in once more. */
+                <SignIn href={signInHref} tone="quiet" className="mt-4">
                   {error.action}
-                </Action>
+                </SignIn>
               )}
             </>
           )}
@@ -126,5 +142,45 @@ export function SignInScreen({
         <p className="text-xs text-muted-foreground">{product.app.syntheticTooltip}</p>
       </div>
     </div>
+  );
+}
+
+/**
+ * The way in, as a link where there is one and as the same shape where there is
+ * not.
+ *
+ * One component so that the sign-in button looks identical in the deployment and
+ * in the story that checks its contrast: a story has no server to redirect it, and
+ * a button that changed shape when it became a link would be a design checked in
+ * one state and shipped in the other.
+ */
+function SignIn({
+  href,
+  children,
+  tone,
+  size,
+  className,
+  disabled,
+  'aria-busy': busy,
+}: {
+  href?: string;
+  children: React.ReactNode;
+  tone?: ActionProps['tone'];
+  size?: ActionProps['size'];
+  className?: string;
+  disabled?: boolean;
+  'aria-busy'?: boolean | undefined;
+}): React.ReactElement {
+  if (href === undefined) {
+    return (
+      <Action tone={tone} size={size} className={className} disabled={disabled} aria-busy={busy}>
+        {children}
+      </Action>
+    );
+  }
+  return (
+    <ActionLink href={href} tone={tone} size={size} className={className}>
+      {children}
+    </ActionLink>
   );
 }

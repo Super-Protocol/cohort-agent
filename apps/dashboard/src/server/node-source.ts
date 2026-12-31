@@ -27,12 +27,17 @@ export type { BoardRead };
  * well-formed. A peer that cannot be read is left out, and its card with it —
  * the board shows the organizations it could actually read.
  */
-export async function readBoard(config: DashboardConfig, fetcher: typeof fetch = fetch): Promise<BoardRead> {
+export async function readBoard(
+  config: DashboardConfig,
+  fetcher: typeof fetch = fetch,
+  accessToken?: string,
+): Promise<BoardRead> {
   const own = await readDocument(
     new URL('/internal/session', config.nodeUrl),
     nodeSessionSchema.parse.bind(nodeSessionSchema),
     config,
     fetcher,
+    accessToken,
   );
   if (own === null) return { unavailable: 'unreachable' };
 
@@ -71,16 +76,30 @@ export async function readBoard(config: DashboardConfig, fetcher: typeof fetch =
  * the whole of the dashboard's error handling, and one spelling of it is what
  * keeps the two surfaces from disagreeing about what "the node did not answer"
  * means.
+ *
+ * A 401 or a 403 from the node is absent too, and that is the right reading here:
+ * the screen renders the absence of that one document, and whether the person
+ * should be at a sign-in page instead is decided once, by the session
+ * (`src/server/session.ts`), rather than by each of six reads.
  */
 export async function readDocument<T>(
   url: URL,
   parse: (value: unknown) => T,
   config: DashboardConfig,
   fetcher: typeof fetch,
+  accessToken?: string,
 ): Promise<T | null> {
   try {
     const response = await fetcher(url, {
-      headers: { accept: 'application/json' },
+      headers: {
+        accept: 'application/json',
+        /* The person's own authority, forwarded to the enforcement point
+           (ADR-010 §1.1). It travels on every read, including the ones a node
+           with no identity provider ignores: the dashboard does not decide which
+           routes need it, and a header the node has no use for is dropped by the
+           node rather than guessed at here. */
+        ...(accessToken === undefined ? {} : { authorization: `Bearer ${accessToken}` }),
+      },
       signal: AbortSignal.timeout(config.requestTimeoutMs),
       cache: 'no-store',
     });

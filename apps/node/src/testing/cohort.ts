@@ -28,6 +28,7 @@ import {
   type ExchangeRequest,
   type OrganizationPack,
   organizationPackSchema,
+  type PackIdentityProvider,
   type PackModel,
   type PassportChain,
 } from '@cohort-agent/schemas';
@@ -169,6 +170,19 @@ export interface CohortOptions {
    * option so the suites that assert on a single node keep their own ids.
    */
   readonly sessionId?: string;
+  /**
+   * Organization to the identity provider its signed pack names (ADR-010 §1.3).
+   *
+   * Absent for every organization by default, which is the deployment every suite
+   * but the console's own is about: a node whose pack names no provider enforces
+   * nothing on its loopback console and behaves exactly as it did before stage 2.
+   * A suite that wants the door stands up `startIdentityProvider` and names it
+   * here, and the provider then travels inside the officer's signature like any
+   * other trust decision.
+   */
+  readonly identityProviders?: Readonly<Record<string, PackIdentityProvider>>;
+  /** Organization to the OIDC client secret in its pack's unsigned `credentials`. */
+  readonly oidcClientSecrets?: Readonly<Record<string, string>>;
 }
 
 /** The `trust.modelEndpoint` half of a pack: what a verification needs. */
@@ -233,7 +247,12 @@ export class Cohort {
       if (pack === undefined || fake === undefined) throw new Error(`${organization} did not start`);
 
       const endpoint = options.modelEndpoints?.[organization];
-      const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint);
+      const identityProvider = options.identityProviders?.[organization] ?? null;
+      const oidcClientSecret = options.oidcClientSecrets?.[organization] ?? null;
+      const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint, {
+        identityProvider,
+        oidcClientSecret,
+      });
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
@@ -257,6 +276,8 @@ export class Cohort {
         sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
         modelApiKey: endpoint?.apiKey ?? null,
+        identityProvider,
+        oidcClientSecret,
         autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
       });
@@ -384,6 +405,10 @@ async function loadRunTrust(
   pack: OrganizationPack,
   fakes: Map<string, FakePeer>,
   endpoint?: { trust: PackModelEndpoint; model: PackModel; apiKey: string },
+  identity: { identityProvider: PackIdentityProvider | null; oidcClientSecret: string | null } = {
+    identityProvider: null,
+    oidcClientSecret: null,
+  },
 ): Promise<{ store: TrustStore; document: unknown }> {
   const officer = JSON.parse(
     readFileSync(join(repoRoot, 'policies', pack.organization, 'officer-key.demo.json'), 'utf8'),
@@ -435,6 +460,10 @@ async function loadRunTrust(
   const trust = {
     ...signed.trust,
     boundary: pack.trust.boundary,
+    // Inside the officer's signature, where ADR-010 §1.3 puts it: a suite that
+    // pointed a node at an issuer outside the signed section would be exercising
+    // a shape no deployment can have.
+    ...(identity.identityProvider === null ? {} : { identityProvider: identity.identityProvider }),
     ...(endpoint === undefined
       ? {}
       : {
@@ -455,7 +484,14 @@ async function loadRunTrust(
     ...signed,
     trust,
     trustSignature,
-    ...(endpoint === undefined ? {} : { credentials: { modelApiKey: endpoint.apiKey } }),
+    ...(endpoint === undefined && identity.oidcClientSecret === null
+      ? {}
+      : {
+          credentials: {
+            ...(endpoint === undefined ? {} : { modelApiKey: endpoint.apiKey }),
+            ...(identity.oidcClientSecret === null ? {} : { oidcClientSecret: identity.oidcClientSecret }),
+          },
+        }),
   };
   return {
     store: await TrustStore.load(document, { expectedOfficerKid: String(officer.kid) }),
@@ -489,6 +525,8 @@ async function startNode(args: {
   policyDirectory: string;
   model: PackModel | null;
   modelApiKey: string | null;
+  identityProvider: PackIdentityProvider | null;
+  oidcClientSecret: string | null;
   autostartDriver: boolean;
   signedReceipts: boolean;
   sessionId: string;
@@ -509,6 +547,8 @@ async function startNode(args: {
     receiptsDirectory: args.receiptsDirectory,
     model: args.model,
     modelApiKey: args.modelApiKey,
+    identityProvider: args.identityProvider,
+    oidcClientSecret: args.oidcClientSecret,
     recordsMcpUrl: args.recordsMcpUrl,
     datasetDirectory: args.datasetDirectory,
     study: null,

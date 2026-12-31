@@ -206,8 +206,27 @@ assert_contains "$out/dashboard.yaml" 'swarm.io/exclude-evidence-fields: "/spec/
 assert_absent "$out/dashboard.yaml" 'value: "https://pharma.conf-apps.example.test/public/status"' \
   "the board's peers are not a value in the Pod spec"
 assert_contains "$out/dashboard.yaml" 'key: dashboardPeerStatusUrls' "the board's peers come from the excluded ConfigMap"
-# The dashboard is still only a reader: the node's surface stays on loopback.
+# The dashboard's surface stays off the network either way: the node's loopback
+# routes are not in any Ingress, dashboard or not.
 assert_absent "$out/dashboard.yaml" '/internal' "no route to the node's internal surface, dashboard or not"
+
+# The OIDC half (ADR-010 §1.1, SUP-1379). The dashboard is the confidential
+# client, so it needs two things a read-only board did not: the origin a browser
+# reaches it on, for the redirect URI, and the pack the client secret travels in.
+assert_contains "$out/dashboard.yaml" 'key: dashboardPublicUrl' "the console's own origin comes from the excluded ConfigMap"
+assert_contains "$out/dashboard.yaml" 'dashboardPublicUrl: "https://clinic-board.conf-apps.example.test"' \
+  "the origin is the board hostname over https"
+if [ "$(grep -c 'mountPath: /etc/cohort/pack' "$out/dashboard.yaml")" -eq 4 ]; then
+  pass "the pack is mounted into all four containers, the dashboard included"
+else
+  fail "the pack is mounted into all four containers, the dashboard included"
+fi
+# The listing gains no identity-provider parameter: the issuer, the client and the
+# role claim are signed state inside the pack, and the form stays two hostnames
+# and one document (ADR-010 §1.3).
+for parameter in issuer clientId roleClaim identityProvider oidcClientSecret; do
+  assert_absent "$out/dashboard.yaml" "$parameter" "the render names no \`$parameter\` of its own"
+done
 
 # The pull secret is a deploy-time credential, not part of the listing.
 assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"

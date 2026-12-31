@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Cohort, type CohortOptions, type Peer } from '@cohort-agent/node/testing';
@@ -27,6 +29,8 @@ export interface Stand {
   viewer: Peer;
   /** The dashboard's base URL. */
   url: string;
+  /** Everything the server wrote, for a failure that is the server's and not the screen's. */
+  logs(): string;
   close(): Promise<void>;
 }
 
@@ -51,13 +55,51 @@ export interface StandOptions {
   subscribeTo: readonly string[];
   /** Hostnames in the order the organizations should appear on screen. */
   order?: readonly string[];
+  /**
+   * The console's own origin, and where the pack this container reads is.
+   *
+   * Both are what a deployment with an identity provider gets from the chart: the
+   * redirect URI is built from the first (`<publicUrl>/auth/callback`), and the
+   * OIDC client secret is read out of the second. A stand without a provider
+   * passes neither and behaves exactly as it did before stage 2.
+   *
+   * `publicUrl` is a port this process holds until the server takes it, which is
+   * why the stand resolves it rather than the caller: a redirect URI has to be the
+   * origin the server is actually listening on.
+   */
+  oidc?: {
+    /** Written as the pack this dashboard container reads, with the secret in it. */
+    clientSecret?: string;
+  };
+  /**
+   * The port the dashboard listens on, where the caller has to know it in advance.
+   *
+   * A provider registers the redirect URIs it will accept, so a suite that drives
+   * a real one has to know the console's origin before it imports the realm
+   * (`keycloak-sign-in.spec.ts`). Everything else lets the stand pick.
+   */
+  port?: number;
 }
 
 export async function startStand(options: StandOptions): Promise<Stand> {
   const cohort = await Cohort.start([...options.organizations], options.cohort);
   const viewer = cohort.peer(options.viewer ?? options.organizations[0] ?? '');
 
-  const port = await freePort();
+  const port = options.port ?? (await freePort());
+  const publicUrl = `http://127.0.0.1:${port}`;
+  let packFile: string | undefined;
+  if (options.oidc !== undefined) {
+    // The pack as the chart mounts it into this container, with the one field the
+    // dashboard reads out of it. Not the signed one: the node holds that, and
+    // this half is the unsigned `credentials` sibling (ADR-010 §1.3).
+    packFile = join(mkdtempSync(join(tmpdir(), 'cohort-dashboard-pack-')), 'pack.json');
+    writeFileSync(
+      packFile,
+      JSON.stringify({ credentials: { oidcClientSecret: options.oidc.clientSecret ?? '' } }),
+      'utf8',
+    );
+  }
+
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     PORT: String(port),
@@ -72,6 +114,16 @@ export async function startStand(options: StandOptions): Promise<Stand> {
     // The board is read every 250ms here rather than every second: a test that
     // drives five nodes should not spend most of its time waiting for a poll.
     COHORT_BOARD_POLL_MS: '250',
+    ...(options.oidc === undefined
+      ? {}
+      : {
+          COHORT_CONSOLE_PUBLIC_URL: publicUrl,
+          ...(packFile === undefined ? {} : { COHORT_PACK_FILE: packFile }),
+          /* There is no TLS over loopback, and a browser refuses to store a
+             `Secure` cookie from `http://` — so the suite would never hold a
+             session at all. The name is the awkward one on purpose. */
+          COHORT_INSECURE_COOKIES: 'true',
+        }),
   };
 
   const server = spawn('node', ['node_modules/next/dist/bin/next', 'start'], {
@@ -83,7 +135,7 @@ export async function startStand(options: StandOptions): Promise<Stand> {
   server.stdout?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
   server.stderr?.on('data', (chunk: Buffer) => logs.push(chunk.toString()));
 
-  const url = `http://127.0.0.1:${port}`;
+  const url = publicUrl;
   try {
     await waitForServer(url, server);
   } catch (cause) {
@@ -96,6 +148,7 @@ export async function startStand(options: StandOptions): Promise<Stand> {
     cohort,
     viewer,
     url,
+    logs: () => logs.join(''),
     async close(): Promise<void> {
       server.kill('SIGTERM');
       // A test may have stopped the cohort itself — taking the nodes away is how
@@ -114,7 +167,10 @@ async function waitForServer(url: string, server: { exitCode: number | null }): 
   while (Date.now() < deadline) {
     if (server.exitCode !== null) throw new Error(`the server exited with ${server.exitCode}`);
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      // `/api/healthz` and not `/`: the probe has to answer while nobody is
+      // signed in, which is exactly what the chart's probe needs of it too
+      // (ADR-010 §1.5 keeps it in front of the door).
+      const response = await fetch(`${url}/api/healthz`, { signal: AbortSignal.timeout(2_000) });
       if (response.ok) return;
     } catch {
       // Not listening yet.
@@ -125,7 +181,7 @@ async function waitForServer(url: string, server: { exitCode: number | null }): 
 }
 
 /** A port the operating system says is free, so two suites can run at once. */
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const probe = createServer();
     probe.once('error', fail);

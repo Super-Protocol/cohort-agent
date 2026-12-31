@@ -745,6 +745,16 @@ export const product = {
     loadingNote: 'The screen stays empty until the node answers. Nothing here is filled in from memory.',
     unreachable: 'Node unreachable',
     unreachableNote: 'Nothing is shown rather than something assumed. The last state is not kept.',
+    /**
+     * The session ended under an open screen (ADR-010 §1.5).
+     *
+     * Said for the moment between the stream reporting it and the browser
+     * arriving at the sign-in page, so a person who sees it sees a sentence about
+     * their session rather than "node unreachable" about a node that is answering
+     * perfectly well.
+     */
+    signedOut: 'Your session has ended',
+    signedOutNote: 'Taking you back to the sign-in page. Nothing is shown here without one.',
     retry: 'Try again',
   },
 } as const;

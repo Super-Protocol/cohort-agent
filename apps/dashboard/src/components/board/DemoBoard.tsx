@@ -8,6 +8,7 @@ import { PsiExchange } from '@/components/psi/PsiExchange';
 import { CohortResultCard } from '@/components/result/CohortResultCard';
 import { VerifyTerminal } from '@/components/verify/VerifyTerminal';
 import { copy } from '@/copy/dashboard';
+import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { BoardState } from '@/lib/session';
 import { TrustedChannel } from './TrustedChannel';
@@ -129,11 +130,15 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
 }
 
 /** Shown while the dashboard has no state yet. The board never invents one. */
-export function DemoBoardUnavailable({ reason }: { reason: 'loading' | 'unreachable' }) {
+export function DemoBoardUnavailable({ reason }: { reason: 'loading' | 'unreachable' | 'signed-out' }) {
   return (
     <div className="flex min-h-full flex-col items-start justify-center gap-2 bg-background px-8 py-16">
       <p className="text-xl font-semibold text-foreground">
-        {reason === 'loading' ? copy.common.loading : copy.common.unreachable}
+        {reason === 'loading'
+          ? copy.common.loading
+          : reason === 'signed-out'
+            ? product.state.signedOut
+            : copy.common.unreachable}
       </p>
       {reason === 'unreachable' ? (
         <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{copy.common.unreachableHint}</p>

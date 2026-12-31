@@ -454,3 +454,155 @@ export type PeerApprovalChangeRequest = z.infer<typeof peerApprovalChangeRequest
 export type ConsolePeers = z.infer<typeof consolePeersSchema>;
 export type SessionStartRequest = z.infer<typeof sessionStartRequestSchema>;
 export type SessionStart = z.infer<typeof sessionStartSchema>;
+
+/* ------------------------------------------------- console: identity and roles */
+
+/**
+ * The three roles, as the node reads them off a token and as the appendix of
+ * ADR-010 names them in every `requiredRole`.
+ *
+ * A ladder and not three independent sets: an `operator` may everything a
+ * `viewer` may and an `officer` everything an `operator` may (ADR-010 §1.4). The
+ * order of the literals is the order of the ladder, and `CONSOLE_ROLES` is what
+ * both the node's guard and the dashboard's rendering rank by, so that a
+ * convenience on screen cannot disagree with the enforcement point about which
+ * role outranks which.
+ */
+export const CONSOLE_ROLES = ['viewer', 'operator', 'officer'] as const;
+export const consoleRoleSchema = z.enum(CONSOLE_ROLES);
+export type ConsoleRole = z.infer<typeof consoleRoleSchema>;
+
+/**
+ * The identity provider an organization authorizes its changes through
+ * (ADR-010 §1.3).
+ *
+ * **Signed state, not a form field.** Who may authorize a change to an
+ * organization's boundary is a trust decision of the same class as which cloud
+ * roots are pinned, so this document lives inside the pack's signed `trust`
+ * section (`packages/schemas/src/policy-set.ts`) and nowhere else. The listing
+ * gains no identity-provider parameter. The node serves it back unchanged at
+ * `GET /internal/console/identity-provider`, which is the one console route that
+ * needs no token: a sign-in page has to be drawable before anybody is signed in.
+ *
+ * The client **secret** is not here. It is a credential, so it travels in the
+ * pack's unsigned `credentials` sibling, for the same reason the Router key does:
+ * the signed trust section is archived verbatim into the published session bundle
+ * (SUP-1296).
+ */
+export const identityProviderSchema = z
+  .object({
+    /**
+     * The issuer, exactly as the provider spells it in its own tokens.
+     *
+     * Compared to `iss` by equality and never by prefix, and discovery is read
+     * from `<issuer>/.well-known/openid-configuration`. Keycloak in development
+     * mode derives `iss` from the request's `Host` header, which is why ADR-010
+     * §6 requires the provider to run in production mode with `KC_HOSTNAME`
+     * fixed: an issuer that moves with the request cannot be pinned.
+     */
+    issuer: z.url(),
+    /** The confidential client the dashboard signs in as, and the token's `aud`. */
+    clientId: z.string().min(1).max(200),
+    /** What to call the provider on screen, as the officer named it. */
+    displayName: z.string().min(1).max(40),
+    /**
+     * Where the roles are in the token, as an RFC 6901 JSON pointer.
+     *
+     * A pointer rather than a claim name because providers disagree about the
+     * shape: Keycloak's realm roles are at `/realm_access/roles`, and the realms
+     * SUP-1378 deployed map them to a flat `/roles` as well. Whatever it points
+     * at must be an array of strings; anything else is a token with no role,
+     * which is a 403 and not a crash.
+     */
+    roleClaim: z
+      .string()
+      .regex(/^(\/[^/]+)+$/, 'must be a JSON pointer like /realm_access/roles')
+      .default('/realm_access/roles'),
+    /**
+     * Which name in that array means which role.
+     *
+     * Named here rather than assumed, because a realm that already has an
+     * `officer` role for something else must be able to say so. Every other name
+     * in the claim is ignored — Keycloak always ships `default-roles-<realm>`,
+     * `offline_access` and `uma_authorization`, and a node that refused a token
+     * carrying them would refuse every token.
+     */
+    roles: z
+      .object({
+        officer: z.string().min(1).max(200),
+        operator: z.string().min(1).max(200),
+        viewer: z.string().min(1).max(200),
+      })
+      .strict()
+      .default({ officer: 'officer', operator: 'operator', viewer: 'viewer' }),
+    /**
+     * The claim the audience is read from.
+     *
+     * `aud` by default, which is what the realms SUP-1378 deployed set through an
+     * audience mapper. `azp` is accepted only where the pack says so, for a
+     * provider that cannot be made to put an audience on an access token at all
+     * (ADR-010 §1.2).
+     */
+    audienceClaim: z.enum(['aud', 'azp']).default('aud'),
+    /**
+     * The provider's own Deployment Evidence, where the organization pins it
+     * (ADR-010 §6).
+     *
+     * Optional, and its absence is a fact a reader is told rather than a default
+     * that hides: a change authorized through an unpinned provider is recorded
+     * with no `idp.evidence_digest`, and `verify` prints "identity provider: not
+     * attested" in the section of things it could not prove. Checking it against
+     * the running provider is SUP-1380's, with the applied receipts; this version
+     * carries it and records it.
+     */
+    evidence: z
+      .object({
+        hostname: hostnameSchema,
+        cloud: tokenSchema,
+        cloudBuild: tokenSchema,
+        digest: evidenceDigestSchema,
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/**
+ * `GET /internal/console/whoami` — the token this request arrived with, as the
+ * node read it.
+ *
+ * Everything on it is derived from the verified token and from the signed pack;
+ * nothing is taken from the dashboard. It is what the console's role-aware
+ * rendering is drawn from, which ADR-010 §1.2 is careful to call a convenience:
+ * the node refuses the request either way, and a screen that drew a control this
+ * answer says is out of reach would be drawing a control the node answers 403 to.
+ *
+ * `subjectHash` is what a receipt of this person's change carries —
+ * `sha256(iss + "|" + sub)` — and the display name is served beside it precisely
+ * so that a reader can see the published document holds the hash and not the
+ * name.
+ */
+export const whoamiSchema = z
+  .object({
+    /** `sha256(iss + "|" + sub)`, in this repository's one hash framing. */
+    subjectHash: sha256Schema,
+    role: consoleRoleSchema,
+    /**
+     * The name the token carried — `name`, else `preferred_username`.
+     *
+     * Absent on a token that carries neither, which is a provider's choice and
+     * not a fault: the subject hash is the identity this node acts on.
+     */
+    displayName: z.string().min(1).max(200).optional(),
+    /** `auth_time`, ISO 8601 UTC. When this person last actually authenticated. */
+    authTime: z.iso.datetime().optional(),
+    /** `exp` of the access token, ISO 8601 UTC. */
+    expiresAt: z.iso.datetime(),
+    /** The provider that issued it, as the signed pack names it. */
+    provider: z.string().min(1).max(40),
+    issuer: z.url(),
+  })
+  .strict();
+
+export type IdentityProvider = z.infer<typeof identityProviderSchema>;
+export type WhoAmI = z.infer<typeof whoamiSchema>;

@@ -58,7 +58,18 @@ export interface ProductState {
  * a node that goes away takes its screen with it rather than leaving the last
  * state up.
  */
-export type ProductRead = { product: ProductState } | { unavailable: 'unreachable' };
+export type ProductRead = { product: ProductState } | { unavailable: Unavailable };
+
+/**
+ * Why the screen has no state to render.
+ *
+ * `unreachable` is the node not answering. `signed-out` is this browser's session
+ * having ended — the access token expired and could not be refreshed, or somebody
+ * signed out in another tab — which ADR-010 §1.5 answers with the sign-in page
+ * and not with an error. They are two different facts and the screen does two
+ * different things with them, so they are two values and not one.
+ */
+export type Unavailable = 'unreachable' | 'signed-out';
 
 export type ProductSubscriptionOptions = Omit<StreamSubscriptionOptions<ProductRead>, 'unreachable'>;
 

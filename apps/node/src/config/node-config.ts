@@ -6,6 +6,7 @@ import {
   type OrganizationPack,
   organizationPackSchema,
   type PackBoundary,
+  type PackIdentityProvider,
   type PackModel,
 } from '@cohort-agent/schemas';
 
@@ -72,6 +73,32 @@ export interface NodeConfig {
    * node started with.
    */
   readonly modelApiKey: string | null;
+  /**
+   * The identity provider this organization authorizes console changes through,
+   * out of the signed pack, or `null`.
+   *
+   * In the pack and not in the environment for the reason every trust decision is
+   * (ADR-010 §1.3): who may authorize a change to this organization's boundary is
+   * of the same class as which cloud roots are pinned, and a deployment that
+   * could be pointed at another issuer by an environment variable would be a
+   * deployment whose officer signature decorates nothing. The listing gains no
+   * identity-provider parameter.
+   *
+   * `null` is the whole of ADR-009's product: no token is required on the console
+   * surface, the writes record proposals a human applies out of band, and the
+   * dashboard draws no door. That is what every deployment before stage 2 is.
+   */
+  readonly identityProvider: PackIdentityProvider | null;
+  /**
+   * The OIDC client secret, from the pack's unsigned `credentials` sibling.
+   *
+   * Read here so that a node refuses to start on a pack whose halves disagree,
+   * and used by nothing in this process: the **dashboard** is the confidential
+   * OIDC client and holds the secret, in its own container of this Pod, from the
+   * same mounted Secret. The node is the enforcement point and never the client,
+   * so it needs a public key set and nothing else.
+   */
+  readonly oidcClientSecret: string | null;
   /**
    * Where `records-mcp` answers, inside this Pod. `null` where the pack carries no
    * dataset pointer, which is every organization but the Clinic
@@ -182,6 +209,8 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
     modelApiKey: pack.credentials?.modelApiKey ?? null,
+    identityProvider: pack.trust.identityProvider ?? null,
+    oidcClientSecret: pack.credentials?.oidcClientSecret ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
     datasetDirectory: datasetDirectoryOf(env, pack.trust.boundary.datasetId ?? null),
     study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,

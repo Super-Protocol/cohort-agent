@@ -26,8 +26,12 @@ import { readVerifyReport } from './verify-report';
  * that one thing — an empty rail, a console with no sentence, a receipts view
  * with no verdict — and never as an unreachable node.
  */
-export async function readProduct(config: DashboardConfig, fetcher: typeof fetch = fetch): Promise<ProductRead> {
-  const board = await readBoard(config, fetcher);
+export async function readProduct(
+  config: DashboardConfig,
+  fetcher: typeof fetch = fetch,
+  accessToken?: string,
+): Promise<ProductRead> {
+  const board = await readBoard(config, fetcher, accessToken);
   if ('unavailable' in board) return board;
 
   const [receipts, boundary, peers, sessions, bundle, verify] = await Promise.all([
@@ -36,24 +40,28 @@ export async function readProduct(config: DashboardConfig, fetcher: typeof fetch
       sessionReceiptStreamSchema.parse.bind(sessionReceiptStreamSchema),
       config,
       fetcher,
+      accessToken,
     ),
     readDocument(
       new URL('/internal/console/boundary', config.nodeUrl),
       consoleBoundarySchema.parse.bind(consoleBoundarySchema),
       config,
       fetcher,
+      accessToken,
     ),
     readDocument(
       new URL('/internal/console/peers', config.nodeUrl),
       consolePeersSchema.parse.bind(consolePeersSchema),
       config,
       fetcher,
+      accessToken,
     ),
     readDocument(
       new URL('/internal/console/sessions', config.nodeUrl),
       sessionListSchema.parse.bind(sessionListSchema),
       config,
       fetcher,
+      accessToken,
     ),
     readBundle(config, fetcher),
     readVerifyReport(config, fetcher),
