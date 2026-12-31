@@ -1,7 +1,8 @@
 # ADR-010: Operator console — OIDC roles, enclave-held signing on authorized requests, durable state, peer visibility, threat model
 
-Status: proposed (SUP-1376, stage 1 of SUP-1375); for review by the Developer and DevOps on the
-pull request and by the Design Engineer for the flows it implies (SUP-1377). Date: 2026-12-31.
+Status: proposed (SUP-1376, stage 1 of SUP-1375); DevOps review and a parallel CTO pass folded in
+on 2026-12-31 (PR #84); Developer review pending; the Design Engineer reviews the flows it implies
+(SUP-1377). Date: 2026-12-31.
 
 Numbered 010 because ADR-009 is the dashboard-on-live-node-state decision; the issue that asked
 for this record called it ADR-009 before that was checked.
@@ -44,8 +45,25 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
   needs to hold a token.
 - The marketplace catalog already runs Keycloak as a component with Deployment Evidence of its
   own (`charts/conversational-analyst-identity`, Keycloak chart 24.4.10, `-XX:-UseBASE64Intrinsics`
-  for CVE-2026-114938), and already runs `PersistentVolumeClaim`s inside cluster spaces
+  for CVE-2026-114938, a 768 MiB heap cap under a 2 Gi limit measured in SUP-925). Only the
+  **base** of that chart carries over — image, heap cap, CVE flag, probes: its bootstrap works the
+  `master` realm with organisation groups and client roles and says "realm roles are deliberately
+  not read", and it runs `start-dev`. SUP-1378 writes its own bootstrap (DevOps review of PR #84).
+  The catalog also runs `PersistentVolumeClaim`s inside cluster spaces
   (`charts/confidential-clinical-documentation/templates/pvc.yaml`).
+- A marketplace `reconfigure` re-renders the listing version the deployment was **created** from
+  (`listing/chart/Chart.yaml:11-14`; measured on the router in SUP-409). A new listing version
+  reaches a node only as a new deployment, which is a new namespace and therefore a new, empty
+  volume. `unpublish` deletes Deployments, Jobs and Pods and leaves PVCs in place.
+- A `PersistentVolumeClaim` on these clouds is backed by `rancher/local-path-provisioner`
+  (`Super-Protocol/sp-vm`, `src/hauler/files/configs/rke2-airgap.yaml:29`) on the confidential
+  VM's state disk, which sp-vm wipes and re-encrypts on every VM boot (`sp-vm/README.md:309`).
+  A claim therefore survives a Pod restart and a reschedule inside the VM, not a VM boot.
+- The root-pinning tool `policy pin-root` verifies a root's embedded TEE quote with the BUSL-1.1
+  WASM that ADR-008 and SUP-1260 confine to `apps/verify`; the `node` image may not import it.
+- The gate parses `HandshakeHello` by picking five named fields and ignoring the rest
+  (`apps/gate/src/handshake/handshake.controller.ts:40-49`), so a hello with one more field is
+  accepted by a `0.1.8` gate and the field is dropped.
 - A listing version has one evidence digest per collecting-cloud API build, and anything in the
   Pod spec moves it; anything in an excluded ConfigMap `/data` or in a Secret does not (ADR-007
   item 6, `docs/deploy-your-organization.md`).
@@ -62,13 +80,23 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    forwards to the node over loopback carries the access token as `Authorization: Bearer`.
 2. **The node is the only enforcement point.** `apps/node` validates the token on every
    `/internal/console/*` and `/internal/session/*` request: `iss` equals the configured issuer,
-   `aud` (or `azp`) names the configured client, the signature verifies against the issuer's JWKS
-   (`jose` `createRemoteJWKSet`, discovered from `/.well-known/openid-configuration`, cached and
-   refreshed on an unknown `kid`), `exp`, `nbf` and `iat` are inside a 60-second skew, and the
-   role claim yields exactly one of `officer`, `operator`, `viewer`. A request with no token is a
-   401; a token without the role a path needs is a 403 with the required role named. The
-   dashboard's role-aware rendering is a convenience derived from `GET /internal/console/whoami`,
-   never a control.
+   `aud` contains the configured client id (Keycloak sets `aud: account` by default, so SUP-1378
+   adds an audience mapper; `azp` is accepted instead only when the pack says
+   `identityProvider.audienceClaim: "azp"`, for a provider that cannot set an audience), the
+   signature verifies against the issuer's JWKS (`jose` `createRemoteJWKSet`, discovered from
+   `/.well-known/openid-configuration`, cached and refreshed on an unknown `kid`), and `exp`,
+   `nbf` and `iat` are inside a 60-second skew. **Role resolution**: names outside the three
+   configured ones are ignored (`realm_access.roles` always carries `default-roles-<realm>`,
+   `offline_access`, `uma_authorization`); if several of the three are present the highest wins
+   (`officer` > `operator` > `viewer`); if none is present the request is a 403. A request with no
+   token is a 401; a token without the role a path needs is a 403 with the required role named.
+   The dashboard's role-aware rendering is a convenience derived from
+   `GET /internal/console/whoami`, never a control. Officer writes additionally require
+   `auth_time` in the **access** token (Keycloak: the `basic` client scope as a default on the
+   client, SUP-1378) and the realm is asked to put a second factor on the `officer` role
+   (conditional OTP, a realm setting that costs the node nothing); the node records
+   `actor.acr` and `actor.amr` when the token carries them, so a receipt says whether a second
+   factor was used.
 3. **The identity provider is signed state, not a form field.** Who may authorize a change to an
    organization's boundary is a trust decision of the same class as which cloud roots are pinned
    and which digests are approved. It therefore lives in the pack's signed `trust` section as
@@ -175,13 +203,24 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 
 ### 3. Durable state
 
-1. **A PersistentVolumeClaim, `applied`, mounted at `/var/lib/cohort/state`**, `ReadWriteOnce`,
-   1 Gi, same name in every deployment (`<fullname>-state`), so it is one more object in the
-   rendered spec and moves the digest once per listing version, not per organization. The
-   receipt store moves onto the same claim (`/var/lib/cohort/state/receipts`) and stops being an
-   `emptyDir`, because a change receipt that did not survive the restart after it would be a
-   receipt of nothing. The `Recreate` strategy already in the chart is what a `ReadWriteOnce`
-   claim needs.
+1. **A PersistentVolumeClaim `<fullname>-state`, mounted as the volume `state` at
+   `/var/lib/cohort/state`**, `ReadWriteOnce`, 1 Gi, the same object in every deployment, so it
+   moves the digest once per listing version, not per organization. The receipt store moves onto
+   the same claim (`/var/lib/cohort/state/receipts`) and stops being an `emptyDir`, because a
+   change receipt that did not survive the restart after it would be a receipt of nothing. The
+   `Recreate` strategy and `fsGroup: 1000` already in the chart are what a `ReadWriteOnce` claim
+   on a root-owned volume needs. **What the claim survives**: a Pod restart, a reschedule inside
+   the VM, and `unpublish → reconfigure → publish`. **What it does not survive**: a listing
+   version move, which is a new deployment and a new namespace, and a boot of the confidential
+   VM, whose state disk the platform wipes (Context). Durability across those two is the export
+   of §3.7, taken before a version move and on a schedule (§5.4), and the published ledger, which
+   peers observed. The size cannot be changed after creation (a PVC whose `requests.storage`
+   changes fails the apply), so 1 Gi is permanent for the version and the listing's
+   `resources.min.storage` stays at least twice the claim so it binds. **Growth**: generations
+   and the ledger are kilobytes per change and stay append-only; session bundles are the bulk,
+   and the node keeps the newest 200 sessions or 90 days, whichever is more, pruning older
+   bundles after the ledger has recorded their manifest hash (`bundle.pruned`); SUP-1380 measures
+   a bundle on the stand and records bytes per session beside this rule.
 2. **Everything on the claim is sealed.** The platform delivers a Secret only into the TEE; a
    volume is outside it and a host operator can read and rewrite it. The pack's unsigned
    `credentials` sibling therefore gains `stateKey`, 32 random bytes the officer's tooling
@@ -216,18 +255,26 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 5. **The evidence digest does not change with content.** The claim, its name and its mount are
    in the spec; its contents are not. `listing/tests/run.sh` gains the invariant "the state claim
    is the same object in both golden renders".
-6. **Restart and rollback.** Restart re-loads the newest generation and emits `policy.loaded`
-   with its hash, as today. Rollback is `apply` with the slots of a previous generation: a new
-   generation whose meaning hash equals an older one, a new receipt; history is never rewound.
+6. **Restart and rollback.** A restart that finds the claim re-loads the newest generation and
+   emits `policy.loaded` with its hash, as today. A start that finds an empty claim — first
+   start, a version move, a VM boot — rebuilds generation 0 from the pack and says so
+   (`console.initialised` with `state.found: false`); the officer then imports the last export
+   (§3.7) to recover the applied history. Rollback is `apply` with the slots of a previous
+   generation: a new generation whose meaning hash equals an older one, a new receipt; history is
+   never rewound.
 7. **Export and import.** `GET /internal/console/export` (officer) returns one archive: every
    generation's signed documents, `keys.json` public halves, the ledger receipts, `provenance.json`,
    and — only with `?includePrivate=true` — the private store. `POST /internal/console/import`
-   (officer) accepts an archive produced by this node or by another deployment of this
-   organization whose signing keys this node already lists as retired or current, verifies every
-   signature and the chain, and applies the newest generation as a new generation here with a
-   `set.imported` record naming the source. An archive signed by keys this node does not know is
-   refused: moving an organization to a new deployment goes through a re-signed pack (§7), not
-   through import.
+   (officer) accepts an archive whose generation 0 is signed by **the officer key of the pack
+   this node runs with** — the anchor is the officer, not a signing-key id — verifies every
+   signature and every link of the chain, adopts the archive's signing keys as **retired** keys of
+   this node (they are exported sealed under `stateKey`, so only a deployment holding the same
+   pack can open them), and applies the archive's newest generation as a new generation here with
+   a `set.imported` record naming the source deployment and its last generation. Documents signed
+   by the adopted keys keep verifying, `identity.json` lists them as retired, and the officer's
+   applied boundary, peers and history come back after a version move or a VM boot. An archive
+   whose origin another officer signed is refused: changing officers is a re-signed pack (§3.4),
+   not an import.
 8. **The ledger is published.** Organization-level receipts — `policy.loaded`,
    `console.initialised`, `boundary.applied`, `peers.applied`, `settings.applied`, `key.rotated`,
    `state.restored`, `set.imported` — are filed under the session id `ledger` and served like a
@@ -317,8 +364,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 | **Stolen officer token** | Tokens never reach browser JavaScript; access tokens live ≤ 5 min (Keycloak realm setting, DevOps); the node requires `auth_time` within 10 min for `officer` writes (step-up: the dashboard re-authenticates with `prompt=login` when older); compare-and-swap on `basePolicyHash` | Five minutes of officer authority after theft from the dashboard server's memory, which is inside the Pod |
 | **Replay** of an apply | CAS on the base hash; `jti` of a token is recorded on the record it authorized and a second apply with the same `jti` and the same body is refused as a duplicate; `exp` bounds everything | None material |
 | **Role escalation** | Roles come from the token claim at the pointer the signed pack names; the dashboard's rendering is derived from `whoami`; the node refuses a role from a body; the mapping cannot be changed except by an officer change that is itself recorded | An identity-provider administrator can grant the officer role — which is the organization's identity governance, outside this application, and stated as such |
-| **Keycloak alongside** (same cloud, separate deployment) | Its evidence is pinned through `trust.identityProvider.evidence` using the same `verifyHostname` path the Router gets (ADR-001 item 6), hardware-bound signer required where the cloud is at the floor; `idp.evidence_digest` goes into every change receipt | Its realm database is state outside the node's sealed claim; backup and restore of it are DevOps's (SUP-1378 point 3), and a restored realm with new keys is a `kid` the node has never seen — refused until the JWKS refresh finds it, which is the correct failure |
-| **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; AAD binds path and generation; a tamper is a refused start | A host operator can **delete** the volume: the node then rebuilds generation 0 from the pack and the applied history is lost unless exported — which is what `export` is for, and the ledger published at peers' observation points is evidence that it existed |
+| **Keycloak alongside** (same cloud, separate deployment) | Its evidence is pinned through `trust.identityProvider.evidence` using the same `verifyHostname` path the Router gets (ADR-001 item 6), hardware-bound signer required where the cloud is at the floor; `idp.evidence_digest` goes into every change receipt. The provider must run in production mode (`start`, not `start-dev`) with `KC_HOSTNAME` fixed, or `iss` follows the request's Host header and the node's exact-issuer check breaks; its evidence must show that build. Access tokens ≤ 5 min, `auth_time` in the access token, an audience mapper, the three roles kept out of `default-roles-<realm>`, conditional OTP on `officer` — all SUP-1378 | Its realm database (PostgreSQL, a component of the same listing and so inside the same evidence) is state outside the node's sealed claim and sits on a volume with the same VM-boot caveat; backup is a database dump, never a partial realm export, which does not carry the realm's signing keys — a rebuilt realm is a `kid` the node has never seen, refused until the JWKS refresh finds it, which is the correct failure (Q17) |
+| **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; AAD binds path and generation; a tamper is a refused start | A host operator can **delete** the volume, and the platform itself wipes it on a VM boot: the node then rebuilds generation 0 from the pack and says so, and the applied history is lost unless exported — which is what `export` and the scheduled export are for, and the ledger published at peers' observation points is evidence that it existed |
+| **Phished officer password** | Conditional OTP on the `officer` role (realm setting), `actor.acr` / `actor.amr` in the receipt; a change authorized without a second factor is visible as such in the history | None beyond what the organization's identity governance accepts |
 | **Deployer who holds both the Secret and the volume** | Can unwrap the signing key offline and sign a set nobody applied | Such a set has no `boundary.applied` chain and `verify` fails it; the forged set still has to be mounted into an attested deployment to be served, and its hash shows at the next handshake. Closed properly only by platform sealing (node-local attestation API, ADR-001 upgrade path); owner CTO, platform roadmap |
 | **Dashboard server compromise** | It holds sessions and the client secret, inside the Pod, same perimeter as the node's keys | Equivalent to node compromise, which ADR-008 already treats as "approved code or not" |
 
@@ -332,24 +380,102 @@ effect on peers immediately" (at their next handshake).
 1. **Listing version `0.2.0`**, measured on both recording clouds (SUP-1384): the state claim,
    the receipts mount moved onto it, the pack mounted into the dashboard container, the dashboard
    environment for the OIDC callback (`COHORT_CONSOLE_PUBLIC_URL` from the excluded public
-   ConfigMap, derived from the board hostname). **No new parameter.** The outputs gain `Console`
-   (the board hostname, which now signs in) and `Ledger`. `unauthenticatedSurface` is extended
-   with the ledger path.
-2. **Packs.** `tools/make-pack.mjs` writes `trust.identityProvider` from the spec and generates
-   `credentials.stateKey`; `credentials.oidcClientSecret` comes from the Keycloak deployment's
-   secret outputs (SUP-1378). The five packs are re-signed with the demonstration officer keys,
-   policy sets unchanged, so generation 0 of each node is the set the recording ran under and the
-   meaning hashes on the stand do not move until an officer moves one on camera.
-3. **Order per organization**: deploy Keycloak (SUP-1378), read its issuer, client id, secret
-   and evidence digest; assemble and sign the pack; `unpublish → reconfigure → publish` the node
-   onto `0.2.0` (never `unpublish → publish`, `docs/deploy-your-organization.md`); first start
-   bootstraps generation 0 and emits `console.initialised`; sign in as each role and check
-   `whoami`. Pharma and Clinic first, labs after, Lab C last and from its own version as before
-   (architecture 8).
+   ConfigMap, derived from the board hostname), and the guardrails container (§8). **No new
+   parameter.** The outputs gain `Console` (the board hostname, which now signs in) and `Ledger`.
+   `unauthenticatedSurface` is extended with the ledger path. The measurement is the README's
+   two-deployment comparison plus "the claim is `Bound` within the bring-up" (Q18). Lab C gets a
+   `0.2.0`-based patched version with its own digest, seeded in the same order as before.
+2. **Packs, twice.** `tools/make-pack.mjs` writes `trust.identityProvider` from the spec and
+   generates `credentials.stateKey`; `credentials.oidcClientSecret` comes from the Keycloak
+   deployment's secret outputs (SUP-1378). The five packs are re-signed with the demonstration
+   officer keys, policy sets unchanged, so generation 0 of each node is the set the recording ran
+   under and the meaning hashes on the stand do not move until an officer moves one on camera.
+   The first re-signing approves **both** the `0.1.8` and the `0.2.0` digest for every peer, so a
+   migrated node is not BLOCKED at `attestation.digest` by a peer still on `0.1.8`; a second
+   re-signing after the last migration drops `0.1.8`.
+3. **Order per organization.** A reconfigure cannot move a deployment to a new listing version
+   (Context), so the move is: deploy Keycloak (SUP-1378) and read its issuer, client id, secret
+   and evidence digest; assemble and sign the pack with both digests; **delete the `0.1.8`
+   deployment and create a `0.2.0` deployment on the same node and board hostnames** (both are
+   immutable and pinned by peers' packs); poll the hostnames until the TXT verification passes
+   and publish; the first start finds an empty claim, bootstraps generation 0 and emits
+   `console.initialised`; sign in as each role and check `whoami`. Two Pod bring-ups of downtime
+   per organization. Pharma and Clinic first, labs after, Lab C last and from its own version
+   (architecture 8). After all five are on `0.2.0`, re-sign the packs without `0.1.8`. Any
+   reconfigure *within* `0.2.0` afterwards is `unpublish → reconfigure → publish` and keeps the
+   claim (never `unpublish → publish`, `docs/deploy-your-organization.md`).
+3a. **Console-started sessions only after all five have moved.** A `0.1.8` gate accepts a hello
+   with `sessionId` and drops the field (Context), so the responder files under its configured
+   id and the merged bundle is missing that node's part. Not a refusal, but an incomplete bundle;
+   the bootstrap opening act under the listing constant works throughout.
 4. **The pack flow stays.** An organization with no identity provider, or one that wants the
    officer to sign out of band, omits `trust.identityProvider`: the console then shows its
    current read-only behaviour with proposals, exactly as today, and `verify` sees only
    officer-signed sets. Nothing in this record removes a path the recording depends on.
+
+### 8. NeMo Guardrails inside the perimeter
+
+Added for Denis's request of 2026-12-31 (SUP-1375 comment of 09:11): the CEO's standards table
+names NeMo Guardrails for "LLM behaviour and tool calls", and it is the one row with no library
+behind it today. The typed guardrail of `docs/local-agent.md` section 7 stays; this adds the
+library beside it.
+
+1. **Shape: a Python sidecar in the node Pod, rails only, the model call stays in the node.**
+   NeMo Guardrails is Python and has no Node binding; a binding would be a stub that pretends.
+   The sidecar `guardrails` runs `nemoguardrails server` bound to `127.0.0.1`, with no container
+   port and no Service, like `records-mcp`. The node's `RouterModelClient` sends each completion
+   request to the sidecar; the sidecar runs the **input rails**, calls its LLM through a custom
+   provider that points back at the node's loopback `POST /internal/model/complete`, which makes
+   the real call over the pinned channel to the Confidential Router exactly as today, and then runs
+   the **output rails** before answering. The pinned channel, the evidence check and the waiver
+   of ADR-001 item 6 are untouched because the only thing that reaches the Router is still the
+   node. A sidecar that is unreachable or that times out is an ERROR of the model step, never a
+   conclusion.
+2. **Config is signed.** The rails configuration (`config.yml`, `*.co`, prompts) ships inside the
+   pack under `guardrails/`, mounted read-only into the sidecar from the same Secret as the policy
+   set, and `trust.model.guardrails {version, configHash}` carries the library version pinned in
+   the image and the SHA-256 over the canonical config directory. The node refuses to start when
+   the mounted config does not hash to the signed value, as it refuses a policy set whose files do
+   not match the manifest; changing the rails is an officer change (`settings.applied`,
+   `settings.section: model.guardrails`) that replaces the directory in the sealed state and
+   re-signs the hash. The same compile-sign-record-switch order as §2.2.
+3. **Receipts.** `agent.model.call` gains `guardrails.config_hash`, `guardrails.version`,
+   `guardrails.input_rails` and `guardrails.output_rails` (the ids of the rails that fired, from
+   the sidecar's response, never text), and `guardrails.outcome: passed | blocked | altered`. A
+   `blocked` completion is a model step that returned no completion, and the agent handles it as
+   it handles a refused note today. The settings archived into a session bundle (§5.2) include the
+   guardrails hash, so `verify` can state which rails a conclusion was reached under.
+4. **A deployment without `trust.model`** — the laboratories — has no model and gets no sidecar
+   behaviour; the container is present in every Pod so the digest is one per version, and inert
+   where the pack names no model, as `records-mcp` is where the pack names no dataset.
+5. **Wording.** The chip is `NeMo Guardrails` on the model call. The UI may say "input and output
+   rails ran under configuration `<hash12>`"; it may not say the rails make the model safe or
+   that they bound what a sequence of answers reveals (ADR-008).
+
+### 9. Node facts for the standards table
+
+The Overview screen gets one table, "Standards in this node", with a live fact per row and a link
+to where the standard acts (SUP-1375 comment of 09:11; SUP-1377 draws it). Facts come from the
+node, typed, and are never written into the UI copy.
+
+`GET /internal/console/facts` (viewer) serves `nodeFactsSchema`: one entry per standard id with
+the fields below, every version read at start from the installed package's manifest
+(`createRequire(import.meta.url)("<package>/package.json").version`), every identifier from the
+documents the node already holds, and `null` where a fact is unavailable rather than a default.
+
+| id | facts | source |
+|---|---|---|
+| `mcp` | server name, `@modelcontextprotocol/sdk` version, tool names | `records-mcp` initialize result over loopback |
+| `a2a` | `@a2a-js/sdk` version, the four schema ids the Agent Card advertises | `packages/schemas` registry |
+| `spiffe` | stable SPIFFE ID, instance | `identity.json` |
+| `oauth21` | passport profile ("task-bound JWT, holder-of-key, compatible with `draft-ietf-wimse-workload-creds-02`"), OIDC issuer and client id when configured | `packages/passport`, §1.3 |
+| `cedar` | `@cedar-policy/cedar-wasm` version, Cedar language version, meaning hash and generation | `policy.loaded`, §3 |
+| `guardrails` | library version, config hash, or `null` where the pack names no model | §8 |
+| `rats` | this cloud's attestation type (`challengeType`), the evidence digest the pack declares, and who last observed this node's signer binding (peer hostname and time) — the node does not attest itself (ADR-009) | the pack, `handshake.peer.identity` spans received |
+| `otel` | `@opentelemetry/sdk-node` version, receipt key kid, ledger size | `packages/receipts`, §3.8 |
+
+The gate does not serve this document publicly: the Overview is behind the login, and the public
+status page already carries the hashes a peer needs.
 
 ## Alternatives considered
 
@@ -388,6 +514,15 @@ effect on peers immediately" (at their next handshake).
 - **Publish the officer's tokens in the bundle** so `verify` checks the IdP signature itself.
   Bearer credentials with personal data in a public bundle. Rejected; the hash is published, the
   token is held by the organization.
+- **NeMo Guardrails as the LLM caller** (the sidecar talks to the Router). Then the pinned
+  channel and the evidence check would have to be re-implemented in Python, or dropped. Rejected;
+  the sidecar runs rails and the node keeps the channel.
+- **A Node port or binding of NeMo Guardrails.** Nothing exists; writing one is a stub that
+  pretends. Rejected.
+- **Refuse an import signed by unknown keys** (the first draft of §3.7). Correct against a forged
+  archive but, since every listing version is a new deployment with a new signing key, it made
+  every release discard the applied history (DevOps review). Rejected; the anchor is the officer
+  key over generation 0, and keys are adopted as retired.
 - **Four-eyes approval in stage 2.** Right for a real deployment; a second officer on camera is
   not what the stage asks. Designed as `settings.approvals.required: 1|2` and deferred.
 
@@ -403,8 +538,17 @@ effect on peers immediately" (at their next handshake).
   `identity.json` gains `keys.signing` and `keys.retiredSigning[]`; the schema in
   `packages/schemas/src/handshake.ts` is extended, not replaced, and version stays `'1'` because
   the additions are optional for a node whose pack names no provider.
-- `HandshakeHello` gains an optional `sessionId`; a responder that receives none files under its
-  configured id as today.
+- `HandshakeHello` gains an optional `sessionId`; a responder that receives none, or a `0.1.8`
+  gate that drops it, files under its configured id as today.
+- The console cannot pin a cloud root: `policy pin-root` stays a CLI step because the quote
+  verifier is BUSL-1.1 code confined to `apps/verify`. Approving a peer in a cloud with no pinned
+  root is: run `pin-root` on an operator's machine, import the pinned-root document through
+  `POST /internal/console/roots/import` (officer), then approve. The node checks the document's
+  shape and the pin-time verdict's hash and cannot re-verify the quote; the `root.imported`
+  receipt says `quote.verified_by: cli`, and the peers screen says "pinned with the CLI" rather
+  than implying the console verified a quote.
+- The receipt store gains retention (`bundle.pruned`); `verify --from` of a pruned session reads
+  the ledger's manifest hash and reports `missing`, not `failed`.
 - The chart gains a PVC, moves receipts onto it, mounts the pack into the dashboard container and
   gives it the console URL; `listing/tests/run.sh` gains the state-claim invariant. The listing
   gains no parameter and two outputs. The evidence digest moves once, with version `0.2.0`.
@@ -429,8 +573,9 @@ effect on peers immediately" (at their next handshake).
 | # | Question | Owner | Needed by |
 |---|---|---|---|
 | Q16 | Keycloak's evidence on the recording clouds: digest per cloud build, whether its signer is hardware-bound at the floor, and the exact JWKS and issuer URLs for the five realms | DevOps (SUP-1378) | SUP-1379 start |
-| Q17 | Realm backup and restore procedure, and whether a restore keeps the realm's signing keys (if not, every node's JWKS cache refresh is the recovery and it must be documented) | DevOps (SUP-1378) | stage 3 |
-| Q18 | Storage class and PVC binding behaviour on the recording clouds' cluster spaces (a Pending claim reads as a broken app; the catalog's clinical-documentation chart measured this on another cloud) | DevOps with Developer (SUP-1380) | SUP-1380 start |
+| Q17 | Realm backup and restore procedure, and whether a restore keeps the realm's signing keys. Preliminary answer (DevOps, 2026-12-31): the keys live in the realm database, a PostgreSQL dump-and-restore keeps them, a partial JSON export does not; to be tested on the stand | DevOps (SUP-1378) | stage 3 |
+| Q18 | Storage classes the recording clouds offer and what backs them, whether 1 Gi binds, and that a bound claim's cluster-filled fields do not move the snapshot (clinical-documentation suggests not; unmeasured for this listing). Goes into the `0.2.0` measurement | DevOps with Developer (SUP-1384) | SUP-1384 |
+| Q22 | NeMo Guardrails: the library version to pin, the sidecar image and its resource floor, and the custom LLM provider that calls back to the node's loopback relay (§8) | Developer, new stage-2 issue | stage 2 |
 | Q19 | The compiler from slots to Cedar: the five committed policy shapes round-trip; whether a set an officer hand-wrote outside those shapes is editable in the console at all (proposal: shown read-only with "edit the files and re-sign", never silently rewritten) | Developer (SUP-1380), Design Engineer (SUP-1377) | SUP-1380 start |
 | Q20 | Four-eyes approval as a setting: schema and flow, deferred past stage 2 | CTO | after SUP-1383 |
 | Q21 | Platform sealing for the state key (node-local attestation API), which would retire the deployer residual in §6 | CTO, platform roadmap | — |
@@ -463,6 +608,8 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `POST /internal/console/settings/apply` | officer for `organization`, `model.endpoint`, `identityProvider`; operator for `model.sampling`, `dataSource` | `settingsApplySchema {section, value, baseGeneration, reason}` | `settings/<g>.json`, `settings.applied` |
 | `GET /internal/console/data-sources` | operator | `{datasets: [{datasetId, declaredInBoundary, attributeClasses, synthetic}]}` from `records.listDatasets` | — |
 | `POST /internal/console/keys/rotate` | officer | `{reason}` → `{kid, previousKid, receiptSpanId}` | `keys.json`, `key.rotated` |
+| `POST /internal/console/roots/import` | officer | `pinnedRootSchema` as `policy pin-root` writes it | `trust/<g>.json`, `root.imported` (`quote.verified_by: cli`) |
+| `GET /internal/console/facts` | viewer | `nodeFactsSchema` (§9) | — |
 | `GET /internal/console/export?includePrivate=` | officer | archive (`application/zip`) | — |
 | `POST /internal/console/import` | officer | archive | `set.imported` |
 | `GET /internal/console/ledger` | viewer | `ledgerSchema` — the organization-level receipts with their signatures | — |
@@ -476,4 +623,6 @@ Receipt attribute names, fixed here so the copy file and `verify` can be written
 `actor.role`, `actor.subject_hash`, `actor.token_hash`, `actor.token_jti`, `actor.auth_time`,
 `idp.issuer`, `idp.kid`, `idp.evidence_digest`, `change.reason_hash`, `change.generation`,
 `policy.previous_hash`, `settings.section`, `session.parameters_hash`, `session.reason`,
-`key.previous_kid`, `peer.signing_key_kid`.
+`key.previous_kid`, `peer.signing_key_kid`, `actor.acr`, `actor.amr`, `state.found`,
+`quote.verified_by`, `guardrails.config_hash`, `guardrails.version`, `guardrails.input_rails`,
+`guardrails.output_rails`, `guardrails.outcome`.
