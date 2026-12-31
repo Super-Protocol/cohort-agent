@@ -79,9 +79,11 @@ export async function readBoard(
  * answering perfectly well (CTO review of PR #97).
  *
  * It propagates out of `readBoard` and `readProduct` on purpose. One refused read
- * means every read on that tick is refused, so there is nothing to compose and
- * nothing to render: the answer is the door, decided once, rather than six
- * documents each rendering their own absence.
+ * of **this node's own** documents means every such read on that tick is refused,
+ * so there is nothing to compose and nothing to render: the answer is the door,
+ * decided once, rather than six documents each rendering their own absence. A
+ * public read refuses on its own authority and is dropped on its own — see
+ * {@link readDocument}.
  */
 export class NodeRefused extends Error {
   /** Which screen in front of the door this is. */
@@ -127,10 +129,13 @@ export function isNodeRefused(cause: unknown): cause is NodeRefused {
  * keeps the two surfaces from disagreeing about what "the node did not answer"
  * means.
  *
- * A 401 or a 403 is **not** absent: it is {@link NodeRefused}, thrown, because it
- * is a fact about the person rather than about the document. Everything else the
- * node answers with — a 503 before it has a session, a timeout, a body that does
- * not parse — is absent, and the screen renders the absence of that one thing.
+ * A 401 or a 403 **on a read that carried a token** is not absent: it is
+ * {@link NodeRefused}, thrown, because it is a fact about the person rather than
+ * about the document. On a read that carried none it is absent like anything else
+ * — a public status page is another organization's, and its refusal says nothing
+ * about who is signed in here. Everything else the node answers with — a 503
+ * before it has a session, a timeout, a body that does not parse — is absent too,
+ * and the screen renders the absence of that one thing.
  */
 export async function readDocument<T>(
   url: URL,
@@ -153,7 +158,21 @@ export async function readDocument<T>(
       signal: AbortSignal.timeout(config.requestTimeoutMs),
       cache: 'no-store',
     });
-    if (response.status === 401 || response.status === 403) {
+    /* Only a read that **carried** a token can be a refusal of this session.
+     *
+     * The reads on this surface are two kinds and they were briefly treated as
+     * one: this node's own documents, which travel with the person's access
+     * token, and the public ones, which carry nothing — the own gate's
+     * `/public/status`, every peer organization's status page, and the sign-in
+     * page's read of the organization name, which happens before anybody is
+     * signed in. A 403 from one of those is **another organization's ingress**
+     * saying no, and the rule for it has always been the right one: that peer is
+     * dropped and its card with it. Throwing on it instead sent a signed-in
+     * viewer to the sign-in page about a token this node had accepted, and on the
+     * five-organization stand one peer refusing would have taken everybody else
+     * to the door with it (CTO review of the delta on PR #97).
+     */
+    if (accessToken !== undefined && (response.status === 401 || response.status === 403)) {
       throw new NodeRefused(response.status, await reasonOf(response));
     }
     // 503 is the node saying it has no session yet, which is not an error and not
