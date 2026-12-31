@@ -283,9 +283,16 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
       });
     });
 
-    it('refuses a schema this role does not answer', async () => {
-      const sessionId = clinic.sessions.live()[0]?.id ?? '';
-      const envelope = {
+    /**
+     * A `LabRequest` as the gate would relay it, built from whatever the Clinic actually admitted
+     * for this exchange: the chain the caller presented at prove time and an attribute class
+     * inside the admitted scope. A case that wants the role statement has to get past the binding
+     * checks to reach it, and since SUP-1409 the two answers are no longer interchangeable.
+     */
+    const labRequest = (overrides: Record<string, unknown> = {}): unknown => {
+      const agreement = clinic.admittedExchanges.live().find((entry) => entry.exchangeHash === exchangeHash);
+      expect(agreement).toBeDefined();
+      return {
         kind: 'message',
         messageId: 'lab-request',
         role: 'agent',
@@ -296,19 +303,46 @@ describe('Pharma → Clinic → "a laboratory is needed"', () => {
               messageType: 'LabRequest',
               exchangeHash,
               cohortHandle: cohortHandleFor(exchangeHash),
-              attributeClass: 'biomarker.x.presence',
+              attributeClass: agreement?.proposal.attributeClasses[0],
               psi: {
                 protocol: 'ecdh-psi-p256',
                 dataStructure: 'raw',
                 revealIntersection: false,
                 outputKind: 'psi-cardinality',
               },
-              passportChain: ['eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJvbmUifQ.c2lnbmF0dXJlLXBsYWNlaG9sZGVy'],
+              passportChain: agreement?.passportChain,
+              ...overrides,
             },
           },
         ],
       };
-      await expect(post(sessionId, envelope)).resolves.toMatchObject({
+    };
+
+    /** The gate session the agreement is bound to, which is the one its last message used. */
+    const boundSession = (): string =>
+      clinic.admittedExchanges.live().find((entry) => entry.exchangeHash === exchangeHash)?.sessionId ?? '';
+
+    /**
+     * SUP-1409: a `LabRequest` the Clinic can hold to no agreement of its own is answered with
+     * that fact, not with the role. Until this issue every refusal on this path but a declined
+     * `RunPsi` was `not-accepted-by-this-role`, so a node refusing for a binding reason told the
+     * caller it was the wrong kind of organization — a different claim, and a false one.
+     */
+    it('refuses a LabRequest that matches no agreement of this node by the fact, not the role', async () => {
+      await expect(post(boundSession(), labRequest({ exchangeHash: 'f'.repeat(64) }))).resolves.toMatchObject({
+        accepted: false,
+        reason: 'not-admitted',
+      });
+    });
+
+    /**
+     * And the role statement is what is left for the message that *is* held to an agreement: the
+     * Clinic's dataset is notes, so there is no identifier set here to intersect. A Clinic that
+     * received a lab request is a misconfigured pack rather than an attack, and the caller it is
+     * said to already holds the agreement the answer is about.
+     */
+    it('refuses a schema this role does not answer, once the message is bound to an agreement', async () => {
+      await expect(post(boundSession(), labRequest())).resolves.toMatchObject({
         accepted: false,
         reason: 'not-accepted-by-this-role',
       });
