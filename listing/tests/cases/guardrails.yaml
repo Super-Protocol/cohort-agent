@@ -1,0 +1,25 @@
+# The deployment the `0.2.0` listing will be (ADR-010 §8, SUP-1384): the rails
+# sidecar in the Pod, reached by nothing but the node over loopback.
+#
+# Its own case rather than a change to `clinic.yaml`, because turning the sidecar
+# on changes the Pod spec and therefore the evidence digest: the golden beside
+# this is what a reader compares against the three-container render to see
+# precisely what the fourth container adds.
+#
+# `organizationPack` is injected by `run.sh` with `--set-file`, from
+# `cases/pack-clinic.json`, whose `guardrails` section is what the Secret here
+# carries and what the node hashes at start-up.
+hostname: clinic.conf-apps.example.test
+guardrails:
+  enabled: true
+images:
+  gate:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  node:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  recordsMcp:
+    digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+  guardrails:
+    digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
+imagePullSecret:
+  dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"Zml4dHVyZTpmaXh0dXJl"}}}'

@@ -503,6 +503,82 @@ library beside it.
    rails ran under configuration `<hash12>`"; it may not say the rails make the model safe or
    that they bound what a sequence of answers reveals (ADR-008).
 
+#### 8a. Amendments from the implementation (SUP-1394, 2026-12-31)
+
+Six things decided above turned out to need changing or pinning down. They are recorded here
+rather than edited into §8, so that a reader can see which of them were design and which were
+found by building it.
+
+1. **A third Secret, not the policy set's.** §8.2 said the rails configuration would be mounted
+   "from the same Secret as the policy set". It cannot be: a Kubernetes Secret key may not contain
+   `/`, so one Secret holding both sets mounts them in one flat directory — the node's policy
+   loader would refuse a `config.yml` it does not expect and the sidecar would read `.cedar` files
+   as rails. Mounting one Secret at two paths needs an `items` list, which would put a
+   per-organization key list into the Pod spec and therefore into the evidence digest, which is
+   what `secret-organization.yaml` exists to avoid. The pack carries a `guardrails` sibling beside
+   `policies`, the chart renders it into `<release>-guardrails`, and the hash the officer signs is
+   over the directory either way.
+2. **The hash covers every file, not a list of extensions.** NeMo Guardrails loads a `config.py`
+   of custom actions out of the configuration directory. A hash over `config.yml`, `*.co` and
+   `prompts.yml` would have left executable code out of what the officer signed and in what the
+   sidecar runs. The canonical form is every name in the directory that is not the Secret volume's
+   own bookkeeping (`..data`, `..<timestamp>`) and that resolves to a regular file — the same
+   mechanism SUP-1298 found in the policy set, in the other direction.
+3. **`trust.model.guardrails` is optional beside a model.** A pack that declares a model and no
+   rails is a deployment that runs none, and the node reports exactly that: the guardrails facts
+   are `null`, the chip and the standards-table row do not appear, and `verify` prints "its model
+   calls name no rails configuration" rather than passing in silence. Requiring it would have made
+   the one check that says so the thing somebody edits to get a node up.
+4. **The sidecar runs in `passthrough` mode.** Without it the rails engine rewrites the prompt —
+   the first run of this against a real container sent NeMo's own "Below is a conversation between
+   a helpful AI assistant…" wrapper to the relay instead of the agent's extraction prompt, which
+   would have broken the extraction and every prompt hash. In passthrough the agent's messages
+   reach the Router byte for byte, and the rails run around the call rather than inside it.
+5. **The outcome is read from the library's log, and `altered` from what the node saw.** A rail
+   that stops a generation answers HTTP 200 with the configuration's refusal sentence, so only
+   `activated_rails[].stop` tells a refusal from a completion; an answer with no log is an error of
+   the model step, never a conclusion. `altered` is decided from what the node saw on **both** sides
+   of the pass, and not from the log: on the answer, by comparing it with the texts the relay
+   actually handed over; on the prompt, by whether any relay call during the pass carried exactly
+   the messages the node built. The second half is the one a configuration change could reach
+   quietly — a configuration without `passthrough`, or an input rail that edits rather than stops,
+   asks the model something the agent did not ask and the answer comes back intact, which without
+   the check reads as `passed` with a prompt hash nobody asked for (CTO pre-review, 2026-12-31).
+   "Any call" rather than "the only call", because an LLM-backed rail asks its judge question first
+   and the real question second. Neither half reads the log's `executed_actions` — those carry the
+   text of everything the rails looked at, and the node reads three fields per rail
+   (`type`, `name`, `stop`) and nothing else.
+6. **Two things the library does that a confidential deployment must not.** NeMo Guardrails 0.25.0
+   reports adoption events and a heartbeat to `events.telemetry.data.nvidia.com` unless opted out;
+   both documented opt-outs are set in the image, in `main.py` and in the Pod spec. And its server
+   constructs every rails engine with `verbose=True`, which prints each prompt and completion to
+   stdout — in this application, clinical note text in the cluster's logs. Every `nemoguardrails`
+   logger is capped at WARNING before the first configuration loads, which drops those records
+   before any handler sees them.
+
+§8.2's other half — changing the rails as an officer `settings.applied` with
+`settings.section: model.guardrails` — is **not** in this change and belongs to SUP-1382, which
+builds `POST /internal/console/settings/apply` and the durable state a section write lands in. Until
+it exists, the rails change the way the policy set changes today: a new pack, signed and redeployed.
+
+One gap is left open on purpose and is named here so it is not mistaken for a check: the node holds
+the pack to the rails **configuration hash** and refuses to start when the mounted directory
+differs, but the **library version** in every `agent.model.call` receipt is the one the pack
+declares, not one the node read from the container. A pack left naming an older release records a
+version the image does not run. Closing it means the sidecar reporting its own version on a loopback
+route and the node refusing to start when the pack names another — cheap, but it couples the node's
+start-up to the sidecar's, which this change deliberately does not do. Until then the version in a
+receipt is a claim the officer signed rather than an observation.
+
+One thing §8.4 asks for is **not yet true and is deliberately deferred**: the container is behind
+`guardrails.enabled`, off by default, rather than in every Pod. A chart that rendered it
+unconditionally would have to name an image digest, `listing/tests/app.sh` requires the declared
+digests to be exactly the rendered ones, and a digest is copied from the build that pushed it and
+never invented. The `0.2.0` listing SUP-1384 measures is the first one that can declare a
+`guardrails` digest, and it is the one that turns the flag on — the same path the dashboard took
+(`dashboard.enabled`). Until then a node whose pack signs rails and whose Pod has no sidecar
+refuses to start, so the two cannot silently disagree.
+
 ### 9. Node facts for the standards table
 
 The Overview screen gets one table, "Standards in this node", with a live fact per row and a link
@@ -671,7 +747,7 @@ be established is absent rather than defaulted.
 | Q16 | Keycloak's evidence on the recording clouds: digest per cloud build, whether its signer is hardware-bound at the floor, and the exact JWKS and issuer URLs for the five realms. **Answered (CTO review of SUP-1378, 2026-12-31).** The provider is the catalog listing `organization-identity` 0.1.1 (`Super-Protocol/swarm-marketplace-catalog` #150, chart `charts/organization-identity`), one deployment per organization in a cluster space of its own on the organization's cloud. *Digest*: one number on both clouds, `10adda8ed02192a20391ed9acc2058524327159293cf4baf362044e893affb37` over 18 resources, declared as `expectedDigest` and read back from all five published evidence documents (the JWS payload's `evidenceDigest` is the same number base64url-encoded); the Ingress host and the vendored StatefulSet's namespace-dependent Helm checksum are the two excluded fields. *Signer*: **not hardware-bound** on the recording clouds — the evidence carries `rootCaTeeQuote.status: not-implemented` and an RS256 JWS bound to the TLS leaf (`certFingerprint`), the same floor as every application on these clouds; `trust.identityProvider.evidence` therefore pins the cloud root and the digest exactly as peers are pinned (ADR-001 item 6), and a hardware-bound signer is a platform item, not a listing one. *URLs*: issuer `https://cohort-rec-<org>-idp.conf-apps.superprotocol.dev/realms/<org>` for `pharma` (cohort-rec-a) and `clinic`, `lab-a`, `lab-b`, `lab-c` (cohort-rec-b); discovery at `<issuer>/.well-known/openid-configuration`, JWKS at `<issuer>/protocol/openid-connect/certs` (one RS256 `sig` key and one RSA-OAEP `enc` key per realm); evidence at `https://<idp-host>/.well-known/swarm-evidence`. *Realm contract as delivered*: the realm is named after the organization (not `cohort`) and the client id is `cohort-agent` (not `cohort-console`) — both are pack fields, §1.3's defaults are unaffected; `realm_access.roles` is in the access token (the `roles` default scope stays), plus a flat `roles` claim in both tokens and userinfo; an audience mapper puts the client id into `aud`; the three roles are plain realm roles outside `default-roles-<realm>`; PKCE S256 required, implicit and password grants refused (measured); access tokens 300 s, SSO idle 30 min and max 10 h, refresh tokens single-use, brute-force protection on, `basic` scope default so `auth_time` is expected in the access token (unverified until SUP-1379 reads one). *Still open, sent back as SUP-1397*: conditional OTP on `officer`; the `email` and `profile` default scopes put e-mail and name into the access token, against §3.3; `allowLocalhost` is on for the five recording deployments until the stage-3 redeploy. **Update (CTO review of SUP-1397, catalog #152 in review):** conditional OTP on `officer` is delivered as a role-conditional copy of the browser flow (`browser-officer-otp`, switch `officerSecondFactor` default on, attested in the `idp-bootstrap-policy` ConfigMap, so a deployment with it off publishes a different digest); the officer enrolls a TOTP app at the first sign-in; the `email` and `profile` default scopes are dropped and a client-level mapper puts the e-mail into the ID token and userinfo alone; the username stays in every token as `preferred_username` through a client-level mapper, because §3.3 records it from the access token (sent back on #152, which had dropped it with `profile`); `name`, `given_name` and `family_name` are in no token. **0.1.2 merged** (catalog #152, 2026-12-31): *digest* `8d3b33b3b00092e9e999235ad3afa9f1fb14e872af9aed4d1665dff14b94435e` over 19 resources (0.1.1's 18 plus the `idp-bootstrap-policy` ConfigMap), one number on both clouds from the five recreated deployments, declared as `expectedDigest`; it holds for `officerSecondFactor` on. The client is no longer full-scope and maps exactly the three roles, so `roles` and `realm_access.roles` carry only `officer`, `operator`, `viewer` — no `default-roles-<realm>`, `offline_access`, `uma_authorization`, no `resource_access` (§1.2's ignore rule still applies to any other provider). `preferred_username` is in every token and userinfo. An optional first officer (`firstOfficer.{username,email,password}`, created once with `UPDATE_PASSWORD` and `CONFIGURE_TOTP`) and a `createTestUsers` switch are listing parameters; a chart test (`charts/tests/identity_realm.py`) guards the client scope, the kept default scopes, the access-token mappers, the OTP-subflow assertion and the JSON escaping from the rendered script. The five recording deployments were then recreated on the published `0.1.2` itself (an rc served from the stand's own chart repository cannot `adopt-version` the catalog version: `source.repoUrl` differs), and all five report `matchesExpected: true` — the first time the declared digest was checked against a deployment of the declaring version; issuers unchanged, 25 of 25 Playwright checks passed | CTO (answered); SUP-1397 for the remainder | SUP-1379 start |
 | Q17 | Realm backup and restore procedure, and whether a restore keeps the realm's signing keys. **Answered (DevOps on SUP-1397, accepted by the CTO, 2026-12-31).** Measured on cohort-rec-a: a `pg_dump -Fc` of a live realm's database, taken in an unpublished window through the namespace kubeconfig the cloud hands the owner (`clusterSpace { kubeConfig }`), restored with `pg_restore --clean --if-exists --no-owner` onto a fresh deployment of the same chart with Keycloak scaled to zero, published the source's JWKS unchanged — the same RS256 `kid` and the same RSA-OAEP `kid` — with the source's users; 139 s from scale-down to a ready Keycloak. So the keys live in the realm database and **a dump-and-restore keeps them**: a restored realm verifies every token the source signed, under the issuer of whichever hostname answers. The dump is the backup and is a secret (private keys, password hashes); the admin API's partial export carries neither keys nor users and is not a backup. Caveat: the dump brings the source's master `admin` password and client secret, so a restore target must be created or reconfigured with the source's `adminPassword` and `clientSecret`, or its next bootstrap run cannot sign in. The two README errors noted in the SUP-1378 review are corrected in 0.1.2: the bootstrap Job re-runs on a secret-only reconfigure through a salted `checksum/bootstrap-env` pod-template annotation (measured on Laboratory B: the cloud re-created the Job on a display-name-only change and left it alone on a no-change reconfigure); and the recovery after a VM boot empties the volume is **unpublish → reconfigure (same parameters) → publish**, 285 s to a completed bootstrap — unpublish → publish alone came back with no pods and a 404 issuer on this cloud build (Laboratory C). Chart README *Backup*, *Restore*, *After a VM boot* and *Rotation* carry the procedures | CTO (answered) | — |
 | Q18 | Storage classes the recording clouds offer and what backs them, whether 1 Gi binds, and that a bound claim's cluster-filled fields do not move the snapshot (clinical-documentation suggests not; unmeasured for this listing). Goes into the `0.2.0` measurement. Partial answer (DevOps, SUP-1390, 2026-12-31, read-only): a tenant credential cannot list StorageClasses; every PVC on `cohort-rec-a` and `cohort-rec-b` is `local-path` (`rancher.io/local-path`, default, `Delete`, `WaitForFirstConsumer`, `/var/lib/rancher/k8s-storage`), the only class in swarm-cloud's source; it is backed by the LUKS state disk that sp-vm `luksFormat`s with a random key on every boot, so a boot empties every claim; no durable class exists anywhere in the platform (the one Longhorn manifest in sp-vm is not shipped). Each cloud has 4 nodes (3× DC8es_v6 + 1× DC16es_v6); free capacity a: 26.25 CPU / 124.7 GiB / 1052 GiB, b: 20.05 CPU / 115.5 GiB / 1046 GiB, CPU the binding axis. **Measured for the identity listing (CTO review of SUP-1378):** its PostgreSQL claim (`volumeClaimTemplates`, no `storageClassName`, 2 Gi) binds on `local-path` on both clouds, and a bound claim does not move the digest — all five deployments publish one number with the claim bound. 1 Gi and the `0.2.0` node claim remain for SUP-1384 | DevOps with Developer (SUP-1384) | SUP-1384 |
-| Q22 | NeMo Guardrails: the library version to pin, the sidecar image and its resource floor, and the custom LLM provider that calls back to the node's loopback relay (§8) | Developer, new stage-2 issue | stage 2 |
+| Q22 | NeMo Guardrails: the library version to pin, the sidecar image and its resource floor, and the custom LLM provider that calls back to the node's loopback relay (§8). **Answered** (Developer, SUP-1394, 2026-12-31, measured): library `nemoguardrails[server]==0.25.0` (released 2026-11-19, the current release; Python `>=3.11,<3.14`), pinned with every one of its 80 dependencies by hash in `apps/guardrails/requirements.txt` and installed with `--require-hashes`. Image `python:3.12.12-slim-bookworm` by digest, 634 MB, carrying the library and the relay provider and no rails configuration. The provider implements the library's own `LLMModel` protocol (`generate_async` / `stream_async`; 0.25 dropped the LangChain binding, so no LangChain is installed) and is registered as `cohort_node_relay` before the first configuration loads; streaming is refused rather than faked. Resource floor measured on the built image against a stub relay at three limits: **100m** → ready in 22 s, 0.50 s of rails per model call; **250m** → 8.1 s, 0.17 s; **500m** → 4.1 s, 0.09 s. Memory is flat at 82 MiB resident at rest and 88 MiB after a run of completions, and it survives the cluster's 128Mi floor with 39 MiB to spare. **Declared: 250m / 256Mi** — the Clinic's run is one call per batch of notes, so per-call cost is what the CPU buys (0.17 s × ~86 calls ≈ 15 s added to a run, against ≈ 43 s at 100m), and the memory is 256Mi for headroom rather than need. Readiness probe `initialDelaySeconds: 20` follows from the 100m figure, so the probe holds even where a cluster throttles harder than the request | Developer (SUP-1394) | stage 2 |
 | Q23 | Handshake protocol bump that binds `requesterSessionId` into the `HandshakeProve` JWS, once every organization runs `0.2.0` | CTO with Developer | stage 3 |
 | Q19 | The compiler from slots to Cedar: the five committed policy shapes round-trip; whether a set an officer hand-wrote outside those shapes is editable in the console at all (proposal: shown read-only with "edit the files and re-sign", never silently rewritten) | Developer (SUP-1380), Design Engineer (SUP-1377) | SUP-1380 start |
 | Q20 | Four-eyes approval as a setting: schema and flow, deferred past stage 2 | CTO | after SUP-1383 |

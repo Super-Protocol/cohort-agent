@@ -18,6 +18,7 @@ import {
   MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
+import type { ArchivedGuardrails } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -139,6 +140,21 @@ export class SessionBundleService {
       // any of them, which is how this survived every measurement from 0.1.2 to 0.1.5.
       if (copied === 0) throw new Error(`no file to copy from ${set.directory}`);
     });
+  }
+
+  /**
+   * The rails every model call of this session ran under (ADR-010 §8.3).
+   *
+   * The version, the hash and the per-file digests — never the files themselves. A rails
+   * configuration is the officer's and travels in the pack; what a published bundle owes a
+   * sceptic is the ability to say which rails a conclusion was reached under, and that is this
+   * document and the `agent.model.call` spans naming the same hash. `verify` says so where they
+   * agree and fails where they do not.
+   */
+  async recordGuardrails(guardrails: ArchivedGuardrails): Promise<void> {
+    await this.#attempt('the rails configuration', () =>
+      this.#putJson(join('settings', `${this.config.organization}.guardrails.json`), guardrails),
+    );
   }
 
   /** A peer this node attested outbound: its evidence, the leaf it was pinned to, its document. */

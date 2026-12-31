@@ -14,7 +14,14 @@ import {
   extractedFindingsSchema,
   type NoteFinding,
 } from './contracts.js';
-import { MODEL, type ModelPort, ModelUnavailableError } from './model/model.port.js';
+import {
+  MODEL,
+  ModelBlockedError,
+  type ModelCompletion,
+  type ModelGuardrails,
+  type ModelPort,
+  ModelUnavailableError,
+} from './model/model.port.js';
 import {
   EXTRACTION_SYSTEM_PROMPT,
   extractionUserPrompt,
@@ -284,16 +291,38 @@ export class ClinicAgentService {
    */
   async #complete(request: { system: string; user: string }): Promise<string> {
     const facts = await this.model.endpoint();
-    const completion = await this.model.complete(request);
+    const endpoint = {
+      'model.endpoint_host': facts.host,
+      'model.evidence_digest': facts.evidenceDigest,
+      'model.signer_binding': facts.signerHardwareBound ? 'hardware-bound' : 'not-hardware-bound',
+      'model.name': facts.model,
+    };
+    let completion: ModelCompletion;
+    try {
+      completion = await this.model.complete(request);
+    } catch (cause) {
+      // A completion a rail stopped is still a model call this run made, and a bundle
+      // that did not account for it would be a bundle in which a blocked prompt and a
+      // prompt nobody sent look the same (ADR-010 §8.3). The span carries the prompt
+      // hash and no completion hash, because there was no completion.
+      if (!(cause instanceof ModelBlockedError)) throw cause;
+      this.receipts.emit({
+        name: SPAN.agentModelCall,
+        attributes: {
+          ...endpoint,
+          'prompt.hash': cause.promptHash,
+          ...guardrailAttributes(cause.guardrails),
+        },
+      });
+      throw cause;
+    }
     this.receipts.emit({
       name: SPAN.agentModelCall,
       attributes: {
-        'model.endpoint_host': facts.host,
-        'model.evidence_digest': facts.evidenceDigest,
-        'model.signer_binding': facts.signerHardwareBound ? 'hardware-bound' : 'not-hardware-bound',
-        'model.name': facts.model,
+        ...endpoint,
         'prompt.hash': completion.promptHash,
         'completion.hash': completion.completionHash,
+        ...guardrailAttributes(completion.guardrails),
       },
     });
     return completion.text;
@@ -648,4 +677,23 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * The rails half of an `agent.model.call` span (ADR-010 §8.3).
+ *
+ * Ids, a hash, a version and an outcome. Never a rail's reason, never what it
+ * looked at, never the text it refused: the library's log carries all three and
+ * this names the five attributes ADR-010's appendix fixes, so the copy file and
+ * `verify` can be written against them.
+ */
+function guardrailAttributes(guardrails: ModelGuardrails | null): Record<string, string | string[]> {
+  if (guardrails === null) return {};
+  return {
+    'guardrails.version': guardrails.version,
+    'guardrails.config_hash': guardrails.configHash,
+    'guardrails.outcome': guardrails.outcome,
+    'guardrails.input_rails': [...guardrails.inputRails],
+    'guardrails.output_rails': [...guardrails.outputRails],
+  };
 }

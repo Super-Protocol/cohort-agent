@@ -18,6 +18,7 @@
 # files, because an omission is invisible in CI: a fresh checkout has nothing to
 # carry.
 **/node_modules
+**/__pycache__
 **/dist
 **/out-tsc
 **/coverage

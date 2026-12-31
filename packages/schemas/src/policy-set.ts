@@ -109,10 +109,46 @@ export const packBoundarySchema = z
  * is waived for this endpoint alone and the observed binding is recorded in every
  * `agent.model.call` receipt (ADR-004 item 6).
  */
+/**
+ * The rails the agent's model calls run under (ADR-010 §8.2).
+ *
+ * Two values, and they are a pair: `version` is the NeMo Guardrails release
+ * pinned in the `guardrails` image, `configHash` is the SHA-256 over the rails
+ * configuration directory this pack carries under `guardrails`. Both are inside
+ * `trust.model` and therefore under the officer's signature, because "input and
+ * output rails ran under configuration `<hash12>`" is a claim about a
+ * conclusion, and a claim worth making is a claim worth signing (ADR-007 item 6).
+ *
+ * The node recomputes the hash of the mounted directory at start-up and refuses
+ * to start when it differs, exactly as it refuses a policy set whose files do
+ * not match the manifest. Because the hash covers *every* file in that
+ * directory, there is no way to mount a rails file the officer did not sign —
+ * including a `config.py`, which NeMo Guardrails would load as custom actions.
+ *
+ * **Optional, and deliberately so.** A pack that declares a model and no rails
+ * is a deployment that runs no rails, and the node says exactly that: the
+ * guardrails facts are `null`, the standards table's row and the model-call chip
+ * do not appear, and `verify` states that the bundle names no rails rather than
+ * passing in silence (the honesty rule of SUP-1388). The alternative — requiring
+ * it beside every model — would make a pack whose rails were dropped fail to
+ * start, which reads better until the first time somebody needs a node up
+ * without them and edits the one check that says so.
+ */
+export const packGuardrailsSchema = z
+  .object({
+    /** The library version pinned in the sidecar image, e.g. `0.25.0`. */
+    version: z.string().min(1).max(32),
+    /** SHA-256 over the canonical form of the rails configuration directory. */
+    configHash: sha256Schema,
+  })
+  .strict();
+
 export const packModelSchema = z
   .object({
     /** The OpenAI-compatible base path on the endpoint host, e.g. `/v1`. */
     basePath: z.string().regex(/^\/[a-z0-9/_-]*$/, 'must be an absolute path'),
+    /** The rails every completion for this deployment runs under, where it has any. */
+    guardrails: packGuardrailsSchema.optional(),
     /** The model to ask for, as the Router names it, e.g. `qwen/qwen3-coder-next`. */
     name: z.string().min(1),
     /** Sampling settings the recording is reproducible under (docs/local-agent.md). */
@@ -284,6 +320,7 @@ export const organizationPackSchema = z
 
 export type PolicySetManifest = z.infer<typeof policySetManifestSchema>;
 export type PackModel = z.infer<typeof packModelSchema>;
+export type PackGuardrails = z.infer<typeof packGuardrailsSchema>;
 export type PackCredentials = z.infer<typeof packCredentialsSchema>;
 export type PackBoundary = z.infer<typeof packBoundarySchema>;
 export type OrganizationPack = z.infer<typeof organizationPackSchema>;

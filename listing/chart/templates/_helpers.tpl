@@ -61,6 +61,10 @@ neither is a mistake worth failing on rather than a `:latest` nobody declared.
 {{- printf "%s-policies" (include "cohort-agent.fullname" .) -}}
 {{- end -}}
 
+{{- define "cohort-agent.guardrailsSecretName" -}}
+{{- printf "%s-guardrails" (include "cohort-agent.fullname" .) -}}
+{{- end -}}
+
 {{- define "cohort-agent.publicConfigName" -}}
 {{- printf "%s-public" (include "cohort-agent.fullname" .) -}}
 {{- end -}}

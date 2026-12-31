@@ -57,6 +57,97 @@ export async function checkModel(params: ModelCheckParams): Promise<void> {
         .length,
     });
   }
+
+  for (const organization of [...new Set(calls.map((call) => call.node))]) {
+    checkGuardrails({ ...params, organization, calls: calls.filter((call) => call.node === organization) });
+  }
+}
+
+/**
+ * The rails the calls of one organization were made under (ADR-010 §8.3).
+ *
+ * The one thing a reader of a published bundle needs here is the hash: "input and output rails ran
+ * under configuration `<hash12>`" is a sentence about a conclusion, and the hash is what makes it
+ * checkable against the rails configuration the officer signed. So this states the hash, how many
+ * calls each outcome covers, and the one disagreement that would make the sentence false — the
+ * spans naming a hash the bundle's archived settings do not.
+ *
+ * A bundle whose calls carry no rails at all is `not proven` and not a pass: the deployment may
+ * have run none, which is a state its pack is allowed to be in, and a step that passed in silence
+ * would let a node with no rails read exactly like a node with them (the honesty rule of SUP-1388).
+ */
+function checkGuardrails(args: ModelCheckParams & { organization: string; calls: readonly Receipt[] }): void {
+  const { step, organization, calls } = args;
+  const name = args.names.ofNode(organization);
+  const hashes = new Set(calls.map((call) => text(call.attributes['guardrails.config_hash'])).filter(isText));
+
+  if (hashes.size === 0) {
+    step.notProven(
+      `${organization}: its model calls name no rails configuration, so this bundle does not say whether any ran`,
+      undefined,
+      fit(`${name}: its model calls name no guardrails configuration`),
+    );
+    return;
+  }
+  if (hashes.size > 1) {
+    step.fail(
+      `${organization}: its model calls name ${hashes.size} different rails configurations (${[...hashes].join(', ')})`,
+      undefined,
+      fit(`${name}: its model calls name more than one guardrails configuration`),
+    );
+    return;
+  }
+  const hash = [...hashes][0] as string;
+
+  // The archived configuration, when the bundle carries it: a span is signed, so a span that
+  // disagrees with the archive is not a lie about the rails — it is an archive written from
+  // somewhere else, and either way a reader should not be told which rails ran.
+  const archivedText = args.bundle.text(BUNDLE.guardrails(organization));
+  if (archivedText !== undefined) {
+    let archived: { configHash?: unknown; version?: unknown; files?: unknown };
+    try {
+      archived = JSON.parse(archivedText) as typeof archived;
+    } catch (cause) {
+      step.fail(
+        `${BUNDLE.guardrails(organization)} is not JSON: ${messageOf(cause)}`,
+        undefined,
+        fit(`${name}: its archived guardrails configuration is not JSON`),
+      );
+      return;
+    }
+    if (archived.configHash !== hash) {
+      step.fail(
+        `${organization}: its model calls were made under ${hash} and its archived rails configuration is ` +
+          `${String(archived.configHash)}`,
+        undefined,
+        fit(`${name}: its receipts and its archived guardrails configuration name different rails`),
+      );
+      return;
+    }
+  }
+
+  const counted = (outcome: string): number =>
+    calls.filter((call) => text(call.attributes['guardrails.outcome']) === outcome).length;
+  const blocked = counted('blocked');
+  const altered = counted('altered');
+  const version = text(calls[0]?.attributes['guardrails.version']) ?? 'an unrecorded version';
+  step.pass(
+    `${organization}: ${calls.length} model call(s) under NeMo Guardrails ${version}, rails configuration ${hash}` +
+      `${archivedText === undefined ? ' (not archived in this bundle)' : ''}` +
+      `${blocked === 0 ? '' : `, ${blocked} stopped by a rail`}${altered === 0 ? '' : `, ${altered} altered by a rail`}`,
+  );
+  if (blocked > 0) {
+    // Said in its own line as well as counted above: a blocked call is a model step that reached no
+    // conclusion, and a reader counting notes should know the cohort is short by that many rather
+    // than infer it from `notesRefused` alone.
+    step.headline(`${organization}: ${blocked} model call(s) were stopped by a rail and returned no completion`, {
+      blocked,
+    });
+  }
+}
+
+function isText(value: string | undefined): value is string {
+  return typeof value === 'string' && value.length > 0;
 }
 
 async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: string; calls: number }): Promise<void> {

@@ -15,6 +15,7 @@ import { OutboundHandshakeService } from './handshake/outbound-handshake.service
 import { HealthController } from './health.controller.js';
 import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
+import { ModelRelayController } from './internal/model-relay.controller.js';
 import { ReceiptsController } from './internal/receipts.controller.js';
 import { PassportService } from './passport/passport.service.js';
 import { PassportStore } from './passport/passport.store.js';
@@ -46,7 +47,7 @@ import { TrustModule } from './trust/trust.module.js';
  */
 @Module({
   imports: [ConfigModule, AuthModule, ReceiptsModule, TrustModule, AgentModule],
-  controllers: [HealthController, InternalController, ReceiptsController, ConsoleController],
+  controllers: [HealthController, InternalController, ModelRelayController, ReceiptsController, ConsoleController],
   providers: [
     BoundaryService,
     NodeIdentityService,
