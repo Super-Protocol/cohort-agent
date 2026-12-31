@@ -126,10 +126,13 @@ sentence can describe*, and the way to change it is the way it was written.
 ### What a change does to peers and to work in flight
 
 Nothing is pushed. Each peer compares your new meaning hash against its own set
-at **its next handshake**, and no earlier. Applying closes every agreement that
-was admitted under the old hash; each closure is a `session.closed` receipt with
-its reason, and the peer re-handshakes under the new set. A run of your own in
-flight stops at the egress gateway with `refusal: boundary.changed`.
+at **its next handshake**, and no earlier. Applying closes every agreement whose
+boundary pair — the meaning hash and the entity set's hash it was admitted
+under — differs from the pair now in force, so an apply that narrows only the
+attribute catalogue closes agreements whose meaning hash never moved; each
+closure is a `session.closed` receipt with its reason, and the peer
+re-handshakes under the new set. A run of your own in flight stops at the egress
+gateway with `refusal: boundary.changed`.
 
 ### Roll back
 
