@@ -47,6 +47,8 @@ const ENVELOPE_VERSION = 1;
 const ALGORITHM = 'aes-256-gcm';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+/** The name `put` writes before it renames into place — never part of the state. */
+const TEMPORARY = /\.tmp-[0-9a-f]+$/;
 
 export class SealedStateError extends Error {
   constructor(message: string) {
@@ -188,10 +190,20 @@ export class SealedState {
     }
   }
 
-  /** The entries of one directory of the state, or an empty list where it is absent. */
+  /**
+   * The entries of one directory of the state, or an empty list where it is
+   * absent.
+   *
+   * The half-written files `put` leaves behind are filtered out by the name it
+   * actually gives them. A Pod evicted between the `writeFile` and the `rename`
+   * leaves `<N>.json.tmp-<hex>` on the claim, and a caller listing a directory of
+   * generations must not be handed one: `#load` would read it as a generation
+   * whose number does not parse, which is a chain with a hole in it rather than
+   * the complete chain that is actually there.
+   */
   async list(relativeDirectory: string): Promise<string[]> {
     try {
-      return (await readdir(this.#resolve(relativeDirectory))).filter((name) => !name.endsWith('.tmp'));
+      return (await readdir(this.#resolve(relativeDirectory))).filter((name) => !TEMPORARY.test(name));
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw cause;
@@ -252,14 +264,16 @@ export class SealedState {
  * from `applied/3.json` to `applied/4.json`, which is the one relocation a host
  * operator can perform on bytes it cannot read.
  *
- * The generation is in the AAD and is deliberately *not* claimed to add to that:
- * in every slot of this layout it is already in the path (`applied/<N>.json`,
- * `tokens/<jti>.json` read with the generation that authorized it,
- * `superseded/<stamp>/<N>.json`) or it is a constant 0 (`keys.json`,
- * `private/actors.json`). It is kept because it costs nothing and because a slot
- * a later version reuses across generations would need it — not because it stops
- * a replay the path does not already stop. Truncation, which the path does not
- * stop either, is in the class comment.
+ * The generation adds to that in **one** slot and in no other.
+ * `private/tokens/<jti>.json` carries no generation in its name, so the AAD is the
+ * only thing binding a token to the generation it authorized — which is the
+ * pairing that store exists to record, and a reader has to name the generation to
+ * get the token back. Everywhere else the generation is already in the path
+ * (`applied/<N>.json`, `superseded/<stamp>/<N>.json`) or is a constant 0
+ * (`keys.json`, `private/actors.json`), and there it is kept because it costs
+ * nothing and because a slot a later version reuses across generations would need
+ * it — not because it stops a replay the path does not already stop. Truncation,
+ * which neither binding stops, is in the class comment.
  */
 function aadOf(relativePath: string, generation: number): Buffer {
   if (!Number.isInteger(generation) || generation < 0) {

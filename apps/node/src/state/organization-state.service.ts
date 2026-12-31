@@ -382,10 +382,14 @@ export class OrganizationStateService implements OnModuleInit {
   async #putToken(sealed: SealedState, jti: string, generation: number, token: string): Promise<void> {
     if (!/^[A-Za-z0-9._:-]{1,120}$/.test(jti)) {
       /* The `jti` becomes a file name, so a token whose provider spells it with
-         anything else is not filed. Said out loud rather than dropped: the private
-         store is what an organization produces to an auditor who asks, and an
-         auditor finding one generation with no token beside it is owed the reason
-         here rather than a gap. */
+         anything else is not filed. Said out loud rather than dropped: the chain
+         still records the change and `actor.token_hash` still identifies the token,
+         so what is missing is the token itself, and whoever later finds one
+         generation with no token beside it is owed the reason here rather than a
+         gap. (Nothing reads the store yet — `tokenOf` is what §3.7's
+         `export?includePrivate=true` will serve, and that endpoint is not this
+         stage's. It is written now because the token exists now and will not
+         later.) */
       this.#log.warn(
         `generation ${generation} was authorized by a token whose jti is not a file name; it is recorded in the chain and the token itself is not kept`,
       );

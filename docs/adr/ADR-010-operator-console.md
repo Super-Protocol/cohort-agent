@@ -36,8 +36,9 @@ hash. Overwriting the set in place would have left half a session's decisions un
 only the first would have left the other half.
 
 **The sealed envelope defends the slot, not the head of the chain.** §3.2 and §6 said the AAD binds
-"path and generation" and read as a replay defence; the generation adds nothing in this layout,
-because every slot already carries it in the path or carries a constant 0. What the envelope does
+"path and generation" and read as a replay defence; the generation binds one thing — a token to the
+generation it authorized, the one slot with no generation in its name — and nothing else, because
+every other slot already carries it in the path or carries a constant 0. What the envelope does
 not stop is **truncation** — removing the newest `applied/<N>.json`, or restoring an older copy of
 the volume, leaves a chain that opens and verifies all the way through and starts the node on the
 earlier, wider boundary. §3.2 and §6's residual now say so, and detection is named where it
@@ -299,11 +300,12 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    generates (`tools/make-pack.mjs`), and the node writes the state as AES-256-GCM envelopes
    keyed by `HKDF(stateKey, "cohort-agent/state/v1")`, with **the file's own path** as additional
    authenticated data so an envelope cannot be moved into another slot. The generation number is in
-   the AAD beside it and buys nothing here, which the implementation says rather than implies: in
-   every slot of this layout the generation is already in the path (`applied/<N>.json`,
-   `tokens/<jti>.json`, `superseded/<stamp>/<N>.json`) or is a constant 0 (`keys.json`,
-   `private/actors.json`); it is kept against a future layout that reuses a slot across
-   generations. What the envelope does **not** stop is truncation — see §6, where it is a stated
+   the AAD beside it and is load-bearing in exactly one slot: `private/tokens/<jti>.json` carries no
+   generation in its name, so the AAD is what binds a token to the generation it authorized. In every
+   other slot the generation is already in the path (`applied/<N>.json`,
+   `superseded/<stamp>/<N>.json`) or is a constant 0 (`keys.json`, `private/actors.json`), and there
+   it buys nothing — kept against a future layout that reuses a slot across generations, which the
+   implementation says rather than implies. What the envelope does **not** stop is truncation — see §6, where it is a stated
    residual rather than a closed threat (corrected from the implementation, SUP-1380). A node that
    finds a claim it cannot open with its `stateKey` refuses to start — the same no-degraded-mode
    rule as a bad pack signature. The receipts under `receipts/` are already
