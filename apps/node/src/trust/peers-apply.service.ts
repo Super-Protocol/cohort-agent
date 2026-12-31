@@ -1,5 +1,5 @@
 import { sha256OfText } from '@cohort-agent/boundary';
-import { encodeSignerBinding, type PackTrust, PeerVerifier } from '@cohort-agent/peer-attestation';
+import { type PackTrust, PeerVerifier } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
   ClosedAgreement,
@@ -112,30 +112,34 @@ export class PeersApplyService {
     const observed = await this.verifier.inspect(request);
     const endpoint = observed.endpoint;
     const hardwareBound = endpoint?.signerBinding.hardwareBound === true;
-    const rootPinned = endpoint !== undefined && endpoint.rootFingerprint !== '';
     const refusal = observed.refusal;
+    /* The check one refusal belongs to, and only that one.
+       A verification stops at its first failure, so when it stopped there is one
+       check to colour and the rest never ran — and a check that never ran is
+       neutral, never red, and never green either. Mapping every refusal onto
+       `evidence` would have told an officer that the bundle is stale when what
+       actually failed was the signer binding, and a `chain` computed from a
+       verified endpoint could never be `fail` at all, because a signer that is
+       not bound to measured hardware never produces one. */
+    const failed = refusal === undefined ? undefined : checkOf(refusal.reason);
 
     const checks: PeerCheck[] = [
-      check('evidence', endpoint !== undefined ? 'pass' : 'fail', evidenceRefusal(refusal)),
-      check(
-        'chain',
-        endpoint === undefined ? 'pending' : hardwareBound && rootPinned ? 'pass' : 'fail',
-        endpoint === undefined
-          ? undefined
-          : hardwareBound
-            ? undefined
-            : signerDetail(encodeSignerBinding(endpoint.signerBinding)),
-      ),
-      check(
-        'digest',
-        endpoint === undefined ? 'pending' : observed.digestApproved ? 'pass' : 'fail',
-        endpoint === undefined || observed.digestApproved
-          ? undefined
-          : {
+      ...[{ id: 'evidence' as const }, { id: 'chain' as const }, { id: 'digest' as const }].map((entry) => {
+        if (failed === entry.id) {
+          return check(entry.id, 'fail', { reason: refusal?.reason ?? '', detail: refusal?.detail ?? '' });
+        }
+        if (refusal !== undefined) return check(entry.id, 'pending');
+        // Everything verified, so the two platform checks did: a VERIFIED endpoint
+        // is one whose evidence was fresh and chained to a pinned root, and whose
+        // signer this path required to be bound to measured hardware.
+        if (entry.id !== 'digest') return check(entry.id, 'pass');
+        return observed.digestApproved
+          ? check('digest', 'pass')
+          : check('digest', 'fail', {
               reason: 'digest.not-approved',
-              detail: `${observed.hostname} attests to ${endpoint.evidenceDigest}, which this organization has not approved for cloud build ${observed.cloudBuild}`,
-            },
-      ),
+              detail: `${observed.hostname} attests to ${endpoint?.evidenceDigest ?? 'nothing this node could read'}, which this organization has not approved for cloud build ${observed.cloudBuild}`,
+            });
+      }),
       // Never answered by a fetch, and never shown as green because of it.
       check('boundary', 'pending'),
     ];
@@ -238,8 +242,20 @@ export class PeersApplyService {
     });
     await this.state.rememberActor(actor.subjectHash, actor.displayName);
 
-    // Only now: the generation is on the claim, so this receipt is a receipt of a
-    // section that **is** about to be in force. The record is then re-sealed
+    /* The section this node verifies against, put in force **before** anything is
+       published about it and with no `await` between it and the append.
+       `append` has already moved what `GET /internal/trust/applied` serves, so
+       the gate can read the new generation from the next millisecond on; a
+       verifier replaced three awaits later would leave a window in which the gate
+       holds the narrower list and this node's own outbound check still holds the
+       wider one. `replace` cannot fail here — `#validate` built this section from
+       the one in force, so its roots are the roots that were already checked —
+       and a failure would leave a generation on the claim that the next start
+       loads, which is the boundary apply's rule and the right thing to lose. */
+    await this.config.trust.replace(next);
+
+    // Only now: the generation is on the claim and in force, so this receipt is a
+    // receipt of a section that **is** in force. The record is then re-sealed
     // naming the span, so a reader of the chain can find the very receipt.
     const spanId = this.ledger.emit({
       name: SPAN.peersApplied,
@@ -257,11 +273,6 @@ export class PeersApplyService {
       },
     });
     await this.applied.attachReceipt(generation, spanId);
-
-    // The section this node verifies against, replaced inside the same critical
-    // section: there is no instant in which the generation is on the claim and the
-    // verifier is still holding the one before it.
-    await this.config.trust.replace(next);
 
     const closed = await this.#close(request, generation, inForce.trustHash);
     await this.ledger.flush();
@@ -394,9 +405,20 @@ export class PeersApplyService {
           `${approve.hostname} is approved on cloud build ${peer.cloudBuild} and this change approves a digest for ${approve.cloudBuild}; a digest is only comparable on the build that collected it`,
         );
       }
+      /* Replaced on the whole key — host, build and digest — and not on host and
+         digest alone: one digest may be approved for two collecting-cloud builds
+         (a pack written across a build move has to say so), and dropping the
+         entry for the *other* build would withdraw an approval this change never
+         named. What a re-approval of the same key does replace is its
+         `listingVersion`, which is the point of re-approving it. */
       approvedDigests = [
         ...approvedDigests.filter(
-          (entry) => !(entry.hostname === approve.hostname && entry.digest === approve.digest.toLowerCase()),
+          (entry) =>
+            !(
+              entry.hostname === approve.hostname &&
+              entry.cloudBuild === approve.cloudBuild &&
+              entry.digest === approve.digest.toLowerCase()
+            ),
         ),
         { ...approve, digest: approve.digest.toLowerCase() },
       ];
@@ -446,23 +468,32 @@ function check(
   outcome: PeerCheck['outcome'],
   refusal?: { reason: string; detail: string },
 ): PeerCheck {
-  return { id, outcome, ...(refusal === undefined ? {} : { reason: refusal.reason, detail: refusal.detail }) };
+  if (refusal === undefined || refusal.reason === '') return { id, outcome };
+  // The schema bounds the prose a human reads; the reason beside it is the stable
+  // code, and it is what the copy file and a reader of a log go by.
+  return { id, outcome, reason: refusal.reason, detail: refusal.detail.slice(0, 500) };
 }
 
-/** The refusal to put on the evidence check, where the inspection stopped at one. */
-function evidenceRefusal(
-  refusal: { stage: string; reason: string; detail: string } | undefined,
-): { reason: string; detail: string } | undefined {
-  if (refusal === undefined) return undefined;
-  return { reason: refusal.reason, detail: refusal.detail.slice(0, 500) };
-}
-
-/** Why the chain check failed when the evidence verified: the signer is not hardware-bound. */
-function signerDetail(binding: string): { reason: string; detail: string } {
-  return {
-    reason: 'evidence.signer-not-hardware-bound',
-    detail: `the evidence signer presents ${binding}, which is a holder of this cloud's PKI token rather than measured hardware`,
-  };
+/**
+ * Which of the four checks a refusal belongs to.
+ *
+ * `chain` is "a genuine confidential cloud, chaining to a root an officer
+ * pinned", so an untrusted root, an unpinned cloud and a signer that is not bound
+ * to measured hardware all belong to it — the platform verifier reports the last
+ * of those at its own `evidence` stage, which is a different vocabulary from the
+ * four a reader sees. Everything else about fetching and reading the bundle is
+ * `evidence`.
+ */
+function checkOf(reason: string): PeerCheck['id'] {
+  const chain: readonly string[] = [
+    'pack.no-root-for-cloud',
+    'evidence.untrusted-root',
+    'evidence.cert-chain',
+    'evidence.signer-not-hardware-bound',
+  ];
+  if (chain.includes(reason)) return 'chain';
+  if (reason === 'digest.malformed' || reason === 'digest.not-approved') return 'digest';
+  return 'evidence';
 }
 
 /** Which peer a change is about. One hostname: `add`, `approve` and `revoke` each name one. */

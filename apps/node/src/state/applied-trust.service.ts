@@ -14,6 +14,7 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { compactVerify } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
 import { LedgerService } from './ledger.service.js';
 import type { SealedState } from './sealed-state.js';
@@ -71,7 +72,7 @@ export class AppliedTrustService implements OnModuleInit {
    * name sessions no gate holds. The durable record of *why* they closed is the
    * `session.closed` receipt in the published ledger.
    */
-  readonly #closed: ClosedAgreement[] = [];
+  readonly #closed: { entry: ClosedAgreement; at: number }[] = [];
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -156,17 +157,30 @@ export class AppliedTrustService implements OnModuleInit {
   }
 
   /**
-   * The newest generation that approved a version of this peer, for the console's
-   * "approved by, when" column.
+   * The generation that approved the version of this peer that is **still** in
+   * force, for the console's "approved by, when" column.
    *
-   * The chain read backwards rather than a second index: there is one officer and
-   * a handful of generations, and an index would be a second answer to a question
+   * The chain read backwards and stopped at the first revoke of that peer, which
+   * is the part that is easy to leave out: a search for the newest `approved`
+   * record would keep naming the officer who approved a version their colleague
+   * has since withdrawn, with a receipt id for a change that is no longer in
+   * force. A revoke that names one digest stops the search only for that digest;
+   * a revoke of the whole peer stops it outright.
+   *
+   * The chain backwards rather than a second index: there is one officer and a
+   * handful of generations, and an index would be a second answer to a question
    * the chain already answers.
    */
   approvalOf(hostname: string): SignedTrustRecord | undefined {
-    return [...this.#records]
-      .reverse()
-      .find((signed) => signed.record.approved?.hostname === hostname || signed.record.added?.hostname === hostname);
+    for (const signed of [...this.#records].reverse()) {
+      const { approved, added, revoked } = signed.record;
+      if (revoked?.hostname === hostname && revoked.digest === undefined) return undefined;
+      if (approved?.hostname === hostname) {
+        return revoked?.hostname === hostname && revoked.digest === approved.digest ? undefined : signed;
+      }
+      if (added?.hostname === hostname) return signed;
+    }
+    return undefined;
   }
 
   /**
@@ -178,7 +192,7 @@ export class AppliedTrustService implements OnModuleInit {
    * document this node serves: a gate that fails closed on a document it cannot
    * parse deserves a node that never serves one it cannot.
    */
-  document(): AppliedTrust {
+  document(now = Date.now()): AppliedTrust {
     const { generation, trust, trustHash, signature, signerKid } = this.inForce;
     return appliedTrustSchema.parse({
       version: '1',
@@ -189,7 +203,7 @@ export class AppliedTrustService implements OnModuleInit {
       signature,
       signerKid,
       records: [...this.#records],
-      closed: [...this.#closed],
+      closed: this.#liveClosures(now),
       /* No `satisfies`: `trust` is a `PackTrust`, an interface, and the schema's
          field is a loose object, which infers an index signature an interface
          does not satisfy. The structural check is this `parse` — the one that
@@ -198,8 +212,25 @@ export class AppliedTrustService implements OnModuleInit {
   }
 
   /** Record what a revoke closed, so the gate drops those sessions on its next read. */
-  noteClosed(closed: readonly ClosedAgreement[]): void {
-    this.#closed.push(...closed);
+  noteClosed(closed: readonly ClosedAgreement[], now = Date.now()): void {
+    for (const entry of closed) this.#closed.push({ entry, at: now });
+  }
+
+  /**
+   * The closures still worth naming, newest first dropped from the list as they
+   * age out.
+   *
+   * Bounded by the lifetime of the thing they are about: a gate session lives for
+   * `ADMITTED_EXCHANGE_TTL_MS` and a closure older than that names a session no
+   * gate still holds. Unbounded, this list would be copied into a document the
+   * gate pulls roughly once a second for the life of the Pod, and the gate's own
+   * "already dropped" set would grow beside it. The durable record of why a
+   * session closed is its `session.closed` receipt, which is not in this list.
+   */
+  #liveClosures(now = Date.now()): ClosedAgreement[] {
+    const live = this.#closed.filter((closed) => now - closed.at < ADMITTED_EXCHANGE_TTL_MS);
+    if (live.length !== this.#closed.length) this.#closed.splice(0, this.#closed.length, ...live);
+    return live.map((closed) => closed.entry);
   }
 
   /**

@@ -141,7 +141,23 @@ export class AppliedTrustReader {
     }
 
     if (document.generation !== this.#generation) {
-      await this.trust.replace(document.trust);
+      try {
+        await this.trust.replace(document.trust);
+      } catch (cause) {
+        /* The last check of the section itself, and the one that can still refuse
+           after the hash matched: a root whose recorded fingerprint is not the
+           fingerprint of the certificate beside it, or one pinned on an untrusted
+           network. A throw here must not leave `refresh` throwing — the caller is
+           a request handler, and a 500 is neither the documented ERROR nor the
+           403 the fail-closed path promises. The trust in force stands, the
+           generation is not advanced, and `#readAt` is not moved: a gate that
+           cannot take the section its node applied is a gate whose trust is going
+           stale, which is exactly what the staleness window is for. */
+        this.#log.error(
+          `the applied trust of generation ${document.generation} was refused by this gate's store: ${messageOf(cause)}`,
+        );
+        return;
+      }
       this.#log.log(
         `trust generation ${document.generation} is in force in the gate (${document.trustHash}, signed by ${document.signerKid})`,
       );

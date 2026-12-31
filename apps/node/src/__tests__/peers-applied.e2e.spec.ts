@@ -159,6 +159,29 @@ describe('a version an officer approved on the console', () => {
       expect((await askLabC()).outcome).toBe('BLOCKED');
     });
 
+    it('colours the one check that failed and leaves the ones that never ran neutral', async () => {
+      // A host on a cloud this organization pins no root for: there is nothing to
+      // check the evidence against, which is the `chain` check and not the
+      // `evidence` one — and the two read very differently to an officer deciding
+      // whether to import a root or to go back to the peer.
+      const response = await post(
+        '/internal/console/peers/inspect',
+        { hostname: 'lab-d.conf-apps.superprotocol.dev', cloud: 'another-cloud', cloudBuild: 'api-6d36444' },
+        await officer(),
+      );
+      expect(response.status).toBe(200);
+      const inspection = (await response.json()) as PeerInspection;
+
+      expect(inspection.approved).toBe(false);
+      expect(inspection.checks).toEqual([
+        { id: 'evidence', outcome: 'pending' },
+        expect.objectContaining({ id: 'chain', outcome: 'fail', reason: 'pack.no-root-for-cloud' }),
+        { id: 'digest', outcome: 'pending' },
+        { id: 'boundary', outcome: 'pending' },
+      ]);
+      expect(inspection.observedDigest).toBeUndefined();
+    });
+
     it('refuses an operator, because it opens a channel to a host the body names', async () => {
       const token = await idp.token({ roles: ['operator'], preferredUsername: 'c.operator' });
       const response = await post('/internal/console/peers/inspect', { hostname: labC.hostname }, token);
@@ -456,6 +479,28 @@ describe('a version an officer approved on the console', () => {
       // about the peer rather than a pack nobody filled in.
       expect(digest?.attributes['peer.expected_digests']).toEqual([]);
       expect((await peersPage()).peers.map((peer) => peer.organization)).toContain('pharma');
+    });
+
+    it('stops naming the officer who approved a version this organization has withdrawn', async () => {
+      const entry = (await peersPage()).peers.find((peer) => peer.organization === 'pharma');
+
+      // The entry is still here and still came in on the pack; what is gone is the
+      // approval. A page that kept naming the officer who approved it, with the
+      // receipt id of their change, would be naming a change that is not in force.
+      expect(entry?.approvedDigests).toEqual([]);
+      expect(entry?.approvedBy).toBeUndefined();
+      expect(entry?.approvedAt).toBeUndefined();
+      expect(entry?.receiptSpanId).toBeUndefined();
+    });
+
+    it('stops naming a closure once no gate session it could be about is still alive', () => {
+      const applied = clinic.node.get(AppliedTrustService);
+      expect(applied.document().closed.length).toBeGreaterThan(0);
+
+      // A gate session lives fifteen minutes; a closure older than that names a
+      // session no gate still holds, and the document the gate pulls once a second
+      // must not carry it for the life of the Pod.
+      expect(applied.document(Date.now() + 16 * 60_000).closed).toEqual([]);
     });
 
     it('is admitted again when the officer approves the version back', async () => {

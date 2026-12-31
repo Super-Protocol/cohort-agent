@@ -220,15 +220,20 @@ describe('inspecting a host, with nothing applied', () => {
     expect(verdict.stage).toBe('digest');
   });
 
-  it('says a signer that is not bound to measured hardware is not, rather than passing the chain', async () => {
+  it('stops at a signer that is not bound to measured hardware, and names that as the reason', async () => {
     const { peer, verifier } = await harness({ peerOptions: { signerChallenge: TOKEN_SIGNER } });
 
     const inspected = await verifier.inspect({ hostname: peer.hostname });
 
-    // The evidence itself verified; what failed is the binding, and the two are
-    // reported apart because a reader decides differently about each.
+    /* No endpoint, because the verification stops there: the hardware-bound
+       requirement is inside the platform verifier and is not a step this path can
+       run past. What the caller gets is the stable reason, which is what decides
+       **which** of the four checks a reader sees coloured — `chain`, not
+       `evidence`, because "a genuine confidential cloud" is what the binding is
+       about (`checkOf` in `apps/node/src/trust/peers-apply.service.ts`). */
     expect(inspected.endpoint).toBeUndefined();
     expect(inspected.refusal?.reason).toBe('evidence.signer-not-hardware-bound');
+    expect(inspected.digestApproved).toBe(false);
   });
 
   it('refuses a host that is no peer and names no cloud, rather than guessing one', async () => {

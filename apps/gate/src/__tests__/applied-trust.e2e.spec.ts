@@ -256,6 +256,25 @@ describe('the document itself', () => {
     expect(reader.generation).toBe(0);
   });
 
+  it('keeps the trust in force when the store refuses the section, rather than throwing at a handler', async () => {
+    open = await harness();
+    const reader = open.app.get(AppliedTrustReader);
+    const root = open.trust.trust.roots[0];
+    if (root === undefined) throw new Error('the harness pins one root');
+    // A root whose recorded fingerprint is not the fingerprint of the certificate
+    // beside it: the hash of the document matches, so this is the last check that
+    // can still refuse, and it runs inside `TrustStore.replace`.
+    open.node.applyTrust(
+      await document({ ...open.trust.trust, roots: [{ ...root, fingerprint: `sha256/${'z'.repeat(43)}` }] }, 1),
+    );
+
+    // Not a throw: the caller is a request handler, and a 500 is neither the
+    // documented ERROR nor the 403 the fail-closed path promises.
+    await expect(reader.refresh(Date.now())).resolves.toBeNull();
+    expect(reader.generation).toBe(0);
+    expect(open.trust.approvedDigests(open.caller.hostname, CLOUD_BUILD)).toEqual([open.caller.evidenceDigestHex]);
+  });
+
   it('refuses a section for another organization', async () => {
     open = await harness();
     const reader = open.app.get(AppliedTrustReader);
