@@ -276,6 +276,7 @@ export function BoundaryPage({
             preview={preview}
             signing={stage === 'signing'}
             blocked={stepUp}
+            mayApply={officer}
             reason={reason}
             {...(onReason === undefined ? {} : { onReason })}
             {...(onApply === undefined ? {} : { onApply })}
@@ -434,6 +435,7 @@ function ReviewAndSign({
   preview,
   signing,
   blocked,
+  mayApply,
   reason,
   onReason,
   onApply,
@@ -443,6 +445,16 @@ function ReviewAndSign({
   preview?: BoundaryPreview;
   signing: boolean;
   blocked: boolean;
+  /**
+   * Whether this role may apply at all (ADR-010 §1.4).
+   *
+   * The review is reached through a control drawn for the officer alone, so this
+   * is belt and braces — and it is here because the one thing that reaches this
+   * stage without that control is a URL. The node refuses either way; what this
+   * stops is a screen offering a filled button the enforcement point will answer
+   * 403 to, which is the dead control SUP-1344 removed with a role on it.
+   */
+  mayApply: boolean;
   reason: string;
   onReason?: (reason: string) => void;
   onApply?: () => void;
@@ -528,7 +540,7 @@ function ReviewAndSign({
         <Action
           tone="signing"
           size="lg"
-          disabled={signing || blocked || (onApply !== undefined && reason.trim() === '')}
+          disabled={signing || blocked || !mayApply || (onApply !== undefined && reason.trim() === '')}
           aria-busy={signing || undefined}
           onClick={onApply}
         >

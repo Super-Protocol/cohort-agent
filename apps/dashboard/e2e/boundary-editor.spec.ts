@@ -341,6 +341,20 @@ describe('the boundary editor on the node', () => {
       });
     }
 
+    it('does not open the editor for a role that may not apply, however it is reached', async () => {
+      /* A rollback opens a draft, and a draft is an officer's. The control that
+         leads there is drawn for that role alone, and a URL is not a role: a
+         viewer who typed this would otherwise be looking at a screen whose every
+         control the node answers 403 to. */
+      await page.goto(`${stand.url}/console?rollback=0`, { waitUntil: 'domcontentloaded' });
+      await page.getByText(operator.boundary.title, { exact: true }).waitFor({ timeout: 30_000 });
+
+      await expect(page.getByText(operator.boundary.draftTitle, { exact: true }).count()).resolves.toBe(0);
+      await expect(
+        page.getByRole('button', { name: operator.boundary.review.apply, exact: true }).count(),
+      ).resolves.toBe(0);
+    });
+
     it('shows the change history to a viewer with no rollback on any row', async () => {
       await page.goto(`${stand.url}/console/history`, { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: operator.history.title }).waitFor({ timeout: 30_000 });

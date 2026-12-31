@@ -143,17 +143,28 @@ export function slotsAtOf(
   const newest = history.map((entry) => entry.generation).reduce((high, one) => Math.max(high, one), -1);
   if (generation < 0 || generation > newest) return undefined;
 
-  let slots: BoundarySlot[] = [...inForce];
+  let slots: BoundarySlot[] | undefined = [...inForce];
   for (let step = newest; step > generation; step -= 1) {
     const entry = history.find((candidate) => candidate.generation === step);
     if (entry === undefined || entry.previousHash === undefined) return undefined;
     slots = undone(slots, entry.diff);
+    if (slots === undefined) return undefined;
   }
   return slots;
 }
 
-/** One generation's moves, undone: `to` goes back to `from`. */
-function undone(slots: readonly BoundarySlot[], diff: readonly BoundaryDiffEntry[]): BoundarySlot[] {
+/**
+ * One generation's moves, undone: `to` goes back to `from`.
+ *
+ * `undefined` where one of them cannot be, which is the whole reason this returns
+ * an option rather than a best effort. A generation that **dropped** a slot is
+ * undone by putting it back, and the record says what it held (`from`) and not
+ * which Cedar rule it lived in — the chain carries slots, not policies. A
+ * reconstruction that invented a `source` would be naming a rule nobody wrote,
+ * and one that skipped the entry would be a sentence with that part of it missing;
+ * both are the thing {@link slotsAtOf} answers `undefined` to avoid.
+ */
+function undone(slots: readonly BoundarySlot[], diff: readonly BoundaryDiffEntry[]): BoundarySlot[] | undefined {
   const next = [...slots];
   for (const moved of diff) {
     const at = next.findIndex((slot) => slot.id === moved.id);
@@ -164,16 +175,36 @@ function undone(slots: readonly BoundarySlot[], diff: readonly BoundaryDiffEntry
       continue;
     }
     const existing = next[at];
-    if (existing === undefined) {
-      /* The slot was dropped by this generation and the record says what it held.
-         The rule it lived in is not in the diff — the record carries slots, not
-         policies — so the walk cannot name its `source`, and a reconstruction that
-         invented one would be naming a Cedar rule nobody wrote. */
-      return next;
-    }
+    if (existing === undefined) return undefined;
     next[at] = { ...existing, value: moved.from };
   }
   return next;
+}
+
+/**
+ * The slots to open a rollback draft with, or nothing.
+ *
+ * A rollback is applying an earlier sentence again, and the draft it opens is the
+ * applied sentence with values laid over it ({@link draftOf}) — which can say
+ * *this slot reads differently* and cannot say *this slot is not in that set at
+ * all*. So a generation whose sentence has a different **shape** from the one in
+ * force gets no rollback: a generation that added a rule is undone by dropping it,
+ * and a draft built over the slots in force would quietly keep it and apply a set
+ * that is not the generation it names.
+ *
+ * Narrower than {@link slotsAtOf} on purpose, and used wherever a rollback is
+ * offered or opened, so the control and the screen behind it agree about which
+ * generations are reachable.
+ */
+export function rollbackSlotsOf(
+  inForce: readonly BoundarySlot[],
+  history: readonly BoundaryChange[],
+  generation: number,
+): BoundarySlot[] | undefined {
+  const slots = slotsAtOf(inForce, history, generation);
+  if (slots === undefined) return undefined;
+  const shape = inForce.map((slot) => slot.id).join('|');
+  return slots.map((slot) => slot.id).join('|') === shape ? slots : undefined;
 }
 
 /**
@@ -370,7 +401,16 @@ export function staleSummariesOf(
 ): string[] {
   const moved = draft
     .filter((slot) => slot.changed === true && slot.previous !== undefined)
-    .flatMap((slot) => membersOf(slot.previous as string));
+    /* What a reading can have gone stale about is a value this change **took
+       away**. On a list slot that is the members the draft dropped and not the
+       whole previous list: adding a class leaves every retained one still true of
+       every rule that names it, and flagging those would ask the officer to
+       rewrite six accurate sentences. */
+    .flatMap((slot) => {
+      const before = membersOf(slot.previous as string);
+      const after = new Set(membersOf(slot.value));
+      return before.filter((value) => !after.has(value));
+    });
   if (moved.length === 0) return [];
   return rules.filter((rule) => moved.some((value) => mentions(rule.text, value))).map((rule) => rule.id);
 }

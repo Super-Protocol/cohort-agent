@@ -9,6 +9,7 @@ import {
   cedarDiffOf,
   draftOf,
   membersOf,
+  rollbackSlotsOf,
   type SlotEdit,
   shownDraft,
   slotsAtOf,
@@ -16,7 +17,7 @@ import {
   summariesOf,
   toggledList,
 } from '@/lib/boundary-draft';
-import type { BoundaryPreview, Identity } from '@/lib/operator';
+import { type BoundaryPreview, type Identity, may } from '@/lib/operator';
 import { boundarySlotsOf, formatMoment } from '@/lib/product/compose';
 import { BoundaryPage, type BoundaryStage, type RefusalReason } from './BoundaryPage';
 import { useWhoAmI } from './useWhoAmI';
@@ -80,8 +81,15 @@ export function LiveBoundary({
 
   const [boundary, setBoundary] = useState<ConsoleBoundary>(initial);
   const [summaries, setSummaries] = useState<Record<string, string>>(() => summariesOf(initial.policy.rules));
-  const [changes, setChanges] = useState<Record<string, string>>(() => rollbackChanges(initial, rollbackTo));
-  const [stage, setStage] = useState<BoundaryStage>(() => openingStage(initial, rollbackTo));
+  /* A rollback opens a draft, and a draft is an officer's: the control that
+     leads here is drawn for that role alone, and a URL is not a role. The node
+     refuses the apply either way — it is the enforcement point — but a viewer who
+     reached the editor by typing `?rollback=0` would be looking at a screen whose
+     every control the node will answer 403 to, which is the dead control
+     SUP-1344 removed with a role on it. */
+  const rollback = may(initialIdentity.role, 'boundary.apply') ? rollbackTo : undefined;
+  const [changes, setChanges] = useState<Record<string, string>>(() => rollbackChanges(initial, rollback));
+  const [stage, setStage] = useState<BoundaryStage>(() => openingStage(initial, rollback));
   const [openSlot, setOpenSlot] = useState<string | undefined>(undefined);
   const [preview, setPreview] = useState<BoundaryPreview | undefined>(undefined);
   const [reason, setReason] = useState('');
@@ -155,6 +163,15 @@ export function LiveBoundary({
           setStage('refused');
           return;
         }
+        if (answer.kind === 'role') {
+          /* The node will not let this person compile a change at all, so there
+             is no draft to be in: the page without the control on it, with the
+             sentence saying whose the control is, is the screen for that (§1.4). */
+          setChanges({});
+          setPreview(undefined);
+          setStage('applied');
+          return;
+        }
         /* Anything else is about the node or about the person rather than about
            this draft — it did not answer, or it no longer accepts this token. The
            draft is left exactly as it is and nothing is re-read: a preview runs on
@@ -187,6 +204,12 @@ export function LiveBoundary({
        honest next step for either is to read what is in force. A retried apply is
        answered by the node with the generation it already applied, so a lost
        answer does not become a second change (§6, replay). */
+    if (answer.kind === 'role') {
+      setChanges({});
+      setPreview(undefined);
+      setStage('applied');
+      return;
+    }
     await reload();
     setRefusal(answer.kind === 'stale' ? 'stale' : answer.kind === 'unauthorized' ? 'expired' : 'failed');
     setStage('refused');
@@ -321,7 +344,7 @@ function chosenValueOf(
  */
 function rollbackChanges(boundary: ConsoleBoundary, generation: number | undefined): Record<string, string> {
   if (generation === undefined) return {};
-  const slots = slotsAtOf(boundary.slots, boundary.history ?? [], generation);
+  const slots = rollbackSlotsOf(boundary.slots, boundary.history ?? [], generation);
   if (slots === undefined) return {};
   return Object.fromEntries(slots.map((slot) => [slot.id, slot.value]));
 }
@@ -329,16 +352,11 @@ function rollbackChanges(boundary: ConsoleBoundary, generation: number | undefin
 function openingStage(boundary: ConsoleBoundary, generation: number | undefined): BoundaryStage {
   if (boundary.slots.length === 0) return 'unrecognised';
   if (generation === undefined || boundary.editable === false) return 'applied';
-  return slotsAtOf(boundary.slots, boundary.history ?? [], generation) === undefined ? 'applied' : 'draft';
+  return rollbackSlotsOf(boundary.slots, boundary.history ?? [], generation) === undefined ? 'applied' : 'draft';
 }
 
 /** What a preview came back as, by what the screen has to do about it. */
-type PreviewAnswer =
-  | { kind: 'ok'; preview: BoundaryPreview }
-  | { kind: 'uncheckable'; reason?: string; field?: string }
-  | { kind: 'stale' }
-  | { kind: 'unauthorized' }
-  | { kind: 'unavailable' };
+type PreviewAnswer = { kind: 'ok'; preview: BoundaryPreview } | Exclude<Written, { kind: 'ok' }>;
 
 async function previewOf(args: {
   slots: readonly { id: string; value: string; effect: 'permit' | 'forbid'; source: string }[];
@@ -372,10 +390,23 @@ async function previewOf(args: {
   };
 }
 
-type ApplyAnswer =
-  | { kind: 'ok'; applied: BoundaryApplied }
+type ApplyAnswer = { kind: 'ok'; applied: BoundaryApplied } | Exclude<Written, { kind: 'ok' }>;
+
+/**
+ * What a write to a console route came back as, by what the screen does about it.
+ *
+ * `role` and `unauthorized` are both a 403, and they are two different facts: the
+ * node accepted this person and will not let them do this, against the node no
+ * longer accepting their token at all. The relay keeps the node's own `reason`
+ * for exactly this (`stale-auth` is the second, and is what the officer's step-up
+ * answers), and collapsing the two would tell somebody their sign-in had expired
+ * about a sign-in that is working.
+ */
+type Written =
+  | { kind: 'ok'; body: unknown }
   | { kind: 'uncheckable'; reason?: string; field?: string }
   | { kind: 'stale' }
+  | { kind: 'role' }
   | { kind: 'unauthorized' }
   | { kind: 'unavailable' };
 
@@ -413,16 +444,7 @@ function wireSlot(slot: { id: string; value: string; effect: 'permit' | 'forbid'
 }
 
 /** One write to a console route, with the node's own refusal kept whole. */
-async function post(
-  path: string,
-  body: unknown,
-): Promise<
-  | { kind: 'ok'; body: unknown }
-  | { kind: 'uncheckable'; reason?: string; field?: string }
-  | { kind: 'stale' }
-  | { kind: 'unauthorized' }
-  | { kind: 'unavailable' }
-> {
+async function post(path: string, body: unknown): Promise<Written> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -445,6 +467,11 @@ async function post(
       ...(refused.field === undefined ? {} : { field: refused.field }),
     };
   }
+  /* A 403 the node gave because of the **role** is not an expired sign-in: it
+     accepted this token and will not let this person do this. The one that reads
+     as expired is `stale-auth`, which is the officer's step-up (§6) and which
+     `refused.expired` is written for. */
+  if (response.status === 403 && refused.reason === 'role') return { kind: 'role' };
   if (response.status === 401 || response.status === 403) return { kind: 'unauthorized' };
   return { kind: 'unavailable' };
 }

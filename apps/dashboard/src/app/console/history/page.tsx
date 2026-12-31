@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { ConsoleShell } from '@/components/operator/ConsoleShell';
 import { HistoryPage } from '@/components/operator/HistoryPage';
 import { ProductUnavailable } from '@/components/product/ProductUnavailable';
-import { generationsOf, slotsAtOf } from '@/lib/boundary-draft';
+import { generationsOf, rollbackSlotsOf } from '@/lib/boundary-draft';
 import { identityOf, may, movedLabelOf } from '@/lib/operator';
 import { formatMoment } from '@/lib/product/compose';
 import { loadDashboardConfig } from '@/server/config';
@@ -94,14 +94,15 @@ export default async function ConsoleHistoryPage() {
             generations={generations}
             signInHref={`/auth/login?prompt=login&next=${encodeURIComponent('/console/history')}`}
             /* Only for the role that may apply one, and only for a generation
-               whose sentence the walk back through the history can reach. */
+               whose sentence a draft can actually open (`rollbackSlotsOf`). */
             rollbackHrefs={
               may(identity.role, 'boundary.apply') && boundary.editable !== false
                 ? Object.fromEntries(
                     generations
                       .filter(
                         (entry) =>
-                          entry.current !== true && slotsAtOf(boundary.slots, history, entry.generation) !== undefined,
+                          entry.current !== true &&
+                          rollbackSlotsOf(boundary.slots, history, entry.generation) !== undefined,
                       )
                       .map((entry) => [entry.generation, `/console?rollback=${entry.generation}`]),
                   )

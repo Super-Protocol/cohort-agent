@@ -9,6 +9,7 @@ import {
   isChanged,
   membersOf,
   movedOf,
+  rollbackSlotsOf,
   shownDraft,
   slotsAtOf,
   staleSummariesOf,
@@ -288,6 +289,36 @@ describe('the sentence an earlier generation was running', () => {
   it('has nothing to walk on a node with no history', () => {
     expect(slotsAtOf(IN_FORCE, [], 0)).toBeUndefined();
   });
+
+  it('refuses a generation that dropped a slot, rather than leaving the rest undone', () => {
+    /* Undoing a drop means putting the slot back, and the record says what it
+       held and not which Cedar rule it lived in — the chain carries slots, not
+       policies. A walk that invented a `source` would be naming a rule nobody
+       wrote, and one that skipped the entry would answer with a sentence that is
+       missing part of a change it claims to have undone. */
+    const dropped: BoundaryChange[] = [
+      { ...(HISTORY[0] as BoundaryChange), diff: [{ id: 'free-text', from: 'freeText' }] },
+      ...HISTORY.slice(1),
+    ];
+    const withoutFreeText = IN_FORCE.filter((slot) => slot.id !== 'free-text');
+    expect(slotsAtOf(withoutFreeText, dropped, 2)).toBeUndefined();
+  });
+});
+
+describe('which generations a rollback may open', () => {
+  it('is a generation whose sentence has the shape the one in force has', () => {
+    expect(rollbackSlotsOf(IN_FORCE, HISTORY, 2)?.find((slot) => slot.id === 'minimum')?.value).toBe('10');
+  });
+
+  it('is not one the draft could not express', () => {
+    /* Generation 1 added the `range` kind, so generation 0's sentence has one
+       slot fewer. A draft is the applied sentence with values laid over it: it
+       can say *this slot reads differently* and cannot say *this slot is not in
+       that set at all*, so a draft built over the slots in force would quietly
+       keep `range` and apply a set that is not the generation it names. */
+    expect(slotsAtOf(IN_FORCE, HISTORY, 0)).toBeDefined();
+    expect(rollbackSlotsOf(IN_FORCE, HISTORY, 0)).toBeUndefined();
+  });
 });
 
 describe('the change history as the table renders it', () => {
@@ -353,6 +384,18 @@ describe('the readings a change made stale', () => {
 
   it('is empty for a draft that moved nothing', () => {
     expect(staleSummariesOf(rules, draftOf(applied, {}))).toEqual([]);
+  });
+
+  it('says nothing about a reading a widening left true', () => {
+    /* Adding a class leaves every class the sentence already named still true of
+       every rule that names it. Expanding the whole previous list asked the
+       officer to rewrite accurate sentences, which is six questions nobody
+       asked. */
+    const widened = staleSummariesOf(
+      [{ id: 'clinic-aggregates', text: 'Answers about dx.c50 and age.band.' }],
+      draftOf(applied, { classes: 'age.band, biomarker.x.presence, dx.c50, sex' }),
+    );
+    expect(widened).toEqual([]);
   });
 
   it('is pre-filled from the set in force and never authored here', () => {

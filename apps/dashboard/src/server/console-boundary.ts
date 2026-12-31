@@ -5,8 +5,6 @@ import {
   boundaryPreviewedSchema,
   type ConsoleBoundary,
   consoleBoundarySchema,
-  type Ledger,
-  ledgerSchema,
 } from '@cohort-agent/schemas';
 
 import type { DashboardConfig } from './config';
@@ -16,11 +14,17 @@ import { NodeRefused, readDocument } from './node-source';
  * The boundary editor's half of the node's console surface (ADR-010 §2,
  * SUP-1400).
  *
- * Two reads and two writes, all on the node's loopback address, all carrying the
- * person's own access token. The reads follow the rule every other read on this
+ * One read and two writes, all on the node's loopback address, all carrying the
+ * person's own access token. The read follows the rule every other read on this
  * surface follows (`readDocument`): a document that did not arrive is **absent**,
  * and a 401 or 403 is `NodeRefused` and thrown, because that is a fact about the
  * person and has a screen of its own in front of the door.
+ *
+ * `GET /internal/console/ledger` is not read here, and that is a decision rather
+ * than an omission: the ledger carries the organization's signed **records**, and
+ * the change history draws every field it shows off `GET /internal/console/boundary`
+ * (`history[]`), where the display name from the private store is. A second read
+ * of the same chain would be a second answer to one question.
  *
  * The writes cannot follow it, and that is the whole reason this file exists. A
  * preview that failed and a preview the node refused are different answers: a
@@ -77,21 +81,6 @@ export async function readConsoleBoundary(
   return await readDocument(
     new URL('/internal/console/boundary', config.nodeUrl),
     consoleBoundarySchema.parse.bind(consoleBoundarySchema),
-    config,
-    fetcher,
-    accessToken,
-  );
-}
-
-/** `GET /internal/console/ledger` — every applied change, with its signature. */
-export async function readLedger(
-  config: DashboardConfig,
-  accessToken: string,
-  fetcher: typeof fetch = fetch,
-): Promise<Ledger | null> {
-  return await readDocument(
-    new URL('/internal/console/ledger', config.nodeUrl),
-    ledgerSchema.parse.bind(ledgerSchema),
     config,
     fetcher,
     accessToken,
