@@ -383,7 +383,15 @@ export class OutboundHandshakeService {
       answer = await this.post(channel, hostname, '/a2a/handshake/hello', {
         callerHost: this.config.hostname,
         callerKeyId: this.identity.identityKid,
-        callerPolicyHash: this.boundary.engine.policyHash,
+        // The hash this node **evaluated this request under**, not the one in
+        // force the instant the hello goes out. They differ for exactly the window
+        // ADR-010 §2.2 creates: an apply between the evaluation and here swaps the
+        // engine, and announcing the new hash for a decision taken under the old
+        // one would put two different boundaries on the two sides' receipts for
+        // one exchange — the responder records this on `handshake.peer.proof` and
+        // on its `AdmittedCaller` envelope, so it is the caller's own statement
+        // about which boundary it decided under and it has to be true.
+        callerPolicyHash: policyHash,
         /* The signer of the set **in force**, not the pack's officer (ADR-010
            §2.5). The officer kid for generation 0 and the organization signing
            kid after an apply: a hello that announced the officer's key for a set
