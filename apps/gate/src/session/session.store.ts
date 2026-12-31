@@ -76,6 +76,14 @@ export class SessionStore {
    * Expired sessions are not consulted: the id is free again once the session that
    * held it is gone, which is what lets a deployment re-run a study after the gate
    * session lifetime without inventing a new id.
+   *
+   * **Checked at the hello, held at the prove.** A session is recorded when the
+   * proof admits, so two callers racing the same id between their helloes are both
+   * challenged and both admitted. That is accepted rather than locked: the id is a
+   * filing hint no decision depends on, a lock across a two-round protocol would be
+   * a lock a caller can hold by not finishing, and what the race costs is two
+   * callers filing into one store — which the Q23 binding closes properly by making
+   * the id part of the proof (CTO review of SUP-1403).
    */
   callerOf(requesterSessionId: string, now = Date.now()): string | null {
     const holder = this.live(now).find((session) => session.requesterSessionId === requesterSessionId);

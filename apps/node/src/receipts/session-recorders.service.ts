@@ -311,8 +311,14 @@ export class SessionRecorders implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    // The bootstrap recorder is the module's own provider and is shut down with
-    // it; the ones this registry opened are its to close.
+    /* The stores this registry opened are its to close; the bootstrap recorder is
+       the module's own provider and is **not** closed by anything — nothing in
+       `apps/node` calls `shutdown()` on `RECEIPT_RECORDER`, which is a gap this
+       class did not open and does not close. What it does not do is close it from
+       here: a provider shut down by a consumer of it is the kind of ownership two
+       objects disagree about later. Its spans are flushed either way — `flush()`
+       above covers every store, and a shutdown awaits the act that is running
+       (CTO review of SUP-1403). */
     for (const [sessionId, recorder] of this.#recorders) {
       if (sessionId === this.config.sessionId) continue;
       await recorder.shutdown().catch((cause: unknown) => {

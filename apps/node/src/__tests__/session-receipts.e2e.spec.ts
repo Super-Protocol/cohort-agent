@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { hexDigest } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type { HandshakeDecision } from '@cohort-agent/schemas';
@@ -38,6 +41,29 @@ describe('the receipts of a session', () => {
   afterAll(async () => {
     await cohort?.stop();
   });
+
+  /**
+   * The key ids every signature in one session's journal was made with.
+   *
+   * The journal is the append-only log the bundle's span files are derived from
+   * (`<receipts>/<session>/journal/receipts.jsonl`), and each line carries the
+   * compact JWS of one span. Its protected header is what a reader resolves the
+   * signer by, so this is the same read `verify` does.
+   */
+  const journalKids = async (peer: Peer, sessionId: string): Promise<string[]> => {
+    const path = join(peer.receiptsDirectory, sessionId, 'journal', 'receipts.jsonl');
+    const text = await readFile(path, 'utf8').catch(() => '');
+    return text
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => {
+        const { jws } = JSON.parse(line) as { jws: string };
+        const header = JSON.parse(Buffer.from(jws.split('.')[0] ?? '', 'base64url').toString('utf8')) as {
+          kid?: string;
+        };
+        return header.kid ?? '';
+      });
+  };
 
   /** An id of the shape a node mints: `s-` and a ULID in Crockford base32. */
   const mint = (suffix: string): string => `s-${suffix.toUpperCase().padEnd(26, 'Z').slice(0, 26)}`;
@@ -105,19 +131,32 @@ describe('the receipts of a session', () => {
       expect(spansOf(lab, lab.sessionId)).not.toContain(SPAN.handshakeOutcome);
     });
 
-    it('signs both sides’ spans with the one receipt key the deployment publishes', () => {
+    it('signs both sides’ spans with the one receipt key the deployment publishes', async () => {
       // One key per process and many stores (ADR-006 item 3): a reader merging two
       // sessions of one deployment checks both against the key `identity.json`
-      // lists, and a second key would be a second document to find.
+      // lists, and a second key would be a second document to find. Read off the
+      // journals themselves, both stores on both nodes, because the claim is about
+      // the signatures and not about how many directories exist.
       for (const peer of [clinic, lab]) {
-        const opened = recordersOf(peer).sessions;
-        expect(opened.length).toBeGreaterThan(1);
+        const published = peer.node.get(NodeIdentityService).document.keys.receipt.kid;
+        const kids = new Set<string>();
+        for (const session of [sessionId, peer.sessionId]) {
+          for (const kid of await journalKids(peer, session)) kids.add(kid);
+        }
+
+        expect(kids.size).toBeGreaterThan(0);
+        expect([...kids]).toEqual([published]);
       }
     });
 
-    it('binds the exchange, so the interior of the arc files where the handshake did', () => {
-      const bound = recordersOf(lab).forExchange(hexDigest(decision.exchangeHash));
-      expect(bound.sessionId).toBe(sessionId);
+    it('binds the exchange on both sides, so the interior of the arc files where the handshake did', () => {
+      // The responder binds when it admits; the requester binds when it remembers
+      // its own exchange. Both, because everything after the handshake — the
+      // criteria, the PSI rounds, the result — resolves through `forExchange`, and
+      // a bind on one side only files half an arc under the session and half under
+      // the deployment's own store (CTO review of SUP-1403).
+      expect(recordersOf(lab).forExchange(hexDigest(decision.exchangeHash)).sessionId).toBe(sessionId);
+      expect(recordersOf(clinic).forExchange(hexDigest(decision.exchangeHash)).sessionId).toBe(sessionId);
     });
   });
 

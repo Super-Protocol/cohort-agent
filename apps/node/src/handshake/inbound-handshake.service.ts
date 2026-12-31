@@ -191,11 +191,6 @@ export class InboundHandshakeService {
           // the hash it replaced (ADR-010 §4.2), so the agreement has to carry
           // the hash it was reached under.
           policyHash: evaluation.policyHash,
-          // The session every later step of this exchange files under: an inbound
-          // message, a PSI round and the egress of a result all read it off the
-          // agreement they are already holding, rather than from an ambient value
-          // that could be the wrong one (§5.1, shape 2).
-          ...(caller.requesterSessionId === undefined ? {} : { requesterSessionId: caller.requesterSessionId }),
         });
         // And kept for as long as the session, where the console reads it. The store above expires
         // an agreement with the gate's session lifetime, because an expired agreement is no longer

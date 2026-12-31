@@ -107,7 +107,7 @@ export class HandshakeService {
       return this.#refuse(
         'BLOCKED',
         'pre-check',
-        'pack.peer-not-in-pack',
+        'session.in-use',
         `session ${String(hello.requesterSessionId)} is already in use by another caller`,
         hello.callerHost,
       );

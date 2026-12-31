@@ -390,7 +390,18 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // act spends on a pack of the same size.
       const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
-        { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
+        {
+          peerOrganization: peer.organization,
+          datasetId: assessment.datasetId,
+          proposal,
+          // The session this leg is part of: the one this node is **answering**,
+          // read off the exchange the sponsor opened (ADR-010 §5.1). A laboratory
+          // brought in mid-arc files its half under the requester's id, which is
+          // what puts every participant of one session in one bundle. The default
+          // resolves to `COHORT_SESSION_ID`, which `exchange()` leaves out of the
+          // hello — so a bootstrap arc announces nothing, as before.
+          requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+        },
         peer.hostname,
         deadline,
       );
@@ -599,7 +610,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // end of the exchange — on `cohort-dev` a `pin.transport` here left the Clinic holding a result
     // it never delivered, and the only thing that moved it was restarting the sponsor (SUP-1285).
     const decision = await this.#handshakeWithin(
-      { peerOrganization: organization, datasetId: assessment.datasetId, proposal },
+      {
+        peerOrganization: organization,
+        datasetId: assessment.datasetId,
+        proposal,
+        // The result travels back inside the session it answers, so the sponsor
+        // files the crossing it receives under the id it asked under
+        // (ADR-010 §5.1). Read off the inbound exchange, like the laboratory leg.
+        requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+      },
       hostname,
       Date.now() + this.config.driver.exchangeTimeoutMs,
     );

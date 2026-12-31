@@ -25,6 +25,15 @@ export type AttestationReason =
   | 'pack.no-root-for-cloud'
   | 'pack.no-approved-digests'
   | 'engine.failure'
+  /* The caller named a `requesterSessionId` a live session of **another** caller
+     already holds (ADR-010 §5.1). A pre-check like the three above: the gate
+     answers it before it has verified anything, and it says nothing about the
+     peer's evidence — it says this id is somebody else's to file under. Its own
+     code because the reason is signed into both sides' `handshake.outcome`, and a
+     receipt that named a missing peer as the cause would be a receipt about
+     something that did not happen. Wire-safe for a `0.1.8` caller, which
+     stringifies whatever reason it is handed. */
+  | 'session.in-use'
   // tls-pin
   | 'pin.leaf-changed'
   | 'pin.not-established'
