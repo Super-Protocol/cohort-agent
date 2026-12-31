@@ -350,6 +350,9 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // long way apart (ADR-010 §1.3).
       '/internal/console/identity-provider',
       '/internal/console/whoami',
+      // The rails sidecar's one address. Open to the sidecar only while the node is
+      // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
+      '/internal/model/complete',
     ]) {
       const response = await fetch(`${cohort.peer('clinic').gateOrigin}${path}`);
       expect(response.status, path).toBe(404);

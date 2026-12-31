@@ -74,6 +74,17 @@ export interface NodeConfig {
    */
   readonly modelApiKey: string | null;
   /**
+   * Where the rails configuration was mounted and where the sidecar answers, or
+   * `null` in a deployment that was given neither (ADR-010 §8).
+   *
+   * Both or nothing on purpose: a directory with no sidecar is a hash somebody
+   * can check and no rails anybody runs, and a sidecar with no directory is a
+   * server with nothing to serve. The node refuses to start when the pack signs a
+   * rails configuration and this is `null`, and runs without rails — saying so —
+   * when the pack signs none.
+   */
+  readonly guardrails: GuardrailsLocation | null;
+  /**
    * The identity provider this organization authorizes console changes through,
    * out of the signed pack, or `null`.
    *
@@ -160,6 +171,14 @@ export interface NodeConfig {
  * `autostart: false` is for the suites, which drive the act by hand so they can assert on its
  * outcome.
  */
+/** The two halves of the rails sidecar: what it reads, and where it answers. */
+export interface GuardrailsLocation {
+  /** The mounted rails configuration, hashed at start-up against the signed value. */
+  readonly directory: string;
+  /** The sidecar's loopback origin inside this Pod, e.g. `http://127.0.0.1:8083`. */
+  readonly url: string;
+}
+
 export interface DriverConfig {
   readonly autostart: boolean;
   readonly readinessIntervalMs: number;
@@ -209,6 +228,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
     modelApiKey: pack.credentials?.modelApiKey ?? null,
+    guardrails: guardrailsLocationOf(env),
     identityProvider: pack.trust.identityProvider ?? null,
     oidcClientSecret: pack.credentials?.oidcClientSecret ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
@@ -259,6 +279,37 @@ async function readAttributeClasses(policyDirectory: string): Promise<string[]> 
   }
   if (!Array.isArray(entities)) throw new NodeConfigError(`${path} must be a Cedar entity array`);
   return attributeClassesOf(entities);
+}
+
+/**
+ * The rails sidecar, from the two values the chart gives every Pod.
+ *
+ * The loopback check is here rather than only in the sidecar: the node is what
+ * hands the sidecar an address to call back on, and a relay URL pointing off
+ * localhost would be this Pod reaching the network from the one container that
+ * must never do so (architecture 1.1). A node refuses to start on it rather than
+ * discovering it on the first completion.
+ */
+function guardrailsLocationOf(env: NodeJS.ProcessEnv): GuardrailsLocation | null {
+  const directory = env.COHORT_GUARDRAILS_DIR;
+  const url = env.COHORT_GUARDRAILS_URL;
+  if (!directory && !url) return null;
+  if (!directory || !url) {
+    throw new NodeConfigError(
+      'COHORT_GUARDRAILS_DIR and COHORT_GUARDRAILS_URL come as a pair: a mounted rails configuration ' +
+        'with no sidecar runs no rails, and a sidecar with no configuration serves none',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new NodeConfigError(`COHORT_GUARDRAILS_URL is not a URL: ${url}`);
+  }
+  if (parsed.protocol !== 'http:' || (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')) {
+    throw new NodeConfigError(`COHORT_GUARDRAILS_URL must be http:// on 127.0.0.1, got ${url}`);
+  }
+  return { directory, url };
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

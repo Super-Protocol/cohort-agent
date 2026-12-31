@@ -1,4 +1,10 @@
 export {
+  type GuardrailsConfigDigest,
+  type GuardrailsConfigFile,
+  guardrailsConfigHash,
+  guardrailsConfigNames,
+} from './guardrails-config.js';
+export {
   type HandshakeBinding,
   type ProofCheck,
   signHandshakeProof,

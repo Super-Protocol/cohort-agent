@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { ClinicAgentService } from './clinic-agent.service.js';
+import { GuardrailsService } from './model/guardrails.service.js';
 import { MODEL } from './model/model.port.js';
 import { RouterModelClient } from './model/router-model.client.js';
 import { PharmaAgentService } from './pharma-agent.service.js';
@@ -19,11 +20,12 @@ import { SessionStateService } from './session-state.service.js';
 @Module({
   providers: [
     ClinicAgentService,
+    GuardrailsService,
     PharmaAgentService,
     SessionStateService,
     { provide: MODEL, useClass: RouterModelClient },
     { provide: RECORDS, useClass: McpRecordsClient },
   ],
-  exports: [ClinicAgentService, PharmaAgentService, SessionStateService, MODEL, RECORDS],
+  exports: [ClinicAgentService, PharmaAgentService, SessionStateService, GuardrailsService, MODEL, RECORDS],
 })
 export class AgentModule {}

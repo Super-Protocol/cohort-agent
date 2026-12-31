@@ -43,6 +43,10 @@ export class DeterministicModel implements ModelPort {
       text,
       promptHash: await sha256OfText(`${request.system}\n${request.user}`),
       completionHash: await sha256OfText(text),
+      // A stand-in for the Router and not for the sidecar: a suite that asserts on
+      // the rails stands the real `GuardrailsService` up in front of a real node
+      // (`guardrails.e2e.spec.ts`).
+      guardrails: null,
     };
   }
 }
@@ -206,6 +210,11 @@ export class ScriptedModel implements ModelPort {
 
   async complete(): Promise<ModelCompletion> {
     const text = this.#answers.shift() ?? '{}';
-    return { text, promptHash: await sha256OfText(text), completionHash: await sha256OfText(text) };
+    return {
+      text,
+      promptHash: await sha256OfText(text),
+      completionHash: await sha256OfText(text),
+      guardrails: null,
+    };
   }
 }

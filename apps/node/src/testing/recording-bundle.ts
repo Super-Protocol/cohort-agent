@@ -6,6 +6,7 @@ export interface RecordedArtifact {
     | 'trust'
     | 'identity'
     | 'policy-set'
+    | 'guardrails'
     | 'peer'
     | 'caller-identity'
     | 'model-endpoint'
@@ -37,6 +38,10 @@ export class RecordingBundle {
 
   async recordPolicySet(set: { organization: string }): Promise<void> {
     this.artifacts.push({ kind: 'policy-set', subject: set.organization });
+  }
+
+  async recordGuardrails(guardrails: { configHash: string }): Promise<void> {
+    this.artifacts.push({ kind: 'guardrails', subject: guardrails.configHash });
   }
 
   async recordPeer(peer: { hostname: string }): Promise<void> {

@@ -20,6 +20,8 @@ export * from './common.js';
 export * from './console.js';
 // SUP-1244 — the A2A messages.
 export * from './envelope.js';
+// SUP-1394 — the rails sidecar, the node's model relay and the guardrails facts.
+export * from './guardrails.js';
 export * from './handshake.js';
 export * from './json-schema.js';
 // SUP-1247 — the agent passport.

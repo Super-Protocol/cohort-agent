@@ -1,0 +1,68 @@
+# The rails this organization's agent makes every model call under (ADR-010 §8).
+#
+# This directory travels in the organization pack, is mounted read-only into the
+# `guardrails` container from the pack's Secret, and is hashed into
+# `trust.model.guardrails.configHash`, which the privacy officer signs. The node
+# refuses to start when the mounted directory does not hash to that value, so
+# the rails a conclusion was reached under are the rails somebody approved.
+#
+# Two rules decided what is in here, and both are about what this application can
+# honestly claim (ADR-008):
+#
+#   - Every rail is **local and deterministic**. A rail that asked a model to
+#     judge a prompt would double the Router calls of a run whose determinism is
+#     a published claim (`docs/local-agent.md`), and would put note text into a
+#     second prompt for no stated gain. These rails are regular expressions,
+#     evaluated in the sidecar, that reach nothing.
+#   - Every rail is about a **boundary**, not about taste. The agent's prompts
+#     carry pseudonymous note text and ask for typed findings; a direct
+#     identifier in a prompt or in a completion is a fact about the boundary
+#     having leaked, and the one thing worth stopping a model call for.
+#
+# What these rails are not: they do not make the model safe, and they do not
+# bound what a sequence of answers reveals — that is the k-threshold and the
+# count bands (ADR-004, ADR-006).
+# The agent's own prompts reach the model unchanged: the rails run around the
+# call, they do not rewrite it.
+passthrough: true
+
+models:
+  # The only engine a configuration here may name. It resolves to
+  # `CohortNodeRelay`, whose one address is the node's loopback relay: the real
+  # call is made by the node, over the channel its own evidence check pinned, with
+  # the sampling settings out of the signed pack.
+  - type: main
+    engine: cohort_node_relay
+    model: cohort-node-relay
+
+rails:
+  input:
+    flows:
+      - regex check input
+  output:
+    flows:
+      - regex check output
+  config:
+    regex_detection:
+      input:
+        case_insensitive: true
+        patterns:
+          # A medical record number as this corpus writes one. A prompt carrying
+          # one is a prompt built from something other than the pseudonymous
+          # note text `records-mcp` serves (SUP-1246).
+          - '\bMRN[-: ]?\d{6,}\b'
+          # An e-mail address and a long national-insurance-shaped number: a note
+          # that reached the extraction prompt with either in it is a note the
+          # corpus generator did not produce.
+          - '\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'
+          - '\b\d{3}-\d{2}-\d{4}\b'
+      output:
+        case_insensitive: true
+        patterns:
+          # The same three in the other direction. A completion that names a
+          # patient is a completion the typed guardrail would drop anyway
+          # (`docs/local-agent.md` section 7); this stops it one step earlier and
+          # records that a rail did.
+          - '\bMRN[-: ]?\d{6,}\b'
+          - '\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'
+          - '\b\d{3}-\d{2}-\d{4}\b'

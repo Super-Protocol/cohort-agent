@@ -1,0 +1,48 @@
+{
+  "version": "1",
+  "organization": "clinic",
+  "officer": {
+    "kid": "fixture-officer",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "FIXTURE",
+      "y": "FIXTURE"
+    }
+  },
+  "trust": {
+    "version": "1",
+    "organization": "clinic",
+    "roots": [],
+    "peers": [
+      {
+        "hostname": "lab-a.example.test",
+        "organization": "lab-a",
+        "cloud": "fixture",
+        "cloudBuild": "fixture"
+      }
+    ],
+    "approvedDigests": [],
+    "boundary": {
+      "role": "clinic",
+      "evidenceDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "cloud": "fixture",
+      "cloudBuild": "fixture",
+      "datasetId": "clinic-records",
+      "passportScope": { "depth": 1, "kMin": 10, "kMax": 20 }
+    }
+  },
+  "trustSignature": "FIXTURE.NOT.A.SIGNATURE",
+  "policies": {
+    "boundary.cedar": "@id(\"fixture\")\npermit(principal, action, resource);\n",
+    "entities.json": "[]\n",
+    "policy-set.json": "{\"version\":\"fixture\"}\n",
+    "policy-set.sig": "FIXTURE\n",
+    "schema.cedarschema": "// fixture\n"
+  },
+  "guardrails": {
+    "config.yml": "passthrough: true\nmodels:\n  - type: main\n    engine: cohort_node_relay\n    model: cohort-node-relay\nrails:\n  input:\n    flows:\n      - regex check input\n  config:\n    regex_detection:\n      input:\n        patterns: ['\\bMRN-\\d{6,}\\b']\n"
+  }
+}

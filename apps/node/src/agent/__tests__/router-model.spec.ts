@@ -6,8 +6,10 @@ import { buildPack, FakePeer, HARDWARE_BOUND, TOKEN_SIGNER } from '@cohort-agent
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { NodeConfig } from '../../config/node-config.js';
 import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
+import { GuardrailsService } from '../model/guardrails.service.js';
 import { ModelUnavailableError } from '../model/model.port.js';
 import { RouterModelClient } from '../model/router-model.client.js';
 import { clinicConfig } from './clinic-config.js';
@@ -34,6 +36,17 @@ interface Stand {
   readonly receipts: RecordingReceipts;
   /** Every request the completions endpoint received, headers included. */
   readonly requests: Array<{ path: string; authorization?: string; body: unknown }>;
+}
+
+/**
+ * A deployment whose pack signs no rails, which is this suite's subject: what it
+ * is about is the pinned channel to the Router and nothing about the sidecar in
+ * front of it. `onModuleInit` is deliberately not called — a service that was
+ * never started reports no rails, and a client holding it calls the endpoint
+ * directly, exactly as every deployment did before ADR-010 §8.
+ */
+function noRails(config: NodeConfig = clinicConfig()): GuardrailsService {
+  return new GuardrailsService(config, new RecordingBundle().asService);
 }
 
 const open: Array<() => Promise<void>> = [];
@@ -108,6 +121,7 @@ async function stand(
       clinicConfig({ trust, model: MODEL, modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey }),
       verifier,
       new RecordingBundle().asService,
+      noRails(),
     ),
   };
 }
@@ -224,6 +238,7 @@ describe('the Router is not called when it cannot be verified', () => {
       clinicConfig({ trust, model: MODEL }),
       new PeerVerifier({ trust, receipts }),
       new RecordingBundle().asService,
+      noRails(),
     );
     await expect(client.endpoint()).rejects.toThrow(/declares no model endpoint/);
   });
@@ -235,6 +250,7 @@ describe('the Router is not called when it cannot be verified', () => {
       // The verifier is irrelevant here: the refusal happens before it is asked.
       new PeerVerifier({ trust: clinicConfig().trust }),
       new RecordingBundle().asService,
+      noRails(),
     );
     await expect(withoutModel.endpoint()).rejects.toThrow(/declares no model dependency/);
     expect(await client.endpoint()).toBeDefined();
