@@ -14,7 +14,7 @@ import { keyRotatedSchema, settingsAppliedSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { declaredDatasetsOf } from '../agent/vocabulary.js';
-import type { ConsoleActor } from '../auth/console-actor.js';
+import { actorAttributes, type ConsoleActor } from '../auth/console-actor.js';
 import { authenticationIsFresh, type TokenValidator } from '../auth/token-validator.js';
 import { CONSOLE_TOKEN_VALIDATOR } from '../auth/token-validator.provider.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
@@ -167,7 +167,7 @@ export class SettingsApplyService {
         'change.generation': generation,
         'change.reason_hash': reasonHash,
         'policy.hash': this.boundary.policyHash,
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...actorAttributes(actor, this.#idpEvidenceDigest),
       },
     });
     await this.state.attachReceipt(generation, spanId);
@@ -244,7 +244,7 @@ export class SettingsApplyService {
             'key.previous_kid': previousKid,
             'change.generation': atGeneration,
             'change.reason_hash': reasonHash,
-            ...attributesOf(actor, this.#idpEvidenceDigest),
+            ...actorAttributes(actor, this.#idpEvidenceDigest),
           },
         }),
       // Both signatures are made inside `rotate`, which is the only moment both
@@ -450,25 +450,6 @@ const RANK: Record<ConsoleRole, number> = { viewer: 0, operator: 1, officer: 2 }
  * one the console would be unusable against anyway.
  */
 const DISCOVERY_TIMEOUT_MS = 5_000;
-
-/** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
-  return {
-    'actor.role': actor.role,
-    'actor.subject_hash': actor.subjectHash,
-    'actor.token_hash': actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
-    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
-    'idp.issuer': actor.issuer,
-    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
-    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
-    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
-  };
-}
 
 /** The same actor, as the durable record keeps them. */
 function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined): ChangeActor {

@@ -643,6 +643,16 @@ export class OutboundHandshakeService {
     hostname?: string,
     counter?: CounterMove,
   ): HandshakeDecision {
+    /* The interior of this arc files where the handshake did (ADR-010 §5.1,
+       shape 2). The responder binds the exchange when it admits one; this is the
+       same bind on the requester's side, and without it the criteria this act is
+       about to send — and the agent, PSI and egress spans after them — would be
+       filed under the bootstrap session while the handshake that opened them is
+       filed under the session's. Bound on ADMITTED only: a refused exchange has
+       no interior, and its hash may be the `UNKNOWN_HASH` placeholder. */
+    if (decision.outcome === 'ADMITTED') {
+      this.recorders.bindExchange(decision.exchangeHash, session.sessionId);
+    }
     session.receipts.emit({
       name: SPAN.handshakeOutcome,
       attributes: {

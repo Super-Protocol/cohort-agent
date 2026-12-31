@@ -34,7 +34,26 @@ export class RecordingRecorders {
   }
 
   get sessions(): readonly SessionReceipts[] {
-    return [this.default];
+    return [...new Set([...this.opened].reverse()), this.defaultSessionId].map((id) => this.#session(id));
+  }
+
+  /** The sessions no stop has been recorded for. */
+  get openSessions(): readonly SessionReceipts[] {
+    return this.sessions.filter((session) => !this.stopped.has(session.sessionId));
+  }
+
+  /** What each session was started with, and which were stopped, for a spec to assert on. */
+  readonly parameterHashes = new Map<string, string>();
+  readonly stopped = new Set<string>();
+
+  started(sessionId: string, parametersHash: string): void {
+    this.parameterHashes.set(sessionId, parametersHash);
+  }
+
+  stop(sessionId: string): boolean {
+    if (this.stopped.has(sessionId)) return false;
+    this.stopped.add(sessionId);
+    return true;
   }
 
   get(sessionId: string): SessionReceipts | undefined {
@@ -103,6 +122,8 @@ export class RecordingRecorders {
       bundle: this.bundle,
       projection: this.projection,
       startedAt: new Date(0),
+      ...(this.parameterHashes.has(sessionId) ? { parametersHash: this.parameterHashes.get(sessionId) as string } : {}),
+      ...(this.stopped.has(sessionId) ? { stoppedAt: new Date(0) } : {}),
     };
   }
 

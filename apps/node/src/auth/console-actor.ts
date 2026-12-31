@@ -46,3 +46,35 @@ export function actorOf(request: unknown): ConsoleActor | undefined {
   if (request === null || typeof request !== 'object') return undefined;
   return (request as Record<string, unknown>)[CONSOLE_ACTOR] as ConsoleActor | undefined;
 }
+
+/**
+ * The actor, as a published receipt carries them (ADR-010 §2.3).
+ *
+ * One declaration for every receipt of an authorized change — `boundary.applied`,
+ * `settings.applied`, `key.rotated`, `session.started`, `session.stopped` — because
+ * the list is what the record promises a reader: a role, an opaque subject hash, a
+ * hash of the token, the issuer that authenticated it and the key that verified it,
+ * and **no** name, e-mail or free text. A second copy of this per call site is how
+ * one of them ends up publishing a `preferred_username`.
+ *
+ * `idp.evidence_digest` is present where §6 pins the identity provider's own
+ * deployment; absent where the provider is a service nobody attests, which the
+ * absence says rather than a placeholder.
+ */
+export function actorAttributes(
+  actor: ConsoleActor,
+  idpEvidenceDigest: string | undefined,
+): Record<string, string | number | boolean | string[]> {
+  return {
+    'actor.role': actor.role,
+    'actor.subject_hash': actor.subjectHash,
+    'actor.token_hash': actor.tokenHash,
+    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
+    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
+    'idp.issuer': actor.issuer,
+    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
+    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
+    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
+    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
+  };
+}

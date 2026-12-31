@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import { purposeSchema, tokenSchema } from '@cohort-agent/schemas';
+import { purposeSchema, sessionCriterionSchema, tokenSchema } from '@cohort-agent/schemas';
 import { z } from 'zod';
 
 /**
@@ -37,21 +37,16 @@ export const studyBriefSchema = z
      * would either fan the question out to every peer or guess.
      */
     peerOrganizations: z.array(tokenSchema).min(1),
-    criteria: z
-      .array(
-        z
-          .object({
-            id: tokenSchema,
-            op: z.enum(['eq', 'in', 'gte', 'lte', 'between']),
-            value: z.union([
-              tokenSchema,
-              z.array(tokenSchema).min(1),
-              z.object({ low: z.number(), high: z.number() }).strict(),
-            ]),
-          })
-          .strict(),
-      )
-      .min(1),
+    /**
+     * The criteria, declared where the console's session parameters declare them
+     * (ADR-010 §5.1).
+     *
+     * One schema and not two: an operator starting a session edits these criteria
+     * and the node runs the act with the edited set, so "what a criterion is" has
+     * to be one answer — a second declaration here would be a brief the console
+     * could not round-trip.
+     */
+    criteria: z.array(sessionCriterionSchema).min(1),
     attributeClasses: z.array(tokenSchema).min(1),
     outputKind: z.enum(['aggregate', 'range', 'psi-cardinality']),
     minSampleSize: z.int().min(0),

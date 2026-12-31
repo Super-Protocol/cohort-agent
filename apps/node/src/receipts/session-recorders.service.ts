@@ -26,6 +26,29 @@ export interface SessionReceipts {
   readonly bundle: SessionBundleService;
   readonly projection: SessionProjection;
   readonly startedAt: Date;
+  /**
+   * The hash of the parameters an operator started this session with
+   * (ADR-010 §5.1).
+   *
+   * Present only on a session this node's own console started: the bootstrap act
+   * runs the signed brief, and a session a responder learned from a hello is the
+   * *caller's* — its parameters are a document the caller signed, and a hash this
+   * node invented for it would be a fact about somebody else's session.
+   */
+  readonly parametersHash?: string;
+  /** When an operator stopped it; absent while it is open. */
+  readonly stoppedAt?: Date;
+}
+
+/** The registry's own mutable record of a session. {@link SessionReceipts} is the read of it. */
+interface SessionRecord {
+  sessionId: string;
+  receipts: NodeReceipts;
+  bundle: SessionBundleService;
+  projection: SessionProjection;
+  startedAt: Date;
+  parametersHash?: string;
+  stoppedAt?: Date;
 }
 
 /** A write of a node-level document into one session's bundle. */
@@ -74,7 +97,7 @@ type BundleWrite = (bundle: SessionBundleService) => Promise<void>;
 @Injectable()
 export class SessionRecorders implements OnModuleDestroy {
   readonly #log = new Logger(SessionRecorders.name);
-  readonly #sessions = new Map<string, SessionReceipts>();
+  readonly #sessions = new Map<string, SessionRecord>();
   readonly #recorders = new Map<string, ReceiptRecorder>();
   /** In the order they opened, so the index can serve them newest first. */
   readonly #order: string[] = [];
@@ -95,7 +118,7 @@ export class SessionRecorders implements OnModuleDestroy {
        built rather than re-opened here, because the identity document names the
        receipt key of *that* recorder and `BoundaryService` has already written
        `policy.loaded` into it by the time anything else runs. */
-    const session: SessionReceipts = {
+    const session: SessionRecord = {
       sessionId: config.sessionId,
       receipts: bootstrapReceipts,
       bundle: bootstrapBundle,
@@ -123,7 +146,53 @@ export class SessionRecorders implements OnModuleDestroy {
     return [...this.#order]
       .reverse()
       .map((id) => this.#sessions.get(id))
-      .filter((session): session is SessionReceipts => session !== undefined);
+      .filter((session): session is SessionRecord => session !== undefined);
+  }
+
+  /**
+   * The sessions still open: everything this node holds that no operator stopped.
+   *
+   * What `/public/status` lists (ADR-010 §5.1). A stopped session keeps its store,
+   * its bundle and its row — it happened, and its receipts stay published — so
+   * "open" is the absence of a stop and never the absence of a store.
+   *
+   * Named apart from {@link open}, which opens one: a getter and a method cannot
+   * share a name, and the two words would be worth telling apart even if they
+   * could.
+   */
+  get openSessions(): readonly SessionReceipts[] {
+    return this.sessions.filter((session) => session.stoppedAt === undefined);
+  }
+
+  /**
+   * Record what an operator started a session with, once the document is signed.
+   *
+   * Kept on the registry rather than on the console service because the sessions
+   * list is served from here: a row's parameters hash and the store its spans are
+   * in are one fact about one session, and two places holding half of it each is
+   * how a screen ends up naming a session no store exists under.
+   */
+  started(sessionId: string, parametersHash: string): void {
+    const session = this.#sessions.get(sessionId);
+    if (session !== undefined) session.parametersHash = parametersHash;
+  }
+
+  /**
+   * Mark a session stopped, and answer whether it was open to begin with
+   * (ADR-010 §5.1).
+   *
+   * Nothing is closed here: the agreements are `AdmittedExchangeStore`'s and the
+   * receipts are the console service's to emit. What this holds is the fact that
+   * an operator stopped it, which is what keeps a stopped session off
+   * `/public/status` and dated on the console's list. `false` for a session
+   * already stopped, so a second stop is not a second receipt.
+   */
+  stop(sessionId: string, at: Date = new Date()): boolean {
+    const session = this.#sessions.get(sessionId);
+    if (session === undefined || session.stoppedAt !== undefined) return false;
+    session.stoppedAt = at;
+    this.#log.log(`session ${sessionId} of ${this.config.organization} was stopped by an operator`);
+    return true;
   }
 
   /** One session's receipts, or `undefined` for an id this node has not opened. */
@@ -184,7 +253,7 @@ export class SessionRecorders implements OnModuleDestroy {
     });
     const projection = new SessionProjection();
     const bundle = new SessionBundleService(this.config, recorder);
-    const session: SessionReceipts = {
+    const session: SessionRecord = {
       sessionId,
       receipts: new TappedReceipts(new TracerReceipts(recorder), projection),
       bundle,

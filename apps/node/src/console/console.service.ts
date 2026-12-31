@@ -15,16 +15,12 @@ import {
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
   type PolicySourceFile,
-  type SessionStart,
-  sessionStartSchema,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
-import { CohortDriverService } from '../agent/cohort-driver.service.js';
-import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
-import { SessionProjection } from '../session/session-projection.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
@@ -68,24 +64,24 @@ export class NoPolicyLoaded extends Error {
  * would be keeping organizational state outside anything the officer signed.
  *
  * The one console write that changes something now is starting a session, and it
- * changes nothing about what may happen — it runs the opening act the node already
- * runs at bootstrap, whose every step is still decided by the signed pack, the
- * boundary and the egress gateway.
+ * is {@link ConsoleSessionsService}'s: a session is signed state of its own
+ * (ADR-010 §5.1), and it changes nothing about what may happen — every step of the
+ * act it runs is still decided by the signed pack, the boundary and the egress
+ * gateway.
  */
 @Injectable()
 export class ConsoleService {
   readonly #logger = new Logger(ConsoleService.name);
   readonly #boundaryProposals: BoundaryProposal[] = [];
   readonly #peerProposals: PeerApprovalProposal[] = [];
-  #opening: Promise<unknown> | null = null;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
-    @Inject(SessionProjection) private readonly projection: SessionProjection,
-    @Inject(CohortDriverService) private readonly driver: CohortDriverService,
-    @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
+    // Every session this node holds: the peers page reads what it observed about
+    // a peer across all of them (ADR-010 §5.1).
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
   ) {}
@@ -222,10 +218,29 @@ export class ConsoleService {
    * when a person actually opens the console (SUP-1347).
    */
   peersPage(now: Date = new Date()): ConsolePeers {
+    /* Across every session this node holds, newest first (ADR-010 §5.1). This
+       page is about a **peer** and not about a session: what this node saw of an
+       organization it exchanged with last week is still what it saw, and a page
+       that read only the session in force would go blank for a peer the moment
+       an operator started something else — which is the same way it used to go
+       blank fifteen minutes after an exchange, before SUP-1347 moved it off the
+       expiring store. */
+    const projections = this.recorders.sessions.map((session) => session.projection);
     const peers: ConsolePeer[] = this.config.peers.map((peer) => {
-      const observed = this.projection.peers.find((candidate) => candidate.hostname === peer.hostname);
-      // The last decision about this peer, in the order the receipts were written.
-      const outcome = [...this.projection.outcomes].reverse().find((entry) => entry.hostname === peer.hostname);
+      const observed = projections
+        .flatMap((projection) => projection.peers)
+        .find((candidate) => candidate.hostname === peer.hostname);
+      // The last decision about this peer, by the order the receipts were
+      // written rather than by the order the sessions opened: two sessions run
+      // against one peer and the latest decision is the one on the screen.
+      const outcome = projections
+        .flatMap((projection) => projection.outcomes)
+        .filter((entry) => entry.hostname === peer.hostname)
+        .sort((left, right) => left.at.getTime() - right.at.getTime())
+        .at(-1);
+      const lastRequest = projections
+        .map((projection) => projection.lastRequestOf(peer.hostname))
+        .find((request) => request !== undefined);
       return {
         organization: peer.organization,
         displayName: peer.displayName,
@@ -235,7 +250,7 @@ export class ConsoleService {
         approvedDigests: this.config.trust.approvedDigests(peer.hostname, peer.cloudBuild),
         ...optional('observedDigest', observed?.observedDigest),
         ...optional('outcome', outcomeOf(outcome?.outcome)),
-        ...optional('lastRequest', this.projection.lastRequestOf(peer.hostname)),
+        ...optional('lastRequest', lastRequest),
       };
     });
 
@@ -278,58 +293,6 @@ export class ConsoleService {
     this.#peerProposals.push(proposal);
     this.#logger.log(`a ${request.change} of a digest for ${request.organization} was proposed and applied to nothing`);
     return proposal;
-  }
-
-  /**
-   * Start the session this deployment's study brief asks for.
-   *
-   * The opening act, which the node already runs at bootstrap: it handshakes each
-   * organization the signed brief addresses and, on ADMITTED, sends it the
-   * criteria. Nothing here chooses any of that — whom to ask is the brief's, where
-   * they are is the pack's, and what may be asked is the boundary's.
-   *
-   * It runs off the request, like an inbound `CohortCriteria` does, because a
-   * handshake per laboratory plus a model call per note is minutes of work and a
-   * console must not hold a connection open for it; the console reads what happened
-   * off the receipt stream. One act at a time: a second start while one is running
-   * is not a second session, and answering it with `already-running` is the honest
-   * thing to say rather than driving the same brief twice.
-   */
-  startSession(now: Date = new Date()): SessionStart {
-    if (!this.pharma.hasBrief) {
-      return sessionStartSchema.parse({
-        accepted: false,
-        sessionId: this.config.sessionId,
-        asking: [],
-        reason: 'no-study-brief',
-      });
-    }
-
-    const asking = this.pharma.brief.peerOrganizations.map(
-      (organization) =>
-        this.config.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
-    );
-
-    if (this.driver.acting) {
-      return sessionStartSchema.parse({
-        accepted: false,
-        sessionId: this.config.sessionId,
-        asking,
-        reason: 'already-running',
-      });
-    }
-
-    // Started through the driver, which keeps the promise: a session this object
-    // held on its own would be abandoned mid-handshake when the Pod goes down,
-    // and its last receipts would never reach the signed bundle.
-    this.#opening = this.driver.startOpeningAct();
-    this.#logger.log(`the console started the opening act at ${now.toISOString()}`);
-    return sessionStartSchema.parse({ accepted: true, sessionId: this.config.sessionId, asking });
-  }
-
-  /** The act this console started, which is also the one the driver holds. */
-  get opening(): Promise<unknown> | null {
-    return this.#opening;
   }
 
   /**

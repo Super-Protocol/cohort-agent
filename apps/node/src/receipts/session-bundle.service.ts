@@ -18,7 +18,13 @@ import {
   MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
-import type { ArchivedGuardrails, Provenance, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
+import type {
+  ArchivedGuardrails,
+  Provenance,
+  SettingsDocument,
+  SignedRecord,
+  SignedSession,
+} from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
@@ -244,6 +250,31 @@ export class SessionBundleService {
         join('settings', `${this.config.organization}.json`),
         `${jcs(settings as never)}\n`,
       );
+    });
+  }
+
+  /**
+   * The session this bundle is of, as the node signed it (ADR-010 §5.1).
+   *
+   * `sessions/<id>.json`: the parameters an operator started the session with, the
+   * boundary and the generation in force when it started, the opaque hash of who
+   * authorized it, and the organization signing key's signature over the whole of
+   * it. A reader who fetched this bundle checks it against the signing key
+   * `identity.json` publishes — the same routine as the settings document and the
+   * applied policy set beside it.
+   *
+   * Written with `putArtifact` and not `writeDerived`: a session's parameters are
+   * fixed when it starts and a second run is a second session, so there is nothing
+   * here a later write could legitimately replace.
+   *
+   * Only the node that *started* the session writes one. A responder files its
+   * half of the exchange under the caller's id and signs no document for it: what
+   * the session was started with is the caller's statement, and a second document
+   * from a second signer would be two answers to one question.
+   */
+  async recordSession(signed: SignedSession): Promise<void> {
+    await this.#attempt(`the session document of ${signed.session.sessionId}`, async () => {
+      await this.#putJson(join('sessions', `${signed.session.sessionId}.json`), signed);
     });
   }
 

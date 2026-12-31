@@ -8,6 +8,7 @@ import { BoundaryApplyService } from './boundary/boundary-apply.service.js';
 import { ConfigModule } from './config/config.module.js';
 import { ConsoleController } from './console/console.controller.js';
 import { ConsoleService } from './console/console.service.js';
+import { ConsoleSessionsService } from './console/console-sessions.service.js';
 import { NodeFactsService } from './console/node-facts.service.js';
 import { EgressService } from './egress/egress.service.js';
 import { AdmittedExchangeStore } from './handshake/admitted-exchange.store.js';
@@ -98,6 +99,7 @@ import { TrustModule } from './trust/trust.module.js';
     CohortDriverService,
     SessionViewService,
     ConsoleService,
+    ConsoleSessionsService,
     NodeFactsService,
   ],
   exports: [
@@ -118,6 +120,7 @@ import { TrustModule } from './trust/trust.module.js';
     CohortDriverService,
     SessionViewService,
     ConsoleService,
+    ConsoleSessionsService,
     NodeFactsService,
   ],
 })

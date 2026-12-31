@@ -9,7 +9,6 @@ import type {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
-import { ConsoleService } from '../console/console.service.js';
 import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
 import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
 
@@ -286,8 +285,10 @@ describe('the console and the receipt stream a product frontend reads', () => {
       expect(response.status).toBe(202);
       await expect(response.json()).resolves.toMatchObject({ accepted: true, asking: ['Clinic'] });
       // The act runs off the request; the suite waits for it so the node is not
-      // torn down mid-handshake.
-      await cohort.peer('pharma').node.get(ConsoleService).opening;
+      // torn down mid-handshake. The driver holds the promise, as it holds the
+      // bootstrap act's — a console that kept one of its own would be a session
+      // abandoned mid-handshake when the Pod goes down.
+      await cohort.peer('pharma').driver.opening;
     });
 
     it('refuses a body that is not a start request, naming the field', async () => {

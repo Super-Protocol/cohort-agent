@@ -8,7 +8,7 @@ import {
   PinnedChannel,
   type PinnedChannelOptions,
 } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
+import type { CohortCriteria, ExchangeProposal, HandshakeDecision, SessionParameters } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -96,12 +96,17 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * receipts of it never reaching the signed bundle, which is the one failure a
    * reader of that bundle could not account for.
    *
+   * `run` is what an operator started: the id this node minted and the parameters
+   * the session was signed with (ADR-010 §5.1). Without it this is the bootstrap
+   * act — the signed brief, filed under `COHORT_SESSION_ID` — which is what a
+   * deployment whose console nobody touches still runs.
+   *
    * Overwriting the previous promise is safe because {@link acting} is what a
    * caller checks first: an act is in flight or it is not, and the settled one it
    * replaces has nothing left to wait for.
    */
-  startOpeningAct(): Promise<void> {
-    this.#opening = this.openingAct().then(
+  startOpeningAct(run?: SessionRun): Promise<void> {
+    this.#opening = this.openingAct(run).then(
       () => undefined,
       (cause: unknown) => {
         this.#logger.error(`the opening act did not complete: ${messageOf(cause)}`);
@@ -155,14 +160,19 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * first ADMITTED between two real nodes is what this issue is accepted on — a failure against
    * one peer must not stop the others, and each one's outcome is logged under its own name.
    */
-  async openingAct(): Promise<readonly OpeningOutcome[]> {
+  async openingAct(run?: SessionRun): Promise<readonly OpeningOutcome[]> {
     this.#acting = true;
     try {
       const outcomes: OpeningOutcome[] = [];
-      for (const organization of this.pharma.brief.peerOrganizations) {
+      // Whom this session asks: the operator's parameters where there are any, and
+      // the signed brief's own otherwise (ADR-010 §5.1). Both lists are of peers
+      // the pack names — the console refuses one that is not with a 422, and the
+      // brief's are checked against the pack as they are used.
+      const parameters = run?.parameters ?? this.pharma.parameters;
+      for (const organization of parameters.peerOrganizations) {
         if (this.#stopped) break;
         try {
-          outcomes.push(await this.open(organization));
+          outcomes.push(await this.open(organization, run));
         } catch (cause) {
           this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
           outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
@@ -189,7 +199,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
-  async open(peerOrganization: string): Promise<OpeningOutcome> {
+  async open(peerOrganization: string, run?: SessionRun): Promise<OpeningOutcome> {
     const hostname = this.config.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
     if (hostname === undefined) {
       return { organization: peerOrganization, stage: 'error', detail: 'not a peer in this organization’s pack' };
@@ -210,9 +220,19 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       };
     }
 
-    const proposal = this.pharma.proposal();
+    const parameters = run?.parameters ?? this.pharma.parameters;
+    const proposal = this.pharma.proposal(parameters);
     const decision = await this.#handshakeWithin(
-      { peerOrganization, datasetId: this.pharma.brief.datasetId, proposal },
+      {
+        peerOrganization,
+        datasetId: this.pharma.brief.datasetId,
+        proposal,
+        /* The session this act is running, which reaches the responder in the
+           hello so it files its half of this exchange under the same id
+           (ADR-010 §5.1). Absent on the bootstrap act, whose id is
+           `COHORT_SESSION_ID` and is not an id this node minted. */
+        ...(run === undefined ? {} : { requesterSessionId: run.sessionId }),
+      },
       hostname,
       deadline,
     );
@@ -243,7 +263,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       policyHash: ownPolicyHash,
     });
 
-    const criteria = this.pharma.criteriaFor(session.exchangeHash);
+    const criteria = this.pharma.criteriaFor(session.exchangeHash, parameters);
     const sent = await this.egress.sendToPeer({
       hostname,
       // The crossing belongs to the session this act is running (ADR-010 §5.1).
@@ -390,7 +410,17 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // act spends on a pack of the same size.
       const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
-        { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
+        {
+          peerOrganization: peer.organization,
+          datasetId: assessment.datasetId,
+          proposal,
+          // The session this leg is part of: the one this node is **answering**,
+          // read off the exchange the sponsor opened (ADR-010 §5.1). A laboratory
+          // brought in mid-arc files its half under the sponsor's id, which is what
+          // puts every participant of one session in one bundle. Absent where the
+          // sponsor named none, which is every `0.1.8` caller and the bootstrap act.
+          ...sessionOf(this.recorders.forExchange(inbound.exchangeHash).sessionId, this.config.sessionId),
+        },
         peer.hostname,
         deadline,
       );
@@ -599,7 +629,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // end of the exchange — on `cohort-dev` a `pin.transport` here left the Clinic holding a result
     // it never delivered, and the only thing that moved it was restarting the sponsor (SUP-1285).
     const decision = await this.#handshakeWithin(
-      { peerOrganization: organization, datasetId: assessment.datasetId, proposal },
+      {
+        peerOrganization: organization,
+        datasetId: assessment.datasetId,
+        proposal,
+        // The result travels back inside the session it answers, so the sponsor
+        // files the crossing it receives under the same id it asked under
+        // (ADR-010 §5.1). Read off the inbound exchange, like the laboratory leg.
+        ...sessionOf(this.recorders.forExchange(inbound.exchangeHash).sessionId, this.config.sessionId),
+      },
       hostname,
       Date.now() + this.config.driver.exchangeTimeoutMs,
     );
@@ -832,6 +870,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 }
 
+/**
+ * A session an operator started, as the act runs it (ADR-010 §5.1).
+ *
+ * The id this node minted and signed `sessions/<id>.json` for, and the parameters
+ * that document carries. Both travel together because both are load-bearing: the
+ * id is what every participant files its receipts under, and the parameters are
+ * what the act is actually run with — a run that took the id and the brief's
+ * parameters would be a session whose signed document describes something else.
+ */
+export interface SessionRun {
+  readonly sessionId: string;
+  readonly parameters: SessionParameters;
+}
+
 /** What one peer's opening act came to. */
 export interface OpeningOutcome {
   readonly organization: string;
@@ -845,6 +897,19 @@ export interface OpeningOutcome {
 /** The A2A envelope a boundary message travels in: one DataPart, nothing else. */
 export function dataEnvelope(messageId: string, payload: unknown): unknown {
   return { kind: 'message', messageId, role: 'agent', parts: [{ kind: 'data', data: payload }] };
+}
+
+/**
+ * The session a mid-arc leg announces, where there is one to announce.
+ *
+ * The bootstrap session is deliberately **not** announced: `COHORT_SESSION_ID` is
+ * set by a chart to values like `s-clinic` and by a recording to one id across five
+ * deployments, so it is not an id this node minted and not a shape a responder
+ * accepts (`sessionIdSchema`). Sending it would be sending a value the other side
+ * drops.
+ */
+function sessionOf(sessionId: string, bootstrapSessionId: string): { requesterSessionId?: string } {
+  return sessionId === bootstrapSessionId ? {} : { requesterSessionId: sessionId };
 }
 
 function trustDomainOf(spiffeId: string): string {
