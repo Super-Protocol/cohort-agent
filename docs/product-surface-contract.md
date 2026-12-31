@@ -4,6 +4,10 @@ Status: implemented (SUP-1313, stage 7 of SUP-1237). Author: Developer.
 Date: 2026-12-29. Design of record: [`apps/dashboard/docs/product-ux.md`](../apps/dashboard/docs/product-ux.md)
 (SUP-1309). Frontend: SUP-1312.
 
+> Rule 2 below describes the surface **until SUP-1375 stage 2 lands**. [ADR-010](adr/ADR-010-operator-console-auth-and-applied-boundary.md)
+> replaces proposals with applied changes signed by the organization key the node holds, on an
+> OIDC-authorized request; this document is rewritten to the new endpoints in that stage.
+
 The application designed in SUP-1309 — the **Session Room**, the **Organization Console**, and
 **Receipts and Verify** — needs four things from a node that the audit board of SUP-1249 did not:
 the session as a stream of receipts, the sessions a node has taken part in, the boundary as a

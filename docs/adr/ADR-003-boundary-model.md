@@ -3,6 +3,11 @@
 Status: accepted after review (SUP-1238). Date: 2026-12-27. Engine facts measured in SUP-1240 on
 `@cedar-policy/cedar-wasm` 4.16.0 (Cedar language 4.7).
 
+Amended by [ADR-010](ADR-010-operator-console-auth-and-applied-boundary.md) (SUP-1375): item 6's officer
+signature becomes the organization key the node holds inside the workload, signing on an officer's
+OIDC-authenticated request, with the authorization archived beside the receipt; the out-of-band
+officer key remains as an import path.
+
 ## Context
 
 A clinic's lawyer writes "release aggregates only when the sample is at least 10 people" and the

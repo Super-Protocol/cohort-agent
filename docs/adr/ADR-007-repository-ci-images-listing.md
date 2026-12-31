@@ -2,6 +2,10 @@
 
 Status: accepted after review (SUP-1238). Date: 2026-12-27.
 
+Amended by [ADR-010](ADR-010-operator-console-auth-and-applied-boundary.md) (SUP-1375): item 6's Secret
+becomes the bootstrap of a durable state volume rather than the only copy of the organization's
+documents, and the chart gains an identity component in every deployment.
+
 ## Context
 
 The repository is Apache-2.0 and goes public at stage 4 (SUP-1260), is the first example application

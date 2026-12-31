@@ -2,6 +2,11 @@
 
 Status: accepted (SUP-1249). Date: 2026-12-27.
 
+Amended by [ADR-010](ADR-010-operator-console-auth-and-applied-boundary.md) (SUP-1375): the board hostname
+moves behind an OIDC login, which closes the "board hostname is the organization's own surface to
+protect" consequence below; item 6's "no write path" is superseded by the console's applied changes,
+enforced and signed by the node.
+
 ## Context
 
 The pitch video is a recording of a screen. Its whole claim is that the screen is not a slide
