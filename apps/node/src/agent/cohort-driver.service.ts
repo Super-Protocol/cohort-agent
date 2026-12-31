@@ -18,6 +18,7 @@ import { EgressService } from '../egress/egress.service.js';
 import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
@@ -70,6 +71,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   /**
@@ -244,6 +246,8 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
     const sent = await this.egress.sendToPeer({
       hostname,
+      // The crossing belongs to the session this act is running (ADR-010 §5.1).
+      receipts: this.recorders.forExchange(session.exchangeHash).receipts,
       request: {
         schema: 'CohortCriteria',
         envelope: dataEnvelope(`criteria-${session.exchangeHash}`, criteria),
@@ -528,6 +532,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     });
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(admitted.exchangeHash).receipts,
       request: {
         schema: 'LabRequest',
         envelope: dataEnvelope(`lab-${session.exchangeHash}`, request),
@@ -637,6 +642,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     };
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(outbound.exchangeHash).receipts,
       request: {
         schema: 'CohortResult',
         envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),

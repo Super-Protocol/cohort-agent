@@ -124,7 +124,13 @@ async function stand(
         model: MODEL,
         modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey,
       });
-      return new RouterModelClient(config, verifier, new RecordingBundle().asRecorders, noRails(), packSettings(config));
+      return new RouterModelClient(
+        config,
+        verifier,
+        new RecordingBundle().asRecorders,
+        noRails(),
+        packSettings(config),
+      );
     })(),
   };
 }

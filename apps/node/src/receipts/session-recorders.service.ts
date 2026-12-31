@@ -1,5 +1,5 @@
 import type { PolicySet } from '@cohort-agent/boundary';
-import type { IdentityDocument, VerifiedEndpoint } from '@cohort-agent/peer-attestation';
+import { hexDigest, type IdentityDocument, type VerifiedEndpoint } from '@cohort-agent/peer-attestation';
 import { createReceiptRecorder, type ReceiptRecorder } from '@cohort-agent/receipts';
 import type { ArchivedGuardrails, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
@@ -81,6 +81,8 @@ export class SessionRecorders implements OnModuleDestroy {
   readonly #opening = new Map<string, Promise<SessionReceipts>>();
   /** Every node-level document write, in order, for replay into a new store. */
   readonly #nodeDocuments: BundleWrite[] = [];
+  /** Exchange hash to session id, so the interior of an arc files where its handshake did. */
+  readonly #byExchange = new Map<string, string>();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -213,6 +215,48 @@ export class SessionRecorders implements OnModuleDestroy {
   async recordNodeDocument(write: BundleWrite): Promise<void> {
     this.#nodeDocuments.push(write);
     for (const session of this.#sessions.values()) await write(session.bundle);
+  }
+
+  /**
+   * Which session an exchange files under, for as long as anything writes a
+   * receipt about it (ADR-010 §5.1).
+   *
+   * The interior of an arc — the agent's plan, its tool and model calls, its
+   * conclusion, a PSI run, the crossing of a result — belongs to the session the
+   * *exchange* belongs to, and every one of those steps already holds the exchange
+   * hash. So the session is bound here once, when the handshake admits, and each
+   * of them resolves by the hash rather than being handed a parameter through
+   * twenty call sites.
+   *
+   * It is deliberately **not** `AdmittedExchangeStore`, which expires an entry
+   * with the gate's session lifetime: an agreement stops being something a
+   * *message* may be held to after fifteen minutes, while a run that is still
+   * writing receipts must not start filing them somewhere else half-way through.
+   * That is the misfiling shape 3 was rejected for, and reading the expiring store
+   * would have reintroduced it.
+   *
+   * Append-only and unbounded, like the projection and for the same reason: a node
+   * is restarted between recordings, the map is one short string per exchange, and
+   * forgetting an entry would mean a receipt written under the wrong session.
+   */
+  bindExchange(exchangeHash: string, sessionId: string | undefined): void {
+    if (sessionId === undefined) return;
+    this.#byExchange.set(hexDigest(exchangeHash), sessionId);
+  }
+
+  /**
+   * The receipts of the session an exchange files under; the default where none.
+   *
+   * Keyed on the **hex** spelling, through the one seam this repository has for
+   * the two framings: a handshake names an exchange `sha256/<base64url>` and an
+   * admitted session names it as 64 hex (`admitted-session.ts`), and the interior
+   * of an arc is reached from both. Normalising in one place is what keeps a
+   * crossing from being filed under the default because its caller happened to
+   * hold the other spelling.
+   */
+  forExchange(exchangeHash: string | undefined): SessionReceipts {
+    if (exchangeHash === undefined) return this.default;
+    return this.forSession(this.#byExchange.get(hexDigest(exchangeHash)));
   }
 
   /**

@@ -202,6 +202,10 @@ export class InboundHandshakeService {
         // something a message may be held to; what this node admitted does not expire, and the
         // console is read long after the exchange (SUP-1347).
         if (agreement !== null) session.projection.exchangeAdmitted(agreement.callerHost, agreement.proposal);
+        // And the interior of this arc files where its handshake did: the agent,
+        // the PSI party and the egress gateway each hold this exchange hash and
+        // resolve the session from it (§5.1, shape 2).
+        this.recorders.bindExchange(hash, caller.requesterSessionId);
         return decision;
       }
 
@@ -285,12 +289,7 @@ export class InboundHandshakeService {
     return undefined;
   }
 
-  private errorFrom(
-    session: SessionReceipts,
-    cause: unknown,
-    hash: string,
-    hostname?: string,
-  ): HandshakeDecision {
+  private errorFrom(session: SessionReceipts, cause: unknown, hash: string, hostname?: string): HandshakeDecision {
     const stage: HandshakeStage =
       cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
     return this.finish(

@@ -5,9 +5,11 @@ import { buildPack } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
+import { SessionProjection } from '../../session/session-projection.service.js';
 import { packSettings } from '../../testing/pack-settings.js';
 import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
+import { RecordingRecorders } from '../../testing/recording-recorders.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import { GuardrailsService } from '../model/guardrails.service.js';
@@ -82,7 +84,7 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
     receipts,
     agent: new ClinicAgentService(
       config,
-      receipts,
+      new RecordingRecorders(receipts, new RecordingBundle().asService, new SessionProjection()).asRecorders,
       new RouterModelClient(
         config,
         verifier,

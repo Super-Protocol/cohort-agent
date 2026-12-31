@@ -50,6 +50,18 @@ export class RecordingRecorders {
     return this.#session(sessionId);
   }
 
+  /** Which exchange was bound to which session, for a spec to assert on. */
+  readonly bound = new Map<string, string>();
+
+  bindExchange(exchangeHash: string, sessionId: string | undefined): void {
+    if (sessionId !== undefined) this.bound.set(exchangeHash, sessionId);
+  }
+
+  forExchange(exchangeHash: string | undefined): SessionReceipts {
+    const sessionId = exchangeHash === undefined ? undefined : this.bound.get(exchangeHash);
+    return this.forSession(sessionId);
+  }
+
   async recordNodeDocument(write: (bundle: SessionBundleService) => Promise<void>): Promise<void> {
     await write(this.bundle);
   }

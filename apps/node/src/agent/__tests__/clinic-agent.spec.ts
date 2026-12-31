@@ -1,8 +1,10 @@
 import { sha256OfText } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import { beforeAll, describe, expect, it } from 'vitest';
-
+import { SessionProjection } from '../../session/session-projection.service.js';
+import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
+import { RecordingRecorders } from '../../testing/recording-recorders.js';
 import { ClinicAgentService, fallbackPlan } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import { type ModelPort, ModelUnavailableError } from '../model/model.port.js';
@@ -16,7 +18,13 @@ import { EmptyRecords, LocalRecords, subsetDataset } from './local-records.js';
 function agentOver(model: ModelPort, records: RecordsPort): { agent: ClinicAgentService; receipts: RecordingReceipts } {
   const receipts = new RecordingReceipts();
   return {
-    agent: new ClinicAgentService(clinicConfig(), receipts, model, records, clinicBoundary()),
+    agent: new ClinicAgentService(
+      clinicConfig(),
+      new RecordingRecorders(receipts, new RecordingBundle().asService, new SessionProjection()).asRecorders,
+      model,
+      records,
+      clinicBoundary(),
+    ),
     receipts,
   };
 }
