@@ -364,7 +364,8 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    protocol bump to be made once all five organizations run `0.2.0` (Q23). `verify --from` keeps
    the no-argument form for the newest session and takes `--session <id>` for an older one; the
    console's verify reader always passes the id. The listing constant `COHORT_SESSION_ID` stays
-   as the id of the bootstrap opening act, so the recording flow is unchanged. `POST …/sessions/<id>/stop` closes
+   as the id of the bootstrap opening act, so the recording flow is unchanged. `POST
+   …/sessions/<id>/stop` closes
    the agreements (4.2) and emits `session.stopped`; re-run is a new session with the same
    parameters. The sessions list stops being one row.
 2. **Agent settings.** The model endpoint, its pinned root and approved digest stay a trust
