@@ -45,6 +45,7 @@ import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
@@ -441,11 +442,17 @@ export async function rootPassportFor(args: {
     },
   });
   if ('error' in plan) throw new Error(plan.error);
+  // No evaluation precedes this one — the helper builds the request by hand — so the
+  // boundary the passport states is the one in force as it is issued, which is the
+  // only true answer available here. The production path states its evaluation's
+  // instead (SUP-1402).
+  const boundary = args.from.node.get(BoundaryService);
   const presented = await args.from.passports.present({
     plan,
     audience: args.to.svid,
     exchangeHash: await exchangeHash(args.request),
     purpose: context.purpose,
+    policy: { hash: boundary.policyHash, signer: boundary.signerKid },
   });
   return presented.chain;
 }

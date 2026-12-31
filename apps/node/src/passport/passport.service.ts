@@ -1,3 +1,4 @@
+import type { EvaluatedBoundary } from '@cohort-agent/boundary';
 import {
   type ChainVerdict,
   freshId,
@@ -34,7 +35,6 @@ import {
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { JWK } from 'jose';
 
-import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
@@ -73,7 +73,6 @@ export class PassportService {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
-    @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(PassportStore) private readonly store: PassportStore,
@@ -136,12 +135,25 @@ export class PassportService {
     audience: string;
     exchangeHash: string;
     purpose: ExchangeContext['purpose'];
+    /**
+     * The boundary this leg was **decided under**, which the passport states.
+     *
+     * The caller's, not this service's: a passport is the issuer's signed
+     * statement about which boundary it decided this exchange under, and the only
+     * party that knows that is the one that holds the evaluation. Reading it off
+     * the engine here would read the set in force the instant the token is signed,
+     * and an apply landing between the evaluation and this call swaps that engine
+     * (ADR-010 §2.2) — the passport would then name a boundary the exchange was
+     * never evaluated under, while the hello, the session and the receipts of the
+     * same exchange name the one it was (SUP-1402).
+     */
+    policy: EvaluatedBoundary;
   }): Promise<PresentedPassport> {
     const { plan } = args;
     const issued =
       plan.parent === undefined
         ? await issueRootPassport({
-            issuer: this.#issuer(),
+            issuer: this.#issuer(args.policy),
             audience: args.audience,
             scope: plan.scope,
             purpose: args.purpose,
@@ -149,7 +161,7 @@ export class PassportService {
             taskId: plan.taskId,
           })
         : await issueDelegatedPassport({
-            issuer: this.#issuer(),
+            issuer: this.#issuer(args.policy),
             parent: plan.parent.leaf,
             audience: args.audience,
             scope: plan.scope,
@@ -225,11 +237,11 @@ export class PassportService {
     return refusal;
   }
 
-  #issuer(): PassportIssuer {
+  #issuer(policy: EvaluatedBoundary): PassportIssuer {
     return {
       svid: this.identity.svid,
       key: this.identity.identityKey,
-      policy: { hash: this.boundary.policyHash, signer: this.boundary.signerKid },
+      policy: { ...policy },
     };
   }
 
