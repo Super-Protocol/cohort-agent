@@ -36,6 +36,8 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     port: 0,
     sessionId: 's-clinic',
     receiptsDirectory: '/does/not/exist',
+    stateDirectory: null,
+    stateKey: null,
     model: null,
     modelApiKey: null,
     guardrails: null,

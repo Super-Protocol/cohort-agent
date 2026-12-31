@@ -372,6 +372,16 @@ export class PeerVerifier {
         'peer.identity_hash': identity.identityHash,
         'peer.identity_key_kid': identity.document.keys.identity.kid,
         'peer.receipt_key_kid': identity.document.keys.receipt.kid,
+        /* The fourth attribute of ADR-006 item 3, added by ADR-010 §2.1: the
+           organization signing key, observed on the host whose TLS leaf is in
+           this peer's evidence. That observation is the whole of `verify` step
+           3a — the node cannot attest its own signing key, and a policy set it
+           signed is only worth something because somebody else saw the key
+           being served by the attested deployment. Absent where the peer
+           publishes none, which is every node whose pack names no provider. */
+        ...(identity.document.keys.signing === undefined
+          ? {}
+          : { 'peer.signing_key_kid': identity.document.keys.signing.kid }),
       },
     });
 

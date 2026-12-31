@@ -55,6 +55,29 @@ export interface NodeConfig {
   /** Directory the session's receipt store is written under (ADR-006). */
   readonly receiptsDirectory: string;
   /**
+   * The `PersistentVolumeClaim` this node's applied state lives on
+   * (ADR-010 §3.1), or `null` where the chart mounts none.
+   *
+   * `null` and a `null` {@link NodeConfig.stateKey} are the same deployment: one
+   * that applies nothing. The directory comes from the environment because it is
+   * a mount point the chart renders and not a trust decision; **whether** there
+   * is applied state at all is the pack's `trust.identityProvider`, which is
+   * signed.
+   */
+  readonly stateDirectory: string | null;
+  /**
+   * The key the state volume is sealed under, from the pack's unsigned
+   * `credentials` sibling (ADR-010 §3.2).
+   *
+   * Unsigned for the reason the Router key is: the signed trust section is
+   * archived verbatim into the published session bundle, so a credential inside
+   * it is a credential nothing downstream may strip. The pack schema requires it
+   * exactly where `trust.identityProvider` is present, so this and
+   * `identityProvider` are `null` together or present together on a pack the node
+   * started with.
+   */
+  readonly stateKey: string | null;
+  /**
    * The Confidential Router, from the signed pack. `null` in a deployment with no
    * model dependency — the laboratories have none and must not be given one.
    *
@@ -231,6 +254,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     guardrails: guardrailsLocationOf(env),
     identityProvider: pack.trust.identityProvider ?? null,
     oidcClientSecret: pack.credentials?.oidcClientSecret ?? null,
+    stateKey: pack.credentials?.stateKey ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
     datasetDirectory: datasetDirectoryOf(env, pack.trust.boundary.datasetId ?? null),
     study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,
@@ -256,6 +280,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     port: integer(env.NODE_PORT, 8081, 'NODE_PORT'),
     sessionId: env.COHORT_SESSION_ID ?? `s-${pack.organization}`,
     receiptsDirectory: required(env, 'COHORT_RECEIPTS_DIR'),
+    stateDirectory: env.COHORT_STATE_DIR ?? null,
   };
 }
 

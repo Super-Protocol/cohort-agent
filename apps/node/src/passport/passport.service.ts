@@ -229,7 +229,7 @@ export class PassportService {
     return {
       svid: this.identity.svid,
       key: this.identity.identityKey,
-      policy: { hash: this.boundary.engine.policyHash, signer: this.config.officer.kid },
+      policy: { hash: this.boundary.policyHash, signer: this.boundary.signerKid },
     };
   }
 

@@ -1,0 +1,226 @@
+import type { webcrypto } from 'node:crypto';
+
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { CompactSign, calculateJwkThumbprint, exportJWK, importJWK, type JWK } from 'jose';
+
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { SealedState } from './sealed-state.js';
+
+/**
+ * The organization signing key — the node's fourth key (ADR-010 §2.1).
+ *
+ * The identity key and the receipt key are generated per process and die with it
+ * (ADR-001 item 3, ADR-006 item 3). This one cannot: it signs the policy set an
+ * officer applies through the console, and a set signed by a key that no longer
+ * exists is a set nobody can check. So it is generated inside the node on first
+ * start, exported **once** into the sealed state, and re-imported
+ * non-extractable at every later start. The private half never leaves the
+ * process in clear and no endpoint returns it.
+ *
+ * What binds it to this deployment is the same thing that binds the other two:
+ * it is published in `identity.json`, served on the hostname whose TLS leaf is in
+ * this deployment's evidence, and observed by a peer over a pinned channel, which
+ * records `peer.signing_key_kid` in its own signed span. The node does not attest
+ * itself (ADR-009).
+ *
+ * A node whose pack names no identity provider has **no** signing key. It applies
+ * nothing, so a key here would be a published key nothing signs with — and
+ * publishing one would suggest this deployment can sign a boundary when its
+ * officer deliberately kept that out of band (§7.4).
+ */
+@Injectable()
+export class SigningKeyService implements OnModuleInit {
+  readonly #log = new Logger(SigningKeyService.name);
+  #key: SigningKey | null = null;
+  #retired: RetiredSigningKey[] = [];
+  #rotation = 0;
+
+  constructor(@Inject(NODE_CONFIG) private readonly config: NodeConfig) {}
+
+  async onModuleInit(): Promise<void> {
+    const sealed = this.sealed;
+    if (sealed === null) return;
+
+    await sealed.ensure(STATE_VERSION);
+    const stored = await sealed.get<StoredKeys>(KEYS_PATH, 0);
+    if (stored === undefined) {
+      this.#key = await generateSigningKey();
+      this.#rotation = 0;
+      await this.#persist(sealed);
+      this.#log.log(`generated the organization signing key ${this.#key.kid} and sealed it into the state volume`);
+      return;
+    }
+
+    this.#key = await importSigningKey(stored.signing);
+    this.#rotation = stored.rotation;
+    this.#retired = await Promise.all(
+      stored.retired.map(async (entry) => ({
+        kid: entry.kid,
+        publicJwk: entry.publicJwk,
+        retiredAt: entry.retiredAt,
+        publicKey: await importVerifyKey(entry.publicJwk, entry.kid),
+      })),
+    );
+    this.#log.log(`loaded the organization signing key ${this.#key.kid} from the state volume`);
+  }
+
+  /**
+   * The state volume, or `null` on a deployment that has none.
+   *
+   * Both halves are required and the pack schema already refuses a pack that
+   * carries one without the other, so this is the single place the node decides
+   * "this deployment applies changes" — and it decides it from the officer's
+   * signature over `trust.identityProvider`, never from an environment variable.
+   */
+  get sealed(): SealedState | null {
+    const { identityProvider, stateKey, stateDirectory } = this.config;
+    if (identityProvider === null || stateKey === null || stateDirectory === null) return null;
+    return new SealedState(stateDirectory, stateKey);
+  }
+
+  /** `true` on a deployment that holds applied state. */
+  get durable(): boolean {
+    return this.#key !== null;
+  }
+
+  get key(): SigningKey {
+    if (this.#key === null) {
+      throw new Error('this deployment has no organization signing key: its pack names no identity provider');
+    }
+    return this.#key;
+  }
+
+  get kid(): string | undefined {
+    return this.#key?.kid;
+  }
+
+  get retired(): readonly RetiredSigningKey[] {
+    return this.#retired;
+  }
+
+  /** The public halves `identity.json` publishes (§2.1). */
+  get published(): { signing?: { kid: string; publicJwk: JWK }; retiredSigning: { kid: string; publicJwk: JWK }[] } {
+    return {
+      ...(this.#key === null ? {} : { signing: { kid: this.#key.kid, publicJwk: this.#key.publicJwk } }),
+      retiredSigning: this.#retired.map((entry) => ({ kid: entry.kid, publicJwk: entry.publicJwk })),
+    };
+  }
+
+  /**
+   * Sign a document with the key in force, as a detached compact JWS over its
+   * canonical form.
+   *
+   * The same shape the officer's signature over `policy-set.json` has, so a
+   * reader needs one verification routine for a set the officer signed and a set
+   * the node signed on an officer's authorized request (§2.2).
+   */
+  async sign(canonical: string): Promise<string> {
+    return await new CompactSign(new TextEncoder().encode(canonical))
+      .setProtectedHeader({ alg: 'ES256', kid: this.key.kid, typ: 'JOSE' })
+      .sign(this.key.privateKey);
+  }
+
+  /** A key by its id, current or retired, for verifying a document it signed. */
+  verifierFor(kid: string): webcrypto.CryptoKey | undefined {
+    if (this.#key?.kid === kid) return this.#key.publicKey;
+    return this.#retired.find((entry) => entry.kid === kid)?.publicKey;
+  }
+
+  async #persist(sealed: SealedState): Promise<void> {
+    const key = this.key;
+    const stored: StoredKeys = {
+      rotation: this.#rotation,
+      signing: { kid: key.kid, publicJwk: key.publicJwk, privateJwk: key.privateJwk },
+      retired: this.#retired.map((entry) => ({
+        kid: entry.kid,
+        publicJwk: entry.publicJwk,
+        retiredAt: entry.retiredAt,
+      })),
+    };
+    // Generation 0 as the envelope's AAD: `keys.json` is one slot that is
+    // rewritten in place on a rotation, so its replay defence is the path and
+    // the rotation counter it carries inside, which the chain's records name.
+    await sealed.put(KEYS_PATH, 0, stored);
+  }
+}
+
+export const STATE_VERSION = 'v1';
+const KEYS_PATH = `${STATE_VERSION}/keys.json`;
+
+export interface SigningKey {
+  readonly kid: string;
+  readonly publicJwk: JWK;
+  /** Kept only to re-seal `keys.json`; never served and never logged. */
+  readonly privateJwk: JWK;
+  readonly privateKey: webcrypto.CryptoKey;
+  readonly publicKey: webcrypto.CryptoKey;
+}
+
+export interface RetiredSigningKey {
+  readonly kid: string;
+  readonly publicJwk: JWK;
+  readonly retiredAt: string;
+  readonly publicKey: webcrypto.CryptoKey;
+}
+
+interface StoredKeys {
+  rotation: number;
+  signing: { kid: string; publicJwk: JWK; privateJwk: JWK };
+  retired: { kid: string; publicJwk: JWK; retiredAt: string }[];
+}
+
+/**
+ * Generate the key, extractable exactly once.
+ *
+ * The other two node keys are generated non-extractable, which is the stronger
+ * rule and the right one for a key that dies with the process. This one has to
+ * reach the sealed state, so it is exported here and **re-imported
+ * non-extractable** at every later start: the window in which the private half
+ * is a value in this process is the few lines between `generateKey` and
+ * `sealed.put`, inside the TEE, and what lands on the volume is inside an
+ * AES-256-GCM envelope keyed by a Secret the platform delivers only into the
+ * enclave (§3.2).
+ */
+async function generateSigningKey(): Promise<SigningKey> {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const publicJwk = (await exportJWK(pair.publicKey)) as JWK;
+  publicJwk.alg = 'ES256';
+  publicJwk.use = 'sig';
+  const kid = await calculateJwkThumbprint(publicJwk, 'sha256');
+  publicJwk.kid = kid;
+  const privateJwk = (await exportJWK(pair.privateKey)) as JWK;
+
+  return {
+    kid,
+    publicJwk,
+    privateJwk,
+    // Re-imported immediately, so the handle this process signs with is a
+    // non-extractable one even on the start that generated the key.
+    privateKey: (await importJWK({ ...privateJwk, ext: false }, 'ES256')) as webcrypto.CryptoKey,
+    publicKey: (await importJWK({ ...publicJwk, kid: undefined }, 'ES256')) as webcrypto.CryptoKey,
+  };
+}
+
+async function importSigningKey(stored: StoredKeys['signing']): Promise<SigningKey> {
+  const thumbprint = await calculateJwkThumbprint(stored.publicJwk, 'sha256');
+  if (thumbprint !== stored.kid) {
+    throw new Error(
+      `the sealed signing key is labelled ${stored.kid} and is the thumbprint of ${thumbprint}; the node will not start on state it cannot read`,
+    );
+  }
+  return {
+    kid: stored.kid,
+    publicJwk: stored.publicJwk,
+    privateJwk: stored.privateJwk,
+    privateKey: (await importJWK({ ...stored.privateJwk, ext: false }, 'ES256')) as webcrypto.CryptoKey,
+    publicKey: await importVerifyKey(stored.publicJwk, stored.kid),
+  };
+}
+
+async function importVerifyKey(jwk: JWK, kid: string): Promise<webcrypto.CryptoKey> {
+  const thumbprint = await calculateJwkThumbprint(jwk, 'sha256');
+  if (thumbprint !== kid) {
+    throw new Error(`the sealed key ${kid} is not the thumbprint of the key it labels (${thumbprint})`);
+  }
+  return (await importJWK({ ...jwk, kid: undefined }, 'ES256')) as webcrypto.CryptoKey;
+}

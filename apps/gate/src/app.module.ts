@@ -7,6 +7,7 @@ import { HealthController } from './health.controller.js';
 import { IdentityController } from './identity/identity.controller.js';
 import { IdentityDocumentService } from './identity/identity-document.service.js';
 import { NodeClient } from './node/node-client.service.js';
+import { LedgerBundleController } from './receipts/ledger.controller.js';
 import { ReceiptBundleController } from './receipts/receipt-bundle.controller.js';
 import { PublicStatusController } from './session/public-status.controller.js';
 import { TrustModule } from './trust/trust.module.js';
@@ -25,6 +26,7 @@ import { TrustModule } from './trust/trust.module.js';
     A2aController,
     PublicStatusController,
     ReceiptBundleController,
+    LedgerBundleController,
   ],
   providers: [IdentityDocumentService, HandshakeService, NodeClient],
 })

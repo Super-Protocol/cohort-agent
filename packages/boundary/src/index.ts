@@ -5,6 +5,7 @@
  * travels in handshakes, passports and receipts.
  */
 export * from './authzen.js';
+export * from './boundary-compile.js';
 export * from './boundary-slots.js';
 export * from './cedar-schema.js';
 export * from './counter-proposal.js';
@@ -12,5 +13,7 @@ export * from './engine.js';
 export * from './entities.js';
 export * from './errors.js';
 export * from './hash.js';
+export * from './policy-ast.js';
 export * from './policy-set.js';
+export * from './policy-set-writer.js';
 export * from './receipts.js';

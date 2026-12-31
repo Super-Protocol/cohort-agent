@@ -51,6 +51,19 @@ export interface AdmittedExchange {
   readonly sessionId?: string;
   /** The decision itself, because the passport on it is what bounds the session's lifetime. */
   readonly decision: HandshakeDecision;
+  /**
+   * The meaning hash this node's engine evaluated the request with, 64 lower-case
+   * hex (ADR-010 §4.2).
+   *
+   * Recorded because an applied boundary change **closes** every agreement that
+   * was admitted under the set it replaced: a message that then arrives on a
+   * closed agreement meets the path that already exists for "no agreement
+   * matching the message", and the peer re-handshakes, where the normal stages
+   * produce the normal outcome. Without it, "which agreements did this change
+   * close?" would have to be answered from the gate's sessions, which this node
+   * cannot read.
+   */
+  readonly policyHash: string;
   readonly admittedAt: number;
 }
 
@@ -81,6 +94,8 @@ export class AdmittedExchangeStore {
     caller: AdmittedCaller;
     request: ExchangeRequest;
     decision: HandshakeDecision;
+    /** The meaning hash this node evaluated with, in either framing. */
+    policyHash: string;
     now?: number;
   }): AdmittedExchange | null {
     if (args.decision.outcome !== 'ADMITTED') return null;
@@ -108,6 +123,7 @@ export class AdmittedExchangeStore {
       },
       request: args.request,
       decision: args.decision,
+      policyHash: hexDigest(args.policyHash),
       admittedAt: args.now ?? Date.now(),
     };
     this.#admitted.set(exchangeHash, admitted);
@@ -150,5 +166,30 @@ export class AdmittedExchangeStore {
 
   forget(exchangeHash: string): void {
     this.#admitted.delete(exchangeHash);
+  }
+
+  /**
+   * Drop every live agreement that was admitted under another boundary, and
+   * answer what was dropped (ADR-010 §4.2).
+   *
+   * Called by the apply path inside the same critical section that swaps the
+   * engine. An agreement is not revoked — there is no new outcome and no new
+   * stage — it simply stops existing, which is the state a message meets as "no
+   * agreement matching the message" and which makes the peer re-handshake.
+   *
+   * The dry run is what the preview screen's "this would close N agreements"
+   * reads, so the number the officer is shown before applying is produced by the
+   * very code that will do the closing.
+   */
+  closeOtherThan(policyHash: string, options: { dryRun?: boolean; now?: number } = {}): readonly AdmittedExchange[] {
+    const inForce = hexDigest(policyHash);
+    const closed = this.live(options.now).filter((entry) => entry.policyHash !== inForce);
+    if (options.dryRun !== true) {
+      for (const entry of closed) this.#admitted.delete(entry.exchangeHash);
+      if (closed.length > 0) {
+        this.#logger.log(`${closed.length} agreement(s) admitted under another boundary were closed`);
+      }
+    }
+    return closed;
   }
 }

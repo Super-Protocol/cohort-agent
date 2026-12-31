@@ -13,9 +13,12 @@ import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { RECEIPT_RECORDER } from '../receipts/receipts.port.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { LedgerService } from '../state/ledger.service.js';
+import { SigningKeyService } from '../state/signing-key.service.js';
 
 /**
- * The node's two keys and the document that publishes them (architecture 2.4).
+ * The node's keys and the document that publishes them (architecture 2.4,
+ * ADR-010 §2.1).
  *
  * Both are non-extractable ES256 keys that exist only in this process, and both
  * are generated here rather than in the gate: `node` is the A2A client, so it is
@@ -44,6 +47,8 @@ export class NodeIdentityService implements OnModuleInit {
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SigningKeyService) private readonly signing: SigningKeyService,
+    @Inject(LedgerService) private readonly ledger: LedgerService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -59,6 +64,13 @@ export class NodeIdentityService implements OnModuleInit {
         // document publishes is the key that signs this node's spans.
         receipt: this.recorder.receiptKey,
       },
+      // The organization signing key, where this deployment has one. It is
+      // published for the same reason the other two are — so a peer observing
+      // this document over a pinned channel binds the key to this deployment's
+      // evidence, which is the whole of `verify` step 3a. Absent on a node whose
+      // pack names no identity provider: such a node applies nothing and signs
+      // nothing, and publishing a key would imply otherwise.
+      ...this.signing.published,
     });
 
     // The session bundle's own copies of what this node publishes about itself (ADR-006
@@ -67,6 +79,10 @@ export class NodeIdentityService implements OnModuleInit {
     // exported from a node that fell over mid-session should still carry them.
     await this.bundle.recordIdentity(this.#document);
     await this.bundle.recordTrust();
+    // And into the published ledger, whose own span signatures are checked
+    // against the receipt key this document lists and whose chain is checked
+    // against the signing key beside it (ADR-010 §3.8).
+    await this.ledger.recordIdentity(this.#document);
   }
 
   /** The stable SPIFFE id — the Cedar principal of this node (architecture 4.1). */

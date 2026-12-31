@@ -1,0 +1,259 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+
+/**
+ * The sealed state on the node's `PersistentVolumeClaim` (ADR-010 §3.2).
+ *
+ * The platform delivers a Secret only into the TEE. A volume is outside it: a
+ * host operator can read what is on the claim and can rewrite it. Everything this
+ * node writes there is therefore an AES-256-GCM envelope under a key that exists
+ * only inside the pack Secret — `HKDF(stateKey, "cohort-agent/state/v1")` — and
+ * the envelope's additional authenticated data is **the file's own path and its
+ * generation number**, so an envelope cannot be moved into another slot or
+ * replayed as an older generation of the same slot.
+ *
+ * Two rules the rest of the node depends on:
+ *
+ * - **A claim this node cannot open is a refusal to start**, not a degraded mode
+ *   and not an empty claim. It is the same rule as a bad pack signature: a
+ *   boundary a host can rewrite is not a boundary, and a node that quietly
+ *   started from the pack after finding state it could not read would be a node
+ *   whose applied history a host operator can erase by corrupting one file.
+ * - **An empty claim is a different thing from an unreadable one.** A first
+ *   start, a listing version move and a VM boot all leave the claim empty, and
+ *   the node rebuilds generation 0 from the pack and says so in
+ *   `console.initialised` (§3.6). Only bytes that are there and do not open are
+ *   a tamper.
+ *
+ * What this does *not* claim: a host operator can still **delete** the volume,
+ * and the platform itself wipes it on a VM boot (§6). Confidentiality and
+ * integrity, not availability — which is what `export` and the published ledger
+ * are for.
+ */
+
+/** The HKDF info string. Versioned, so a future envelope format is a new key. */
+const HKDF_INFO = 'cohort-agent/state/v1';
+const ENVELOPE_VERSION = 1;
+const ALGORITHM = 'aes-256-gcm';
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+
+export class SealedStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SealedStateError';
+  }
+}
+
+/** The envelope as it is written, with nothing in it that is not needed to open it. */
+interface Envelope {
+  v: number;
+  alg: string;
+  iv: string;
+  ct: string;
+  tag: string;
+}
+
+/**
+ * One organization's state directory, with the key it is sealed under.
+ *
+ * The key never leaves this object: the `stateKey` of the pack goes in at
+ * construction and what comes out is plaintext documents. Nothing here logs a
+ * path's contents, and a decryption failure names the path and never the bytes.
+ */
+export class SealedState {
+  readonly #key: Buffer;
+
+  constructor(
+    /** The directory the claim is mounted at, e.g. `/var/lib/cohort/state`. */
+    readonly root: string,
+    /** The pack's `credentials.stateKey`: 32 random bytes, base64. */
+    stateKey: string,
+  ) {
+    const material = Buffer.from(stateKey, 'base64');
+    if (material.length !== 32) {
+      throw new SealedStateError("the pack's credentials.stateKey is not 32 bytes");
+    }
+    // A salt-less HKDF: the input is already 32 uniformly random bytes, and a
+    // per-deployment salt would have to be stored on the very volume the key
+    // protects. The info string is what separates this use from any other.
+    this.#key = Buffer.from(hkdfSync('sha256', material, Buffer.alloc(0), Buffer.from(HKDF_INFO, 'utf8'), 32));
+  }
+
+  /**
+   * Write one sealed document.
+   *
+   * Through a temporary file and a rename, because a generation half-written by
+   * a Pod that was evicted mid-apply is a chain with a hole in it. `rename`
+   * inside one directory is atomic on every filesystem the claim can be backed
+   * by.
+   */
+  async put(relativePath: string, generation: number, value: unknown): Promise<void> {
+    const target = this.#resolve(relativePath);
+    await mkdir(dirname(target), { recursive: true });
+
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv(ALGORITHM, this.#key, iv, { authTagLength: TAG_BYTES });
+    cipher.setAAD(aadOf(relativePath, generation));
+    const sealed = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value), 'utf8')), cipher.final()]);
+    const envelope: Envelope = {
+      v: ENVELOPE_VERSION,
+      alg: ALGORITHM,
+      iv: iv.toString('base64'),
+      ct: sealed.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+    };
+
+    const temporary = `${target}.tmp-${randomBytes(6).toString('hex')}`;
+    await writeFile(temporary, `${JSON.stringify(envelope)}\n`, 'utf8');
+    await rename(temporary, target);
+  }
+
+  /**
+   * Read one sealed document, or `undefined` where the claim does not hold it.
+   *
+   * `undefined` is "there is nothing here" and is an answer. Anything else —
+   * bytes that are not an envelope, an envelope for another path or another
+   * generation, a tag that does not check — throws, and the node refuses to
+   * start on it.
+   */
+  async get<T>(relativePath: string, generation: number): Promise<T | undefined> {
+    const target = this.#resolve(relativePath);
+    let text: string;
+    try {
+      text = await readFile(target, 'utf8');
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw cause;
+    }
+
+    let envelope: Envelope;
+    try {
+      envelope = JSON.parse(text) as Envelope;
+    } catch {
+      throw new SealedStateError(`${relativePath} on the state volume is not a sealed envelope`);
+    }
+    if (envelope.v !== ENVELOPE_VERSION || envelope.alg !== ALGORITHM) {
+      throw new SealedStateError(
+        `${relativePath} on the state volume is a v${String(envelope.v)} ${String(envelope.alg)} envelope this build cannot open`,
+      );
+    }
+
+    const iv = Buffer.from(envelope.iv ?? '', 'base64');
+    const tag = Buffer.from(envelope.tag ?? '', 'base64');
+    if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
+      throw new SealedStateError(`${relativePath} on the state volume carries a malformed envelope`);
+    }
+
+    let plain: Buffer;
+    try {
+      const decipher = createDecipheriv(ALGORITHM, this.#key, iv, { authTagLength: TAG_BYTES });
+      decipher.setAAD(aadOf(relativePath, generation));
+      decipher.setAuthTag(tag);
+      plain = Buffer.concat([decipher.update(Buffer.from(envelope.ct ?? '', 'base64')), decipher.final()]);
+    } catch {
+      // Deliberately one message for every way of failing to open an envelope: a
+      // wrong key, a moved file, a replayed generation and a flipped bit are all
+      // "this is not the state this deployment wrote", and distinguishing them
+      // for a reader of a log would be distinguishing them for whoever wrote it.
+      throw new SealedStateError(
+        `${relativePath} on the state volume does not open with this deployment's state key — the node will not start on state it cannot read`,
+      );
+    }
+
+    try {
+      return JSON.parse(plain.toString('utf8')) as T;
+    } catch {
+      throw new SealedStateError(`${relativePath} on the state volume opens to something that is not JSON`);
+    }
+  }
+
+  /** Whether the claim holds anything at all of this node's layout. */
+  async isEmpty(): Promise<boolean> {
+    try {
+      return (await readdir(this.root)).filter((name) => !name.startsWith('.')).length === 0;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return true;
+      throw cause;
+    }
+  }
+
+  /** The entries of one directory of the state, or an empty list where it is absent. */
+  async list(relativeDirectory: string): Promise<string[]> {
+    try {
+      return (await readdir(this.#resolve(relativeDirectory))).filter((name) => !name.endsWith('.tmp'));
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw cause;
+    }
+  }
+
+  async ensure(relativeDirectory: string): Promise<void> {
+    await mkdir(this.#resolve(relativeDirectory), { recursive: true });
+  }
+
+  /**
+   * Move a directory of the state aside, under `superseded/<timestamp>/`.
+   *
+   * The out-of-band officer's emergency path and the only thing that takes an
+   * applied chain out of force (§3.4). It is a move and never a delete: a chain
+   * the officer superseded is still what the node ran, and a reader of the volume
+   * should be able to find it.
+   */
+  async supersede(relativeDirectory: string, stamp: string): Promise<string | undefined> {
+    const from = this.#resolve(relativeDirectory);
+    const to = this.#resolve(join('superseded', stamp, relativeDirectory));
+    try {
+      await mkdir(dirname(to), { recursive: true });
+      await rename(from, to);
+      return join('superseded', stamp, relativeDirectory);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw cause;
+    }
+  }
+
+  /** Remove a directory of the state. Used by the suites and by nothing on the request path. */
+  async forget(relativeDirectory: string): Promise<void> {
+    await rm(this.#resolve(relativeDirectory), { recursive: true, force: true });
+  }
+
+  /**
+   * Every path segment is checked rather than normalised.
+   *
+   * A generation number and an organization name become directory names, and
+   * `join` *normalises* `..` instead of refusing it — which is how a path
+   * discipline built on path arithmetic lets one through.
+   */
+  #resolve(relativePath: string): string {
+    const segments = relativePath.split('/');
+    for (const segment of segments) {
+      if (segment === '' || segment === '.' || segment === '..' || basename(segment) !== segment) {
+        throw new SealedStateError(`"${relativePath}" is not a path inside the state volume`);
+      }
+    }
+    return join(this.root, ...segments);
+  }
+}
+
+/**
+ * The additional authenticated data: the path and the generation.
+ *
+ * Both, and this is the whole of the replay defence. The path stops an envelope
+ * being moved from `applied/3.json` to `applied/4.json`; the generation stops the
+ * *same* path being served an older envelope of itself — which a host operator
+ * with a copy of yesterday's volume can otherwise do, and which would roll a
+ * tightened boundary back to a wider one with every signature still checking out.
+ */
+function aadOf(relativePath: string, generation: number): Buffer {
+  if (!Number.isInteger(generation) || generation < 0) {
+    throw new SealedStateError(`"${String(generation)}" is not a generation number`);
+  }
+  return Buffer.from(`${relativePath}|${generation}`, 'utf8');
+}
+
+/** Constant-time comparison, for the one place a digest is compared on this path. */
+export function sameBytes(left: Buffer, right: Buffer): boolean {
+  return left.length === right.length && timingSafeEqual(left, right);
+}

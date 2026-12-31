@@ -344,7 +344,13 @@ export class OutboundHandshakeService {
         callerHost: this.config.hostname,
         callerKeyId: this.identity.identityKid,
         callerPolicyHash: this.boundary.engine.policyHash,
-        callerPolicySigner: this.config.officer.kid,
+        /* The signer of the set **in force**, not the pack's officer (ADR-010
+           §2.5). The officer kid for generation 0 and the organization signing
+           kid after an apply: a hello that announced the officer's key for a set
+           the officer did not sign would make the one claim §2.6 forbids, and the
+           callee's `verify` accepts either the anchor's officer kid or a signing
+           kid that `identity/<org>.json` lists. */
+        callerPolicySigner: this.boundary.signerKid,
         exchangeHash: hash,
       });
     } catch (cause) {

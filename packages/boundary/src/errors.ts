@@ -9,6 +9,15 @@
 export type BoundaryErrorStage =
   | 'policy-set'
   | 'policy-signature'
+  /**
+   * The console's compiler refused to write a boundary (ADR-010 §2.2).
+   *
+   * A stage of its own because it is the one refusal that is not about a document
+   * somebody handed this node: it is this node declining to write a set from a
+   * sentence that does not describe one — an empty class list, a floor that is
+   * not a whole number, a summary nobody wrote.
+   */
+  | 'boundary-compile'
   | 'entities'
   | 'request-schema'
   | 'request-mapping'

@@ -1,4 +1,4 @@
-import type { webcrypto } from 'node:crypto';
+import { randomBytes, type webcrypto } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -195,6 +195,19 @@ export interface CohortOptions {
   readonly identityProviders?: Readonly<Record<string, PackIdentityProvider>>;
   /** Organization to the OIDC client secret in its pack's unsigned `credentials`. */
   readonly oidcClientSecrets?: Readonly<Record<string, string>>;
+  /**
+   * Organization to the state directory its applied generations are sealed into
+   * (ADR-010 §3.1).
+   *
+   * A directory per organization is created for every organization that names an
+   * identity provider, because the two go together on a real pack — the schema
+   * requires `credentials.stateKey` exactly where `trust.identityProvider` is
+   * present. Naming one here is for the suites that need the **same** directory
+   * across two `Cohort.start` calls, which is how a restart is exercised.
+   */
+  readonly stateDirectories?: Readonly<Record<string, string>>;
+  /** Organization to its `credentials.stateKey`. Generated per run otherwise. */
+  readonly stateKeys?: Readonly<Record<string, string>>;
 }
 
 /** The `trust.modelEndpoint` half of a pack: what a verification needs. */
@@ -296,14 +309,25 @@ export class Cohort {
             };
       const identityProvider = options.identityProviders?.[organization] ?? null;
       const oidcClientSecret = options.oidcClientSecrets?.[organization] ?? null;
+      const stateKeyOf =
+        identityProvider === null ? null : (options.stateKeys?.[organization] ?? randomBytes(32).toString('base64'));
       const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint, {
         identityProvider,
         oidcClientSecret,
+        stateKey: stateKeyOf,
       });
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
       const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
+      // A state volume exactly where a real pack would have one: with a provider
+      // and therefore with a state key. A node without a provider gets neither,
+      // which is the deployment every suite but the console's own is about.
+      const stateDirectory =
+        identityProvider === null
+          ? null
+          : (options.stateDirectories?.[organization] ?? mkdtempSync(join(tmpdir(), `cohort-state-${organization}-`)));
+      const stateKey = stateKeyOf;
       const node = await startNode({
         organization,
         pack,
@@ -312,6 +336,8 @@ export class Cohort {
         channelOptions,
         nodeRequests,
         receiptsDirectory,
+        stateDirectory,
+        stateKey,
         recordsMcpUrl: records === null ? null : `${originOf(records)}/mcp`,
         // The same pointer both containers get on a deployment: `records-mcp` serves it when it
         // holds notes and stays inert when it holds identifiers, and `node` reads the identifier
@@ -453,9 +479,14 @@ async function loadRunTrust(
   pack: OrganizationPack,
   fakes: Map<string, FakePeer>,
   endpoint?: { trust: PackModelEndpoint; model: PackModel; apiKey: string },
-  identity: { identityProvider: PackIdentityProvider | null; oidcClientSecret: string | null } = {
+  identity: {
+    identityProvider: PackIdentityProvider | null;
+    oidcClientSecret: string | null;
+    stateKey: string | null;
+  } = {
     identityProvider: null,
     oidcClientSecret: null,
+    stateKey: null,
   },
 ): Promise<{ store: TrustStore; document: unknown }> {
   const officer = JSON.parse(
@@ -532,12 +563,13 @@ async function loadRunTrust(
     ...signed,
     trust,
     trustSignature,
-    ...(endpoint === undefined && identity.oidcClientSecret === null
+    ...(endpoint === undefined && identity.oidcClientSecret === null && identity.stateKey === null
       ? {}
       : {
           credentials: {
             ...(endpoint === undefined ? {} : { modelApiKey: endpoint.apiKey }),
             ...(identity.oidcClientSecret === null ? {} : { oidcClientSecret: identity.oidcClientSecret }),
+            ...(identity.stateKey === null ? {} : { stateKey: identity.stateKey }),
           },
         }),
   };
@@ -567,6 +599,8 @@ async function startNode(args: {
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
   receiptsDirectory: string;
+  stateDirectory: string | null;
+  stateKey: string | null;
   recordsMcpUrl: string | null;
   datasetDirectory: string | null;
   studyBriefFile: string | null;
@@ -594,6 +628,8 @@ async function startNode(args: {
     port: 0,
     sessionId: args.sessionId,
     receiptsDirectory: args.receiptsDirectory,
+    stateDirectory: args.stateDirectory,
+    stateKey: args.stateKey,
     model: args.model,
     modelApiKey: args.modelApiKey,
     guardrails: args.guardrails,

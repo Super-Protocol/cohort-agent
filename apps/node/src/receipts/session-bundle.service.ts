@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PolicySet } from '@cohort-agent/boundary';
 import {
@@ -18,7 +18,8 @@ import {
   MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
-import type { ArchivedGuardrails } from '@cohort-agent/schemas';
+import type { ArchivedGuardrails, Provenance, SignedRecord } from '@cohort-agent/schemas';
+import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -121,16 +122,21 @@ export class SessionBundleService {
    * the files they hold are already reached through the links beside them.
    *
    * The set is flat by contract, so this lists one directory and does not walk.
+   *
+   * Since ADR-010 §2.2 the set may not be a directory at all: a generation the
+   * console applied lives sealed on the state volume and in this process's
+   * memory, so the bytes are read through the set's own `files` rather than off a
+   * path. The directory discipline above now lives in `directoryPolicySet`, which
+   * is what a mounted set is read through.
    */
   async recordPolicySet(set: PolicySet): Promise<void> {
     await this.#attempt('the policy set', async () => {
       const target = join('policies', set.organization);
       let copied = 0;
-      for (const name of await readdir(set.directory)) {
-        if (name.startsWith('..')) continue;
-        const path = join(set.directory, name);
-        if (!(await stat(path)).isFile()) continue;
-        await this.#put(join(target, name), await readFile(path));
+      for (const name of set.files.list()) {
+        const bytes = set.files.read(name);
+        if (bytes === undefined) continue;
+        await this.#put(join(target, name), bytes);
         copied += 1;
       }
       // A policy set is never empty: the manifest alone is one file, and the node would not have
@@ -155,6 +161,38 @@ export class SessionBundleService {
     await this.#attempt('the rails configuration', () =>
       this.#putJson(join('settings', `${this.config.organization}.guardrails.json`), guardrails),
     );
+  }
+
+  /**
+   * The chain of applied records, so a bundle stays self-contained
+   * (ADR-010 §3.8).
+   *
+   * The ledger is published on its own path and a session bundle is a document a
+   * reader may be handed on its own, so the slice the bundle's policy set depends
+   * on is copied in beside it. `verify` step 5a reads exactly this file: a set
+   * signed by a signing key with no chain behind it is not a set this node ever
+   * ran.
+   *
+   * Written with `writeDerived` rather than `putArtifact`, which is the one
+   * exception the append-only store makes: this file is derived from the sealed
+   * state, which stays the authority, so re-writing it after a generation was
+   * appended cannot lose a record. An empty chain writes nothing — a node with no
+   * applied state has no provenance to claim, and an empty document would be a
+   * claim.
+   */
+  async recordProvenance(records: readonly SignedRecord[] = []): Promise<void> {
+    if (records.length === 0) return;
+    await this.#attempt('the applied provenance', async () => {
+      const provenance = provenanceSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        records: [...records],
+      } satisfies Provenance);
+      await this.recorder.store.writeDerived(
+        join('policies', this.config.organization, 'provenance.json'),
+        `${jcs(provenance as never)}\n`,
+      );
+    });
   }
 
   /** A peer this node attested outbound: its evidence, the leaf it was pinned to, its document. */

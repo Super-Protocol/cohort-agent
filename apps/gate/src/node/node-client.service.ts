@@ -89,6 +89,24 @@ export class NodeClient {
     return await response.text();
   }
 
+  /**
+   * A file of the organization ledger, or `null` where the node publishes none
+   * (ADR-010 §3.8).
+   *
+   * Text rather than parsed, for the reason the session bundle is: the ledger
+   * carries a JSON Lines signature file beside its JSON, and a gate that parsed
+   * what it relays would be a gate that could change a byte of evidence.
+   */
+  async ledger(path: string): Promise<string | null> {
+    const url = new URL(path.length === 0 ? '/internal/ledger' : `/internal/ledger/${path}`, this.config.nodeUrl);
+    const response = await fetch(url, { headers: { accept: '*/*' } });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`node answered ${response.status} for GET ${url.pathname}`);
+    }
+    return await response.text();
+  }
+
   /** Forwards an exchange request. Only ever called after `prove` succeeded. */
   async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
     return this.#post('/internal/exchange', body);

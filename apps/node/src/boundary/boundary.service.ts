@@ -1,49 +1,58 @@
-import { BoundaryEngine, loadEntityStore, loadPolicySet, verifyPolicySet } from '@cohort-agent/boundary';
+import { BoundaryEngine, type EntityStore, type PolicySet } from '@cohort-agent/boundary';
 import { SPAN } from '@cohort-agent/receipts';
-import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { OrganizationStateService } from '../state/organization-state.service.js';
 
 /**
- * The node's own boundary, loaded once at start-up (architecture 4.5).
+ * The node's own boundary: the generation in force (architecture 4.5,
+ * ADR-010 §3).
  *
  * The node refuses to start on a missing or invalid officer signature, on a file
- * manifest that does not describe the files on disk, or on a meaning hash that
- * is not the meaning of the policies it read; and the first receipt it writes is
- * `policy.loaded`. That is the right layering: the platform attests the code, and
- * the code attests its configuration.
+ * manifest that does not describe the files on disk, on a meaning hash that is
+ * not the meaning of the policies it read — and now also on applied state it
+ * cannot open or whose chain is broken ({@link OrganizationStateService}). The
+ * first receipt it writes is still `policy.loaded`. That is the right layering:
+ * the platform attests the code, and the code attests its configuration.
+ *
+ * ## The engine is replaceable, and only one way
+ *
+ * Until stage 2 it was built once and held for the life of the process, which was
+ * the whole of `docs/product-surface-contract.md` rule 2. It is now swapped on an
+ * applied boundary change, and {@link BoundaryService.replace} is the one way:
+ * the apply path compiles, validates, signs and writes the generation first and
+ * calls this last, so a failure anywhere before it leaves the previous set in
+ * force and nothing half-written (ADR-010 §2.2).
+ *
+ * Every reader goes through {@link BoundaryService.engine} on each use rather
+ * than holding the engine, so a swap is visible to the next evaluation and never
+ * to one in flight — a Cedar decision is synchronous and reads one engine from
+ * start to finish.
  */
 @Injectable()
 export class BoundaryService implements OnModuleInit {
+  readonly #log = new Logger(BoundaryService.name);
   #engine: BoundaryEngine | null = null;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const { organization, policyDirectory, officer } = this.config;
-    const unverified = await loadPolicySet({ organization, directory: policyDirectory });
-    const policySet = await verifyPolicySet(unverified, officer);
-    this.#engine = new BoundaryEngine(policySet, await loadEntityStore(policyDirectory));
-    // The set a replay has to be run against, copied into the bundle as the officer signed it
-    // (ADR-006 step 5). A reference to a mounted directory would be a reference to a Secret that
-    // no longer exists by the time anybody verifies.
-    await this.bundle.recordPolicySet(policySet);
-
-    this.receipts.emit({
-      name: SPAN.policyLoaded,
-      attributes: {
-        'policy.hash': policySet.hash,
-        'policy.version': policySet.manifest.version,
-        'policy.signer_kid': policySet.signerKid,
-        'policy.cedar_lang_version': policySet.cedarLangVersion,
-      },
-    });
+    const inForce = this.state.inForce;
+    this.#engine = new BoundaryEngine(inForce.set, inForce.entities);
+    await this.#record(inForce.set, inForce.generation);
+    if (inForce.durable) {
+      this.#log.log(
+        `generation ${inForce.generation} of ${this.config.organization} is in force (${inForce.set.hash})`,
+      );
+    }
   }
 
   get engine(): BoundaryEngine {
@@ -51,5 +60,62 @@ export class BoundaryService implements OnModuleInit {
       throw new Error('the boundary engine was asked for before the policy set was loaded');
     }
     return this.#engine;
+  }
+
+  /** The meaning hash in force — what a hello announces and a passport carries. */
+  get policyHash(): string {
+    return this.engine.policySet.hash;
+  }
+
+  /**
+   * The key that signed the set in force (ADR-010 §2.5).
+   *
+   * The officer's key at generation 0 and the organization signing key after an
+   * apply. Every place that announces a signer on the wire reads it here —
+   * `callerPolicySigner` in a hello, `policy.signer` in a passport,
+   * `policy.signer_kid` on `policy.loaded` — because a node that announced the
+   * officer's kid for a set the officer did not sign would be making the one
+   * claim ADR-010 §2.6 forbids.
+   */
+  get signerKid(): string {
+    return this.engine.policySet.signerKid;
+  }
+
+  /**
+   * Put a new generation's set in force.
+   *
+   * Called by the apply path and by nothing else. The receipt and the bundle copy
+   * are written here so that "the set in force has a `policy.loaded` of its own
+   * in the session bundle" holds for a generation the console applied exactly as
+   * it does for the one the deployment started with.
+   */
+  async replace(args: { set: PolicySet; entities: EntityStore; generation: number }): Promise<void> {
+    this.#engine = new BoundaryEngine(args.set, args.entities);
+    await this.#record(args.set, args.generation);
+    this.#log.log(`generation ${args.generation} of ${this.config.organization} is in force (${args.set.hash})`);
+  }
+
+  /**
+   * The set a replay has to be run against, copied into the bundle as it was
+   * signed (ADR-006 step 5), and the receipt that names it.
+   *
+   * A reference to a mounted directory would be a reference to a Secret that no
+   * longer exists by the time anybody verifies — and, since ADR-010 §2.2, to a
+   * set that may never have been a directory at all.
+   */
+  async #record(set: PolicySet, generation: number): Promise<void> {
+    await this.bundle.recordPolicySet(set);
+    await this.bundle.recordProvenance(this.state.records);
+
+    this.receipts.emit({
+      name: SPAN.policyLoaded,
+      attributes: {
+        'policy.hash': set.hash,
+        'policy.version': set.manifest.version,
+        'policy.signer_kid': set.signerKid,
+        'policy.cedar_lang_version': set.cedarLangVersion,
+        'change.generation': generation,
+      },
+    });
   }
 }

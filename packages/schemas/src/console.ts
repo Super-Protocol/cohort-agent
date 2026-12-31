@@ -39,6 +39,23 @@ import { nodePolicyViewSchema } from './session.js';
  * crosses an organization boundary. The gate does not relay any of it.
  */
 
+/* ------------------------------------------------- console: roles */
+
+/**
+ * The three roles, as the node reads them off a token and as the appendix of
+ * ADR-010 names them in every `requiredRole`.
+ *
+ * A ladder and not three independent sets: an `operator` may everything a
+ * `viewer` may and an `officer` everything an `operator` may (ADR-010 §1.4). The
+ * order of the literals is the order of the ladder, and `CONSOLE_ROLES` is what
+ * both the node's guard and the dashboard's rendering rank by, so that a
+ * convenience on screen cannot disagree with the enforcement point about which
+ * role outranks which.
+ */
+export const CONSOLE_ROLES = ['viewer', 'operator', 'officer'] as const;
+export const consoleRoleSchema = z.enum(CONSOLE_ROLES);
+export type ConsoleRole = z.infer<typeof consoleRoleSchema>;
+
 /* --------------------------------------------------------- the receipt stream */
 
 /**
@@ -302,6 +319,262 @@ export const boundaryChangeRequestSchema = z
     { message: 'a proposal has to ask for a change to at least one of minimum, outputKinds, attributeClasses' },
   );
 
+/* ------------------------------------------- console: the applied boundary */
+
+/**
+ * The documents of an applied boundary change (ADR-010 §2, SUP-1380).
+ *
+ * The honesty rule of this file holds here too — the node serves values and the
+ * glossary serves sentences — with one addition the published half of these
+ * documents makes load-bearing: **nothing here names a person.** A change
+ * receipt and the durable record it is filed under carry `sha256(iss + "|" + sub)`
+ * and a role, and the display name beside them on the console's own history
+ * screen comes from the node's private store and never from a published document
+ * (§2.3, §3.3).
+ */
+
+/**
+ * Who authorized a change, as every published record of it carries them.
+ *
+ * Read off the verified access token and from nowhere else. There is no
+ * `requestedBy`: the actor is the token's subject, and a role a body named would
+ * be ignored (§1.4).
+ */
+export const changeActorSchema = z
+  .object({
+    /** `sha256(iss + "|" + sub)` — the identity a published record names. */
+    subjectHash: sha256Schema,
+    role: consoleRoleSchema,
+    /** `sha256(access token)`. The token itself stays in the private store. */
+    tokenHash: sha256Schema,
+    /** `jti`, which is also what a replayed apply is refused by. */
+    tokenJti: z.string().min(1).max(200).optional(),
+    authTime: z.iso.datetime().optional(),
+    /**
+     * `acr` and `amr`, when the token carries them.
+     *
+     * Recorded and **not** presented as evidence of a second factor: on
+     * `organization-identity` 0.1.x `acr` is `"1"` after an OTP sign-in too and no
+     * `amr` is emitted, because the realm maps no levels of authentication
+     * (ADR-010 Q24). A console that read these as "signed in with a second
+     * factor" would be reading a claim the provider does not make.
+     */
+    acr: z.string().min(1).max(200).optional(),
+    amr: z.array(z.string().min(1).max(200)).max(16).optional(),
+    /** The provider that authenticated them, and the JWKS key that verified it. */
+    issuer: z.url(),
+    idpKid: z.string().min(1).max(200).optional(),
+    /** The provider's approved deployment digest, where the pack pins one (§6). */
+    idpEvidenceDigest: evidenceDigestSchema.optional(),
+  })
+  .strict();
+
+/**
+ * One generation's durable record — the signed half of a `*.applied` receipt.
+ *
+ * Signed by the organization signing key and kept in the node's sealed state, so
+ * it survives the restart the receipt does not: a `boundary.applied` span is
+ * signed by a receipt key that exists only in the process that wrote it
+ * (ADR-006), and the chain `verify` step 5a walks has to be checkable years
+ * later. The span id is named here so a reader can line the two up.
+ *
+ * `previousHash` is absent on generation 0 and present on every generation
+ * after it, which is what makes the chain a chain.
+ */
+export const appliedRecordSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    /** The span name this record is the durable half of, e.g. `boundary.applied`. */
+    name: z.string().min(1).max(64),
+    generation: z.int().min(0),
+    at: z.iso.datetime(),
+    /** The meaning hash of the set this generation put in force. */
+    policyHash: sha256Schema,
+    previousHash: sha256Schema.optional(),
+    /** `policy-set.json`'s own `version` field for this generation. */
+    policyVersion: z.string().min(1).max(120),
+    /** The key that signed this generation's manifest: the officer's at 0. */
+    signerKid: keyIdSchema,
+    /** Absent on generation 0, which no console request produced. */
+    actor: changeActorSchema.optional(),
+    /** `sha256` over the reason the officer gave. The text is not published. */
+    reasonHash: sha256Schema.optional(),
+    /** The receipt this record was emitted as, in the session that applied it. */
+    receiptSpanId: z.string().min(1).max(64).optional(),
+    /**
+     * Why generation 0 was rebuilt, on a `state.restored` record.
+     *
+     * `pack.superseded` is the out-of-band officer's emergency path: a pack
+     * re-signed with another officer key or another origin set wins, the old
+     * chain is archived, and this says so (§3.4). `state.absent` is a first
+     * start, a listing version move or a VM boot — the claim was empty and the
+     * node rebuilt generation 0 from the pack it was mounted with (§3.6).
+     */
+    reason: z.enum(['pack.superseded', 'state.absent']).optional(),
+  })
+  .strict();
+
+/** A durable record with the signing key's signature over its canonical form. */
+export const signedRecordSchema = z.object({ record: appliedRecordSchema, signature: z.string().min(1) }).strict();
+
+/**
+ * `policies/<org>/provenance.json` — the chain a session bundle carries so it
+ * stays self-contained (§3.8).
+ *
+ * Every record from generation 0 to the one in force, each signed. The keys the
+ * signatures are checked against are **not** here: they are in
+ * `identity/<org>.json`, which a peer observed being served by the attested
+ * deployment, and a chain that carried its own keys would prove only that it
+ * agrees with itself.
+ */
+export const provenanceSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    records: z.array(signedRecordSchema),
+  })
+  .strict();
+
+/** One slot of the sentence that moved between two generations. */
+export const boundaryDiffEntrySchema = z
+  .object({
+    /** The slot id, as `boundarySlotSchema` names it. */
+    id: z.string().min(1),
+    /** Absent where the slot was not in the previous set — a rule that was added. */
+    from: z.string().min(1).optional(),
+    /** Absent where the slot is not in this set — a rule that was dropped. */
+    to: z.string().min(1).optional(),
+  })
+  .strict();
+
+/**
+ * One entry of the change history the console draws (§2.6).
+ *
+ * The line it renders is "<when> · <who> · <what moved: minimum 10 → 15> ·
+ * meaning hash <old12> → <new12>", and every part of it is a value here: the
+ * node writes no sentence. `appliedBy` is the display name out of the private
+ * store and is the one field a published document does not carry — which is why
+ * it is optional and why `actor.subjectHash` is beside it.
+ */
+export const boundaryChangeSchema = z
+  .object({
+    generation: z.int().min(0),
+    at: z.iso.datetime(),
+    policyHash: sha256Schema,
+    previousHash: sha256Schema.optional(),
+    signerKid: keyIdSchema,
+    actor: changeActorSchema.optional(),
+    /** The display name, from this node's private store. Never from a receipt. */
+    appliedBy: z.string().min(1).max(200).optional(),
+    reasonHash: sha256Schema.optional(),
+    /** The reason the officer gave, from the private store. */
+    reason: z.string().min(1).max(500).optional(),
+    receiptSpanId: z.string().min(1).max(64).optional(),
+    /** What moved, slot by slot. Empty on generation 0 and on a re-anchor. */
+    diff: z.array(boundaryDiffEntrySchema),
+  })
+  .strict();
+
+/**
+ * `POST /internal/console/boundary/apply` — the officer's authorized change.
+ *
+ * The **whole** slot set, not a delta: `boundaryOf` writes a set and cannot take
+ * one slot (§2.2). The summaries travel with it because `@summary` is inside the
+ * hashed AST and is the officer's own reading of the rule — the node never
+ * authors or rewrites one.
+ *
+ * `basePolicyHash` is the compare-and-swap: the hash the officer was looking at.
+ * A stale screen is a 409 with the hash in force, never a change applied to a set
+ * that moved underneath it.
+ */
+export const boundaryApplySchema = z
+  .object({
+    slots: z.array(boundarySlotSchema).min(1).max(32),
+    summaries: z.record(tokenSchema, z.string().min(1).max(400)),
+    basePolicyHash: sha256Schema,
+    reason: z.string().min(1).max(500),
+  })
+  .strict();
+
+/** What an applied change answers with. */
+export const boundaryAppliedSchema = z
+  .object({
+    generation: z.int().min(1),
+    policyHash: sha256Schema,
+    previousHash: sha256Schema,
+    receiptSpanId: z.string().min(1).max(64),
+    /** The agreements this apply closed, because they were admitted under the old hash. */
+    closed: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),
+  })
+  .strict();
+
+/** The same body as an apply, with no reason: nothing is recorded by a preview. */
+export const boundaryPreviewSchema = z
+  .object({
+    slots: z.array(boundarySlotSchema).min(1).max(32),
+    summaries: z.record(tokenSchema, z.string().min(1).max(400)),
+    basePolicyHash: sha256Schema,
+  })
+  .strict();
+
+/**
+ * What the review screen draws before the officer applies (SUP-1377 decision 3).
+ *
+ * The same compiler and the same hash `apply` uses, so what is shown is what
+ * would be applied. Nothing is signed, nothing is written, and there is no
+ * receipt — a preview is a question.
+ */
+export const boundaryPreviewedSchema = z
+  .object({
+    version: z.literal('1'),
+    /** The compiled Cedar, line by line, as the diff pane renders it. */
+    lines: z.array(z.string()),
+    /** The meaning hash this set would have. */
+    policyHash: sha256Schema,
+    basePolicyHash: sha256Schema,
+    /** What applying it would close (§4.2), so the confirmation can say so. */
+    wouldClose: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),
+    /** What moved against the set in force. */
+    diff: z.array(boundaryDiffEntrySchema),
+  })
+  .strict();
+
+/**
+ * `GET /internal/console/ledger` and `/.well-known/cohort-agent/ledger/`.
+ *
+ * The organization-level records, with their signatures. Published
+ * unauthenticated because "every change is a receipt" is a claim a peer has to be
+ * able to check (§3.8), and publishable because every field is a hash, an opaque
+ * subject hash, a role or a timestamp.
+ */
+export const ledgerSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    observedAt: z.iso.datetime(),
+    /** The signing key in force, which is what `identity.json` publishes. */
+    signingKid: keyIdSchema,
+    /** Signing keys this node has retired; documents they signed still verify. */
+    retiredSigningKids: z.array(keyIdSchema),
+    /** The generation in force. */
+    generation: z.int().min(0),
+    records: z.array(signedRecordSchema),
+  })
+  .strict();
+
+export type ChangeActor = z.infer<typeof changeActorSchema>;
+export type AppliedRecord = z.infer<typeof appliedRecordSchema>;
+export type SignedRecord = z.infer<typeof signedRecordSchema>;
+export type Provenance = z.infer<typeof provenanceSchema>;
+export type BoundaryDiffEntry = z.infer<typeof boundaryDiffEntrySchema>;
+export type BoundaryChange = z.infer<typeof boundaryChangeSchema>;
+export type BoundaryApply = z.infer<typeof boundaryApplySchema>;
+export type BoundaryApplied = z.infer<typeof boundaryAppliedSchema>;
+export type BoundaryPreview = z.infer<typeof boundaryPreviewSchema>;
+export type BoundaryPreviewed = z.infer<typeof boundaryPreviewedSchema>;
+export type Ledger = z.infer<typeof ledgerSchema>;
+
 /**
  * The boundary page: the sentence, the Cedar beside it, and who approved both.
  *
@@ -318,6 +591,30 @@ export const consoleBoundarySchema = z
     source: z.array(policySourceFileSchema),
     /** Changes asked for on this deployment and not yet signed, newest first. */
     proposals: z.array(boundaryProposalSchema),
+    /**
+     * The generation of the applied state this set is (ADR-010 §3).
+     *
+     * 0 is the pack's officer-signed set, which is every deployment before an
+     * officer applies anything and every deployment whose pack names no identity
+     * provider. Absent on a node with no applied state at all, which is what a
+     * `0.1.x` node is.
+     */
+    generation: z.int().min(0).optional(),
+    /** The key that signed the set in force: the officer's at generation 0. */
+    signerKid: keyIdSchema.optional(),
+    /**
+     * Whether the console may edit this boundary at all (ADR-010 Q19).
+     *
+     * `false` for a set the compiler cannot reproduce — a boundary the officer
+     * hand-wrote outside the shapes the sentence has slots for. The screen then
+     * shows it read-only with "edit the files and re-sign" rather than offering an
+     * edit that would silently rewrite a rule nobody asked it to touch.
+     */
+    editable: z.boolean().optional(),
+    /** The display name of whoever applied the set in force, from the private store. */
+    appliedBy: z.string().min(1).max(200).optional(),
+    /** The change history, newest first. One entry per generation. */
+    history: z.array(boundaryChangeSchema).optional(),
   })
   .strict();
 
@@ -464,21 +761,6 @@ export type SessionStartRequest = z.infer<typeof sessionStartRequestSchema>;
 export type SessionStart = z.infer<typeof sessionStartSchema>;
 
 /* ------------------------------------------------- console: identity and roles */
-
-/**
- * The three roles, as the node reads them off a token and as the appendix of
- * ADR-010 names them in every `requiredRole`.
- *
- * A ladder and not three independent sets: an `operator` may everything a
- * `viewer` may and an `officer` everything an `operator` may (ADR-010 §1.4). The
- * order of the literals is the order of the ladder, and `CONSOLE_ROLES` is what
- * both the node's guard and the dashboard's rendering rank by, so that a
- * convenience on screen cannot disagree with the enforcement point about which
- * role outranks which.
- */
-export const CONSOLE_ROLES = ['viewer', 'operator', 'officer'] as const;
-export const consoleRoleSchema = z.enum(CONSOLE_ROLES);
-export type ConsoleRole = z.infer<typeof consoleRoleSchema>;
 
 /**
  * The identity provider an organization authorizes its changes through

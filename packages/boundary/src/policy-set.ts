@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 
 import * as cedar from '@cedar-policy/cedar-wasm/nodejs';
 import type { OrganizationPack, PolicySetManifest } from '@cohort-agent/schemas';
@@ -28,6 +28,67 @@ const MANIFEST_FILE = 'policy-set.json';
 const SIGNATURE_FILE = 'policy-set.sig';
 const SCHEMA_FILE = 'schema.cedarschema';
 
+/**
+ * The files of one policy set, wherever they are.
+ *
+ * A policy set used to be a directory, and for the five committed sets and for
+ * `verify` it still is. Since ADR-010 §2.2 it is also a document the node
+ * **compiles** on an officer's authorized request, holds in memory, and seals
+ * into its state — never a plaintext directory on a volume a host operator can
+ * read and rewrite. The loader is the same either way, which is the point: a set
+ * the console applied is checked by exactly the loader the node refuses to start
+ * without — the schema copy, every `@id` and `@summary`, strict validation, the
+ * file manifest and the meaning hash.
+ *
+ * Deliberately not a `Map`: a directory is listed lazily, and a reader of a set
+ * should not be able to mutate the bytes a signature covers.
+ */
+export interface PolicySetFiles {
+  /** Every file of the set, in no particular order. */
+  list(): string[];
+  /** The bytes of one file, or `undefined` when the set does not hold it. */
+  read(name: string): Buffer | undefined;
+  /** What a diagnostic calls this set — a path, or a generation. */
+  readonly label: string;
+}
+
+/**
+ * A set in a directory.
+ *
+ * `stat` rather than a `Dirent`'s own type, because in a deployment the set is a
+ * Kubernetes Secret volume: a directory of symbolic links into
+ * `..data/<timestamp>/`, where every entry reports as a link and not as a file
+ * (SUP-1298). The `..`-prefixed entries are the mechanism and not the set.
+ */
+export function directoryPolicySet(directory: string): PolicySetFiles {
+  return {
+    label: directory,
+    list: () => readdirSync(directory).filter((name) => !name.startsWith('..')),
+    read: (name) => {
+      if (basename(name) !== name) return undefined;
+      try {
+        const bytes = readFileSync(join(directory, name));
+        return bytes;
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+/** A set the node holds as bytes: a generation it compiled, signed and sealed. */
+export function inMemoryPolicySet(entries: ReadonlyMap<string, Buffer>, label: string): PolicySetFiles {
+  const copy = new Map([...entries].map(([name, bytes]) => [name, Buffer.from(bytes)]));
+  return {
+    label,
+    list: () => [...copy.keys()],
+    read: (name) => {
+      const bytes = copy.get(name);
+      return bytes === undefined ? undefined : Buffer.from(bytes);
+    },
+  };
+}
+
 export interface LoadedPolicy {
   /** The id from the `@id("…")` annotation — what appears in the diagnostics. */
   readonly id: string;
@@ -52,6 +113,16 @@ export interface LoadedPolicy {
  */
 export interface UnverifiedPolicySet {
   readonly organization: string;
+  /**
+   * The bytes of the set, whatever holds them.
+   *
+   * Everything that copies a set — the session bundle, the console's source
+   * panel, an export — reads it here rather than off a path, because a set the
+   * console applied has no path: it lives sealed in this node's state and in this
+   * process's memory (ADR-010 §3.2).
+   */
+  readonly files: PolicySetFiles;
+  /** What a diagnostic calls this set: the directory it was read from, or a generation. */
   readonly directory: string;
   readonly schemaText: string;
   readonly policies: readonly LoadedPolicy[];
@@ -84,10 +155,25 @@ export interface PolicySet extends UnverifiedPolicySet {
  * no engine will accept.
  */
 export async function loadPolicySet(args: { organization: string; directory: string }): Promise<UnverifiedPolicySet> {
-  const { organization, directory } = args;
+  return await loadPolicySetFiles({ organization: args.organization, files: directoryPolicySet(args.directory) });
+}
 
-  const schemaText = readPolicySetSchema(directory);
-  const policies = readPolicies(directory);
+/**
+ * The same load, over a set the node holds as bytes (ADR-010 §2.2).
+ *
+ * The one loader, so a generation the console applied is held to every check a
+ * committed set is: nothing about a compiled set is trusted because this process
+ * compiled it.
+ */
+export async function loadPolicySetFiles(args: {
+  organization: string;
+  files: PolicySetFiles;
+}): Promise<UnverifiedPolicySet> {
+  const { organization, files } = args;
+  const directory = files.label;
+
+  const schemaText = readPolicySetSchema(files);
+  const policies = readPoliciesFrom(files);
 
   const cedarPolicies: Record<string, string> = {};
   for (const policy of policies) cedarPolicies[policy.id] = policy.source;
@@ -97,8 +183,8 @@ export async function loadPolicySet(args: { organization: string; directory: str
   const cedarLangVersion = cedar.getCedarLangVersion();
   const hash = await meaningHash({ schemaText, policies, cedarLangVersion });
 
-  const manifest = readManifest(directory);
-  assertManifestFiles(directory, manifest);
+  const manifest = readManifest(files);
+  assertManifestFiles(files, manifest);
   if (manifest.organization !== organization) {
     throw new BoundaryError(
       'policy-set',
@@ -126,7 +212,7 @@ export async function loadPolicySet(args: { organization: string; directory: str
     );
   }
 
-  return { organization, directory, schemaText, policies, cedarPolicies, hash, manifest, cedarLangVersion };
+  return { organization, files, directory, schemaText, policies, cedarPolicies, hash, manifest, cedarLangVersion };
 }
 
 /**
@@ -142,7 +228,7 @@ export async function verifyPolicySet(
   set: UnverifiedPolicySet,
   officer: OrganizationPack['officer'],
 ): Promise<PolicySet> {
-  const signature = readTextFile(join(set.directory, SIGNATURE_FILE), 'the policy-set signature').trim();
+  const signature = readTextFile(set.files, SIGNATURE_FILE, 'the policy-set signature').trim();
 
   let key: Awaited<ReturnType<typeof importJWK>>;
   try {
@@ -215,12 +301,12 @@ export async function meaningHash(args: {
   } as unknown as JsonValue);
 }
 
-function readPolicySetSchema(directory: string): string {
-  const text = readTextFile(join(directory, SCHEMA_FILE), 'the policy set schema');
+function readPolicySetSchema(files: PolicySetFiles): string {
+  const text = readTextFile(files, SCHEMA_FILE, 'the policy set schema');
   if (text !== canonicalSchemaText()) {
     throw new BoundaryError(
       'policy-set',
-      `${SCHEMA_FILE} in ${directory} is not the canonical Cohort schema this build evaluates against`,
+      `${SCHEMA_FILE} in ${files.label} is not the canonical Cohort schema this build evaluates against`,
     );
   }
   const parsed = cedar.checkParseSchema(text);
@@ -238,14 +324,20 @@ function readPolicySetSchema(directory: string): string {
  * from signing a set the node would then refuse to load.
  */
 export function readPolicies(directory: string): LoadedPolicy[] {
-  const files = readdirSync(directory)
+  return readPoliciesFrom(directoryPolicySet(directory));
+}
+
+/** Every policy of a set the caller already holds the bytes of. */
+export function readPoliciesFrom(files: PolicySetFiles): LoadedPolicy[] {
+  const names = files
+    .list()
     .filter((file) => file.endsWith('.cedar'))
     .sort();
-  if (files.length === 0) throw new BoundaryError('policy-set', `${directory} holds no .cedar file`);
+  if (names.length === 0) throw new BoundaryError('policy-set', `${files.label} holds no .cedar file`);
 
   const policies: LoadedPolicy[] = [];
-  for (const file of files) {
-    const text = readTextFile(join(directory, file), `policy file ${file}`);
+  for (const file of names) {
+    const text = readTextFile(files, file, `policy file ${file}`);
     const parts = cedar.policySetTextToParts(text);
     if (parts.type === 'failure') {
       throw new BoundaryError('policy-set', `${file} does not parse`, errorMessages(parts.errors));
@@ -293,7 +385,7 @@ export function readPolicies(directory: string): LoadedPolicy[] {
 
   policies.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const duplicate = policies.find((policy, index) => index > 0 && policies[index - 1]?.id === policy.id);
-  if (duplicate) throw new BoundaryError('policy-set', `${directory} holds two policies with the id ${duplicate.id}`);
+  if (duplicate) throw new BoundaryError('policy-set', `${files.label} holds two policies with the id ${duplicate.id}`);
   return policies;
 }
 
@@ -327,8 +419,8 @@ function assertValidates(directory: string, schemaText: string, cedarPolicies: R
   }
 }
 
-function readManifest(directory: string): PolicySetManifest {
-  const text = readTextFile(join(directory, MANIFEST_FILE), MANIFEST_FILE);
+function readManifest(files: PolicySetFiles): PolicySetManifest {
+  const text = readTextFile(files, MANIFEST_FILE, MANIFEST_FILE);
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -351,20 +443,17 @@ function readManifest(directory: string): PolicySetManifest {
  * every `.cedar` file, the schema and `entities.json` must be listed. An
  * unlisted policy file would be a boundary the officer never read.
  */
-function assertManifestFiles(directory: string, manifest: PolicySetManifest): void {
+function assertManifestFiles(files: PolicySetFiles, manifest: PolicySetManifest): void {
   const listed = new Map(manifest.files.map((file) => [file.path, file.sha256]));
   const problems: string[] = [];
 
   for (const [path, sha256] of listed) {
-    const absolute = join(directory, path);
-    if (relative(directory, absolute).startsWith('..')) {
+    if (basename(path) !== path) {
       problems.push(`${path}: escapes the policy set directory`);
       continue;
     }
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(absolute);
-    } catch {
+    const bytes = files.read(path);
+    if (bytes === undefined) {
       problems.push(`${path}: listed in the manifest and missing on disk`);
       continue;
     }
@@ -372,24 +461,24 @@ function assertManifestFiles(directory: string, manifest: PolicySetManifest): vo
     if (actual !== sha256) problems.push(`${path}: on disk as ${actual}, approved as ${sha256}`);
   }
 
-  const mustBeListed = readdirSync(directory).filter(
-    (file) => file.endsWith('.cedar') || file === SCHEMA_FILE || file === 'entities.json',
-  );
+  const mustBeListed = files
+    .list()
+    .filter((file) => file.endsWith('.cedar') || file === SCHEMA_FILE || file === 'entities.json');
   for (const file of mustBeListed) {
     if (!listed.has(file)) problems.push(`${file}: on disk and not listed in the manifest`);
   }
 
   if (problems.length > 0) {
-    throw new BoundaryError('policy-set', `${MANIFEST_FILE} does not describe ${directory}`, problems);
+    throw new BoundaryError('policy-set', `${MANIFEST_FILE} does not describe ${files.label}`, problems);
   }
 }
 
-function readTextFile(path: string, what: string): string {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch (cause) {
-    throw new BoundaryError('policy-set', `${what} is missing: ${path}`, [String(cause)]);
+function readTextFile(files: PolicySetFiles, name: string, what: string): string {
+  const bytes = files.read(name);
+  if (bytes === undefined) {
+    throw new BoundaryError('policy-set', `${what} is missing: ${name} of ${files.label}`);
   }
+  return bytes.toString('utf8');
 }
 
 function errorMessages(errors: readonly { message: string }[]): string[] {

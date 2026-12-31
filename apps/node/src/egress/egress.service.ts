@@ -10,10 +10,11 @@ import {
   type PolicyVocabulary,
   type SealedEnvelope,
 } from '@cohort-agent/egress';
-import { PeerVerifier } from '@cohort-agent/peer-attestation';
+import { hexDigest, PeerVerifier } from '@cohort-agent/peer-attestation';
 import { type ReceiptRecorder, SPAN } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { type NodeReceipts, RECEIPT_RECORDER, RECEIPTS } from '../receipts/receipts.port.js';
 import { SESSION_HEADER } from './session-header.js';
 
@@ -39,6 +40,7 @@ export class EgressService {
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
+    @Inject(BoundaryService) private readonly boundary: BoundaryService,
   ) {}
 
   /**
@@ -98,6 +100,7 @@ export class EgressService {
   async evaluate(args: { request: EgressRequest; vocabulary?: Partial<PolicyVocabulary> }): Promise<EgressEvaluation> {
     const decision = evaluateEgress(args.request, {
       vocabulary: EgressService.vocabularyOf(args.request.session, args.vocabulary ?? {}),
+      policyHashInForce: this.#policyHashInForce(),
     });
     if (decision.decision === 'reject') {
       this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
@@ -133,10 +136,28 @@ export class EgressService {
     // keeps no state between sends — the session and the budget travel in the request.
     const gateway = createEgressGateway({
       dispatch,
-      config: { vocabulary: EgressService.vocabularyOf(request.session, vocabulary ?? {}) },
+      config: {
+        vocabulary: EgressService.vocabularyOf(request.session, vocabulary ?? {}),
+        policyHashInForce: this.#policyHashInForce(),
+      },
       onDecision: (decision) => this.#record(decision),
     });
     return await gateway.send(request);
+  }
+
+  /**
+   * The meaning hash in force, in the spelling an admitted session carries
+   * (ADR-010 §4.2).
+   *
+   * An admitted session writes a digest as 64 lower-case hex and the handshake
+   * documents write it as `sha256/<base64url>` — two framings of the same 32
+   * bytes, converted at the one seam the repository has for it (`hexDigest`,
+   * `admitted-session.ts`). Read per send rather than held, because an apply
+   * moves it and a gateway that had captured it would bound a message against a
+   * boundary that is no longer the organization's.
+   */
+  #policyHashInForce(): string {
+    return hexDigest(this.boundary.policyHash);
   }
 
   async #record(decision: EgressDecision): Promise<void> {
