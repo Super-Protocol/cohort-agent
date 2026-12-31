@@ -11,10 +11,18 @@ import { CLINIC_DATASET, CLINIC_PROPOSAL, Cohort, hostnameOf } from '../testing/
  *
  * Denis asked that the standards this product is built on be visible in it, and
  * the CTO's answer was one table with **a live fact per row**. That promise is
- * only worth what this suite asserts: a real pair of containers, the committed
+ * only worth what this suite asserts: a node and a gate per organization, each a
+ * Nest application listening on a real port (`Cohort.start` — one process, not
+ * containers, so there is no image and no prune here), the committed
  * officer-signed pack, the real `records-mcp` over the real MCP transport, and
  * every value on the Overview traced back to the document, the receipt or the
  * installed package it came out of.
+ *
+ * What a process cannot answer is whether the **image** can still read those
+ * versions: `pnpm deploy` prunes the tree it is built from, and a prune that went
+ * one package too far would pass everything here. That is the node image's own
+ * smoke in `ci.yml` (`.github/scripts/standards-in-image.mjs`), beside the PSI
+ * one, which is there for the same reason (CTO review of PR #99).
  *
  * Three things it is here to catch, each of which has an obvious wrong answer a
  * table of logos would have given instead:

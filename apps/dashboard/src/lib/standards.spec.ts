@@ -209,7 +209,7 @@ describe('the standards table, as the node feeds it', () => {
 });
 
 describe('how long ago the node’s instant was', () => {
-  it('is coarse, and never negative on a browser clock that runs ahead', () => {
+  it('is coarse, and never negative on a clock that runs ahead of the node', () => {
     const at = (iso: string) => since(iso, NOW);
 
     expect(at('2026-12-31T11:00:30.000Z')).toBe(operator.since.now);

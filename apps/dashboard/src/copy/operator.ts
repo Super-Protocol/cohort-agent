@@ -777,10 +777,10 @@ export const operator = {
    * Coarse on purpose, and never a clock: the fact a reader needs from "last
    * observed by" is whether it was recently, and a minute-accurate age of
    * somebody else's observation is precision this screen cannot justify. The
-   * node serves the instant; the age is computed here against the browser's
-   * clock, which is the one place a relative time may be computed (the node
-   * serving a countdown would be serving a value stale the moment it is
-   * written).
+   * node serves the instant and the surface computes the age of it — on the
+   * server for the Overview, which renders there, and a node that served a
+   * countdown instead would be serving a value stale the moment it was written
+   * (`since`).
    */
   since: {
     now: 'just now',

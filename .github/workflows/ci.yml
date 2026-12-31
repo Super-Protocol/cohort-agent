@@ -176,3 +176,16 @@ jobs:
           docker run --rm --entrypoint node \
             -v "${PWD}/.github/scripts/psi-in-image.mjs:/app/psi-in-image.mjs:ro" \
             cohort-agent/node:ci /app/psi-in-image.mjs
+
+      # The standards table's library versions are read from the tree on disk, and
+      # the deploy step prunes that tree: a prune one package too far leaves the
+      # Overview showing a row without its version, which every suite in the
+      # workspace would still pass (SUP-1387, CTO review of PR #99). This is the
+      # only place that reads them where the service actually reads them.
+      - name: Standards library versions inside the node image
+        if: matrix.app == 'node'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node \
+            -v "${PWD}/.github/scripts/standards-in-image.mjs:/app/standards-in-image.mjs:ro" \
+            cohort-agent/node:ci /app/standards-in-image.mjs

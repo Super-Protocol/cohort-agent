@@ -34,6 +34,11 @@ import { readWhoAmI } from '@/server/whoami';
  * the agent. So the page reads once, on the server, where the chart put the
  * node's address and where the token already is.
  *
+ * Reading once is also what decides what this page does with a read that failed:
+ * there is no later tick to fix it, so a failed read is the "node unreachable"
+ * screen and a reload is the retry. It is never the loading skeleton, which on a
+ * page that does not re-fetch would wait for an answer that is not coming.
+ *
  * ## What it does not draw
  *
  * The three figures the design opens the page with — boundary in force, peers
@@ -66,13 +71,20 @@ export default async function ConsoleOverviewPage() {
       readNodeFacts(config, context.accessToken),
       readOrganizationName(config),
     ]);
-    /* The node did not answer at all, which is not about the person: the screen
-       the product already has for that says so and waits, rather than sending
-       somebody to a door whose own `unreachable` is about the identity provider. */
-    if (who === null) return <ProductUnavailable reason="unreachable" />;
+    /* The node did not answer, which is not about the person: the screen the
+       product already has for that says so, rather than sending somebody to a
+       door whose own `unreachable` is about the identity provider.
+
+       Both reads, and `facts` for a reason the first version of this page got
+       wrong (CTO review of PR #99): a page that renders once and never re-fetches
+       cannot say *"asking the node what it is running"* about a read that has
+       already failed — the skeleton would breathe there forever, which is the one
+       thing `Pending` was written not to be. The loading state belongs to a
+       screen that is still waiting, and this one is not; a reload is the retry. */
+    if (who === null || facts === null) return <ProductUnavailable reason="unreachable" />;
 
     const identity = identityOf(who);
-    const evidenceDigest = facts?.standards.rats?.evidenceDigest;
+    const evidenceDigest = facts.standards.rats?.evidenceDigest;
     return (
       <div className="h-dvh min-h-dvh">
         <ConsoleShell
@@ -84,14 +96,10 @@ export default async function ConsoleOverviewPage() {
              is not drawn, which is the rule SUP-1344 left behind. */
           hrefs={{ home: '/', boundary: '/console', sessions: '/sessions', receipts: '/receipts' }}
         >
-          <OverviewPage
-            identity={identity}
-            /* The node answered and served nothing is not the same as a node that
-               did not answer: the first is a table of absences, the second has no
-               table. The pane then says what it is waiting for. */
-            facts={facts === null ? [] : standardFactsOf(facts)}
-            loading={facts === null}
-          />
+          {/* A node that answered and serves nothing for a standard is a table of
+              absences, which is a table; a node that did not answer has no table
+              at all and is the screen above. */}
+          <OverviewPage identity={identity} facts={standardFactsOf(facts)} />
         </ConsoleShell>
       </div>
     );

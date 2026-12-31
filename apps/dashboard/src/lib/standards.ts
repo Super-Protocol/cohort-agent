@@ -183,11 +183,17 @@ const DAY = 24 * HOUR;
 /**
  * How long ago the node's instant was, coarsely.
  *
- * Against the browser's clock, which is the one relative time this product
- * computes outside a node: the fact behind "last observed by" is whether a peer
- * read this node's evidence recently, and a minute-accurate age of somebody
- * else's observation is a precision the screen cannot justify. A clock skewed
- * ahead of the node reads `just now` rather than a negative age.
+ * The node serves the instant and this is the age of it, computed **where the
+ * page renders** — today that is the dashboard container of the same Pod, beside
+ * the node, which is as good a clock as this product has (a node that served a
+ * countdown would be serving a value stale the moment it was written). It is
+ * written as a pure function of `now` so it holds wherever it is called from:
+ * a client screen would pass the browser's clock and get the same answer shape.
+ *
+ * Coarse on purpose: the fact behind "last observed by" is whether a peer read
+ * this node's evidence recently, and a minute-accurate age of somebody else's
+ * observation is a precision the screen cannot justify. A clock running ahead of
+ * the node's reads `just now` rather than a negative age.
  */
 export function since(instant: string, now: Date = new Date()): string {
   const elapsed = now.getTime() - Date.parse(instant);
