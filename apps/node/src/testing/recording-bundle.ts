@@ -4,6 +4,7 @@ import type { SessionBundleService } from '../receipts/session-bundle.service.js
 export interface RecordedArtifact {
   kind:
     | 'trust'
+    | 'applied-trust'
     | 'identity'
     | 'policy-set'
     | 'guardrails'
@@ -30,6 +31,10 @@ export class RecordingBundle {
 
   async recordTrust(): Promise<void> {
     this.artifacts.push({ kind: 'trust' });
+  }
+
+  async recordAppliedTrust(document: { generation: number }): Promise<void> {
+    this.artifacts.push({ kind: 'applied-trust', subject: String(document.generation) });
   }
 
   async recordIdentity(): Promise<void> {

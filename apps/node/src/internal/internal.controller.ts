@@ -1,5 +1,5 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, CohortResult, LabRequest, SchemaName } from '@cohort-agent/schemas';
+import type { AppliedTrust, CohortCriteria, CohortResult, LabRequest, SchemaName } from '@cohort-agent/schemas';
 import {
   type HandshakeDecision,
   inspectEnvelope,
@@ -37,6 +37,7 @@ import { OutboundHandshakeService } from '../handshake/outbound-handshake.servic
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { PsiRunDeclinedError, PsiSessionService } from '../psi/psi-session.service.js';
 import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
+import { AppliedTrustService } from '../state/applied-trust.service.js';
 
 /**
  * Why a refusal is an enum.
@@ -100,11 +101,51 @@ export class InternalController {
     // The agent's own session state, which the view below reads for the perimeter.
     @Inject(SessionStateService) private readonly agentSessions: SessionStateService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
+    @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
   ) {}
 
   @Get('identity')
   identityDocument(): IdentityDocument {
     return this.identity.document;
+  }
+
+  /**
+   * The applied trust section, for this Pod's own gate (ADR-010 §4.4).
+   *
+   * The gate verifies callers against the trust in force, and the trust in force
+   * moves when an officer applies a change here. It is **pulled** rather than
+   * pushed, on every hello and every `/a2a` request, cached for a second and
+   * revalidated by `generation`: the gate binds `0.0.0.0` as the Ingress target,
+   * so any route on it is public, and an endpoint there that took "replace your
+   * trust" or "close these sessions" would be a public primitive for dropping
+   * another peer's sessions. This direction is the one the gate already calls in.
+   *
+   * It carries **no token**, and that is deliberate rather than an oversight: it
+   * is not under `/internal/console` or `/internal/session`, which are a person's
+   * surfaces and are behind the login (§1.5). This one is the Pod's own, like
+   * `/internal/identity` and `/internal/exchange` beside it — the gate holds no
+   * human token and there is no role it could present. What keeps it off the
+   * network is what keeps those off it: `node` binds 127.0.0.1, the Ingress
+   * points at `gate`, and `console-endpoints.e2e.spec.ts` asserts the 404.
+   *
+   * 404 on a deployment whose pack names no identity provider: it applies nothing,
+   * so there is no generation to serve, and the gate then keeps serving from the
+   * mounted pack — which is generation 0 and therefore never wider than what was
+   * applied.
+   */
+  @Get('trust/applied')
+  @Header('cache-control', 'no-store')
+  appliedTrust(): AppliedTrust {
+    if (!this.applied.durable) {
+      throw new HttpException(
+        {
+          status: 'no-applied-trust',
+          reason: 'this organization pack names no trust.identityProvider, so this node applies no trust generation',
+        },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return this.applied.document();
   }
 
   /**

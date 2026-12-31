@@ -196,6 +196,27 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       `trust section of ${trust.organization} signed by officer ${trust.officer.kid}, published in ${anchor.directory}`,
     );
 
+    /* An organization that approved or revoked a version through its console
+       (ADR-010 §4.4). The section the digests below were checked against is that
+       generation, and `loadTrustSections` has already held it to an unbroken
+       chain of records back to the officer's own section — so what is left to say
+       is which provider authenticated whoever applied it, and whether that
+       provider's own deployment is attested. The same two sentences step 5a says
+       about an applied boundary, about the other signed document. */
+    const applied = trust.applied;
+    if (applied !== undefined) {
+      step.pass(
+        `trust of ${trust.organization} at generation ${applied.generation} (${applied.trustHash}): applied through the console by an officer, authorized by ${applied.issuer ?? 'an unnamed issuer'} (identity attested by the identity provider, not by hardware); signed by ${applied.signerKid}`,
+      );
+      if (applied.idpEvidenceDigest === undefined) {
+        step.notProven(
+          `${trust.organization}: the applied trust chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
+          undefined,
+          fit(`${params.names.ofNode(trust.organization)}: identity provider: not attested`),
+        );
+      }
+    }
+
     for (const root of trust.roots) {
       const anchored = published.rootFingerprints.get(root.cloud) ?? [];
       if (anchored.length === 0) {

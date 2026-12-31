@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { type PackPeer, TrustStore } from '@cohort-agent/peer-attestation';
+import { TrustStore } from '@cohort-agent/peer-attestation';
 import {
   type OrganizationPack,
   organizationPackSchema,
@@ -23,17 +23,21 @@ import { attributeClassesOf } from '../agent/vocabulary.js';
  * Deployment spec is part of what that digest covers.
  */
 export interface NodeConfig {
-  /** Roots, peers and approved digests, from the pack the officer signed. */
+  /**
+   * Roots, peers and approved digests: the pack the officer signed, and then the
+   * applied trust generation in force (ADR-010 §4.4).
+   *
+   * The **one** source of all four. There was a second — a `peers` array copied
+   * out of the pack at start-up, for the readers that go from "talk to the
+   * Clinic" to a hostname rather than the other way about — and it became a lie
+   * the moment an officer could approve or revoke a peer at runtime: a screen or
+   * an outbound handshake reading the start-up copy would be reading a trust
+   * section this node stopped verifying against. `TrustStore.peers` is that list
+   * now, in the order the section in force lists it.
+   */
   readonly trust: TrustStore;
   /** The boundary half of the same signed trust section. */
   readonly boundary: PackBoundary;
-  /**
-   * The approved peers, by organization. `TrustStore` is keyed by hostname
-   * because that is what a verification starts from; an outbound handshake
-   * starts from "talk to the Clinic", so the node keeps the same signed list in
-   * the other direction rather than guessing a hostname from a name.
-   */
-  readonly peers: readonly PackPeer[];
   readonly organization: string;
   readonly officer: OrganizationPack['officer'];
   /**
@@ -270,7 +274,6 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
       ),
     },
     attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
-    peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
     packDocument: raw,

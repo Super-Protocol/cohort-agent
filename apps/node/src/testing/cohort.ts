@@ -67,6 +67,9 @@ export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../
 
 export const CLOUD_BUILD = 'api-6d36444';
 
+/** The two reads the gate makes of its own node, which no caller causes. */
+const GATE_HOUSEKEEPING = ['/internal/identity', '/internal/trust/applied'];
+
 /** The proposal the storyboard's Clinic puts to a laboratory (architecture 4.3). */
 export const CLINIC_PROPOSAL: ExchangeProposal = {
   outputKind: 'range',
@@ -621,7 +624,6 @@ async function startNode(args: {
     organization: args.organization,
     officer: args.pack.officer,
     packDocument: args.packDocument,
-    peers: args.pack.trust.peers,
     hostname: hostnameOf(args.organization),
     instance: 'i-01',
     policyDirectory: args.policyDirectory,
@@ -673,8 +675,16 @@ async function startNode(args: {
   // Counting what reached the node is the only way to assert that a BLOCKED peer
   // caused nothing to answer: the gate refuses before it forwards, so the proof
   // is that nothing arrived here at all.
+  //
+  // The gate's own housekeeping is left out, because it is not the gate
+  // forwarding anything: `GET /internal/identity` is how it obtains the document
+  // it publishes, and `GET /internal/trust/applied` is how it keeps its trust
+  // level with the generation its node applied (ADR-010 §4.4). Both happen
+  // whether or not a caller was admitted, so counting them would make "nothing
+  // reached the node" false for every refusal in every suite.
   app.use((request: { url?: string }, _response: unknown, next: () => void) => {
-    args.nodeRequests.push(request.url ?? '');
+    const url = request.url ?? '';
+    if (!GATE_HOUSEKEEPING.includes(url)) args.nodeRequests.push(url);
     next();
   });
   await app.init();

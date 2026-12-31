@@ -81,6 +81,7 @@ export {
   type IdentityDocument,
   type IdentityDocumentBody,
   type IdentityKeyEntry,
+  type InspectedPeer,
   isEnvironmentReason,
   type VerifiedEndpoint,
   type VerifiedPeer,

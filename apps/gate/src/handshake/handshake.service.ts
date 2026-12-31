@@ -14,6 +14,7 @@ import { GATE_CONFIG, type GateConfig } from '../config/gate-config.token.js';
 import { NodeClient, type NodeExchangeResponse } from '../node/node-client.service.js';
 import { RECEIPTS } from '../receipts/receipts.token.js';
 import { SessionStore } from '../session/session.store.js';
+import { AppliedTrustReader } from '../trust/applied-trust.service.js';
 import type {
   HandshakeHello,
   HandshakeProve,
@@ -70,6 +71,7 @@ export class HandshakeService {
     @Inject(NodeClient) private readonly node: NodeClient,
     @Inject(RECEIPTS) private readonly receipts: ReceiptEmitter,
     @Inject(GATE_CONFIG) private readonly config: GateConfig,
+    @Inject(AppliedTrustReader) private readonly appliedTrust: AppliedTrustReader,
   ) {}
 
   /**
@@ -80,6 +82,16 @@ export class HandshakeService {
    * nonce at all, which is one fewer state to reason about and nothing to replay.
    */
   async hello(hello: HandshakeHello): Promise<HelloResult> {
+    /* Before the first check, not after it: the trust this verification is run
+       against has to be the generation the node has applied, and a hello verified
+       against a list the officer narrowed an hour ago is a hello verified against
+       nothing (ADR-010 §4.4). A gate that cannot establish what it trusts refuses
+       with an ERROR and never with a decision. */
+    const unavailable = await this.appliedTrust.refresh();
+    if (unavailable !== null) {
+      return this.#refuse('ERROR', 'pre-check', 'engine.failure', unavailable, hello.callerHost);
+    }
+
     const verdict = await this.verifier.verifyPeer(hello.callerHost);
     if (verdict.outcome !== 'VERIFIED') {
       return this.#refuse(verdict.outcome, verdict.stage, verdict.reason, verdict.detail, hello.callerHost);

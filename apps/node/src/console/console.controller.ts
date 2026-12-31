@@ -20,7 +20,13 @@ import {
   type NodeFacts,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
+  type PeerInspect,
+  type PeerInspection,
+  type PeersApplied,
+  type PeersApply,
   peerApprovalChangeRequestSchema,
+  peerInspectSchema,
+  peersApplySchema,
   type SessionList,
   type SessionStart,
   type SettingsApplied,
@@ -62,6 +68,7 @@ import {
   UncheckableSetting,
 } from '../settings/settings-apply.service.js';
 import { SettingsViewService } from '../settings/settings-view.service.js';
+import { PeersApplyService, StaleTrust } from '../trust/peers-apply.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
 import { NodeFactsService } from './node-facts.service.js';
 
@@ -98,6 +105,7 @@ export class ConsoleController {
     @Inject(NodeFactsService) private readonly nodeFacts: NodeFactsService,
     @Inject(SettingsViewService) private readonly settings: SettingsViewService,
     @Inject(SettingsApplyService) private readonly settingsApply: SettingsApplyService,
+    @Inject(PeersApplyService) private readonly peersApply: PeersApplyService,
   ) {}
 
   /**
@@ -402,6 +410,60 @@ export class ConsoleController {
     return await withPolicy(() => this.settingsApply.rotate({ reason, actor, ...optionalToken(authorization) }));
   }
 
+  /**
+   * What a host is running, with nothing applied (ADR-010 §4.4).
+   *
+   * Officer and **no** `fresh`: an inspection authorizes nothing, and a step-up
+   * in front of a question would be a step-up in front of reading. Officer rather
+   * than viewer because it opens a pinned channel to a named host and fetches two
+   * documents over it — an operator who could point this anywhere would have a
+   * primitive for asking this enclave to connect out, which is a wider surface
+   * than reading the peers page.
+   *
+   * 200 and not 202: by the time this answers, the checks have run.
+   */
+  @Post('peers/inspect')
+  @RequiresRole('officer')
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async inspectPeer(@Body() body: unknown): Promise<PeerInspection> {
+    const request = parse(peerInspectSchema, body) as PeerInspect;
+    return await withPolicy(() => this.peersApply.inspect(request));
+  }
+
+  /**
+   * Apply the officer's change to who may ask: validate, sign, record, switch,
+   * close (ADR-010 §4.4).
+   *
+   * 200 and not 202, for the reason the boundary's apply is: by the time this
+   * answers, the trust section **is** the new one — the generation is on the state
+   * volume, the receipt is in the published ledger, the verifier checks against
+   * it, and whatever the revoke closed is closed.
+   *
+   * `fresh`: an officer write needs an `auth_time` inside ten minutes, which a
+   * silent refresh does not move (§1.2's step-up). The authorization header is
+   * read for the token itself, which goes into the sealed private store for the
+   * organization's auditor and into no receipt (§3.3).
+   */
+  @Post('peers/apply')
+  @RequiresRole('officer', { fresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async applyPeers(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<PeersApplied> {
+    const change = parse(peersApplySchema, body) as PeersApply;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      // Unreachable through the guard, which refuses an unauthenticated request
+      // before the handler and never routes here on a node with no provider.
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.peersApply.apply({ request: change, actor, ...optionalToken(authorization) }));
+  }
+
   @Get('sessions')
   @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
@@ -448,6 +510,20 @@ function asHttp(cause: unknown): unknown {
        has to re-read before the officer can apply anything (ADR-010 appendix). */
     return new HttpException(
       { status: 'stale-boundary', currentHash: cause.currentHash, reason: cause.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  if (cause instanceof StaleTrust) {
+    /* The peers screen was drawn against a trust generation that has since
+       moved. The generation is what an apply compares against, and the hash is
+       what a reader lines up with the ledger, so both travel (ADR-010 appendix). */
+    return new HttpException(
+      {
+        status: 'stale-trust',
+        currentGeneration: cause.currentGeneration,
+        currentHash: cause.currentHash,
+        reason: cause.message,
+      },
       HttpStatus.CONFLICT,
     );
   }

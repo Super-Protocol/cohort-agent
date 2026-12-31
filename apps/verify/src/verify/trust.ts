@@ -1,12 +1,17 @@
 import {
   type ApprovedDigest,
+  type IdentityDocument,
+  jcs,
   type ModelEndpointTrust,
   type OrganizationPackTrustSection,
   type PackPeer,
+  type PackTrust,
   type PinnedRoot,
+  sha256OfText,
   TrustStore,
 } from '@cohort-agent/peer-attestation';
-import type { JWK } from 'jose';
+import type { SignedTrustRecord } from '@cohort-agent/schemas';
+import { compactVerify, importJWK, type JWK } from 'jose';
 import { BUNDLE, Bundle, messageOf } from './bundle.js';
 
 /**
@@ -27,6 +32,27 @@ export interface LoadedTrust {
   peers: readonly PackPeer[];
   approvedDigests: readonly ApprovedDigest[];
   modelEndpoint: ModelEndpointTrust | null;
+  /**
+   * The applied trust generation this organization ended the session verifying
+   * against, where it applied one (ADR-010 §4.4).
+   *
+   * Absent on a deployment that applies nothing, which is every deployment whose
+   * pack names no identity provider. Where it is present, `store`, `peers` and
+   * `approvedDigests` above are **its** — the officer's own section is still in
+   * the bundle and is what anchors it, and it is what `officer` names.
+   */
+  applied?: AppliedTrustFacts;
+}
+
+/** What an applied trust generation says about itself, once its chain has held. */
+export interface AppliedTrustFacts {
+  generation: number;
+  trustHash: string;
+  signerKid: string;
+  /** The issuer that authenticated the officer who applied it, from the newest record. */
+  issuer?: string;
+  /** The identity provider's own approved deployment digest, where the pack pins one (§6). */
+  idpEvidenceDigest?: string;
 }
 
 export type TrustLoad =
@@ -66,18 +92,231 @@ async function loadTrustSection(bundle: Bundle, organization: string): Promise<T
     return { ok: false, organization, reason: messageOf(cause) };
   }
 
+  const officerSigned: LoadedTrust = {
+    organization,
+    officer: raw.officer,
+    store,
+    roots: raw.trust.roots,
+    peers: raw.trust.peers,
+    approvedDigests: raw.trust.approvedDigests,
+    modelEndpoint: raw.trust.modelEndpoint ?? null,
+  };
+
+  const applied = await loadAppliedTrust(bundle, organization, raw);
+  if (applied === undefined) return { ok: true, trust: officerSigned };
+  if (!applied.ok) return { ok: false, organization, reason: applied.reason };
+
   return {
     ok: true,
     trust: {
-      organization,
-      officer: raw.officer,
-      store,
-      roots: raw.trust.roots,
-      peers: raw.trust.peers,
-      approvedDigests: raw.trust.approvedDigests,
-      modelEndpoint: raw.trust.modelEndpoint ?? null,
+      ...officerSigned,
+      store: applied.store,
+      roots: applied.trust.roots,
+      peers: applied.trust.peers,
+      approvedDigests: applied.trust.approvedDigests,
+      modelEndpoint: applied.trust.modelEndpoint ?? officerSigned.modelEndpoint,
+      applied: applied.facts,
     },
   };
+}
+
+/** The document, as the node archives it. Parsed defensively: it comes out of a bundle. */
+interface AppliedTrustDocument {
+  organization?: string;
+  generation?: number;
+  trust?: PackTrust;
+  trustHash?: string;
+  signature?: string;
+  signerKid?: string;
+  records?: SignedTrustRecord[];
+}
+
+type AppliedLoad =
+  | { ok: true; trust: PackTrust; store: TrustStore; facts: AppliedTrustFacts }
+  | { ok: false; reason: string };
+
+/**
+ * The applied trust generation, held to an unbroken chain back to the section
+ * the officer signed (ADR-010 §4.4, the rule of step 5a applied to trust).
+ *
+ * The same argument as an applied policy set, about the other signed document.
+ * ADR-001 item 4 says roots and approved digests have no runtime way in, and a
+ * section signed by the node's own key would be exactly that way in — unless an
+ * unbroken chain of records runs back to a section the **officer** signed, each
+ * record signed by a key the deployment publishes in `identity.json` and each
+ * naming the role, the opaque subject hash and the issuer that authorized it.
+ * That chain is the whole of this function, and a section without one is refused
+ * rather than read.
+ *
+ * `undefined` where the bundle archives none, which is a deployment that applies
+ * nothing and whose officer-signed section is the whole of its trust.
+ */
+async function loadAppliedTrust(
+  bundle: Bundle,
+  organization: string,
+  pack: OrganizationPackTrustSection,
+): Promise<AppliedLoad | undefined> {
+  const generations = bundle.appliedTrustGenerations(organization);
+  const generation = generations.at(-1);
+  if (generation === undefined) return undefined;
+
+  const key = BUNDLE.appliedTrust(organization, generation);
+  const document = bundle.json<AppliedTrustDocument>(key);
+  if (document === null || document === undefined) return { ok: false, reason: `${key} is not JSON` };
+  if (document.organization !== organization) {
+    return { ok: false, reason: `${key} carries the applied trust of ${String(document.organization)}` };
+  }
+  if (document.generation !== generation) {
+    return {
+      ok: false,
+      reason: `${key} is filed as generation ${generation} and records ${String(document.generation)}`,
+    };
+  }
+  const trust = document.trust;
+  if (trust === undefined || typeof trust !== 'object') return { ok: false, reason: `${key} carries no trust section` };
+  if (trust.organization !== organization) {
+    // The envelope and the section it carries are two documents, and only the
+    // second is what the signature covers: a section for another organization
+    // inside an envelope that names this one is the edit that check exists for.
+    return { ok: false, reason: `${key} carries a trust section of ${String(trust.organization)}` };
+  }
+
+  const hash = await sha256OfText(jcs(trust as never));
+  if (hash !== document.trustHash) {
+    return { ok: false, reason: `${key} canonicalises to ${hash} and names ${String(document.trustHash)}` };
+  }
+
+  const records = document.records;
+  if (!Array.isArray(records) || records.length === 0) {
+    return { ok: false, reason: `${key} carries no chain of applied trust records` };
+  }
+
+  // The anchor: generation 0 of the chain has to be the section this bundle's own
+  // officer signed. Without it the chain proves only that a node agrees with
+  // itself, which is the one thing a chain must not be able to mean.
+  const anchorHash = await sha256OfText(jcs(pack.trust as never));
+  const origin = records[0] as SignedTrustRecord;
+  if (origin.record.generation !== 0 || origin.record.trustHash !== anchorHash) {
+    return {
+      ok: false,
+      reason: `${key} starts at generation ${origin.record.generation} over ${origin.record.trustHash}, and the officer-signed section of ${organization} is ${anchorHash}`,
+    };
+  }
+  if (origin.record.signerKid !== pack.officer.kid) {
+    return {
+      ok: false,
+      reason: `${key} anchors its chain at a section signed by ${origin.record.signerKid} and ${organization} publishes officer ${pack.officer.kid}`,
+    };
+  }
+
+  const identity = bundle.json<IdentityDocument>(BUNDLE.identity(organization));
+  if (identity === null || identity === undefined) {
+    return {
+      ok: false,
+      reason: `${organization} archives an applied trust generation and ${BUNDLE.identity(organization)} is not in the bundle, so nothing publishes the key its records are signed by`,
+    };
+  }
+  const keys = signingKeysOf(identity);
+
+  let previousHash: string | undefined;
+  for (const [index, signed] of records.entries()) {
+    const { record } = signed;
+    if (record.generation !== index) {
+      return {
+        ok: false,
+        reason: `${key} holds trust generation ${record.generation} where generation ${index} should be`,
+      };
+    }
+    if (record.previousHash !== previousHash) {
+      return {
+        ok: false,
+        reason: `${key}: trust generation ${record.generation} follows ${String(record.previousHash)} and generation ${index - 1} means ${String(previousHash)}`,
+      };
+    }
+    if (!(await recordVerifies(signed, keys))) {
+      return {
+        ok: false,
+        reason: `${key}: the record of trust generation ${record.generation} does not verify with any signing key ${BUNDLE.identity(organization)} lists`,
+      };
+    }
+    if (record.generation > 0 && record.actor === undefined) {
+      return {
+        ok: false,
+        reason: `${key}: the record of trust generation ${record.generation} names no actor, so nothing says who authorized it`,
+      };
+    }
+    previousHash = record.trustHash;
+  }
+
+  const newest = records.at(-1) as SignedTrustRecord;
+  if (newest.record.generation !== generation || newest.record.trustHash !== document.trustHash) {
+    return {
+      ok: false,
+      reason: `${key} is generation ${generation} over ${String(document.trustHash)} and its chain ends at generation ${newest.record.generation} over ${newest.record.trustHash}`,
+    };
+  }
+
+  // And the section's own signature, against the key the record names it was
+  // signed with — the officer's at generation 0, a published signing key after it.
+  const signature = document.signature;
+  if (typeof signature !== 'string' || signature.length === 0) {
+    return { ok: false, reason: `${key} carries no signature over its trust section` };
+  }
+  const sectionKeys = generation === 0 ? [{ kid: pack.officer.kid, jwk: pack.officer.jwk }] : keys;
+  if (!(await signatureCovers(signature, jcs(trust as never), sectionKeys))) {
+    return {
+      ok: false,
+      reason: `${key}: the signature over its trust section does not verify with ${generation === 0 ? `officer ${pack.officer.kid}` : `any signing key ${BUNDLE.identity(organization)} lists`}`,
+    };
+  }
+
+  let store: TrustStore;
+  try {
+    store = await TrustStore.applied(trust, pack.officer.kid);
+  } catch (cause) {
+    return { ok: false, reason: `${key}: ${messageOf(cause)}` };
+  }
+
+  return {
+    ok: true,
+    trust,
+    store,
+    facts: {
+      generation,
+      trustHash: document.trustHash as string,
+      signerKid: String(document.signerKid ?? ''),
+      ...(newest.record.actor?.issuer === undefined ? {} : { issuer: newest.record.actor.issuer }),
+      ...(newest.record.actor?.idpEvidenceDigest === undefined
+        ? {}
+        : { idpEvidenceDigest: newest.record.actor.idpEvidenceDigest }),
+    },
+  };
+}
+
+/** The signing keys a node's own document publishes: the one in force and the retired ones. */
+function signingKeysOf(document: IdentityDocument): { kid: string; jwk: JWK }[] {
+  return [
+    ...(document.keys.signing === undefined ? [] : [document.keys.signing]),
+    ...(document.keys.retiredSigning ?? []),
+  ];
+}
+
+/** One record's signature, against the signing keys the node's own document publishes. */
+async function recordVerifies(signed: SignedTrustRecord, keys: readonly { jwk: JWK }[]): Promise<boolean> {
+  return await signatureCovers(signed.signature, jcs(signed.record as never), keys);
+}
+
+async function signatureCovers(signature: string, canonical: string, keys: readonly { jwk: JWK }[]): Promise<boolean> {
+  for (const key of keys) {
+    try {
+      const imported = await importJWK({ ...key.jwk, kid: undefined }, 'ES256');
+      const verified = await compactVerify(signature, imported as never, { algorithms: ['ES256'] });
+      if (new TextDecoder().decode(verified.payload) === canonical) return true;
+    } catch {
+      // The next key.
+    }
+  }
+  return false;
 }
 
 /** Every organization in the bundle whose pack lists `hostname` as an approved peer. */
