@@ -91,6 +91,10 @@ export function SourcesPage({
 }) {
   const copy = operator.sources;
   const operatorMay = editable && mayChange(identity.role, 'data.source', editableBy);
+  /* Whether this role reads the list at all, which is a different question from
+     whether it may bind: `GET /internal/console/data-sources` is an operator's
+     read on a deployment that applies nothing too, so `editable` is not in it. */
+  const mayRead = mayChange(identity.role, 'data.source', editableBy);
   const boundDataset = datasets.find((dataset) => dataset.datasetId === bound);
 
   return (
@@ -140,7 +144,20 @@ export function SourcesPage({
         )}
       </section>
 
-      {listed ? null : <RoleNote note={copy.listRole} role={identity.role} />}
+      {/* The list did not come back, and that is **two** different facts the node
+          tells apart: a role below the section, for whom this read is an
+          operator's (ADR-010 appendix), and a read that did not answer. The
+          sentence is chosen from the served `editableBy` and not from the fact
+          that the read failed, because telling an operator their own list "is an
+          operator's" is telling them nothing (CTO review of PR #110). */}
+      {listed ? null : mayRead ? (
+        <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-8 text-center">
+          <p className="text-base font-semibold">{copy.unreachable}</p>
+          <p className="mx-auto mt-2 max-w-96 text-sm text-muted-foreground">{copy.unreachableNote}</p>
+        </div>
+      ) : (
+        <RoleNote note={copy.listRole} role={identity.role} />
+      )}
 
       {listed && !available ? (
         <section

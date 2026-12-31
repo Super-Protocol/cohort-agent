@@ -9,6 +9,7 @@ import {
   Field,
   ReadOnlyDeployment,
   type SectionRefusal,
+  SectionRefusalPanel,
   type SectionState,
   SettingsControl,
   sectionProps,
@@ -456,8 +457,10 @@ export function OrganizationPage({
               ) : null}
               {canRotate && !rotateStepUp && stage !== 'read' ? (
                 <RotateConfirm
+                  identity={identity}
                   stage={stage}
                   busy={rotateBusy === true}
+                  {...(signInHref === undefined ? {} : { signInHref })}
                   {...(rotated === undefined ? {} : { rotated })}
                   {...(rotateReason === undefined ? {} : { reason: rotateReason })}
                   {...(rotateRefusal === undefined ? {} : { refusal: rotateRefusal })}
@@ -488,20 +491,24 @@ export function OrganizationPage({
  * the control is a control that refuses and a field nobody looked at.
  */
 function RotateConfirm({
+  identity,
   stage,
   busy,
   rotated,
   reason,
   refusal,
+  signInHref,
   onReason,
   onConfirm,
   onCancel,
 }: {
+  identity: Identity;
   stage: OrganizationStage;
   busy: boolean;
   rotated?: { kid: string; previousKid: string; generation: number };
   reason?: string;
   refusal?: SectionRefusal;
+  signInHref?: string;
   onReason?: (text: string) => void;
   onConfirm?: () => void;
   onCancel?: () => void;
@@ -552,22 +559,16 @@ function RotateConfirm({
         onCancel={onCancel}
         confirmDisabled={(reason ?? '').trim() === ''}
       />
+      {/* The same panel the five sections draw, and not a second reading of the
+          same five answers: a rotation is refused the same ways — a 409 on the
+          counter it shares, a 403 `stale-auth` when the officer's ten minutes
+          ran out mid-confirmation — and the copy for each has one home. */}
       {refusal === undefined ? null : (
-        <section
-          role="alert"
-          aria-label={settings.failedTitle}
-          className="rounded-xl border border-border-strong bg-surface-2 p-5"
-        >
-          <h3 className="text-base font-semibold">
-            {refusal.kind === 'stale' ? settings.staleTitle : settings.failedTitle}
-          </h3>
-          <p className="mt-2 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">
-            {refusal.kind === 'stale' ? settings.staleNote : settings.failedNote}
-          </p>
-          {refusal.reason === undefined ? null : (
-            <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{refusal.reason}</p>
-          )}
-        </section>
+        <SectionRefusalPanel
+          refusal={refusal}
+          identity={identity}
+          {...(signInHref === undefined ? {} : { signInHref })}
+        />
       )}
     </div>
   );

@@ -98,10 +98,20 @@ describe('the settings screens on the node', () => {
     await router?.close();
   }, 180_000);
 
-  const signInAs = async (role: 'officer' | 'operator' | 'viewer', landing: string): Promise<void> => {
+  const signInAs = async (
+    role: 'officer' | 'operator' | 'viewer',
+    landing: string,
+    /** How long ago this person authenticated — the claim §6's ten minutes is about. */
+    authenticatedMinutesAgo?: number,
+  ): Promise<void> => {
     await page.goto(`${stand.url}/auth/logout`, { waitUntil: 'domcontentloaded' });
     await context.clearCookies();
-    idp.signInAs({ roles: [role], name: `${role} of the Clinic`, preferredUsername: role });
+    idp.signInAs({
+      roles: [role],
+      name: `${role} of the Clinic`,
+      preferredUsername: role,
+      ...(authenticatedMinutesAgo === undefined ? {} : { authenticatedMinutesAgo }),
+    });
     await page.goto(`${stand.url}${landing}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('link', { name: fill(operator.signIn.action, { provider: PROVIDER }) }).click();
     await page.waitForURL((url) => !url.pathname.startsWith('/sign-in'), { timeout: 30_000 });
@@ -295,6 +305,66 @@ describe('the settings screens on the node', () => {
       const node = await onTheNode();
       expect(node.generation).toBe(before + 1);
       expect(node.settings.model?.name).toBe('qwen/qwen3-coder-next-2');
+    });
+  });
+
+  /**
+   * An officer whose authentication is older than the ten minutes the node wants
+   * (ADR-010 §6).
+   *
+   * Two halves, and the screen only owns the first. The step-up gate draws itself
+   * instead of the Apply, so a person using the screen does not reach the
+   * refusal — but `whoami` is re-read every thirty seconds, so the window is
+   * narrowed and not closed, and the relay reaches it directly. What this pins is
+   * the answer the screen's `stale-auth` state is drawn from: a 403 the node
+   * **gave**, with `requiredRole` on it so the relay keeps it as a refusal rather
+   * than as the door, and nothing applied.
+   */
+  describe('an officer whose authentication has gone stale', () => {
+    it('is asked to prove who they are again instead of being offered the apply', async () => {
+      await signInAs('officer', '/console/agent', 40);
+      await page.getByRole('heading', { name: operator.sessions.agentTitle, level: 1 }).waitFor({ timeout: 30_000 });
+
+      await page.getByText(operator.session.stepUpTitle, { exact: true }).first().waitFor({ timeout: 15_000 });
+      await expect(page.getByRole('button', { name: operator.sessions.saveEndpoint }).count()).resolves.toBe(0);
+    });
+
+    it('meets a 403 stale-auth at the relay, with nothing applied', async () => {
+      const before = await onTheNode();
+      const response = await page.request.post(`${stand.url}/api/console/settings/apply`, {
+        data: {
+          section: 'model.endpoint',
+          value: { ...before.settings.model, name: 'qwen/qwen3-coder-next-3' },
+          baseGeneration: before.generation,
+          reason: 'applied past the step-up',
+        },
+      });
+
+      expect(response.status()).toBe(403);
+      /* `requiredRole` is what makes the relay keep this as a refusal rather than
+         as the door, and `reason` is what the screen draws the state from: the
+         node answered, so it is not *the node did not sign it* and there is
+         nothing that could have landed. */
+      await expect(response.json()).resolves.toMatchObject({
+        status: 'forbidden',
+        reason: 'stale-auth',
+        requiredRole: 'officer',
+      });
+      const after = await onTheNode();
+      expect(after.generation).toBe(before.generation);
+      expect(after.settings.model?.name).toBe(before.settings.model?.name);
+    });
+
+    it('refuses the key rotation the same way, for the same reason', async () => {
+      const before = await ledgerOnTheNode();
+      const response = await page.request.post(`${stand.url}/api/console/keys/rotate`, {
+        data: { reason: 'rotated past the step-up' },
+      });
+
+      expect(response.status()).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ status: 'forbidden', reason: 'stale-auth' });
+      // The key did not move, which is the half the screen must not misreport.
+      expect((await ledgerOnTheNode()).signingKid).toBe(before.signingKid);
     });
   });
 

@@ -229,6 +229,37 @@ describe('the four refusals a settings apply can come back as', () => {
     expect(settings.failedNote).toContain('before it answers');
   });
 
+  /**
+   * The refusal this list nearly swallowed (CTO review of PR #110).
+   *
+   * A 403 `stale-auth` *is* an answer: the node refused, nothing was applied and
+   * nothing could have landed. Drawing it with `failedNote` said the opposite of
+   * both halves and offered the wrong next step, so it has its own state — and
+   * these three assertions are what stop it being folded back in.
+   */
+  it('reads a 403 stale-auth as an answer the node gave, not as one that was lost', () => {
+    expect(settings.staleAuthNote).toContain('applied nothing');
+    expect(settings.staleAuthNote).toContain('ten minutes');
+    expect(settings.staleAuthNote).not.toContain('may have landed');
+    expect(settings.staleAuthNote).not.toContain('did not answer');
+  });
+
+  it('offers the step-up for it, and not a re-read', () => {
+    expect(settings.staleAuthAction).toBe(operator.session.stepUpAction);
+    expect(settings.staleAuthAction).not.toBe(settings.staleAction);
+  });
+
+  it('keeps the four refusals four different sentences', () => {
+    const titles = [
+      settings.staleTitle,
+      settings.staleAuthTitle,
+      settings.uncheckableTitle,
+      settings.forbiddenTitle,
+      settings.failedTitle,
+    ];
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
   it('says which role a section needs without naming one the node did not', () => {
     expect(settings.role).toContain('{required}');
     expect(settings.role).toContain('{role}');

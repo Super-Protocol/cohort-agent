@@ -9,6 +9,8 @@ import {
   organizationAnchored,
   organizationUnpinned,
   staleAuthOfficer,
+  staleAuthRefusal,
+  uncheckableIssuer,
   viewer,
 } from '../../fixtures/operator';
 import { expectNothingCropped } from '../../test/narrow';
@@ -41,6 +43,9 @@ const meta = {
         'AsOfficer',
         'Drafted',
         'Applied',
+        'StaleGeneration',
+        'Uncheckable',
+        'StaleAuth',
         'Rotating',
         'Rotated',
         'StepUp',
@@ -100,6 +105,84 @@ export const Applied: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(/This change is receipt /)).toBeInTheDocument();
+  },
+};
+
+/**
+ * 409 on the counter the whole organization shares.
+ *
+ * Somebody else applied something — a setting, a peer approval or the *boundary*,
+ * which all move one generation counter (§3.3). Nothing of this officer's was
+ * applied, and the next step is to read what is in force rather than to retry.
+ */
+export const StaleGeneration: Story = {
+  args: {
+    nameDraft: 'Clinic of the North',
+    organizationState: { stage: 'refused', reason: 'the trust was renamed', refusal: { kind: 'stale' } },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.staleTitle)).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.settings.staleAction })).toBeInTheDocument();
+  },
+};
+
+/**
+ * 422 on the identity provider — this screen's own uncheckable field.
+ *
+ * It is the one apply that can take the organization's console away from it, so
+ * the node checks the discovery document and its key set *before* anything is in
+ * force and refuses with the field. The draft is kept: the officer is about to
+ * fix a typo in an issuer, and the node's own sentence is what tells them which.
+ */
+export const Uncheckable: Story = {
+  args: {
+    providerDraft: {
+      issuer: 'https://id.clinic.conf-apps.superprotocol.dev/realms/clnic',
+      clientId: 'cohort-console',
+      roleClaim: '/realm_access/roles',
+    },
+    providerState: { stage: 'refused', reason: 'moving the realm', refusal: uncheckableIssuer },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.uncheckableTitle)).toBeInTheDocument();
+    // The field, as the node named it — not as this screen guessed it.
+    await expect(canvas.getByText('identityProvider.issuer')).toBeInTheDocument();
+  },
+};
+
+/**
+ * 403 `stale-auth`: the node answered, and wants the officer to prove who they
+ * are again before it signs (ADR-010 §6).
+ *
+ * Not *the node did not sign it*: that sentence would be false twice here, and
+ * the next step it offers — reading what is in force — is the wrong one. Nothing
+ * was applied, the draft is still on the screen, and the remedy is the step-up.
+ */
+export const StaleAuth: Story = {
+  args: {
+    nameDraft: 'Clinic of the North',
+    organizationState: { stage: 'refused', reason: 'the trust was renamed', refusal: staleAuthRefusal },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.staleAuthTitle)).toBeInTheDocument();
+    await expect(canvas.queryByText(operator.settings.failedNote)).toBeNull();
+    // The draft it was refused about is still there to be applied again.
+    await expect(canvas.getByLabelText(operator.organization.name)).toHaveValue('Clinic of the North');
   },
 };
 

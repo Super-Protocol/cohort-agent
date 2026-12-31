@@ -382,6 +382,24 @@ export const uncheckableCloud: SectionRefusal = {
   reason: 'this organization pins no cloud root for us-central, so an endpoint there could not be verified',
 };
 
+/**
+ * What a 422 on the identity provider looks like.
+ *
+ * The one apply that can take the organization's own console away from it: the
+ * node fetches the discovery document and its key set before anything is in force
+ * precisely so this is a refusal at apply time and not a locked-out deployment
+ * (ADR-010 §1.2, §3.4).
+ */
+export const uncheckableIssuer: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'identityProvider.issuer',
+  reason:
+    'https://id.clinic.conf-apps.superprotocol.dev/realms/clnic/.well-known/openid-configuration could not be read, so this issuer cannot be applied: fetch failed',
+};
+
+/** What a 403 `stale-auth` looks like: the node answered, and nothing landed. */
+export const staleAuthRefusal: SectionRefusal = { kind: 'stale-auth' };
+
 /** What a 422 on the data source looks like. */
 export const uncheckableDataset: SectionRefusal = {
   kind: 'uncheckable',

@@ -713,6 +713,22 @@ export const operator = {
     forbiddenTitle: 'This section is not yours to change',
     forbiddenNote:
       'The node accepted your sign-in and will not let this role change this section. It needs {required}, and you are signed in as {role}. Nothing was applied.',
+    /**
+     * 403 `stale-auth`: the node answered, and what it wants is a fresh
+     * authentication before it signs (ADR-010 §6).
+     *
+     * Its own state and not {@link failedTitle}, because that sentence would be
+     * false twice here — the node *did* answer, and nothing could have landed. The
+     * step-up gate above a draft narrows the window and does not close it:
+     * `whoami` is re-read every thirty seconds, so an officer whose `auth_time`
+     * crosses ten minutes mid-draft can still press Apply inside it (CTO review
+     * of PR #110). A 401 shares this state, because the dashboard's own session
+     * being gone has the same remedy.
+     */
+    staleAuthTitle: 'Prove who you are again before this is signed',
+    staleAuthNote:
+      'The node refused this change and applied nothing: it asks an officer to have authenticated within the last ten minutes before it signs anything, so that a session left open on a desk is not an authorization. Nothing was written and nothing is half-applied. Sign in again and apply the same change — it is still on this screen.',
+    staleAuthAction: 'Prove it again',
     /** The node did not answer, or the answer was lost on the way back. */
     failedTitle: 'The node did not sign it',
     failedNote:

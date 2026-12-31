@@ -7,6 +7,7 @@ import {
   officer,
   operatorIdentity,
   recordsServer,
+  staleAuthRefusal,
   uncheckableDataset,
   viewer,
 } from '../../fixtures/operator';
@@ -41,7 +42,9 @@ const meta = {
         'Applied',
         'Uncheckable',
         'StaleGeneration',
+        'StaleAuth',
         'NoServer',
+        'ListUnreachable',
         'AsViewer',
         'ReadOnlyDeployment',
         'Unreachable',
@@ -143,6 +146,51 @@ export const StaleGeneration: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(operator.settings.staleTitle)).toBeInTheDocument();
+  },
+};
+
+/**
+ * 403 `stale-auth`, or a dashboard session that has gone (401).
+ *
+ * Both are an **answer** with the same remedy, and neither is *the node did not
+ * sign it*: nothing was applied and the choice is kept for the apply after the
+ * sign-in.
+ */
+export const StaleAuth: Story = {
+  args: {
+    selected: 'clinic-records-2025',
+    state: { stage: 'refused', reason: 'the 2025 cohort', refusal: staleAuthRefusal },
+  },
+  render: (args) => (
+    <Stage>
+      <SourcesPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.staleAuthTitle)).toBeInTheDocument();
+    await expect(canvas.queryByText(operator.settings.failedNote)).toBeNull();
+  },
+};
+
+/**
+ * The list read did not answer, for somebody whose role reads it.
+ *
+ * A different screen from `AsViewer`, and that is the point: the node tells the
+ * two apart, so the page must not tell an operator that their own list "is an
+ * operator's" (CTO review of PR #110).
+ */
+export const ListUnreachable: Story = {
+  args: { listed: false, datasets: [] },
+  render: (args) => (
+    <Stage>
+      <SourcesPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.sources.unreachable)).toBeInTheDocument();
+    await expect(canvas.queryByText(/The dataset list is read by asking/)).toBeNull();
+    // What is bound still comes off the settings document.
+    await expect(canvas.getByText('clinic-records')).toBeInTheDocument();
   },
 };
 

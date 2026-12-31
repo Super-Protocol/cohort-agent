@@ -90,8 +90,9 @@ export function LiveSources({
     }
     /* A 422 keeps the choice: the dataset the operator picked is the one their
        officer has to declare, and a screen that dropped it would leave them
-       re-finding the row the refusal was about. */
-    if (answer.kind === 'stale' || answer.kind === 'unavailable' || answer.kind === 'unauthorized') await reload();
+       re-finding the row the refusal was about. A `stale-auth` keeps it for the
+       same reason, and is not re-read: the node answered and nothing landed. */
+    if (answer.kind === 'stale' || answer.kind === 'unavailable') await reload();
     setState((before) => ({ ...before, stage: 'refused', refusal: refusalOf(answer) }));
   }, [selected, page.generation, state.reason, reload]);
 

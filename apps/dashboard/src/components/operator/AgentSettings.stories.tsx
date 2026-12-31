@@ -9,6 +9,7 @@ import {
   officer,
   operatorIdentity,
   staleAuthOfficer,
+  staleAuthRefusal,
   uncheckableCloud,
   viewer,
 } from '../../fixtures/operator';
@@ -44,6 +45,7 @@ const meta = {
         'Applied',
         'StaleGeneration',
         'Uncheckable',
+        'StaleAuth',
         'StepUp',
         'SectionNotEditable',
         'ReadOnlyDeployment',
@@ -194,6 +196,37 @@ export const Uncheckable: Story = {
     await expect(canvas.getByText(operator.settings.uncheckableTitle)).toBeInTheDocument();
     // The field, as the node named it — not as this screen guessed it.
     await expect(canvas.getByText('model.cloud')).toBeInTheDocument();
+  },
+};
+
+/**
+ * 403 `stale-auth` — the refusal the step-up gate narrows and does not close.
+ *
+ * `whoami` is re-read every thirty seconds, so an officer whose `auth_time`
+ * crosses ten minutes mid-draft can still press Apply inside that window. What
+ * comes back is an **answer**: the node refused, nothing was applied and nothing
+ * could have landed — so it is not *the node did not sign it*, and the next step
+ * is the step-up rather than a re-read (CTO review of PR #110).
+ */
+export const StaleAuth: Story = {
+  args: {
+    endpointDraft: {
+      ...(agentSettings.endpoint ?? { hostname: '', cloud: '', cloudBuild: '', basePath: '', model: '' }),
+      model: 'qwen/qwen3-coder-next-2',
+    },
+    endpointState: { stage: 'refused', reason: 'the router serves a newer model', refusal: staleAuthRefusal },
+  },
+  render: (args) => (
+    <Stage>
+      <AgentSettingsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.staleAuthTitle)).toBeInTheDocument();
+    // Never the sentence about an answer that may have landed: this one arrived.
+    await expect(canvas.queryByText(operator.settings.failedNote)).toBeNull();
+    // And the draft is still on the screen, to be applied again after the step-up.
+    await expect(canvas.getByLabelText(operator.sessions.model)).toHaveValue('qwen/qwen3-coder-next-2');
   },
 };
 

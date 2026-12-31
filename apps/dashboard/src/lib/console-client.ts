@@ -24,7 +24,7 @@ export type Written =
   | { kind: 'uncheckable'; reason?: string; field?: string }
   | { kind: 'stale'; currentGeneration?: number }
   | { kind: 'role'; requiredRole?: Role }
-  | { kind: 'unauthorized' }
+  | { kind: 'stale-auth' }
   | { kind: 'unavailable' };
 
 /** One write to a console relay route, with the node's own refusal kept whole. */
@@ -62,13 +62,23 @@ export async function post(path: string, body: unknown): Promise<Written> {
       ...(refused.field === undefined ? {} : { field: refused.field }),
     };
   }
-  /* A 403 the node gave because of the **role** is not an expired sign-in: it
-     accepted this token and will not let this person do this. The one that reads
-     as expired is `stale-auth`, which is the officer's step-up (§6). */
+  /* The node answers two kinds of 403 with a role on it and they are two
+     different facts, so they are kept apart here rather than folded together
+     (ADR-010 §1.2, §6):
+
+     - `role` — it accepted this token and will not let this person do this. The
+       screen for that is the page without the control on it.
+     - `stale-auth` — it accepted this person *and* wants them to prove who they
+       are again before it signs, because an officer section needs an
+       authentication inside ten minutes. Nothing was applied and nothing could
+       have landed, so the next step is the step-up and never a re-read.
+
+     A 401 shares the second state: the dashboard's own session is gone, nothing
+     of this person's reached the node, and the remedy is the same sign-in. */
   if (response.status === 403 && refused.reason === 'role') {
     return { kind: 'role', ...(isRole(refused.requiredRole) ? { requiredRole: refused.requiredRole } : {}) };
   }
-  if (response.status === 401 || response.status === 403) return { kind: 'unauthorized' };
+  if (response.status === 401 || response.status === 403) return { kind: 'stale-auth' };
   return { kind: 'unavailable' };
 }
 
@@ -90,13 +100,16 @@ export async function rotateSigningKey(reason: string): Promise<Written> {
 /**
  * The refusal a screen draws for this answer.
  *
- * `unauthorized` lands on `failed` rather than on a door of its own: the session
- * banner above every one of these screens is already the sentence about a sign-in
- * that has run out, and what the apply owes the person is that nothing of theirs
- * was written and reading what is in force is the way to be sure.
+ * Only `unavailable` lands on `failed`, and that is the point: `failed` says the
+ * node may not have answered and an apply whose answer was lost may have landed,
+ * which is true of exactly one of these. A `stale-auth` refusal **is** an answer
+ * — the node refused, nothing was applied, and nothing could have landed — so it
+ * gets its own state, whose next step is the step-up rather than a re-read
+ * (CTO review of PR #110).
  */
 export function refusalOf(answer: Exclude<Written, { kind: 'ok' }>): SectionRefusal {
   if (answer.kind === 'stale') return { kind: 'stale' };
+  if (answer.kind === 'stale-auth') return { kind: 'stale-auth' };
   if (answer.kind === 'uncheckable') {
     return {
       kind: 'uncheckable',

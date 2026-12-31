@@ -106,7 +106,9 @@ export function LiveOrganization({
         set({ stage: 'refused', refusal: refusalOf(answer) });
         return;
       }
-      if (answer.kind === 'stale' || answer.kind === 'unavailable' || answer.kind === 'unauthorized') await reload();
+      // Not on `stale-auth`: the node answered, nothing was applied and nothing
+      // could have landed, so there is nothing to read back.
+      if (answer.kind === 'stale' || answer.kind === 'unavailable') await reload();
       set({ ...state, stage: 'refused', refusal: refusalOf(answer) });
     },
     [page.generation, reload],
@@ -125,12 +127,17 @@ export function LiveOrganization({
       setStage('rotated');
       return;
     }
-    /* Nothing was rotated, or the answer was lost. Either way the honest next
-       step is to read which key is in force: the rotation commits the new key
-       only after the record is on the claim, so a published `key.rotated` span
-       with no record behind it is a rotation that was attempted and did not take
-       (§5.5), and the chain is what says which happened. */
-    await reload();
+    /* Nothing was rotated, or the answer was lost — and for the second the honest
+       next step is to read which key is in force: the rotation commits the new
+       key only after the record is on the claim, so a published `key.rotated`
+       span with no record behind it is a rotation that was attempted and did not
+       take (§5.5), and the chain is what says which happened.
+
+       Not for a `stale-auth`, which the node answered: the key did not move, and
+       the next step is the officer authenticating again. `POST …/keys/rotate` is
+       `@RequiresRole('officer', { fresh: true })`, so this is the refusal an
+       officer whose authentication crossed ten minutes mid-confirmation meets. */
+    if (answer.kind !== 'stale-auth') await reload();
     setRotateRefusal(refusalOf(answer));
   }, [rotateReason, reload]);
 

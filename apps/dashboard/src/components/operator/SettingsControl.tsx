@@ -4,7 +4,7 @@ import { operator } from '@/copy/operator';
 import { cn } from '@/lib/cn';
 import { type EditableBy, type Identity, mayChange, type Role, roleForSection, stepUpForSection } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
-import { Action, RoleNote, SigningNote } from './Action';
+import { Action, ActionLink, RoleNote, SigningNote } from './Action';
 import { StepUpNote } from './SignedInAs';
 
 /**
@@ -51,7 +51,15 @@ export type SectionStage = 'read' | 'signing' | 'signed' | 'refused';
 
 /** Which refusal came back, by what the screen has to do about it. */
 export interface SectionRefusal {
-  kind: 'stale' | 'uncheckable' | 'forbidden' | 'failed';
+  /**
+   * Which refusal this is, by what the screen has to do about it.
+   *
+   * `stale-auth` is its own kind and not a flavour of `failed`, because `failed`
+   * says the node may not have answered and an apply whose answer was lost may
+   * have landed — which is true of `failed` and false of this one twice over
+   * (CTO review of PR #110). Its next step is the step-up, never a re-read.
+   */
+  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed';
   /** The field a 422 names, as the node named it. */
   field?: string;
   /** The node's own sentence, rendered verbatim. */
@@ -182,7 +190,12 @@ export function SettingsControl({
       ) : null}
 
       {stage === 'refused' && refusal !== undefined ? (
-        <Refusal refusal={refusal} identity={identity} {...(onReload === undefined ? {} : { onReload })} />
+        <SectionRefusalPanel
+          refusal={refusal}
+          identity={identity}
+          {...(signInHref === undefined ? {} : { signInHref })}
+          {...(onReload === undefined ? {} : { onReload })}
+        />
       ) : null}
     </div>
   );
@@ -201,16 +214,45 @@ function whose(role: Role): string {
 }
 
 /** Each of the four refusals, as the state it is rather than as an error. */
-function Refusal({
+/**
+ * One refused write, drawn as the state the node put it in.
+ *
+ * Exported because the key rotation is refused the same five ways and is not a
+ * settings section: a second rendering of the same answers would be a second
+ * reading of them, and the one that drifted would be the one nobody looked at.
+ */
+export function SectionRefusalPanel({
   refusal,
   identity,
+  signInHref,
   onReload,
 }: {
   refusal: SectionRefusal;
   identity: Identity;
+  /** Where authenticating again happens. Absent in a story, where this is a frame. */
+  signInHref?: string;
   onReload?: () => void;
 }) {
   const copy = operator.settings;
+  if (refusal.kind === 'stale-auth') {
+    /* The node answered, nothing was applied, and the remedy is the officer
+       proving who they are again — the same link `StepUpNote` offers, because it
+       is the same ten minutes (ADR-010 §6). No re-read: there is nothing that
+       could have landed. */
+    return (
+      <Panel title={copy.staleAuthTitle} note={copy.staleAuthNote} alert>
+        {signInHref === undefined ? (
+          <Action tone="signing" className="mt-4">
+            {copy.staleAuthAction}
+          </Action>
+        ) : (
+          <ActionLink tone="signing" href={signInHref} className="mt-4">
+            {copy.staleAuthAction}
+          </ActionLink>
+        )}
+      </Panel>
+    );
+  }
   if (refusal.kind === 'stale') {
     return (
       <Panel title={copy.staleTitle} note={copy.staleNote} alert>

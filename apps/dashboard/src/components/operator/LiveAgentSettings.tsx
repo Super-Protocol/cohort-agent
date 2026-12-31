@@ -113,8 +113,13 @@ export function LiveAgentSettings({
       /* Nothing was applied, or the answer was lost on the way back — and the only
          honest next step for either is to read what is in force. A retried apply
          is answered by the node with the generation it already applied, so a lost
-         answer does not become a second change (§6, replay). */
-      if (answer.kind === 'stale' || answer.kind === 'unavailable' || answer.kind === 'unauthorized') {
+         answer does not become a second change (§6, replay).
+
+         A `stale-auth` refusal is **not** one of those: the node answered, nothing
+         was applied and nothing could have landed, so there is nothing to read
+         back and the draft is kept for the officer to apply again once they have
+         authenticated (CTO review of PR #110). */
+      if (answer.kind === 'stale' || answer.kind === 'unavailable') {
         await reload();
       }
       set({ ...state, stage: 'refused', refusal: refusalOf(answer) });
