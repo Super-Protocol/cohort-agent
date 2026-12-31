@@ -221,9 +221,15 @@ export class InboundHandshakeService {
           decision,
           // The set this very evaluation ran against, not the one in force when a
           // later message arrives: an apply closes the agreements admitted under
-          // the hash it replaced (ADR-010 §4.2), so the agreement has to carry
-          // the hash it was reached under.
-          policyHash: evaluation.policyHash,
+          // the boundary it replaced (ADR-010 §4.2), so the agreement has to
+          // carry the boundary it was reached under.
+          //
+          // Both hashes, because the officer's sentence compiles into the
+          // policies *and* into `entities.json`: a narrowed `classes` slot moves
+          // the entity store and leaves the meaning hash where it was, so the
+          // meaning hash alone cannot tell "reached under the set in force" from
+          // "reached under the catalogue the officer has since cut" (SUP-1412).
+          boundary: { policyHash: evaluation.policyHash, entitiesHash: evaluation.entitiesHash },
         });
         // And kept for as long as the session, where the console reads it. The store above expires
         // an agreement with the gate's session lifetime, because an expired agreement is no longer

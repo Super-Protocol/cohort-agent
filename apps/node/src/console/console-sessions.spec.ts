@@ -44,6 +44,7 @@ import {
 describe('a session started from the console', () => {
   const PHARMA_POLICIES = readPolicies(join(repoRoot, 'policies', 'pharma'));
   const POLICY_HASH = `sha256/${'P'.repeat(43)}`;
+  const ENTITIES_HASH = `sha256/${'E'.repeat(43)}`;
 
   const actor: ConsoleActor = {
     subject: 'operator-1',
@@ -296,7 +297,7 @@ describe('a session started from the console', () => {
           },
         } as never,
         decision: { outcome: 'ADMITTED', exchangeHash } as never,
-        policyHash: POLICY_HASH,
+        boundary: { policyHash: POLICY_HASH, entitiesHash: ENTITIES_HASH },
       });
 
     it('closes the agreements of that session, each as a receipt, and nobody else’s', async () => {

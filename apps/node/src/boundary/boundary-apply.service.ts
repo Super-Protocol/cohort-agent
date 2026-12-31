@@ -81,16 +81,19 @@ export class ApplyUnavailable extends Error {
  *  2. **Validate** with cedar-wasm, in strict mode, through the very loader the
  *     node refuses to start without: the schema copy, every `@id` and `@summary`,
  *     the file manifest and the meaning hash.
- *  3. **Compare and swap** on `basePolicyHash`. A stale screen is a 409 with the
- *     hash in force, never a change applied to a set that moved underneath it.
+ *  3. **Compare and swap** on `baseGeneration` — the generation the officer's
+ *     screen was drawn from. A stale screen is a 409 with the generation and the
+ *     hash in force, never a change applied on top of somebody else's.
  *  4. **Sign** the manifest with the organization signing key, into the same
  *     `policy-set.json` / `policy-set.sig` layout ADR-003 item 6 fixed, so
  *     `loadPolicySet` and `verifyPolicySet` keep working with the signing key
  *     where the officer key was.
  *  5. **Record** the generation into the sealed state, with the record that links
  *     it to the one before it.
- *  6. **Switch**: close the agreements admitted under the old hash, emit
- *     `boundary.applied`, and replace the engine.
+ *  6. **Switch**: close the agreements admitted under the old boundary — the
+ *     meaning hash and the entity set's hash, the pair, since the `classes` slot
+ *     moves only the second (SUP-1412) — emit `boundary.applied`, and replace the
+ *     engine.
  *
  * What this cannot do is as important as what it can. It cannot add a rule,
  * rename a policy, name a dataset or an attribute class the officer did not sign,
@@ -140,14 +143,26 @@ export class BoundaryApplyService {
        it against the same stale base and get a 409 one screen later. Nothing is
        written either way, so this is the courtesy and not the guard. */
     const inForce = this.state.inForce;
-    if (request.basePolicyHash !== inForce.set.hash) throw new StaleBoundary(inForce.set.hash);
+    if (request.baseGeneration !== inForce.generation) {
+      throw new StaleBoundary(inForce.generation, inForce.set.hash);
+    }
     const compiled = await this.#compile(request.slots, request.summaries, inForce.generation + 1);
-    const wouldClose = this.admitted.closeOtherThan(compiled.set.hash, { dryRun: true });
+    /* The pair this generation would be in force as, and not its meaning hash
+       alone: the `classes` slot compiles into `entities.json`, so a narrowing of
+       the catalogue leaves the meaning hash exactly where it was and a dry run
+       keyed on it told the officer that nothing closes (SUP-1412). */
+    const wouldClose = this.admitted.closeOtherThan(
+      { policyHash: compiled.set.hash, entitiesHash: compiled.entities.hash },
+      { dryRun: true },
+    );
     return boundaryPreviewedSchema.parse({
       version: '1',
       lines: (compiled.files.get(POLICY_SET_FILE.boundary) as Buffer).toString('utf8').split('\n'),
       policyHash: compiled.set.hash,
-      basePolicyHash: request.basePolicyHash,
+      baseGeneration: inForce.generation,
+      // The set in force at that generation, which the compare-and-swap above has
+      // just established is the one this screen was drawn from.
+      basePolicyHash: inForce.set.hash,
       wouldClose: { agreements: wouldClose.length, sessions: sessionsOf(wouldClose) },
       diff: diffOf(this.state.inForce.slots, compiled.slots),
     } satisfies BoundaryPreviewed);
@@ -165,12 +180,17 @@ export class BoundaryApplyService {
   async apply(args: { request: BoundaryApply; actor: ConsoleActor; token?: string }): Promise<BoundaryApplied> {
     const { request, actor } = args;
     // Compiled once outside the lock, for the one thing that needs it there: the
-    // meaning hash a retry would produce. It does not depend on the generation —
-    // the generation enters the manifest's `version`, which is not in the meaning
-    // hash — so the set `build` compiles inside the lock means the same thing.
+    // pair a retry would produce. Neither half depends on the generation — the
+    // generation enters the manifest's `version`, which is in neither hash — so the
+    // set `build` compiles inside the lock means the same thing.
     const probe = await this.#compile(request.slots, request.summaries, this.state.inForce.generation + 1);
     const reasonHash = await sha256OfText(request.reason);
     const previousHash = this.state.inForce.set.hash;
+    /* Read before the append, which is what moves `inForce`. On the receipt beside
+       `policy.previous_hash`, because a classes-only apply moves this and nothing
+       else — a `session.closed` that named the meaning hash alone would name two
+       equal hashes as the reason an agreement stopped existing (SUP-1412). */
+    const previousEntitiesHash = this.state.inForce.entities.hash;
 
     /* What `build` produced, kept where the code after the append can read it.
        A local the closure writes rather than a field: two applies are serialised
@@ -178,8 +198,17 @@ export class BoundaryApplyService {
        field the next one could overwrite between this append and this receipt. */
     let built: BuiltGeneration | null = null;
     const appended = await this.state.append({
-      basePolicyHash: request.basePolicyHash,
-      replay: { ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }), policyHash: probe.set.hash },
+      baseGeneration: request.baseGeneration,
+      replay: {
+        ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
+        policyHash: probe.set.hash,
+        // The second half of that pair, from the store `#compile` built rather than
+        // a second one over the same bytes: the `classes` slot compiles into
+        // `entities.json` and not into the policies, so two narrowings of the
+        // catalogue are two different sets under one meaning hash and the hash alone
+        // cannot tell a retry from a second change (SUP-1414).
+        entitiesHash: probe.entities.hash,
+      },
       build: async (generation) => {
         built = await this.#build(request, generation);
         return built;
@@ -238,8 +267,8 @@ export class BoundaryApplyService {
 
     // Apply closes what was agreed under the old set (§4.2). Before the engine is
     // swapped, so there is no instant in which an agreement admitted under the old
-    // hash coexists with the new engine.
-    const closed = this.admitted.closeOtherThan(set.hash);
+    // boundary coexists with the new engine.
+    const closed = this.admitted.closeOtherThan({ policyHash: set.hash, entitiesHash: entities.hash });
     for (const agreement of closed) {
       /* Into the **session** stream and not the ledger, which is where §4.2 puts
          it: "a reader of the rail sees why a run stopped half-way", and the rail
@@ -255,6 +284,12 @@ export class BoundaryApplyService {
           'peer.hostname': agreement.callerHost,
           'policy.previous_hash': previousHash,
           'policy.hash': set.hash,
+          // The boundary this agreement was reached under, and the one now in
+          // force, as the pair that decided the closure (§4.2). Both halves,
+          // because for a classes-only apply the policy pair above is one hash
+          // twice and this is the pair that moved.
+          'entities.previous_hash': previousEntitiesHash,
+          'entities.hash': entities.hash,
           'change.generation': generation,
         },
       });
@@ -297,10 +332,19 @@ export class BoundaryApplyService {
       kid: this.keys.key.kid,
       jwk: this.keys.key.publicJwk as Record<string, unknown>,
     });
-    const entities = await buildStore(
-      JSON.parse((signed.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as never,
-    );
-    return { files: signed.files, set, entities, slots: compiled.slots, summaries: request.summaries };
+    /* The store `#compile` built, not a second one parsed out of `signed.files`:
+       signing only adds `policy-set.sig`, so the two are the same bytes, and a
+       second hash of them would be a second answer to "which entity set is this
+       generation?" — the number the preview screen showed the officer and the
+       pair the apply closes agreements by have to come from one computation
+       (SUP-1412). */
+    return {
+      files: signed.files,
+      set,
+      entities: compiled.entities,
+      slots: compiled.slots,
+      summaries: request.summaries,
+    };
   }
 
   /**
@@ -357,7 +401,9 @@ export class BoundaryApplyService {
     // Read back through the loader, from the bytes: the slots this set *means*,
     // and not the slots the request asked for. A compiler that dropped a slot
     // would otherwise be recorded as having applied it.
-    const entities = JSON.parse((assembled.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8'));
+    const entities = await buildStore(
+      JSON.parse((assembled.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as never,
+    );
     const reread = await loadPolicySetFiles({
       organization: this.config.organization,
       files: inMemoryPolicySet(assembled.files, label),
@@ -366,8 +412,9 @@ export class BoundaryApplyService {
       label,
       assembled,
       set: reread,
+      entities,
       files: assembled.files,
-      slots: compiledSlotsOf({ set: reread, entities: entities as never }),
+      slots: compiledSlotsOf({ set: reread, entities: entities.entities as never }),
     };
   }
 }
@@ -376,6 +423,15 @@ interface CompiledGeneration {
   readonly label: string;
   readonly assembled: Awaited<ReturnType<typeof assemblePolicySet>>;
   readonly set: Awaited<ReturnType<typeof loadPolicySetFiles>>;
+  /**
+   * The entity set this sentence compiles to, with its hash.
+   *
+   * Built here rather than at each caller because the hash is half of the
+   * boundary an agreement is held to (ADR-010 §4.2): the preview's "this would
+   * close N agreements" and the apply's closure read the same pair, and the
+   * `classes` slot is in these bytes rather than in the policies (SUP-1412).
+   */
+  readonly entities: EntityStore;
   readonly files: ReadonlyMap<string, Buffer>;
   readonly slots: BoundarySlot[];
 }

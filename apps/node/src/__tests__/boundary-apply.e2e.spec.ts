@@ -138,7 +138,7 @@ describe('a boundary an officer applied', () => {
         '/internal/console/boundary/preview',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
         },
         await officer(),
       );
@@ -146,6 +146,10 @@ describe('a boundary an officer applied', () => {
       expect(response.status).toBe(200);
       const preview = (await response.json()) as BoundaryPreviewed;
       expect(preview.policyHash).not.toBe(generation0Hash);
+      // What it was drawn against, as the node reads it: the generation the
+      // request named and the set in force at it (SUP-1414).
+      expect(preview.baseGeneration).toBe(0);
+      expect(preview.basePolicyHash).toBe(generation0Hash);
       expect(preview.diff).toEqual([{ id: 'minimum', from: '10', to: '15' }]);
       expect(preview.lines.join('\n')).toContain('context.minSampleSize >= 15');
       // What applying it would close, counted by the very store that will close it.
@@ -157,36 +161,40 @@ describe('a boundary an officer applied', () => {
       expect((await boundaryPage()).generation).toBe(0);
     });
 
-    it('refuses a base hash that is not the boundary in force', async () => {
+    it('refuses a base generation that is not the one in force', async () => {
       const response = await post(
         '/internal/console/boundary/preview',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: `sha256/${'A'.repeat(43)}`,
+          baseGeneration: 7,
         },
         await officer(),
       );
 
       expect(response.status).toBe(409);
-      expect((await response.json()) as { currentHash: string }).toMatchObject({ currentHash: generation0Hash });
+      expect((await response.json()) as { currentGeneration: number }).toMatchObject({
+        currentGeneration: 0,
+        currentHash: generation0Hash,
+      });
     });
   });
 
   describe('the apply', () => {
-    it('refuses a stale base with the hash in force, so the screen can re-read it', async () => {
+    it('refuses a stale base with the generation in force, so the screen can re-read it', async () => {
       const response = await post(
         '/internal/console/boundary/apply',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: `sha256/${'A'.repeat(43)}`,
+          baseGeneration: 7,
           reason: 'a screen somebody left open',
         },
         await officer(),
       );
 
       expect(response.status).toBe(409);
-      expect((await response.json()) as { currentHash: string }).toMatchObject({
+      expect((await response.json()) as { currentGeneration: number }).toMatchObject({
         status: 'stale-boundary',
+        currentGeneration: 0,
         currentHash: generation0Hash,
       });
       expect(lab.node.get(BoundaryService).policyHash).toBe(generation0Hash);
@@ -197,7 +205,7 @@ describe('a boundary an officer applied', () => {
         '/internal/console/boundary/apply',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
           reason: 'not mine to make',
         },
         await idp.token({ roles: ['operator'] }),
@@ -214,7 +222,7 @@ describe('a boundary an officer applied', () => {
         {
           ...change,
           summaries: {},
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
           reason: 'no reading of my own',
         },
         await officer(),
@@ -229,7 +237,7 @@ describe('a boundary an officer applied', () => {
         '/internal/console/boundary/apply',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
           reason: 'the ethics board raised the floor for this study',
         },
         await officer({ jti: 'the-apply' }),
@@ -265,7 +273,7 @@ describe('a boundary an officer applied', () => {
         '/internal/console/boundary/apply',
         {
           ...(await raisedTo('15')),
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
           reason: 'the ethics board raised the floor for this study',
         },
         await officer({ jti: 'the-apply' }),
@@ -291,7 +299,7 @@ describe('a boundary an officer applied', () => {
         '/internal/console/boundary/apply',
         {
           ...(await raisedTo('25')),
-          basePolicyHash: generation0Hash,
+          baseGeneration: 0,
           reason: 'a second change from the same stale screen',
         },
         await officer({ jti: 'a-second-change' }),
@@ -398,7 +406,7 @@ describe('a boundary an officer applied', () => {
       const token = await officer({ jti: 'one-token-three-changes' });
       const raised = await post(
         '/internal/console/boundary/apply',
-        { ...(await raisedTo('20')), basePolicyHash: applied.policyHash, reason: 'higher still' },
+        { ...(await raisedTo('20')), baseGeneration: applied.generation, reason: 'higher still' },
         token,
       );
       expect(raised.status).toBe(200);
@@ -406,7 +414,7 @@ describe('a boundary an officer applied', () => {
 
       const back = await post(
         '/internal/console/boundary/apply',
-        { ...(await raisedTo('15')), basePolicyHash: atTwenty.policyHash, reason: 'back again' },
+        { ...(await raisedTo('15')), baseGeneration: atTwenty.generation, reason: 'back again' },
         token,
       );
 

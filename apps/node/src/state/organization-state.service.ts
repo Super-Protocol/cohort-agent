@@ -47,13 +47,25 @@ import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
  * The screen the officer was looking at is not the boundary in force (409).
  *
  * Thrown by {@link OrganizationStateService.append}, inside the lock, because the
- * counter and the hash it guards are this object's: a caller that checked them
- * and then awaited a signature would be checking a value another append could
- * move before it wrote.
+ * counter and the generation it guards are this object's: a caller that checked
+ * them and then awaited a signature would be checking a value another append
+ * could move before it wrote.
+ *
+ * It names the **generation** in force, which is what the compare-and-swap is
+ * keyed on since SUP-1414: a classes-only apply moves the entity set and leaves
+ * the meaning hash exactly where it was, so a hash is not an identity of the set
+ * in force and a screen told to re-read against one would be told that nothing
+ * had moved. The hash travels beside it because that is what a reader lines the
+ * 409 up with the ledger by — the same two values `StaleTrust` carries.
  */
 export class StaleBoundary extends Error {
-  constructor(readonly currentHash: string) {
-    super(`the boundary has moved since this screen was drawn; it is now ${currentHash}`);
+  constructor(
+    readonly currentGeneration: number,
+    readonly currentHash: string,
+  ) {
+    super(
+      `the boundary has moved since this screen was drawn; it is now generation ${currentGeneration}, ${currentHash}`,
+    );
     this.name = 'StaleBoundary';
   }
 }
@@ -334,7 +346,15 @@ export class OrganizationStateService implements OnModuleInit {
       }
 
       const previous = this.inForce;
-      if (args.basePolicyHash !== previous.set.hash) throw new StaleBoundary(previous.set.hash);
+      /* The compare-and-swap, keyed on the generation the officer's screen was
+         drawn from (§6). Not on the meaning hash: the `classes` slot compiles into
+         `entities.json` alone, so a classes-only apply lands a generation whose
+         meaning hash equals the one before it — and a hash-keyed guard let a screen
+         drawn *before* that apply through, which then reverted it from slots still
+         carrying the old catalogue (SUP-1414). */
+      if (args.baseGeneration !== previous.generation) {
+        throw new StaleBoundary(previous.generation, previous.set.hash);
+      }
       const generation = previous.generation + 1;
       const built = await args.build(generation);
 
@@ -1031,7 +1051,7 @@ export class OrganizationStateService implements OnModuleInit {
    * Whether a token has already authorized this very change, and that change is
    * still the one in force (§6, replay row).
    *
-   * The compare-and-swap on the base hash is what stops a replay that would
+   * The compare-and-swap on the base generation is what stops a replay that would
    * matter; this is what stops a retried request being recorded twice, or — which
    * is worse — answered with a 409 that tells a client its change did not happen
    * when it did. Read **inside** the lock, before the compare-and-swap, because a
@@ -1043,12 +1063,25 @@ export class OrganizationStateService implements OnModuleInit {
    * first: nothing would apply, and the answer would report the older generation
    * as a success. A retry is a request whose effect is already the present state;
    * anything else is a change and goes through the compare-and-swap.
+   *
+   * What "the present state" is, is the **pair** — the meaning hash and the entity
+   * set's hash — and not the meaning hash alone. The `classes` slot compiles into
+   * `entities.json`, so two different narrowings of the catalogue produce two
+   * generations with one meaning hash between them: keyed on the hash, the second
+   * narrowing an officer made inside one token's five minutes was answered as a
+   * duplicate of the first, nothing was written and the answer reported the
+   * earlier generation as a success (SUP-1414). The pair is read off what is in
+   * force rather than off the newest record, because a record carries the meaning
+   * hash alone and the entity set in force is this object's own.
    */
-  #alreadyApplied(replay: { tokenJti?: string; policyHash: string } | undefined): SignedRecord | undefined {
+  #alreadyApplied(
+    replay: { tokenJti?: string; policyHash: string; entitiesHash: string } | undefined,
+  ): SignedRecord | undefined {
     if (replay?.tokenJti === undefined) return undefined;
     const newest = this.#records.at(-1);
-    if (newest?.record.policyHash !== replay.policyHash) return undefined;
-    return newest.record.actor?.tokenJti === replay.tokenJti ? newest : undefined;
+    if (newest?.record.actor?.tokenJti !== replay.tokenJti) return undefined;
+    const inForce = this.inForce;
+    return inForce.set.hash === replay.policyHash && inForce.entities.hash === replay.entitiesHash ? newest : undefined;
   }
 
   /** The access token a generation was authorized by, for the organization's auditor. */
@@ -1475,13 +1508,17 @@ export type AppendedRecordFields = Omit<
 
 /** A boundary generation, as its caller asks for it. */
 export interface AppendBoundary {
-  /** The compare-and-swap, checked inside the lock against the set in force. */
-  basePolicyHash: string;
   /**
-   * The token and the meaning hash a retried request would produce, where the
-   * caller has them (§6, replay row). Absent means "treat it as a change".
+   * The compare-and-swap: the generation the officer's screen was drawn from,
+   * checked inside the lock against the generation in force.
    */
-  replay?: { tokenJti?: string; policyHash: string };
+  baseGeneration: number;
+  /**
+   * The token and the **pair** a retried request would produce — the meaning hash
+   * and the entity set's hash — where the caller has them (§6, replay row). Absent
+   * means "treat it as a change".
+   */
+  replay?: { tokenJti?: string; policyHash: string; entitiesHash: string };
   /**
    * Compile, sign and load the set for **this** generation.
    *

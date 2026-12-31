@@ -52,18 +52,52 @@ measured in the same version.
 
 ## `evidence.expectedDigest`
 
-Measured on 2026-12-30, on the recording clouds, and declared:
+Measured on 2026-12-31, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.1.8 | `b552a2eaade31954b4c4424dbedbd816de50a4b7d1b9662bcd72b16c3f72efa6` |
-| `cohort-agent` 0.1.8-labc.1 | `b131e9cf9724aad409b5c6fed0e97b08c6da460d356d71cd3635fadc32143d3d` |
+| `cohort-agent` 0.2.0 | `1cca0e0501fc1d50260316e6d635de54bcd4d1c354cfd8542a559eea53301c7a` |
+| `cohort-agent` 0.2.0-labc.1 | `fcda11dbdcf3fee243f9e438292722fd801f390805af57e4ecb9b3caee05c6b3` |
 
-Pinned to `main` at `a262f38` (Images run 52755148111) and, for the Lab C
-version, to `demo/lab-c-patch` at `aa196ba` (run 52760230190) — the same trunk
-plus the one line. Each of the eight image digests is also what the
+Pinned to `main` at `4c91e4c` (Images run 53039624349) and, for the Lab C
+version, to `demo/lab-c-patch` at `903b398` (run 53039783374) — the same trunk
+plus the one line. Each of the ten image digests is also what the
 build-provenance attestation pushed beside it names, resolving to the commit its
-own run built (SUP-1305).
+own run built (SUP-1305), checked before the pin was written.
+
+**What 0.2.0 is, and why the number could not be diffed against 0.1.8's.** This is
+the operator console (ADR-010): the Pod gains the `guardrails` container and the
+state volume, the chart gains a `PersistentVolumeClaim` and a third Secret, the
+public ConfigMap gains the console's origin, and the five images all moved. The
+published snapshot is **10 resources, 12,069 bytes** against 0.1.8's 9 and 9,976 —
+the tenth is the rails Secret. 0.1.8 could be diffed against a live 0.1.7
+deployment resource by resource and shown to differ in four image references;
+there is no honest equivalent here, so the number was measured from scratch on
+four deployments, two per version, one per cloud.
+
+**The claim object is not in the snapshot.** The platform collects ten kinds —
+ConfigMap, Deployment, Ingress, RoleBinding, three Secrets, Service and two
+ServiceAccounts — and `PersistentVolumeClaim` is not among them, as `Job` is not.
+What is attested is the Deployment's volume, which names the claim and mounts it
+at `/var/lib/cohort/state`; the claim's own size and StorageClass are not. That is
+a fact about the platform, found by reading the snapshot rather than assumed from
+the chart, and it changes nothing the digest claims: the sealed state is defended
+by the envelope under `credentials.stateKey` and by the chain in the published
+ledger, never by the claim's manifest (ADR-010 §3.2, §6).
+
+**The measurement exercised the console, not only the render.** Both honest packs
+named an identity provider, so each node sealed its state onto the claim,
+bootstrapped generation 0 and published `console.initialised` with
+`reason: state.absent` — read back from
+`/.well-known/cohort-agent/ledger/provenance.json` — and each board hostname
+answered `307 → /sign-in` on its root, which is §1.5's door in front of every page.
+All four Pods came up `Running` with five ready containers and **zero restarts**,
+which is both "the claim is `Bound` within the bring-up" (Q18) and the first proof
+that the node's new start-up version check agrees with the real sidecar: the
+Clinic's pack signs NeMo Guardrails 0.25.0, the image installs 0.25.0, and the node
+came up first time. The Clinic ran the sidecar with rails and the three
+laboratories ran it inert, and **all four published their own version's number** —
+§8.4 witnessed rather than asserted.
 
 Earlier numbers and what they describe: 0.1.2 measured `7b69b70f…` and
 `abc21bdb…` on the images built from `3cd989d`, which SUP-1271 moved; 0.1.3
@@ -124,6 +158,14 @@ that is not a full cohort — 0.1.8's was four deployments, two per version, and
 sponsor — never runs an arc at all; what settles the version's own verdict there
 is `verify --from` over the recording set once it is redeployed, which is where
 0.1.8's VERIFIED below comes from.
+
+**0.2.0 has no session verdict of its own yet.** The five recording organizations
+were migrated to it on 2026-12-31 (below) and each bootstrapped generation 0, but
+no arc has run on the migrated set: a session is SUP-1385's to record, and until
+the sign-in defect that migration found is fixed (below) an officer cannot reach
+the console to run one on camera. What 0.2.0 has is four measurement deployments
+and five migrated ones, every one of them reporting `matchesExpected: true`
+against the number its own listing version declares.
 
 **The session reaches VERIFIED on this version too.** The five recording
 organizations redeployed from 0.1.8 ran one arc on 2026-12-30, and
@@ -268,6 +310,64 @@ honestly. That combination is worse than either failure alone: the card says
 "Cohort Agent" and every new deployment renders the demonstration images. **Read
 the current version back after the last seed**, and restore it with the call
 above when the seed left it where it was.
+
+## The migration of the five recording organizations to 0.2.0
+
+Done on 2026-12-31 (SUP-1384), in the order ADR-010 §7 item 3 sets. A reconfigure
+re-renders the version a deployment was created from, so moving listing version is
+delete and create — on the **same two hostnames**, which are immutable and pinned
+by the other four packs — and that is two Pod bring-ups of downtime for that
+organization and none for the rest.
+
+| | cloud | was | is | published evidence |
+|---|---|---|---|---|
+| Pharma | `cohort-rec-a` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
+| Clinic | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
+| Laboratory A | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
+| Laboratory B | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
+| Laboratory C | `cohort-rec-b` | 0.1.8-labc.1 | **0.2.0-labc.1** | `fcda11db…`, `matchesExpected: true` |
+
+Five facts worth keeping from it.
+
+- **Generation 0 is the recorded set.** Each pack was re-signed with the
+  demonstration officer key the recorded pack publishes and the policy set is the
+  recording's own, byte for byte, so the meaning hash each node bootstrapped is the
+  one the 2026-12-30 bundle names — `sha256/W18uro1h…` for four of them and
+  `sha256/oesYNkwB…` for Laboratory B, whose set is the one that declines on
+  `within-passport-ceiling`. Every node published `console.initialised` at
+  generation 0 with `reason: state.absent`, signed by the organization signing key
+  it had just generated inside its own perimeter.
+- **The chain survives `unpublish → reconfigure → publish`.** The packs were
+  re-signed a second time after the last organization had moved, to drop the 0.1.8
+  digest from everybody's approved list, and that pass reused each organization's
+  existing `credentials.stateKey` — a fresh key is a claim the node cannot open and
+  therefore a node that will not start (`tools/make-pack.mjs` says so, and it is the
+  one reason a spec may name a state key). After it, every chain still begins at the
+  generation-0 record written at the **first** start, minutes before the re-key.
+- **Both digests, then one.** The first re-signing approved the 0.1.8 *and* the
+  0.2.0 digest for every peer, so a migrated node was never BLOCKED at
+  `attestation.digest` by a peer still on 0.1.8; the second dropped 0.1.8. Lab C's
+  own digest was never approved by anybody, in either pass — that is the scene.
+- **`allowLocalhost` is off on all five identity deployments**, as the hand-off on
+  SUP-1378 asked. It is **digest-neutral**: the chart renders `CLIENT_ORIGINS` into a
+  Secret, which the marketplace lifts out of the manifests, so all five still
+  publish `8d3b33b3…` with `matchesExpected: true`. A `http://localhost:*` redirect
+  is now refused by the realm and the board's own redirect URI is accepted — checked
+  on the authorization endpoint of two realms rather than inferred.
+- **The acceptance check found a defect, and that is what it is for.** "Sign in as
+  each role" could not be done at all: `/auth/login` asked the realm for
+  `scope=openid profile`, and `organization-identity` 0.1.2 removes `profile` from
+  the client's scopes so that no name or e-mail reaches an access token (ADR-010
+  §3.3). A scope a client may neither default to nor request is an `invalid_scope`
+  refusal of the **whole** authorization request, so every one of the five consoles
+  answered `error=invalid_scope&error_description=Invalid scopes: openid profile`
+  and bounced back to `/sign-in`. The console now asks for `openid` alone — nothing
+  is lost, because the one claim it reads about a person is `preferred_username`,
+  which that realm maps at the client level for exactly this reason. The committed
+  e2e realm was an export of 0.1.1 and still had `profile`, which is why the suite
+  passed while the product could not sign in; it now carries 0.1.2's two changes and
+  fails on `openid profile`. **The fix is a dashboard image, so it is listing
+  `0.2.1`**: a new digest, re-measured, and a second pass of the five redeploys.
 
 ## The Lab C version
 

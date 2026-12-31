@@ -21,6 +21,7 @@ const LAB_A = 'lab-a.conf-apps.superprotocol.dev';
 const SESSION_ID = 'session-lab-a-1';
 const EXCHANGE_HASH = hexDigest(`sha256/${'x'.repeat(43)}`);
 const POLICY_HASH = `sha256/${'p'.repeat(43)}`;
+const ENTITIES_HASH = `sha256/${'e'.repeat(43)}`;
 
 /**
  * The chain Lab A was presented with, and the one Lab B was. One proposal goes to every
@@ -123,7 +124,7 @@ describe('the responder’s answer to a LabRequest', () => {
       caller: callerWith(ADMITTED_CHAIN),
       request: REQUEST,
       decision: DECISION,
-      policyHash: POLICY_HASH,
+      boundary: { policyHash: POLICY_HASH, entitiesHash: ENTITIES_HASH },
     });
     decided = [];
 

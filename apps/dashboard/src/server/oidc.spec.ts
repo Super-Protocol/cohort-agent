@@ -108,6 +108,21 @@ describe('the authorization request', () => {
     expect(url.searchParams.get('prompt')).toBeNull();
   });
 
+  /**
+   * The regression SUP-1384 found on the stand: `openid profile` is an
+   * `invalid_scope` refusal of the whole request against
+   * `organization-identity` 0.1.2, which removes `profile` from the client's
+   * scopes so that no name or e-mail reaches an access token (ADR-010 §3.3,
+   * Q16). Measured on the live Clinic realm — `scope=openid` answers the login
+   * page, `scope=openid profile` answers
+   * `error=invalid_scope&error_description=Invalid scopes: openid profile`.
+   */
+  it('asks for `openid` and no other scope', () => {
+    const url = new URL(authorizationRequest(DISCOVERY, PROVIDER, CONFIG).url);
+
+    expect(url.searchParams.get('scope')).toBe('openid');
+  });
+
   it('is a different request every time, or a replay would be a sign-in', () => {
     const first = authorizationRequest(DISCOVERY, PROVIDER, CONFIG);
     const second = authorizationRequest(DISCOVERY, PROVIDER, CONFIG);

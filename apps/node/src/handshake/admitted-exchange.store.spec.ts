@@ -14,10 +14,11 @@ import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 const CLINIC = 'clinic.conf-apps.superprotocol.dev';
 const PHARMA = 'pharma.conf-apps.superprotocol.dev';
 const POLICY_HASH = 'a'.repeat(64);
+const ENTITIES_HASH = 'f'.repeat(64);
 
 function admit(
   store: AdmittedExchangeStore,
-  args: { callerHost: string; exchangeHash: string; evidenceDigest?: string },
+  args: { callerHost: string; exchangeHash: string; evidenceDigest?: string; entitiesHash?: string },
 ): void {
   store.record({
     caller: {
@@ -41,7 +42,7 @@ function admit(
       },
     } as unknown as ExchangeRequest,
     decision: { outcome: 'ADMITTED', exchangeHash: args.exchangeHash } as unknown as HandshakeDecision,
-    policyHash: POLICY_HASH,
+    boundary: { policyHash: POLICY_HASH, entitiesHash: args.entitiesHash ?? ENTITIES_HASH },
   });
 }
 
@@ -113,5 +114,81 @@ describe('what a revoke of one peer closes', () => {
 
     expect(store.openFor(PHARMA, Date.now() + 1_000)).toEqual({ agreements: 0, sessions: 0 });
     expect(store.closeForPeer(PHARMA, { now: Date.now() + 1_000 })).toEqual([]);
+  });
+});
+
+/**
+ * What an **apply** closes, which is decided by the pair and not by the meaning
+ * hash alone (ADR-010 §4.2, SUP-1412).
+ *
+ * The `classes` slot of the officer's sentence compiles into `entities.json`
+ * rather than into the policies, so an apply that only narrows the catalogue
+ * moves the entity store and leaves the meaning hash exactly where it was. Keyed
+ * on the meaning hash the closure saw equal hashes on both sides and closed
+ * nothing — and the preview screen, reading the same code, told the officer that
+ * nothing closes.
+ */
+describe('what an applied boundary closes', () => {
+  const EXCHANGE = 'c'.repeat(64);
+  const NARROWED_CLASSES = '9'.repeat(64);
+
+  it('closes an agreement whose entity set the apply moved, with the meaning hash unchanged', () => {
+    const store = new AdmittedExchangeStore();
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    const closed = store.closeOtherThan({ policyHash: POLICY_HASH, entitiesHash: NARROWED_CLASSES });
+
+    expect(closed.map((entry) => entry.exchangeHash)).toEqual([EXCHANGE]);
+    expect(store.live()).toEqual([]);
+  });
+
+  it('counts the same one on the dry run the preview screen reads, and closes nothing', () => {
+    const store = new AdmittedExchangeStore();
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    expect(
+      store.closeOtherThan({ policyHash: POLICY_HASH, entitiesHash: NARROWED_CLASSES }, { dryRun: true }),
+    ).toHaveLength(1);
+    expect(store.live()).toHaveLength(1);
+  });
+
+  it('closes an agreement whose policies the apply moved, with the entity set unchanged', () => {
+    const store = new AdmittedExchangeStore();
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    expect(store.closeOtherThan({ policyHash: '7'.repeat(64), entitiesHash: ENTITIES_HASH })).toHaveLength(1);
+  });
+
+  it('leaves standing an agreement reached under the very pair now in force', () => {
+    // An apply that changed neither file is not a thing the console can produce,
+    // but a summary edit moves the meaning hash and nothing else — so "the pair
+    // in force closes nothing" is what keeps a closure from being a function of
+    // the generation counter.
+    const store = new AdmittedExchangeStore();
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    expect(store.closeOtherThan({ policyHash: POLICY_HASH, entitiesHash: ENTITIES_HASH })).toEqual([]);
+    expect(store.live()).toHaveLength(1);
+  });
+
+  it('compares the two framings a hash is written in, not their spellings', () => {
+    const store = new AdmittedExchangeStore();
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    expect(
+      store.closeOtherThan({
+        policyHash: `sha256/${Buffer.from(POLICY_HASH, 'hex').toString('base64url')}`,
+        entitiesHash: `sha256/${Buffer.from(ENTITIES_HASH, 'hex').toString('base64url')}`,
+      }),
+    ).toEqual([]);
+  });
+
+  it('does not close an agreement that has already expired, because there is nothing to close', () => {
+    const store = new AdmittedExchangeStore().withTtl(1);
+    admit(store, { callerHost: PHARMA, exchangeHash: EXCHANGE });
+
+    expect(
+      store.closeOtherThan({ policyHash: POLICY_HASH, entitiesHash: NARROWED_CLASSES }, { now: Date.now() + 1_000 }),
+    ).toEqual([]);
   });
 });

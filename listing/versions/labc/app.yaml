@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.1.8-labc.1"
+  version: "0.2.0-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -146,10 +146,18 @@ parameters:
 resources:
   # The cluster space is created with this quota and it has to cover every
   # container's limit at once, or the heaviest pod is evicted and the hostname
-  # reads as a broken application. One Pod, four containers: gate 250m/512Mi,
-  # node 500m/1Gi, records-mcp 100m/256Mi, dashboard 250m/512Mi — 1100m and
-  # 2304Mi, with the rest of each figure as headroom for the sidecars the cloud
-  # adds and the receipts emptyDir.
+  # reads as a broken application. One Pod, five containers: gate 250m/512Mi,
+  # node 500m/1Gi, records-mcp 100m/256Mi, guardrails 250m/256Mi, dashboard
+  # 250m/512Mi — 1350m and 2560Mi, with the rest of each figure as headroom for
+  # the sidecars the cloud adds. `guardrails` is 0.1.8's figure plus one
+  # container (ADR-010 Q22, measured on the image); the receipts no longer need
+  # memory headroom at all, because they moved from an `emptyDir` onto the state
+  # claim.
+  #
+  # `storage` is 2Gi against a 1Gi claim, deliberately: the quota has to cover
+  # the claim with room, and a `PersistentVolumeClaim` whose `requests.storage`
+  # does not fit the space is a Pod that never binds and a hostname that answers
+  # nothing.
   #
   # `maxPod` is deliberately not declared. It exists so a cloud does not have to
   # find one node as large as the whole quota for an application that spreads
@@ -177,51 +185,59 @@ components:
       type: helm
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
-      version: "0.1.1"
-    # Built from `demo/lab-c-patch` at aa196ba93733b347ead9a996b9b43dea0b884348
-    # by the Images workflow, run 52760230190, under the `:labc-<sha>` tags that
-    # branch publishes, and copied from the digest table that run printed; each
-    # digest is also what that run's build-provenance attestation names for this
-    # commit (SUP-1305). That commit is the trunk at
-    # a262f388fb3b72e8aabcf12041cd626c34942a16 — the same commit the honest
-    # version above pins — plus the one line, so the only difference between
-    # these two image sets is the difference the scene is about. The branch was
-    # re-cut onto that trunk for SUP-1346, because the trunk moved under it
-    # again: the four gated fixes (SUP-1336, SUP-1337, SUP-1339, SUP-1341) and
-    # the presentation work beside them, and a Lab C left on 0.1.7's trunk would
-    # differ from the honest version in all of it as well as in the control it
-    # switches off — and the diff on screen is the whole scene. `git diff
-    # origin/main --stat` on that commit names
-    # `packages/egress/src/rules/k-threshold.ts` and nothing else.
+      version: "0.2.0"
+    # Built from `demo/lab-c-patch` at 903b3989e1639e3e5a1d39fabb36a829e2e9547b by
+    # the Images workflow, run 53039783374, and copied from the digests that run
+    # read back from the registry after pushing each manifest (ADR-007 item 4)
+    # rather than from a local pull. Each of the five is what the build-provenance
+    # attestation that run pushed names: `gh attestation verify
+    # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to that commit
+    # for all five, checked before these lines were written (SUP-1305).
     #
-    # All four differ from the honest version's, and only one of them differs for
-    # a reason worth saying out loud: `packages/egress` is in `apps/node`'s
-    # dependency closure and in no other app's, so `node` is the only image here
-    # that carries the changed rule. That is checked rather than reasoned from
-    # the dependency graph: of the layers whose blob digest differs from the
-    # honest version's, unpacked and compared entry by entry, `node` differs in
-    # six entries — `@cohort-agent/egress`'s `k-threshold.ts`, its compiled
-    # `.js`, the source map, the tsbuildinfo, and two pnpm bookkeeping files
-    # whose own difference is one timestamp each; `gate` and `records-mcp`
-    # differ in those two bookkeeping files and in nothing else; `dashboard`
-    # differs in the Next.js `BUILD_ID`, a fresh random string per build, and the
-    # 39 manifests and prerendered pages that embed it. So the three images that
-    # are not the node are the same software built again — an image build here is
-    # not reproducible to the byte, and nothing in this product claims it is.
+    # That commit is the trunk at `4c91e4c` — the commit the honest `0.2.0` pins —
+    # plus one line in `packages/egress/src/rules/k-threshold.ts`, re-cut for this
+    # version with `git merge origin/main`, conflict-free, and checked the way the
+    # listing README says to check it: `git diff origin/main --stat` names that one
+    # file and nothing else. The two listing versions have to differ in that line
+    # and in nothing else, or the refusal on screen is a refusal of some other
+    # difference.
     #
-    # They are the branch's own images rather than three borrowed from the honest
-    # build (ADR-007 item 7: the same workflow builds this version's images and
-    # SBOM), so `oras discover` on each of these digests finds the SBOM of the
-    # tree this version was built from.
+    # Its `ci.yml` is red by design — `packages/egress/test/k-threshold.test.ts` is
+    # what makes the patch impossible to land by accident (ADR-004) — so this is a
+    # workflow deliberately building a branch whose tests fail. It publishes under
+    # `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
+    # reach it.
+    #
+    # What differs from the honest version's images is the one line and the
+    # bookkeeping a rebuild leaves: from 0.1.6 on that has been checked in the
+    # images themselves rather than only in git — of the layers whose blob digest
+    # differs between the two versions, unpacked and compared entry by entry,
+    # `node` differs in `@cohort-agent/egress`'s `k-threshold.ts` and its compiled
+    # output, `gate` and `records-mcp` in pnpm bookkeeping timestamps, and
+    # `dashboard` in the Next.js `BUILD_ID` and the files that embed it. The
+    # `guardrails` image is Python and carries none of the TypeScript sources, so
+    # it differs from the trunk's only where a rebuild differs at all.
+    #
+    # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
+    # a name a registry may point anywhere, so a moving tag leaves these
+    # manifests — and the evidence digest computed over them — unchanged while
+    # the software behind them is replaced. That is the one thing the attestation
+    # exists to make impossible.
+    #
+    # `verify` is built by the same workflow and is not here: it is a CLI a
+    # sceptic runs over a receipt bundle on their own machine, not a container
+    # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:02a30b058b65e70118a0805c8d025c4cf462e373ff0ec07961b4a2ca32b0dc71
+        digest: sha256:909fae528bf08ef86bc0f8101e52004f6b131e596889516ea534c47f45a49346
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:da1ae39ae688bb70c197f7b6b8afc37d129dd54b36f24f710c2702b74e5473fe
+        digest: sha256:e1d7f2907aa283672797bb836cd8f8e9daa6dcf1538d326e542c3f8a5abb7a08
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:5137d03a0a63f172287e80da8255561b821fa41a17b03d43ac25ce94095aff7d
+        digest: sha256:f96f50a2f9e12ec66c23e52cfa57dff9b14b03ed2c4e075957f7f8e1d737c258
+      - name: ghcr.io/super-protocol/cohort-agent/guardrails
+        digest: sha256:cf86979d3e885e7562d7c6a8f1999a4cc92534ce5c0dda5b0f43868ee41174bc
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:3ec0a00159d061707cf3bf2a0178569a1240b0710d38ef4634d2af6e5f173185
+        digest: sha256:44fa1bf4caad7f1a48592ade884c9292a97968a49cb395cfdb2934407b534202
     deployment:
       values:
         base:
@@ -250,6 +266,32 @@ components:
           # the bundle that proves it was refused is missing the node that was
           # refused.
           sessionId: s-cohort
+          # On, and for the same reason `dashboard.enabled` is on: the sidecar is a
+          # container in the Pod, so a deployment that runs it renders a different
+          # Pod spec — and a different evidence digest — from one that does not,
+          # and the listing has to say which (ADR-010 §8.4). This is the first
+          # version whose declared images can name a `guardrails` digest, because a
+          # digest is copied from the build that pushed it and never invented, so
+          # it is the first that can turn the flag on.
+          #
+          # It is on in **every** deployment of this version, the four laboratories
+          # included, although only the Clinic's pack names a model. A laboratory's
+          # rails Secret is empty, the container comes up inert — serving no
+          # configuration, as `records-mcp` does with no dataset — and the node runs
+          # without rails and says so. The alternative, a flag per role, is two Pod
+          # specs for one listing version, which is the one property
+          # `expectedDigest` rests on.
+          guardrails:
+            enabled: true
+          # `state` is left at the chart's own values — a 1Gi `ReadWriteOnce` claim
+          # at `/var/lib/cohort/state` on the cluster default StorageClass, which on
+          # both recording clouds is `local-path` and is the only class the platform
+          # ships (ADR-010 Q18). They are in the chart rather than here because they
+          # are in the Pod spec and in the claim, and therefore in this version's
+          # digest: pinning the chart version pins them, and a second copy here
+          # would be a second place for them to disagree. The size cannot be changed
+          # after creation — a PVC whose `requests.storage` moves fails the apply —
+          # so it is permanent for this listing version.
           dashboard:
             # Fixed, never a parameter. The board is a container in the Pod and a
             # second host in the Ingress, so a deployment that serves one renders
@@ -280,16 +322,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:02a30b058b65e70118a0805c8d025c4cf462e373ff0ec07961b4a2ca32b0dc71
+              digest: sha256:909fae528bf08ef86bc0f8101e52004f6b131e596889516ea534c47f45a49346
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:da1ae39ae688bb70c197f7b6b8afc37d129dd54b36f24f710c2702b74e5473fe
+              digest: sha256:e1d7f2907aa283672797bb836cd8f8e9daa6dcf1538d326e542c3f8a5abb7a08
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:5137d03a0a63f172287e80da8255561b821fa41a17b03d43ac25ce94095aff7d
+              digest: sha256:f96f50a2f9e12ec66c23e52cfa57dff9b14b03ed2c4e075957f7f8e1d737c258
+            guardrails:
+              repository: ghcr.io/super-protocol/cohort-agent/guardrails
+              digest: sha256:cf86979d3e885e7562d7c6a8f1999a4cc92534ce5c0dda5b0f43868ee41174bc
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:3ec0a00159d061707cf3bf2a0178569a1240b0710d38ef4634d2af6e5f173185
+              digest: sha256:44fa1bf4caad7f1a48592ade884c9292a97968a49cb395cfdb2934407b534202
 
 outputs:
   - id: identityDocument
@@ -307,10 +352,43 @@ outputs:
     type: url
     value: "https://{{ params.hostname }}/.well-known/swarm-evidence"
 
+  # The organization's ledger: the chain of generation records, each signed by the
+  # organization signing key the node generated inside the confidential environment,
+  # and the applied receipts under them (ADR-010 §3.8).
+  #
+  # Unauthenticated on purpose, and on the node's hostname rather than the board's:
+  # a peer asked to believe "every change to this boundary is an applied receipt"
+  # has to be able to fetch the receipts, and it reads them before it trusts any
+  # screen. What travels here is hashes, opaque subject hashes, roles and
+  # timestamps — never a prompt, a record or a person's name. A deployment whose
+  # pack names no identity provider applies nothing and publishes no ledger, and
+  # this path answers 404 there.
+  - id: ledger
+    title: Organization ledger
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/cohort-agent/ledger"
+
   - id: board
     title: Board
     type: url
     value: "https://{{ params.dashboardHostname }}"
+
+  # The operator console, on the same host as the board and behind the same door.
+  # A separate entry rather than a second name for the board, because they are two
+  # destinations: the board is what this organization's session looks like, and
+  # this is where its boundary, peers, sessions, data sources and settings are
+  # changed.
+  #
+  # Where the pack names an identity provider, **every page of this hostname asks
+  # for a sign-in**, the board's own root included (ADR-010 §1.5) — so this URL is
+  # the sign-in for a deployment that has one. Where the pack names none, both
+  # entries are the read-only product of ADR-009 and nothing asks for anything,
+  # which is the path the recording depends on and which this version does not
+  # remove.
+  - id: console
+    title: Operator console
+    type: url
+    value: "https://{{ params.dashboardHostname }}/console"
 
   - id: peerSetup
     title: Give this node to a peer
@@ -320,42 +398,40 @@ outputs:
   - id: unauthenticatedSurface
     title: What this deployment serves without authentication
     type: string
-    value: "The identity document, the Agent Card and the two handshake endpoints on {{ params.hostname }} are open on purpose: they are what a caller has to be able to read before it trusts anything here. /a2a is refused without the session a completed handshake hands out, and the node, the records server and their internal endpoints are bound to loopback with no Service and no container port. If you put an auth proxy in front of this hostname, exclude /.well-known/ and /a2a/handshake/ from it — a redirect on the identity path reads to a peer as an attestation failure."
+    value: "The identity document, the Agent Card, the organization ledger under /.well-known/cohort-agent/ledger and the two handshake endpoints on {{ params.hostname }} are open on purpose: they are what a caller has to be able to read before it trusts anything here — the ledger is how a peer checks that a boundary this organization changed was changed by an applied receipt and not by an assertion, and it carries hashes, opaque subject hashes, roles and timestamps and nothing a person is identified by. /a2a is refused without the session a completed handshake hands out, and the node, the records server, the rails sidecar and their internal endpoints are bound to loopback with no Service and no container port. The board hostname is the operator console and is a different matter: where the pack names an identity provider every page of it asks for a sign-in, and the node re-checks the token on every document it serves. If you put an auth proxy in front of the node's hostname, exclude /.well-known/ and /a2a/handshake/ from it — a redirect on the identity path reads to a peer as an attestation failure."
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured on the recording stand, like the honest version's, and deliberately
-  # a different number. Two real deployments of `0.1.8-labc.0`, which renders
-  # exactly what this version renders, on 2026-12-30:
+  # Measured, not derived — two real deployments of `0.2.0-labc.0`, which renders
+  # exactly what this version renders, on 2026-12-31:
   #
-  #   Laboratory B  `cohort-rec-a`, deployment 098158c9-c470-48b3-80e6-bdc93a6e1bf4
-  #   Laboratory C  `cohort-rec-b`, deployment 675051d1-4c58-4175-a78f-99aad1306a71
+  #   Laboratory B  `cohort-rec-a`, deployment 12076ab5-50df-42a2-baf6-932ceed7db8c
+  #   Laboratory C  `cohort-rec-b`, deployment 090844a4-a277-4829-9a1e-aee044fbbd21
   #
-  # Byte-identical published snapshots, 9 resources, 9,976 bytes — and the whole
-  # of the difference from the honest version's snapshot is **four lines**, the
-  # four image references this definition pins, diffed resource by resource
-  # against the Clinic's. Nothing else in the two renders differs, which is the
-  # claim this version exists to make checkable. Both deployments were then
-  # re-pointed at this version with `adopt-listing-version` and both report
-  # `matchesExpected: true`.
+  # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
+  # officer keys, two signed packs and two policy sets, and the published
+  # snapshots are **byte-identical**: 10 resources, 12,069 bytes. Read from the
+  # cloud (`GET …/deployments/<id>/evidence`), never from the pre-apply render.
   #
-  # One per cloud, as on 0.1.7: the property "one render, one digest, whichever
-  # cloud" is the honest version's to carry, and this version witnesses it too.
+  # **The whole difference between this snapshot and the honest version's is five
+  # lines** — the five image references, and nothing else — diffed resource by
+  # resource against the Clinic's own published snapshot of the same day. That is
+  # the property this version exists for: a node that approved `1cca0e05…` refuses
+  # a node attesting to the number below on its digest alone, before a question is
+  # asked, and the only thing behind that difference is one line in
+  # `packages/egress/src/rules/k-threshold.ts`.
   #
-  # What this number is for is being **refused**: a node whose officer approved
-  # the honest `b552a2ea…` for its laboratories refuses a laboratory that attests
-  # to this one, before any question is asked. Witnessed on 0.1.2, 0.1.3, 0.1.6
-  # and 0.1.7 (`listing/README.md`), and again here on the stand.
+  # Both of these packs name an identity provider too, both nodes bootstrapped
+  # generation 0 and published `console.initialised`, and both came up with five
+  # ready containers and zero restarts — the patched version is the honest one
+  # with a privacy control switched off, not a version built differently.
   #
-  # The one line is unchanged from 0.1.7-labc.1 and the images are not:
-  # `demo/lab-c-patch` was re-cut onto the trunk this version's honest sibling
-  # pins, because the two versions have to differ in that line and in nothing
-  # else, and the trunk had moved under it again (the pin comment says what
-  # moved).
-  #
-  # Declared on 0.1.8-labc.1 rather than on the `0.1.8-labc.0` that was measured,
-  # for the reason the honest version's comment gives.
-  expectedDigest: "b131e9cf9724aad409b5c6fed0e97b08c6da460d356d71cd3635fadc32143d3d"
+  # Declared on `0.2.0-labc.1` rather than on the `0.2.0-labc.0` that was measured,
+  # for the reason the honest version's number is declared one label along: the
+  # marketplace leaves an already-published version alone, so a digest added in
+  # place would never reach it (SUP-108). A version label is not in the render, so
+  # the number a prerelease publishes is this version's own.
+  expectedDigest: "fcda11dbdcf3fee243f9e438292722fd801f390805af57e4ecb9b3caee05c6b3"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

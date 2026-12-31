@@ -162,7 +162,22 @@ export function authorizationRequest(
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', provider.clientId);
   url.searchParams.set('redirect_uri', redirectUri(config));
-  url.searchParams.set('scope', 'openid profile');
+  /* `openid` and nothing else.
+   *
+   * Measured against the realm this product actually deploys beside each
+   * organization (SUP-1384): `organization-identity` 0.1.2 removes `profile` and
+   * `email` from the client's scopes, because both write their claims into every
+   * token and ADR-010 §3.3 keeps the e-mail and the name out of the access token.
+   * A scope a client may neither default to nor request is an `invalid_scope`
+   * refusal of the **whole** authorization request, so `openid profile` did not
+   * degrade to a sign-in without a name — it was a console nobody could sign in
+   * to at all.
+   *
+   * Nothing is lost by dropping it: the one claim this console reads about the
+   * person is `preferred_username`, which that realm maps at the client level into
+   * every token precisely so it does not depend on `profile`, and `name`,
+   * `given_name` and `family_name` are deliberately in no token. */
+  url.searchParams.set('scope', 'openid');
   url.searchParams.set('state', state);
   url.searchParams.set('nonce', nonce);
   url.searchParams.set('code_challenge', challengeOf(codeVerifier));

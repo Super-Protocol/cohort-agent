@@ -593,15 +593,23 @@ export const boundaryChangeSchema = z
  * hashed AST and is the officer's own reading of the rule — the node never
  * authors or rewrites one.
  *
- * `basePolicyHash` is the compare-and-swap: the hash the officer was looking at.
- * A stale screen is a 409 with the hash in force, never a change applied to a set
- * that moved underneath it.
+ * `baseGeneration` is the compare-and-swap: the generation the officer's screen
+ * was drawn from. A stale screen is a 409 with the generation and the hash in
+ * force, never a change applied on top of somebody else's.
+ *
+ * The generation and not the meaning hash, which is what this carried until
+ * SUP-1414. The `classes` slot of the sentence compiles into `entities.json` and
+ * not into the policies, so an apply that only narrows the catalogue produces a
+ * generation whose meaning hash equals the one before it — and a hash-keyed
+ * compare-and-swap let a screen drawn before such an apply pass the guard and
+ * revert it. The generation is what the officer's screen shows, and it is the
+ * counter the settings and the peers applies already compare against (§3.3).
  */
 export const boundaryApplySchema = z
   .object({
     slots: z.array(boundarySlotSchema).min(1).max(32),
     summaries: z.record(tokenSchema, z.string().min(1).max(400)),
-    basePolicyHash: sha256Schema,
+    baseGeneration: z.int().min(0),
     reason: z.string().min(1).max(500),
   })
   .strict();
@@ -623,7 +631,7 @@ export const boundaryPreviewSchema = z
   .object({
     slots: z.array(boundarySlotSchema).min(1).max(32),
     summaries: z.record(tokenSchema, z.string().min(1).max(400)),
-    basePolicyHash: sha256Schema,
+    baseGeneration: z.int().min(0),
   })
   .strict();
 
@@ -641,6 +649,9 @@ export const boundaryPreviewedSchema = z
     lines: z.array(z.string()),
     /** The meaning hash this set would have. */
     policyHash: sha256Schema,
+    /** The generation this was drawn against — the compare-and-swap the request named. */
+    baseGeneration: z.int().min(0),
+    /** The meaning hash of the set in force at that generation, which the screen labels. */
     basePolicyHash: sha256Schema,
     /** What applying it would close (§4.2), so the confirmation can say so. */
     wouldClose: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),

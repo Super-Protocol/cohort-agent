@@ -18,7 +18,9 @@ implementation does not do, or did not say something it does. Amended a fifth ti
 (SUP-1384, stage 3): §8a's two open items are closed where they were opened — the sidecar reports
 its own library version and the node refuses to start when the pack names another, and §8.4's
 "in every Pod" becomes true with the `0.2.0` listing, the first that can declare a `guardrails`
-image digest.
+image digest. Amended a sixth time the same day, from the migration itself (SUP-1384): §7a records
+what executing §7 decided and found, including the sign-in scope that made §1.5's door unopenable on
+all five deployments.
 
 **What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
 process's** receipts and the store is emptied at start; what survives a restart is
@@ -602,6 +604,28 @@ Two further corrections, both outside §4, were forced by writing the suite:
   start-up; it became a lie the moment an officer could approve or revoke at runtime. Every reader
   goes through `TrustStore.peers`, which is the section in force.
 
+#### 4b. Amendment from the implementation (SUP-1412, 2026-12-31)
+
+**The boundary an agreement was reached under is a pair, not the meaning hash.** §4.2 says the node
+drops every `AdmittedExchangeStore` entry "whose `policyHash` is not the new hash". That is one
+half of a fact. The officer's sentence compiles into the policies *and* into `entities.json`, and
+the `classes` slot lands only in the second — so an apply that narrows the attribute catalogue
+moves the entity store and leaves the meaning hash exactly where it was (SUP-1408's suite asserts
+that about the same apply, for the archive). Keyed on the meaning hash the closure saw equal hashes
+on both sides and closed nothing: an exchange admitted under three classes stayed in force after
+the officer took one out, a later message on that session was answered out of an agreement the
+boundary in force would refuse, and the preview screen's "this would close N agreements" showed 0 —
+true in the code and false in the meaning.
+
+An agreement therefore records both hashes, taken from the one `BoundaryEvaluation` that permitted
+it, and an apply closes the agreements whose **pair** differs from the pair in force. The
+alternative of keying on the applied generation number is simpler and closes agreements on an apply
+that changed nothing material — a summary edit moves the meaning hash and nothing a peer proposed
+depends on it — so the pair is what decides. The `session.closed` receipt a boundary change writes
+names `entities.previous_hash` and `entities.hash` beside the policy pair, because for a
+classes-only apply the policy pair is one hash written twice and a reader of the rail would have no
+fact on the record for why the agreement stopped existing.
+
 ### 5. Sessions, agent settings, data sources, organization settings, key rotation
 
 1. **A session is signed state.** `POST /internal/console/sessions` (operator) takes the
@@ -671,8 +695,8 @@ Two further corrections, both outside §4, were forced by writing the suite:
 | Threat | What holds it | Residual |
 |---|---|---|
 | **Compromised identity provider** mints an officer token | Every change is a published receipt and a moved meaning hash peers see at the next handshake; the out-of-band officer key can re-anchor the node from a fresh pack (§3.4) and that pack can name a different provider; `trust.identityProvider.evidence` pins the provider's cloud root and approved digest so a replaced Keycloak is refused like a replaced peer | A provider that is compromised but attests correctly can authorize changes until noticed; a four-eyes rule (two officers per apply) is designed as a setting and not built in stage 2 |
-| **Stolen officer token** | Tokens never reach browser JavaScript; access tokens live ≤ 5 min (Keycloak realm setting, DevOps); the node requires `auth_time` within 10 min for `officer` writes (step-up: the dashboard re-authenticates with `prompt=login` when older); compare-and-swap on `basePolicyHash` | Five minutes of officer authority after theft from the dashboard server's memory, which is inside the Pod |
-| **Replay** of an apply | CAS on the base hash; `jti` of a token is recorded on the record it authorized and a second apply with the same `jti` and the same body is refused as a duplicate; `exp` bounds everything | None material |
+| **Stolen officer token** | Tokens never reach browser JavaScript; access tokens live ≤ 5 min (Keycloak realm setting, DevOps); the node requires `auth_time` within 10 min for `officer` writes (step-up: the dashboard re-authenticates with `prompt=login` when older); compare-and-swap on `baseGeneration`, the generation the screen was drawn from (§6a) | Five minutes of officer authority after theft from the dashboard server's memory, which is inside the Pod |
+| **Replay** of an apply | CAS on the base generation; `jti` of a token is recorded on the record it authorized and a second apply with the same `jti` whose (meaning hash, entity set hash) pair is already the pair in force is refused as a duplicate — the pair and not the meaning hash alone, so a second narrowing of the catalogue is a change and not a retry (§6a); `exp` bounds everything | None material |
 | **Role escalation** | Roles come from the token claim at the pointer the signed pack names; the dashboard's rendering is derived from `whoami`; the node refuses a role from a body; the mapping cannot be changed except by an officer change that is itself recorded | An identity-provider administrator can grant the officer role — which is the organization's identity governance, outside this application, and stated as such |
 | **Keycloak alongside** (same cloud, separate deployment) | Its evidence is pinned through `trust.identityProvider.evidence` using the same `verifyHostname` path the Router gets (ADR-001 item 6), hardware-bound signer required where the cloud is at the floor; `idp.evidence_digest` goes into every change receipt. The provider must run in production mode (`start`, not `start-dev`) with `KC_HOSTNAME` fixed, or `iss` follows the request's Host header and the node's exact-issuer check breaks; its evidence must show that build. Access tokens ≤ 5 min, `auth_time` in the access token, an audience mapper, the three roles kept out of `default-roles-<realm>`, conditional OTP on `officer` — all SUP-1378 | Its realm database (PostgreSQL, a component of the same listing and so inside the same evidence) is state outside the node's sealed claim and sits on a volume with the same VM-boot caveat; backup is a database dump, never a partial realm export, which does not carry the realm's signing keys — a rebuilt realm is a `kid` the node has never seen, refused until the JWKS refresh finds it, which is the correct failure (Q17) |
 | **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; the AAD binds the file's own path, so an envelope cannot be moved into another slot; a tamper is a refused start | Two, both stated rather than closed. **Deletion**: a host operator can delete the volume and the platform itself wipes it on a VM boot — the node rebuilds generation 0 from the pack and says so, and the applied history is lost unless exported, which is what `export` and the scheduled export are for. **Truncation**: a host operator can remove the newest `applied/<N>.json`, or restore an older copy of the volume, and the node finds a contiguous chain 0..N-1 in which every envelope opens and every signature and link verifies — so it starts on the earlier, **wider** boundary. Nothing on the claim records where the head is in a way the node can check, and without a trusted monotonic counter outside the volume nothing in this design can; detection is therefore **external** — the published ledger, the `policy.hash` each peer recorded in its own signed span at the last handshake, and the officer's export. Closed properly only by platform sealing (ADR-001 upgrade path), the same item the deployer residual below waits on |
@@ -684,6 +708,48 @@ Sentences that may not be spoken, added to ADR-008's list: "the officer signed t
 (the node signed it on the officer's authorized request); "hardware-verified officer"; "the
 console is attested" (the deployment is attested; the console is a screen on it); "changes take
 effect on peers immediately" (at their next handshake).
+
+#### 6a. Amendment from the implementation (SUP-1414, 2026-12-31)
+
+**The set in force is identified by the generation and not by the meaning hash — and so are both of
+the guards on an apply above.** The compare-and-swap of §2.2 compared the `basePolicyHash` the screen
+was drawn against with the hash in force, and the replay guard called a request a retry when the
+newest record carried the same `policyHash` and the same `jti`. Both read the meaning hash as the
+identity of the set in force, and §4b is the reason it is not one: the `classes` slot compiles into
+`entities.json` alone, so an apply that narrows the attribute catalogue lands a generation whose
+meaning hash equals the one before it.
+
+Two things followed, both of them silent. An officer whose screen was drawn before somebody else's
+classes-only apply **passed** the compare-and-swap — the base they named and the set in force meant
+the same thing — and the generation their apply then produced was compiled from slots still carrying
+the old catalogue, so the narrowing was reverted without a word to either of them. And an officer who
+narrowed the catalogue twice inside one token's five minutes had the second narrowing answered as a
+retry of the first: nothing was written, the answer named the earlier generation as a success with
+`closed: 0`, and the class they had just taken out was still in the set.
+
+The apply and the preview therefore carry **`baseGeneration`** — the generation of the applied state
+the screen was drawn from, which is the number that screen already shows — and the compare-and-swap
+is keyed on it, in `BoundaryApplyService.preview` and in `OrganizationStateService.append` alike. A
+`StaleBoundary` names the generation in force with the hash beside it, because for exactly these
+refusals the hash in force *is* the hash the stale screen was drawn on and the number is the only
+thing the screen can re-read against. It is also the counter the settings and the peers applies
+already compare against (§3.3), so the three applies of this console take one kind of base rather
+than two.
+
+The replay guard compares the **pair** — the meaning hash and the entity set's hash — against the
+pair in force, because a retry of a classes-only apply produces the pair its own first attempt put in
+force and a second narrowing does not. The pair there and not the generation: a client retrying an
+apply names the base its first attempt was drawn on, which has moved precisely *because* that attempt
+succeeded, so the base is what a retry and a stale screen have in common and the pair is what tells
+them apart.
+
+The generation rather than the pair for the compare-and-swap is the one place these two guards
+disagree, and it is a trade stated rather than hidden: keyed on the pair, a boundary draft would
+survive somebody else's settings change; keyed on the generation it is refused, exactly as §3.3
+already refuses a settings screen drawn before a boundary apply. One counter for the whole
+organization is what the officer's screen shows and what every other apply on this console compares
+against, and a draft refused because the deployment moved underneath it is the conservative half of
+that choice.
 
 ### 7. Migration of the five deployed organizations, and the listing
 
@@ -722,6 +788,51 @@ effect on peers immediately" (at their next handshake).
    officer to sign out of band, omits `trust.identityProvider`: the console then shows its
    current read-only behaviour with proposals, exactly as today, and `verify` sees only
    officer-signed sets. Nothing in this record removes a path the recording depends on.
+
+#### 7a. As executed (SUP-1384, 2026-12-31)
+
+The migration above was carried out, and four things in it were decided or found
+rather than planned.
+
+1. **A reconfigure cannot pass the version, so §7 item 3's "delete and create" is
+   literal.** `POST …/deployments` takes `cloudId`, `appName` and `parameters` and
+   no version: a deployment is always created from the listing's **current**
+   version. So the order of the five is forced by which version is current, which
+   is also §7's own order — the honest `0.2.0` was current, Pharma, the Clinic and
+   Laboratories A and B moved; `0.2.0-labc.1` was then made current with
+   `POST …/versions/<id>/publish`, Laboratory C moved, and the honest version was
+   published back. `0.2.0-labc.1` had already been published by the measurement,
+   so **seeding it again left the version alone and rewrote the card anyway**,
+   which is SUP-1328's trap exactly: the current version was read back after the
+   last seed and restored by id, and the card reads `Cohort Agent` at `0.2.0`.
+2. **The sealed chain survives a re-key, if the state key travels with it.** The
+   second re-signing — the one that drops the 0.1.8 digest — went through
+   `unpublish → reconfigure → publish`, which keeps the claim and replaces the pack
+   Secret. Each spec named the organization's existing `credentials.stateKey`; a
+   generated one would have been an envelope the node cannot open and therefore a
+   node that refuses to start. After it, every chain still begins at the
+   generation-0 record written at the first start. §3.1's durability claim is
+   witnessed by that, and by nothing weaker.
+3. **`PersistentVolumeClaim` is not collected into the evidence snapshot.** The
+   platform collects ten kinds here and the claim is not among them, as `Job` is
+   not. What is attested is the Deployment's volume and mount; the claim's size and
+   StorageClass are not. §3.1 said "the claim, its name and its mount are in the Pod
+   spec and therefore in the digest" — the name and the mount are, the object is
+   not, and the difference matters to nothing the record claims, because the sealed
+   state is defended by the envelope and by the published chain and never by the
+   claim's manifest (§3.2, §6).
+4. **§1.5's door was a door nobody could open.** `/auth/login` asked for
+   `scope=openid profile`; `organization-identity` 0.1.2 removes `profile` from the
+   client's scopes so that §3.3 holds, and a scope a client may neither default to
+   nor request is an `invalid_scope` refusal of the whole authorization request —
+   not a sign-in without a name, a console nobody can sign in to. All five answered
+   it. The console asks for `openid` alone now, which costs nothing: the one claim
+   it reads about a person is `preferred_username`, mapped at the client level for
+   this reason. The committed e2e realm was a 0.1.1 export and still carried
+   `profile`, which is why the suite passed while the product could not sign in; it
+   now carries 0.1.2's two changes and fails on the old scope. The fix is a
+   dashboard image and therefore listing `0.2.1`, re-measured, with a second pass
+   of the five redeploys — the acceptance of "sign in as each role" belongs to it.
 
 ### 8. NeMo Guardrails inside the perimeter
 
@@ -1050,8 +1161,8 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `GET /internal/console/identity-provider` | public (loopback) | `identityProviderSchema {issuer, clientId, roleClaim, roles, evidence?}` | — |
 | `GET /internal/console/whoami` | any | `whoamiSchema {subjectHash, role, displayName?, authTime, expiresAt}` | — |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` + `generation`, `appliedBy?`, `history[]` | — |
-| `POST /internal/console/boundary/apply` | officer | `boundaryApplySchema {slots: BoundarySlots (whole set), summaries: Record<policyId, string>, basePolicyHash, reason}` — no actor field; → 200 `boundaryAppliedSchema {generation, policyHash, previousHash, receiptSpanId}` | `applied/<g>/`, `boundary.applied` |
-| `POST /internal/console/boundary/preview` | officer | `boundaryPreviewSchema {slots: BoundarySlots (whole set), summaries, basePolicyHash}` → 200 `boundaryPreviewedSchema {lines: the compiled Cedar, policyHash: the meaning hash this set would have, basePolicyHash, wouldClose: {agreements, sessions}}` — the same compiler and hash `apply` uses, so the review screen shows the diff and the hash the officer is about to apply (SUP-1377 decision 3); 409 on a stale base as for `apply`. Nothing is signed, nothing is written, no receipt | — |
+| `POST /internal/console/boundary/apply` | officer | `boundaryApplySchema {slots: BoundarySlots (whole set), summaries: Record<policyId, string>, baseGeneration, reason}` — no actor field; → 200 `boundaryAppliedSchema {generation, policyHash, previousHash, receiptSpanId}` | `applied/<g>/`, `boundary.applied` |
+| `POST /internal/console/boundary/preview` | officer | `boundaryPreviewSchema {slots: BoundarySlots (whole set), summaries, baseGeneration}` → 200 `boundaryPreviewedSchema {lines: the compiled Cedar, policyHash: the meaning hash this set would have, baseGeneration, basePolicyHash: the hash in force at it, wouldClose: {agreements, sessions}}` — the same compiler and hash `apply` uses, so the review screen shows the diff and the hash the officer is about to apply (SUP-1377 decision 3); 409 on a stale base as for `apply`. Nothing is signed, nothing is written, no receipt | — |
 | `POST /internal/console/boundary/proposals` | operator | unchanged; kept for a node without a provider | in-memory, as today |
 | `GET /internal/console/peers` | viewer | `consolePeersSchema` + `generation`; each approved peer carries `open: {agreements, sessions}` — what a revoke would close (§4.2), so the revoke confirmation can say so before the officer applies it | — |
 | `POST /internal/console/peers/inspect` | officer | `{hostname}` → `peerInspectionSchema` — the four checks' verdicts over a pinned channel, the observed digest, the identity document; nothing applied | `handshake.peer.*` spans as for any verification |

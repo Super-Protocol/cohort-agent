@@ -146,7 +146,9 @@ describe('the applied state a start finds', () => {
       body: JSON.stringify({
         slots: [{ id: 'minimum', value: '15', effect: 'permit', source: 'clinic-aggregates' }],
         summaries: { 'clinic-aggregates': 'anything' },
-        basePolicyHash: peer.node.get(BoundaryService).policyHash,
+        // Generation 0, which is what a node with no applied state is on: the
+        // refusal is about the deployment and not about the base it names.
+        baseGeneration: 0,
         reason: 'nothing here applies a change',
       }),
     });

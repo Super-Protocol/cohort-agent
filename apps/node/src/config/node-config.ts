@@ -199,6 +199,16 @@ export interface NodeConfig {
  * outcome.
  */
 /** The two halves of the rails sidecar: what it reads, and where it answers. */
+/**
+ * How long a node waits for the rails sidecar to say which library version it
+ * runs before refusing to start, where nothing names a deadline.
+ *
+ * Exported so `GuardrailsService` reads the same number this module gives a
+ * configuration built from the environment: two copies of it would be two answers
+ * to "how long does a cold Pod have" (CTO review of #116).
+ */
+export const DEFAULT_GUARDRAILS_START_TIMEOUT_MS = 120_000;
+
 export interface GuardrailsLocation {
   /** The mounted rails configuration, hashed at start-up against the signed value. */
   readonly directory: string;
@@ -215,8 +225,8 @@ export interface GuardrailsLocation {
    * waiting is a few seconds of a Pod coming up and the cost of giving up early
    * is a node that will not start.
    *
-   * Absent in a configuration that was built in a test: the service's own default
-   * applies.
+   * Absent in a configuration that was built in a test:
+   * `DEFAULT_GUARDRAILS_START_TIMEOUT_MS` applies.
    */
   readonly startTimeoutMs?: number;
 }
@@ -355,7 +365,11 @@ function guardrailsLocationOf(env: NodeJS.ProcessEnv): GuardrailsLocation | null
   return {
     directory,
     url,
-    startTimeoutMs: integer(env.COHORT_GUARDRAILS_START_TIMEOUT_MS, 120_000, 'COHORT_GUARDRAILS_START_TIMEOUT_MS'),
+    startTimeoutMs: integer(
+      env.COHORT_GUARDRAILS_START_TIMEOUT_MS,
+      DEFAULT_GUARDRAILS_START_TIMEOUT_MS,
+      'COHORT_GUARDRAILS_START_TIMEOUT_MS',
+    ),
   };
 }
 
