@@ -27,6 +27,7 @@ import {
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
+import { RequiresRole } from '../auth/require-role.decorator.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
@@ -114,8 +115,14 @@ export class InternalController {
    * inside of the perimeter — what the agent read and what it concluded — which
    * is served to the organization's own screen and to nothing else. What a peer
    * may see is `GET /internal/public-status`, which the gate publishes.
+   *
+   * Behind the login since ADR-010 §1.5, `viewer` included: it is the Session
+   * Room's own document, and the Session Room is on the board hostname. The gate
+   * routes nothing here either way — the 404 is asserted end to end — so the role
+   * is about who in the organization may open the screen, not about the network.
    */
   @Get('session')
+  @RequiresRole('viewer')
   session(): NodeSessionState {
     return this.#orNoSession(() => this.sessions.session());
   }
@@ -138,6 +145,7 @@ export class InternalController {
    * and the rail renders the acts still ahead from it.
    */
   @Get('session/receipts')
+  @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
   receipts(): SessionReceiptStream {
     return this.sessions.receiptStream();

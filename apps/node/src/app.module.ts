@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AgentModule } from './agent/agent.module.js';
 import { CohortDriverService } from './agent/cohort-driver.service.js';
+import { AuthModule } from './auth/auth.module.js';
 import { BoundaryService } from './boundary/boundary.service.js';
 import { ConfigModule } from './config/config.module.js';
 import { ConsoleController } from './console/console.controller.js';
@@ -36,9 +37,14 @@ import { TrustModule } from './trust/trust.module.js';
  *
  * `CohortDriverService` is last for the same reason: it is what starts the first
  * handshake on a real deployment, and it cannot run before any of the above.
+ *
+ * `AuthModule` is second, right after the pack it reads the identity provider out
+ * of: it registers the global guard in front of `/internal/console` and
+ * `/internal/session` (ADR-010 §1.2), and a guard registered after the routes it
+ * guards would be a guard somebody could reorder away.
  */
 @Module({
-  imports: [ConfigModule, ReceiptsModule, TrustModule, AgentModule],
+  imports: [ConfigModule, AuthModule, ReceiptsModule, TrustModule, AgentModule],
   controllers: [HealthController, InternalController, ReceiptsController, ConsoleController],
   providers: [
     BoundaryService,

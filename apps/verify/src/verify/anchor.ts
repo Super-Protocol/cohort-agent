@@ -73,6 +73,7 @@ const CREDENTIAL_NAMES = new Set([
   'clientsecret',
   'credential',
   'credentials',
+  'oidcclientsecret',
   'passphrase',
   'password',
   'privatekey',

@@ -24,13 +24,15 @@
  *
  * A spec may also carry `modelEndpoint` and `model` (the Confidential Router: its
  * base path, the model name, the sampling settings and, under `model.apiKey`, the
- * key) and `study` (a path to the typed study brief the sponsor asks). All three
- * are organization-specific and therefore belong in the pack and not in a chart
- * value, which would be rendered into the manifest and make every role attest to a
- * different digest (ADR-007 item 6, SUP-1248).
+ * key), `study` (a path to the typed study brief the sponsor asks) and
+ * `identityProvider` (the issuer, client id, display name, role claim and, under
+ * `identityProvider.clientSecret`, the console's client secret — ADR-010 §1.3).
+ * All of them are organization-specific and therefore belong in the pack and not
+ * in a chart value, which would be rendered into the manifest and make every role
+ * attest to a different digest (ADR-007 item 6, SUP-1248).
  *
- * The key is the one thing a spec hands over that does **not** go under the
- * officer's signature. It is written to the pack's unsigned `credentials` sibling,
+ * The two credentials are the things a spec hands over that do **not** go under
+ * the officer's signature. It is written to the pack's unsigned `credentials` sibling,
  * and `trust.model` is signed without it, because the signed trust section is
  * archived verbatim into the session bundle and published with the recording:
  * inside it the key would travel wherever the evidence travels, and `verify`
@@ -188,6 +190,17 @@ function main(argv) {
   if (spec.model !== undefined && (typeof modelApiKey !== 'string' || modelApiKey === '')) {
     throw new Error('model.apiKey is required beside a model dependency: a node cannot call the Router without it');
   }
+
+  // The identity provider is split the same way and for the same reason: who may
+  // authorize a change to this organization's boundary is signed state, and the
+  // client secret it authorizes with is a credential (ADR-010 §1.3, SUP-1379).
+  // A provider with no secret is a public client, which is allowed; the schema
+  // refuses a secret in a pack that names no provider.
+  const { clientSecret: oidcClientSecret, ...identityProvider } = spec.identityProvider ?? {};
+  if (spec.identityProvider !== undefined && typeof identityProvider.issuer !== 'string') {
+    throw new Error('identityProvider.issuer is required: a node compares `iss` to it by equality');
+  }
+
   const trust = {
     version: '1',
     organization: spec.organization,
@@ -197,6 +210,7 @@ function main(argv) {
     ...(spec.modelEndpoint === undefined ? {} : { modelEndpoint: spec.modelEndpoint }),
     ...(spec.model === undefined ? {} : { model }),
     ...(spec.study === undefined ? {} : { study: readStudy(spec, specPath) }),
+    ...(spec.identityProvider === undefined ? {} : { identityProvider }),
     boundary: spec.boundary,
   };
 
@@ -209,7 +223,14 @@ function main(argv) {
     trustSignature: compactJws(trust, key),
     // Outside `trust` and outside the signature, but inside the same Secret: the
     // key travels in the pack and nowhere else, as it always has (architecture 1).
-    ...(spec.model === undefined ? {} : { credentials: { modelApiKey } }),
+    ...(spec.model === undefined && oidcClientSecret === undefined
+      ? {}
+      : {
+          credentials: {
+            ...(spec.model === undefined ? {} : { modelApiKey }),
+            ...(oidcClientSecret === undefined ? {} : { oidcClientSecret }),
+          },
+        }),
     policies: Object.fromEntries(
       POLICY_FILES(directory).map((file) => [file, readFileSync(join(directory, file), 'utf8')]),
     ),
@@ -227,7 +248,15 @@ function main(argv) {
   process.stdout.write(`  dataset       ${spec.boundary.datasetId ?? '<none>'}\n`);
   process.stdout.write(`  model         ${trust.model === undefined ? '<none>' : trust.model.name}\n`);
   // The key itself is never printed, here or anywhere: this says whether one was written.
-  process.stdout.write(`  router key    ${pack.credentials === undefined ? '<none>' : 'in credentials (unsigned)'}\n`);
+  process.stdout.write(
+    `  router key    ${pack.credentials?.modelApiKey === undefined ? '<none>' : 'in credentials (unsigned)'}\n`,
+  );
+  process.stdout.write(
+    `  identity      ${trust.identityProvider === undefined ? '<none>' : trust.identityProvider.issuer}\n`,
+  );
+  process.stdout.write(
+    `  client secret ${pack.credentials?.oidcClientSecret === undefined ? '<none>' : 'in credentials (unsigned)'}\n`,
+  );
   process.stdout.write(`  study         ${trust.study === undefined ? '<none>' : trust.study.studyId}\n`);
   return 0;
 }

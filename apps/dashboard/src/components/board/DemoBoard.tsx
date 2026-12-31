@@ -4,10 +4,12 @@ import { NodeCard } from '@/components/nodes/NodeCard';
 import { PassportScope } from '@/components/passport/PassportScope';
 import { PerimeterView } from '@/components/perimeter/PerimeterView';
 import { IdentifierProvider } from '@/components/primitives/Identifier';
+import type { UnavailableReason } from '@/components/product/ProductUnavailable';
 import { PsiExchange } from '@/components/psi/PsiExchange';
 import { CohortResultCard } from '@/components/result/CohortResultCard';
 import { VerifyTerminal } from '@/components/verify/VerifyTerminal';
 import { copy } from '@/copy/dashboard';
+import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { BoardState } from '@/lib/session';
 import { TrustedChannel } from './TrustedChannel';
@@ -128,13 +130,28 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
   );
 }
 
+/**
+ * What the board says instead of a state.
+ *
+ * `unreachable` is the board's own sentence, because it is the state this screen
+ * was designed around. The other three are the door's, and they are the product
+ * copy's words rather than the board's: a person who is signed out, has no role,
+ * or is holding a token the node refused is told the same thing on whichever
+ * screen they happened to have open (ADR-010 §1.2, §1.5).
+ */
+const BOARD_TITLE: Record<UnavailableReason, string> = {
+  loading: copy.common.loading,
+  unreachable: copy.common.unreachable,
+  'signed-out': product.state.signedOut,
+  'no-role': product.state.noRole,
+  rejected: product.state.rejected,
+};
+
 /** Shown while the dashboard has no state yet. The board never invents one. */
-export function DemoBoardUnavailable({ reason }: { reason: 'loading' | 'unreachable' }) {
+export function DemoBoardUnavailable({ reason }: { reason: UnavailableReason }) {
   return (
     <div className="flex min-h-full flex-col items-start justify-center gap-2 bg-background px-8 py-16">
-      <p className="text-xl font-semibold text-foreground">
-        {reason === 'loading' ? copy.common.loading : copy.common.unreachable}
-      </p>
+      <p className="text-xl font-semibold text-foreground">{BOARD_TITLE[reason]}</p>
       {reason === 'unreachable' ? (
         <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{copy.common.unreachableHint}</p>
       ) : null}

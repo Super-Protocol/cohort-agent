@@ -35,6 +35,12 @@ export {
   repoRoot,
   rootPassportFor,
 } from './cohort.js';
+export {
+  type FakeIdentityProvider,
+  REALM_DEFAULT_ROLES,
+  startIdentityProvider,
+  type TokenClaims,
+} from './identity-provider.js';
 export { policySetWithout } from './policy-sets.js';
 export { type RecordedArtifact, RecordingBundle } from './recording-bundle.js';
 export { RecordingReceipts } from './recording-receipts.js';

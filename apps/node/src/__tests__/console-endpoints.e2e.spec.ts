@@ -338,9 +338,40 @@ describe('the console and the receipt stream a product frontend reads', () => {
   });
 
   it('is not reachable through the gate, which is the one thing on the network', async () => {
-    for (const path of ['/internal/session/receipts', '/internal/console/boundary', '/internal/console/sessions']) {
+    for (const path of [
+      '/internal/session',
+      '/internal/session/receipts',
+      '/internal/console/boundary',
+      '/internal/console/peers',
+      '/internal/console/sessions',
+      // The two routes SUP-1379 added. The provider document is served without a
+      // token on loopback, which is exactly why the gate has to answer 404 for it:
+      // "no token needed inside the Pod" and "readable from the network" are a
+      // long way apart (ADR-010 §1.3).
+      '/internal/console/identity-provider',
+      '/internal/console/whoami',
+    ]) {
       const response = await fetch(`${cohort.peer('clinic').gateOrigin}${path}`);
       expect(response.status, path).toBe(404);
     }
+  });
+
+  /**
+   * ADR-010's last consequence, asserted rather than assumed: a node whose pack
+   * names no `trust.identityProvider` behaves exactly as it did before stage 2.
+   *
+   * It is what keeps the recording stand valid while the operator console is
+   * built, and it is the whole reason the provider is optional in the pack schema.
+   * Every assertion above this one is already a request with no token — the suite
+   * never sends one — so this states the claim those make in passing: the guard is
+   * in the Pod, and on this deployment it opens.
+   */
+  it('requires no token on a deployment whose pack names no identity provider', async () => {
+    const response = await fetch(`${cohort.peer('clinic').nodeOrigin}/internal/console/identity-provider`);
+
+    // The provider document is the one place that says which deployment this is,
+    // and it says it with a status code rather than an empty document.
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ status: 'no-identity-provider' });
   });
 });

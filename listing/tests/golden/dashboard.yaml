@@ -58,6 +58,7 @@ data:
   hostname: "clinic.conf-apps.example.test"
   dashboardPeerStatusUrls: "https://pharma.conf-apps.example.test/public/status"
   dashboardBoardOrder: "pharma.conf-apps.example.test,clinic.conf-apps.example.test"
+  dashboardPublicUrl: "https://clinic-board.conf-apps.example.test"
 ---
 # Source: cohort-agent/templates/service.yaml
 apiVersion: v1
@@ -316,6 +317,15 @@ spec:
               value: "1000"
             - name: COHORT_BOARD_TIMEOUT_MS
               value: "2000"
+            
+            - name: COHORT_CONSOLE_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-cohort-agent-public
+                  key: dashboardPublicUrl
+            
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
           ports:
             - name: board
               containerPort: 3000
@@ -334,6 +344,10 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
             timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
           resources:
             limits:
               cpu: 250m

@@ -131,6 +131,102 @@ describe('reading the board from the nodes', () => {
     expect(read).toEqual({ unavailable: 'unreachable' });
   });
 
+  /**
+   * A refusal is not an absence (CTO review of PR #97).
+   *
+   * These three used to be the same answer — `null`, then "node unreachable" — so
+   * an account holding only `default-roles-<realm>` was told the node was down
+   * while the node was answering, about that very account. They are three
+   * different sentences in front of the door and the reason has to survive the
+   * read to reach them.
+   */
+  describe('a node that refuses this session rather than failing to answer', () => {
+    it('reports the role the provider never granted, by the node’s own reason', async () => {
+      const refused = answering({
+        '/internal/session': { status: 403, body: { status: 'forbidden', reason: 'no-role' } },
+      });
+
+      await expect(readBoard(config, refused, 'an-access-token')).rejects.toMatchObject({
+        name: 'NodeRefused',
+        refusal: 'no-role',
+      });
+    });
+
+    it('reports a token it would not accept as rejected, not as no role', async () => {
+      const refused = answering({
+        '/internal/session': { status: 401, body: { status: 'unauthorized', reason: 'expired' } },
+      });
+
+      await expect(readBoard(config, refused, 'an-access-token')).rejects.toMatchObject({
+        name: 'NodeRefused',
+        refusal: 'rejected',
+      });
+    });
+
+    /**
+     * And only of **this node's own** documents (CTO review of the delta on
+     * PR #97).
+     *
+     * The reads here are two kinds: the ones that carry the person's access token,
+     * and the public ones that carry nothing — the own gate's `/public/status`,
+     * every peer organization's status page, and the sign-in page's read of the
+     * organization name. A 403 from a public one is another organization's
+     * ingress saying no, and treating it as a refusal of *this* session sent a
+     * signed-in viewer to the sign-in page about a token this node had accepted.
+     * On the five-organization stand one peer refusing would have taken everybody
+     * else to the door with it.
+     */
+    it('is not a peer’s refusal: a 403 from a peer reads exactly as a 504 from it', async () => {
+      const withPeer = (answer: { status?: number; body?: unknown }) => ({
+        '/internal/session': { body: clinic() },
+        '127.0.0.1:8080/public/status': { body: clinicGate() },
+        'pharma.conf-apps.superprotocol.dev/public/status': answer,
+      });
+
+      // Another organization's ingress, refusing a request that carried no token
+      // of ours in the first place.
+      const refused = await readBoard(
+        config,
+        answering(withPeer({ status: 403, body: { message: 'Forbidden' } })),
+        'an-access-token',
+      );
+      const timedOut = await readBoard(config, answering(withPeer({ status: 504 })), 'an-access-token');
+
+      // A board either way, and the same one: that peer is dropped and its card
+      // with it, which is the rule this surface has always had (the case above).
+      // What must not happen is a rejection — the signed-in viewer stays where
+      // they are instead of being sent to a sign-in page about somebody else's
+      // ingress.
+      expect(refused).toHaveProperty('board');
+      expect(refused).toEqual(timedOut);
+    });
+
+    it('is not the own gate’s refusal either, which carries no token of ours', async () => {
+      // The inbound half of this organization's verdicts is the gate's
+      // `/public/status`, which is unauthenticated protocol surface. A 401 there
+      // is not a session this node refused.
+      const read = await readBoard(
+        config,
+        answering({
+          '/internal/session': { body: clinic() },
+          '127.0.0.1:8080/public/status': { status: 401, body: {} },
+          'pharma.conf-apps.superprotocol.dev/public/status': { body: pharma() },
+        }),
+        'an-access-token',
+      );
+
+      expect(read).toHaveProperty('board');
+    });
+
+    it('reports a 403 it cannot read a reason out of as rejected', async () => {
+      // The honest default: a refusal nobody can parse is not one to tell somebody
+      // to go and ask an officer about.
+      const refused = answering({ '/internal/session': { status: 403, body: { status: 'forbidden' } } });
+
+      await expect(readBoard(config, refused, 'an-access-token')).rejects.toMatchObject({ refusal: 'rejected' });
+    });
+  });
+
   it('refuses a document that does not match the published schema', async () => {
     const read = await readBoard(
       config,

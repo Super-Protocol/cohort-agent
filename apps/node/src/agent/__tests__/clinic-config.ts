@@ -38,6 +38,8 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
     receiptsDirectory: '/does/not/exist',
     model: null,
     modelApiKey: null,
+    identityProvider: pack.trust.identityProvider ?? null,
+    oidcClientSecret: pack.credentials?.oidcClientSecret ?? null,
     recordsMcpUrl: null,
     datasetDirectory: null,
     study: null,

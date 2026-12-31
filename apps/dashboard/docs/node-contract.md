@@ -6,12 +6,28 @@ and this is not it; what follows is only the frontend's side of it.
 
 | Route | Document | Fills |
 |---|---|---|
+| `GET /internal/console/identity-provider` | `identityProviderSchema` | the sign-in page: which provider, and what to call it |
+| `GET /internal/console/whoami` | `whoamiSchema` | who is signed in, their role, and the subject hash a receipt would carry |
 | `GET /internal/session` | `nodeSessionSchema` | the Session Room's perimeters, channels, four checks, sealed exchange, answer — via `composeBoard` |
 | `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | the session rail |
 | `GET /internal/console/sessions` | `sessionListSchema` | the sessions list |
 | `GET /internal/console/boundary` | `consoleBoundarySchema` | the boundary sentence and the Cedar beside it |
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
+
+## Every one of these needs the person's own token
+
+Since SUP-1379 the node requires an access token on every route above — `viewer` included — and
+this container is the OIDC client that obtains one (ADR-010 §1.1). The division matters for anybody
+reading this file: the **node** decides, the dashboard forwards. `src/server/session.ts` resolves
+the session on each request and each stream tick, refreshes the access token while the refresh
+token lasts, and hands `src/server/node-source.ts` the bearer to send. A 401 or a 403 from the node
+is read as an absent document, like any other failed read, and whether the person belongs at a
+sign-in page instead is decided once — by the session — rather than by each of six reads.
+
+`GET /internal/console/identity-provider` is the exception and needs no token: a sign-in page has to
+be drawable before anybody is signed in. It answers 404 on a deployment whose pack names no
+provider, and that deployment then has no door at all and behaves as it did before stage 2.
 
 Two things the node deliberately does not serve, and where the frontend gets them instead:
 

@@ -4,12 +4,14 @@ import {
   boundaryChangeRequestSchema,
   type ConsoleBoundary,
   type ConsolePeers,
+  type IdentityProvider,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
   peerApprovalChangeRequestSchema,
   type SessionList,
   type SessionStart,
   sessionStartRequestSchema,
+  type WhoAmI,
 } from '@cohort-agent/schemas';
 import {
   BadRequestException,
@@ -22,9 +24,13 @@ import {
   HttpStatus,
   Inject,
   Post,
+  Req,
 } from '@nestjs/common';
 import type { ZodType } from 'zod';
 
+import { actorOf } from '../auth/console-actor.js';
+import { PublicOnLoopback, RequiresRole } from '../auth/require-role.decorator.js';
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
 
@@ -56,9 +62,81 @@ export class ConsoleController {
   constructor(
     @Inject(ConsoleService) private readonly console: ConsoleService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
   ) {}
 
+  /**
+   * Which identity provider this organization authorizes changes through — the
+   * one console route that is served without a token (ADR-010 §1.3).
+   *
+   * It has to be: the dashboard draws a sign-in page before anybody is signed in,
+   * and it cannot know where to send them without this. What it serves is the
+   * signed `trust.identityProvider` verbatim, which is an issuer, a client id, a
+   * display name and where the roles are — everything already visible to every
+   * container of this Pod in the mounted Secret. The client secret is not in that
+   * section, so there is nothing here to leave out.
+   *
+   * 404 on a node whose pack names no provider, and that is the answer rather
+   * than an empty document: "this deployment authorizes nothing through a
+   * provider" is a different claim from "the provider has no issuer", and the
+   * dashboard draws a different screen for each.
+   */
+  @Get('identity-provider')
+  @PublicOnLoopback()
+  @Header('cache-control', 'no-store')
+  identityProvider(): IdentityProvider {
+    const provider = this.config.identityProvider;
+    if (provider === null) {
+      throw new HttpException(
+        {
+          status: 'no-identity-provider',
+          reason: 'this organization pack names no trust.identityProvider; the console is read-only',
+        },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return provider;
+  }
+
+  /**
+   * The token this request arrived with, as the node read it (ADR-010 §1.2).
+   *
+   * Derived from the verified token and from the signed pack, and from nothing
+   * the dashboard sent: it is what the console's role-aware rendering is drawn
+   * from, which the record is careful to call a convenience. The node refuses a
+   * request the role cannot reach either way.
+   *
+   * `subjectHash` is served beside the display name on purpose. A receipt of a
+   * change this person authorizes carries the hash and no name at all (§2.3), and
+   * a screen that showed only the name would leave a reader believing their name
+   * is in a published document.
+   */
+  @Get('whoami')
+  @RequiresRole('viewer')
+  @Header('cache-control', 'no-store')
+  whoami(@Req() request: unknown): WhoAmI {
+    const actor = actorOf(request);
+    const provider = this.config.identityProvider;
+    if (actor === undefined || provider === null) {
+      // Unreachable through the guard, which refuses the route before the handler
+      // on a node with a provider and never routes here without one. Stated as a
+      // status rather than assumed away: a `whoami` that invented an answer would
+      // be the first screen of the console saying something nobody verified.
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return {
+      subjectHash: actor.subjectHash,
+      role: actor.role,
+      ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }),
+      ...(actor.authTime === undefined ? {} : { authTime: actor.authTime.toISOString() }),
+      expiresAt: actor.expiresAt.toISOString(),
+      provider: provider.displayName,
+      issuer: provider.issuer,
+    };
+  }
+
   @Get('boundary')
+  @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
   async boundary(): Promise<ConsoleBoundary> {
     return await withPolicy(() => this.console.boundaryPage());
@@ -70,6 +148,7 @@ export class ConsoleController {
    * read above still reports.
    */
   @Post('boundary/proposals')
+  @RequiresRole('operator')
   @HttpCode(HttpStatus.ACCEPTED)
   async proposeBoundary(@Body() body: unknown): Promise<BoundaryProposal> {
     const request = parse(boundaryChangeRequestSchema, body) as BoundaryChangeRequest;
@@ -77,6 +156,7 @@ export class ConsoleController {
   }
 
   @Get('peers')
+  @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
   peers(): ConsolePeers {
     return this.console.peersPage();
@@ -84,6 +164,7 @@ export class ConsoleController {
 
   /** Propose approving or withdrawing a version for one peer. 202, for the same reason. */
   @Post('peers/proposals')
+  @RequiresRole('operator')
   @HttpCode(HttpStatus.ACCEPTED)
   proposePeerApproval(@Body() body: unknown): PeerApprovalProposal {
     const request = parse(peerApprovalChangeRequestSchema, body) as PeerApprovalChangeRequest;
@@ -95,6 +176,7 @@ export class ConsoleController {
   }
 
   @Get('sessions')
+  @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
   sessionList(): SessionList {
     return this.sessions.sessions();
@@ -110,6 +192,7 @@ export class ConsoleController {
    * answer and not a fault.
    */
   @Post('sessions')
+  @RequiresRole('operator')
   @HttpCode(HttpStatus.ACCEPTED)
   startSession(@Body() body: unknown): SessionStart {
     parse(sessionStartRequestSchema, body);

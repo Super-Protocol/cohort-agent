@@ -33,6 +33,64 @@ Both hostnames are immutable because other organizations' packs name yours. A
 rename puts your node outside the trust domain each of them pinned, and every
 one of those packs has to be re-signed before you are reachable again.
 
+### Signing in to the console
+
+Since listing `0.2.0` the board hostname can be put behind your own identity
+provider, and **that is not a parameter either**. Who may authorize a change to
+your boundary is a trust decision of the same class as which cloud roots you pin,
+so it lives in the signed pack as `trust.identityProvider`
+([ADR-010](adr/ADR-010-operator-console.md) §1.3):
+
+```json
+"identityProvider": {
+  "issuer": "https://your-idp.example/realms/your-org",
+  "clientId": "cohort-agent",
+  "displayName": "Your organization's identity",
+  "roleClaim": "/roles",
+  "roles": { "officer": "officer", "operator": "operator", "viewer": "viewer" }
+}
+```
+
+`roleClaim` is a JSON pointer because providers disagree about where the roles
+are: Keycloak's realm roles are at `/realm_access/roles`, and a realm with a
+role mapper of its own puts them at `/roles` as well. `audienceClaim` may be set
+to `"azp"` for a provider that cannot put an audience on an access token at all.
+`evidence` pins the provider's own Deployment Evidence, where it runs on a cloud
+that publishes some.
+
+The client **secret** is a credential, so it goes beside the signed section and
+not inside it, exactly where your Router key goes:
+
+```json
+"credentials": { "oidcClientSecret": "…" }
+```
+
+A pack with no `identityProvider` is a deployment with no door, which is what
+every `0.1.8` deployment is: the console reads the boundary and records
+proposals, and a change is a new policy set you sign out of band.
+
+One consequence worth knowing before you read the Pod's mounts: since `0.2.0`
+the **pack Secret is mounted into the dashboard container too**, because that
+container is the OIDC client and the client secret travels in the pack. It
+therefore also has the Router key on disk, as the other three containers do. All
+four are the same Pod and the same perimeter — ADR-008 already treats a
+compromise of any of them as "approved code or not" — but a reader counting which
+containers can see `credentials` should count four, not three.
+
+Three things about the provider are worth checking before you sign the pack,
+because each of them breaks in a way that reads as something else:
+
+- It must run with a **fixed issuer hostname**. A provider that derives `iss`
+  from the request's `Host` header cannot be pinned, and the node compares `iss`
+  by equality.
+- The **access** token has to carry the three role names and an audience the node
+  can match. On Keycloak that is a realm-role mapper and an audience mapper; the
+  default `aud` is `account`, which the node refuses.
+- The **access** token has to carry `auth_time`, or no officer will ever be able
+  to apply anything: a write needs an authentication inside ten minutes, and a
+  silently refreshed token does not move it. On Keycloak that is the `basic`
+  client scope as a default on the client.
+
 A parameter asking for the role, or for the trust roots, would be a second copy
 of something your privacy officer already signed, and two copies can disagree.
 Worse, a role rendered into the manifests would make every role attest to a
@@ -171,10 +229,21 @@ of it.
 handshake.** On a host where the identity path answers with a redirect or a 403,
 a handshake fails in a way that reads as an attestation failure.
 
-The board is on its own hostname and serves one read-only page and the stream
-behind it. It is a second host rather than a path so that nothing about a screen
-sits in front of the handshake. **Serve it to the right people** — it shows your
-organization's own session.
+The board is on its own hostname and serves the console and the streams behind
+it. It is a second host rather than a path so that nothing about a screen sits in
+front of the handshake.
+
+**Everything on the board hostname is behind the login**, `viewer` included, on a
+deployment whose pack names an identity provider (ADR-010 §1.5) — the Session
+Room, Receipts, the verify reader, the console and the streams. In front of it:
+`/auth/*`, the sign-in page, and `/api/healthz`, which has to answer while nobody
+is signed in or the Pod never becomes ready. On a deployment whose pack names no
+provider the board is unauthenticated as before, and you **serve it to the right
+people** yourself — it shows your organization's own session.
+
+The dashboard's sessions are in memory, which is what `replicas: 1` makes
+correct. A restart signs everybody out; so does a republish, which is a new node
+session anyway.
 
 `node` and `records-mcp` bind `127.0.0.1`, have no container port and no
 Service. That is what makes "the gate is the only way in" a boundary rather than

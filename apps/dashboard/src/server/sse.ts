@@ -17,11 +17,16 @@ import type { DashboardConfig } from './config';
  * A read that throws is a node that did not answer, as far as the screen is
  * concerned: the stream sends `unreachable` and keeps reading, so the screen
  * leaves that state as soon as the node is back (SUP-1294).
+ *
+ * The read takes nothing, because what it needs differs per tick: a stream is
+ * open for the length of a session and the access token it forwards is refreshed
+ * underneath it (ADR-010 §1.5), so each tick resolves its own
+ * (`src/server/session.ts`).
  */
 export function streamOf<T>(
   request: Request,
   config: DashboardConfig,
-  read: (fetcher: typeof fetch) => Promise<T>,
+  read: () => Promise<T>,
   unreachable: T,
 ): Response {
   const encoder = new TextEncoder();
@@ -74,7 +79,7 @@ export function streamOf<T>(
         if (reading) return;
         reading = true;
         try {
-          send(await read(fetch));
+          send(await read());
         } catch {
           // The failure itself is the server's business; the screen is told only
           // that the node did not answer.

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { evidenceDigestSchema, hostnameSchema, sha256Schema, tokenSchema } from './common.js';
+import { identityProviderSchema } from './console.js';
 
 /**
  * `policy-set.json` — the file manifest the privacy officer signs, because a
@@ -148,7 +149,24 @@ export const packModelSchema = z
 export const packCredentialsSchema = z
   .object({
     /** The Router API key. One per deployment, minted by a human (SUP-1241). */
-    modelApiKey: z.string().min(1),
+    modelApiKey: z.string().min(1).optional(),
+    /**
+     * The OIDC client secret the **dashboard** exchanges an authorization code with
+     * (ADR-010 §1.3).
+     *
+     * Here and not in `trust.identityProvider` for the reason the Router key is
+     * here: the signed section is archived verbatim into the published session
+     * bundle, so a credential inside it is a credential nothing downstream may
+     * strip. The chart mounts this Secret into the dashboard container read-only,
+     * as it already does into the other three containers; the node never reads it,
+     * because the node is not the OIDC client.
+     *
+     * Optional, because a provider whose client is public — PKCE and no secret —
+     * is a shape this document should not refuse. A dashboard whose provider
+     * expects a secret and finds none cannot complete the code exchange and says
+     * so on the sign-in page rather than pretending to sign anybody in.
+     */
+    oidcClientSecret: z.string().min(1).optional(),
   })
   .strict();
 
@@ -184,6 +202,18 @@ export const organizationPackSchema = z
          * `apps/node`, which is also what reads it.
          */
         study: z.looseObject({}).optional(),
+        /**
+         * The identity provider this organization authorizes console changes
+         * through (ADR-010 §1.3), or absent.
+         *
+         * Absent is the behaviour of every deployment before stage 2: the node
+         * enforces nothing on its loopback console, the dashboard puts no door in
+         * front of its screens, and the console's writes record proposals a human
+         * applies out of band. That is what keeps the recording stand valid while
+         * the operator console is built, and it is why this is optional rather
+         * than defaulted.
+         */
+        identityProvider: identityProviderSchema.optional(),
         peers: z
           .array(
             z
@@ -214,7 +244,7 @@ export const organizationPackSchema = z
   .loose()
   .superRefine((pack, ctx) => {
     const declaresModel = pack.trust.model !== undefined;
-    if (declaresModel && pack.credentials === undefined) {
+    if (declaresModel && pack.credentials?.modelApiKey === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['credentials', 'modelApiKey'],
@@ -223,11 +253,31 @@ export const organizationPackSchema = z
           'beside the signed trust section rather than inside it (SUP-1296)',
       });
     }
-    if (!declaresModel && pack.credentials !== undefined) {
+    if (!declaresModel && pack.credentials?.modelApiKey !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['credentials', 'modelApiKey'],
+        message: 'is refused: this pack declares no trust.model, so there is nothing the key would be used for',
+      });
+    }
+    /* The same rule for the other credential, in the other direction: a client
+       secret is for an identity provider, and a pack that carries one while
+       naming no provider is a pack somebody edited the wrong half of. The
+       converse is *not* an error — a public client has no secret (ADR-010 §1.3)
+       — so there is no check that a provider brings one. */
+    if (pack.trust.identityProvider === undefined && pack.credentials?.oidcClientSecret !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['credentials', 'oidcClientSecret'],
+        message:
+          'is refused: this pack names no trust.identityProvider, so there is no client the secret would be used by',
+      });
+    }
+    if (pack.credentials !== undefined && Object.keys(pack.credentials).length === 0) {
       ctx.addIssue({
         code: 'custom',
         path: ['credentials'],
-        message: 'is refused: this pack declares no trust.model, so there is nothing the key would be used for',
+        message: 'is empty: a pack with nothing to keep secret carries no credentials sibling at all',
       });
     }
   });
@@ -237,3 +287,4 @@ export type PackModel = z.infer<typeof packModelSchema>;
 export type PackCredentials = z.infer<typeof packCredentialsSchema>;
 export type PackBoundary = z.infer<typeof packBoundarySchema>;
 export type OrganizationPack = z.infer<typeof organizationPackSchema>;
+export type PackIdentityProvider = NonNullable<OrganizationPack['trust']['identityProvider']>;

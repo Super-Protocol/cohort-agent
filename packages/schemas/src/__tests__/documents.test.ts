@@ -312,7 +312,7 @@ describe('the policy-set manifest and the organization pack', () => {
     it('refuses a key in a pack that declares no model dependency', () => {
       const parsed = organizationPackSchema.safeParse(packWith({ credentials: { modelApiKey: 'sk-live' } }));
       expect(parsed.success).toBe(false);
-      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials');
+      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials.modelApiKey');
     });
 
     it('refuses a second credential smuggled in beside the key', () => {

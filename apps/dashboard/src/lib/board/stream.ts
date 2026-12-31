@@ -1,3 +1,4 @@
+import type { Unavailable } from '@/lib/product/stream';
 import type { BoardState } from '@/lib/session';
 import {
   STREAM_RETRY_DELAYS_MS,
@@ -15,7 +16,7 @@ import {
  * reads — a dashboard that kept a copy would keep showing a node that went away,
  * which is the one thing a screen making verifiable claims must not do.
  */
-export type BoardRead = { board: BoardState } | { unavailable: 'unreachable' };
+export type BoardRead = { board: BoardState } | { unavailable: Unavailable };
 
 /** @deprecated the name the board was written against; `StreamConnection` now. */
 export type BoardStreamConnection = StreamConnection;

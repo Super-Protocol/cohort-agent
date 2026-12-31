@@ -78,21 +78,57 @@ The one console write that changes something now is **starting a session**, and 
 about what may happen: it runs the opening act the node already runs at bootstrap, every step of
 which is still decided by the signed pack, the boundary and the egress gateway.
 
+## Rule 3 — the node is the only enforcement point
+
+> **Added 2026-12-31 (SUP-1379), for a node whose pack carries `trust.identityProvider`.** A node
+> whose pack names none behaves exactly as it did before: every path below answers on loopback
+> without a token, which is what keeps the recording stand valid while the console is built.
+
+Every path in this document now requires an access token the **node** verifies, `viewer` included
+(ADR-010 §1.5): `Authorization: Bearer <access token>`, validated against the issuer the signed
+pack names, with the role read from the claim that pack points at and from nowhere else. A request
+with no token is a 401 naming which check failed; a token without the role a path needs is a 403
+naming the role; a provider the node cannot reach is a 503, because that is the node's own
+connection and not something a different token would fix.
+
+**A role a request body names is ignored.** The `requestedBy` field the proposal endpoints have
+carried since SUP-1313 is a note on a proposal and has never been an authority; it stays for the
+record it writes and decides nothing.
+
+The dashboard is the OIDC client and is not an enforcement point. It redirects the browser,
+exchanges the code on the server, keeps the tokens in a server-side session behind an `HttpOnly`
+cookie — no token reaches browser JavaScript — and forwards the access token here. What it renders
+by role is derived from `GET /internal/console/whoami`, which ADR-010 §1.2 is careful to call a
+convenience: the node refuses the request either way, and a screen that drew a control this answer
+says is out of reach would be drawing a control the node answers 403 to.
+
+The role each path needs is in the table below. The ladder is `officer` > `operator` > `viewer`,
+and `packages/schemas/src/console.ts` declares it once, for the node's guard and the console's
+rendering both.
+
 ## The endpoints
 
-| Method and path | Document | Where every value comes from |
-|---|---|---|
-| `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | this node's own receipts |
-| `GET /internal/console/sessions` | `sessionListSchema` | the receipts, plus the result that crossed |
-| `POST /internal/console/sessions` | `sessionStartSchema` | runs `CohortDriverService.openingAct` |
-| `GET /internal/console/boundary` | `consoleBoundarySchema` | the signed Cedar set |
-| `POST /internal/console/boundary/proposals` | `boundaryProposalSchema` | records a change; applies none |
-| `GET /internal/console/peers` | `consolePeersSchema` | the officer-signed pack, plus this session |
-| `POST /internal/console/peers/proposals` | `peerApprovalProposalSchema` | records a change; applies none |
+| Method and path | Role | Document | Where every value comes from |
+|---|---|---|---|
+| `GET /internal/console/identity-provider` | public on loopback | `identityProviderSchema` | the signed `trust.identityProvider`; 404 where the pack names none |
+| `GET /internal/console/whoami` | viewer | `whoamiSchema` | the verified token and the signed pack |
+| `GET /internal/session/receipts` | viewer | `sessionReceiptStreamSchema` | this node's own receipts |
+| `GET /internal/session` | viewer | `nodeSessionSchema` | this node's own receipts and signed pack |
+| `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts, plus the result that crossed |
+| `POST /internal/console/sessions` | operator | `sessionStartSchema` | runs `CohortDriverService.openingAct` |
+| `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
+| `POST /internal/console/boundary/proposals` | operator | `boundaryProposalSchema` | records a change; applies none |
+| `GET /internal/console/peers` | viewer | `consolePeersSchema` | the officer-signed pack, plus this session |
+| `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
 
 Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
 way in: a document this node cannot compose is a 500 here rather than a field the screen renders
 wrong.
+
+A console path that declares **neither** a role nor `@PublicOnLoopback` is refused closed rather
+than served (`apps/node/src/auth/console-auth.guard.ts`). The guard is global for that reason: a
+guard routes opt into would have left the next path somebody adds open until they remembered the
+decorator.
 
 ### `GET /internal/session/receipts` — the session as a stream
 
