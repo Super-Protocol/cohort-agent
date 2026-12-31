@@ -1,8 +1,8 @@
 # ADR-010: Operator console — OIDC roles, enclave-held signing on authorized requests, durable state, peer visibility, threat model
 
-Status: proposed (SUP-1376, stage 1 of SUP-1375); DevOps review and a parallel CTO pass folded in
-on 2026-12-31 (PR #84); Developer review pending; the Design Engineer reviews the flows it implies
-(SUP-1377). Date: 2026-12-31.
+Status: accepted after review (SUP-1376, stage 1 of SUP-1375): the Developer's, DevOps's and a
+parallel CTO pass's reviews on PR #84 are folded in; the Design Engineer reviews the flows it
+implies (SUP-1377). Date: 2026-12-31.
 
 Numbered 010 because ADR-009 is the dashboard-on-live-node-state decision; the issue that asked
 for this record called it ADR-009 before that was checked.
@@ -143,12 +143,18 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    attributes of ADR-006 item 3). It is persisted only wrapped (§3); the private key never
    leaves the process in clear and no endpoint returns it.
 2. **Apply = compile, evaluate, sign, record, switch — atomically, in that order.** An officer's
-   authorized `POST /internal/console/boundary/apply` carries the sentence slots (the same
-   `BoundaryChangeRequest` the proposal endpoint takes today), the `basePolicyHash` the officer
-   was looking at, and a `reason`. The node compiles the slots to Cedar through the one compiler
-   it already has in reverse (`boundarySlotsOf` reads; `boundaryOf(slots)` writes the same five
-   policies with `@id` and `@summary` annotations), validates the set against the schema with
-   cedar-wasm, computes the meaning hash, refuses if `basePolicyHash` is not the hash in force
+   authorized `POST /internal/console/boundary/apply` carries the **whole slot set** of the
+   sentence (`BoundarySlots`, every slot the console shows, not the partial delta
+   `BoundaryChangeRequest` the proposal endpoint takes — `boundaryOf` cannot take a delta), the
+   `@summary` line for each policy (`summaries`, pre-filled from the set in force and editable by
+   the officer, because the summary is the officer's own reading and sits inside the hashed AST;
+   the node never authors or rewrites one), the `basePolicyHash` the officer was looking at, and
+   a `reason`. **There is no `requestedBy`**: the actor is the token's subject and nothing in a
+   body names a person or a role (§1.4). The node compiles the slots to Cedar through the one
+   compiler it already has in reverse (`boundarySlotsOf` reads; `boundaryOf(slots, summaries)`
+   writes the same five policies with `@id` and the given `@summary` annotations), validates the
+   set against the schema with cedar-wasm, computes the meaning hash, refuses if
+   `basePolicyHash` is not the hash in force
    (compare-and-swap; a stale screen is a 409 with the current hash), writes the manifest
    `policy-set.json` and signs it with the signing key into `policy-set.sig` — the same file
    layout ADR-003 item 6 fixed, so `loadPolicySet` and `verifyPolicySet` keep working with the
@@ -191,6 +197,13 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
      <digest>`. A set signed by the signing key with no chain is FAILED; a chain whose origin the
      anchor's pack does not sign is FAILED; a chain that is present but whose identity provider
      evidence is not pinned prints `identity provider: not attested` in the "not proven" section.
+   - **The signer announced on the wire follows the set in force.** `callerPolicySigner` in the
+     hello (`outbound-handshake.service.ts:347`), `policy.signer` in every passport
+     (`passport.service.ts:232`) and `policy.signer_kid` on `policy.loaded` all read
+     `config.officer.kid` today. After an apply they read the kid of the key that signed the set
+     in force — the officer kid for generation 0, the signing kid afterwards — and `verify`'s
+     Cedar step (`steps/cedar.ts:126-129`), which fails on a signer mismatch, accepts the anchor's
+     officer kid or a signing kid that `identity/<org>.json` lists.
    The token itself is **not** in the published bundle: it is a bearer credential and it carries
    personal data. `verify` checks the receipt's hash of it; the organization holding the private
    store (§3) can produce the token to an auditor who asks.
@@ -277,8 +290,11 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    not an import.
 8. **The ledger is published.** Organization-level receipts — `policy.loaded`,
    `console.initialised`, `boundary.applied`, `peers.applied`, `settings.applied`, `key.rotated`,
-   `state.restored`, `set.imported` — are filed under the session id `ledger` and served like a
-   session bundle at
+   `state.restored`, `set.imported` — are filed in a ledger store **beside** the session stores,
+   not under the receipts root: the receipts index at `/.well-known/cohort-agent/receipts/` keeps
+   listing sessions only, newest first by `startedAt`, so `discoverSession` in
+   `apps/verify/src/verify/fetch.ts:188-207`, which takes the first entry, resolves the newest
+   session and never a ledger. The ledger is served like a session bundle at
    `/.well-known/cohort-agent/ledger/` (`manifest.json`, `spans/`, `signatures/`, `identity/`),
    unauthenticated, because "every change is a receipt" is a claim a peer must be able to check.
    They carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
@@ -296,12 +312,19 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    peer's console reading `/public/status` sees the new hash within one poll.
 2. **Apply closes what was agreed under the old set.** On `boundary.applied`, the node drops every
    `AdmittedExchangeStore` entry whose `policyHash` is not the new hash; on `peers.applied` that
-   revokes a hostname or a digest, the node drops that peer's entries and tells its gate
-   (`POST /internal/sessions/close`, loopback) to drop the gate sessions for that peer. The gate
-   gains the one loopback write it has, idempotent and bodyless beyond a hostname. A message that
-   then arrives on a closed agreement meets the path that already exists for "no agreement
-   matching the message": it is refused at the session layer before the boundary is consulted,
-   and the peer re-handshakes, where the normal stages produce the normal outcome. **No new
+   revokes a hostname or a digest, the node drops that peer's entries and lists the closed
+   sessions in the applied-trust document the gate **pulls** (§4.4) — the gate has no loopback
+   surface to write to: it binds `0.0.0.0` as the Ingress target (`apps/gate/src/main.ts:13`),
+   so any route on it is public, and a close endpoint there would be a primitive for dropping
+   another peer's sessions. A message that then arrives on a closed agreement meets the path that
+   already exists for "no agreement matching the message": it is refused at the session layer
+   before the boundary is consulted, and the peer re-handshakes, where the normal stages produce
+   the normal outcome. **The requester's own run in flight is closed by the egress gateway**:
+   `evaluateEgress` reads the admitted session's scope, not the live engine, so the gateway gains
+   one check before any message leaves — the admitted session's `policyHash` must equal the
+   engine's hash in force — and a mismatch is a refused `egress.message` receipt with
+   `refusal: boundary.changed`, which is what stops a requester's run that was admitted under
+   the old set. **No new
    outcome and no new stage**: a revoked approval is BLOCKED at `attestation.digest` on the next
    handshake, a changed boundary is whatever Cedar now says. One new receipt, `session.closed`,
    with `reason: boundary.changed | approval.revoked | operator.stopped` and the agreement's
@@ -312,11 +335,16 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    complete one would (`packages/psi/README.md`), so stopping early is safe.
 4. **Approvals and revocations on the responder side.** The gate reads the applied trust, not the
    mounted pack: `TrustStore` gains `replace(trust)` and the gate fetches
-   `GET /internal/trust/applied` from the node over loopback at start and whenever the node tells
-   it the generation moved (the same loopback call as 4.2 carries the generation). Until the first
-   successful fetch the gate serves from the mounted pack, which is generation 0 and therefore
-   never wider than what was applied — a gate that cannot reach its node fails closed to the
-   officer's original list, never open.
+   `GET /internal/trust/applied` from the node over loopback — the direction the gate already
+   calls in (`NodeClient`) — on every hello and on every `/a2a` request, cached for one second
+   and revalidated by the document's `generation`. The document carries the applied trust, its
+   signature, the generation, and the sessions closed since the previous generation (peer
+   hostnames and exchange hashes), so the gate drops those sessions on its next read; nothing is
+   pushed to the gate and the gate gains no new route. Until the first successful fetch the gate
+   serves from the mounted pack, which is generation 0 and therefore never wider than what was
+   applied; if the node is unreachable the gate keeps the last document it read for at most the
+   gate session lifetime and then refuses — a gate that cannot reach its node fails closed to
+   the officer's original list, never open.
 
 ### 5. Sessions, agent settings, data sources, organization settings, key rotation
 
@@ -324,10 +352,19 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    parameters — criteria, attribute classes, which peers to ask, the output kinds requested — and
    the node mints the session id `s-<ulid>`, writes `sessions/<id>.json` signed by the signing key,
    emits `session.started` with the parameters' hash and the operator's subject hash, and runs the
-   opening act with them. The id travels to responders in a new `HandshakeHello.sessionId` field
-   so every participant files its receipts under the requester's id, which is what `verify --from`
-   merges by (ADR-006 item 5). The listing constant `COHORT_SESSION_ID` stays as the id of the
-   bootstrap opening act, so the recording flow is unchanged. `POST …/sessions/<id>/stop` closes
+   opening act with them. The id travels to responders in a new optional
+   `HandshakeHello.requesterSessionId` field — named apart from the gate-minted `sessionId` that
+   `handshakeDecisionSchema` already carries — so every participant files its receipts under the
+   requester's id, which is what `verify --from` merges by (ADR-006 item 5). The responder
+   validates it against `^s-[0-9A-HJKMNP-TV-Z]{26}$`, records it on the gate session together
+   with the caller's hostname, and refuses an id already in use for another caller; it is
+   caller-chosen by design and travels inside the pinned TLS channel, but it is **outside** the
+   `HandshakeProve` JWS, whose binding covers `{nonce, calleeHost, callerHost, exchangeHash}`.
+   Adding it to the binding changes the proof for every `0.1.8` responder, so that is a
+   protocol bump to be made once all five organizations run `0.2.0` (Q23). `verify --from` keeps
+   the no-argument form for the newest session and takes `--session <id>` for an older one; the
+   console's verify reader always passes the id. The listing constant `COHORT_SESSION_ID` stays
+   as the id of the bootstrap opening act, so the recording flow is unchanged. `POST …/sessions/<id>/stop` closes
    the agreements (4.2) and emits `session.stopped`; re-run is a new session with the same
    parameters. The sessions list stops being one row.
 2. **Agent settings.** The model endpoint, its pinned root and approved digest stay a trust
@@ -538,8 +575,16 @@ status page already carries the hashes a peer needs.
   `identity.json` gains `keys.signing` and `keys.retiredSigning[]`; the schema in
   `packages/schemas/src/handshake.ts` is extended, not replaced, and version stays `'1'` because
   the additions are optional for a node whose pack names no provider.
-- `HandshakeHello` gains an optional `sessionId`; a responder that receives none, or a `0.1.8`
-  gate that drops it, files under its configured id as today.
+- `HandshakeHello` gains an optional `requesterSessionId`; a responder that receives none, or a
+  `0.1.8` gate that drops it, files under its configured id as today. The proof binding is
+  unchanged until the Q23 bump.
+- The receipt recorder is a boot-time singleton built from one `config.sessionId`
+  (`apps/node/src/receipts/receipts.module.ts`); console-started sessions and the ledger store
+  make it per-session and created on demand, which touches every span site. SUP-1380 and
+  SUP-1382 are sized for that refactor, and `verify` gains `--session <id>`.
+- The egress gateway gains the live-hash check of §4.2; `evaluateEgress` reads the engine's hash
+  in force beside the admitted scope.
+- The three places that announce the policy signer read the set in force's signer kid (§2.5).
 - The console cannot pin a cloud root: `policy pin-root` stays a CLI step because the quote
   verifier is BUSL-1.1 code confined to `apps/verify`. Approving a peer in a cloud with no pinned
   root is: run `pin-root` on an operator's machine, import the pinned-root document through
@@ -555,11 +600,12 @@ status page already carries the hashes a peer needs.
 - The pack schema (`packages/schemas/src/policy-set.ts`) gains `trust.identityProvider` (optional)
   and `credentials.stateKey` (required when `identityProvider` is present) and
   `credentials.oidcClientSecret` (optional); `tools/make-pack.mjs` writes them.
-- `TrustStore` gains `replace()`; the gate gains `GET /internal/trust/applied` as a reader and
-  `POST /internal/sessions/close` as its one loopback write.
-- `packages/boundary` gains `boundaryOf(slots)`, the inverse of `boundarySlotsOf`, with a
-  round-trip property test: `boundarySlotsOf(boundaryOf(slots)) == slots` and the meaning hash of
-  the committed sets is reproduced from their own slots.
+- `TrustStore` gains `replace()`; the gate pulls `GET /internal/trust/applied` and gains no
+  route.
+- `packages/boundary` gains `boundaryOf(slots, summaries)`, the inverse of `boundarySlotsOf`, with
+  a round-trip property test: `boundarySlotsOf(boundaryOf(slots, summaries)) == slots` and the
+  meaning hash of each committed set is reproduced from its own slots and its own summaries,
+  which is what catches a compiler that re-authors an officer's line.
 - The Developer issues are cut against the contract in the appendix: SUP-1379 (§1, §6 token
   rows), SUP-1380 (§2, §3, §4.1–4.2), SUP-1381 (§4.4, §5 peers), SUP-1382 (§5). SUP-1378
   delivers the realm contract in §1.3's defaults and the evidence facts §6 needs. SUP-1377
@@ -576,6 +622,7 @@ status page already carries the hashes a peer needs.
 | Q17 | Realm backup and restore procedure, and whether a restore keeps the realm's signing keys. Preliminary answer (DevOps, 2026-12-31): the keys live in the realm database, a PostgreSQL dump-and-restore keeps them, a partial JSON export does not; to be tested on the stand | DevOps (SUP-1378) | stage 3 |
 | Q18 | Storage classes the recording clouds offer and what backs them, whether 1 Gi binds, and that a bound claim's cluster-filled fields do not move the snapshot (clinical-documentation suggests not; unmeasured for this listing). Goes into the `0.2.0` measurement | DevOps with Developer (SUP-1384) | SUP-1384 |
 | Q22 | NeMo Guardrails: the library version to pin, the sidecar image and its resource floor, and the custom LLM provider that calls back to the node's loopback relay (§8) | Developer, new stage-2 issue | stage 2 |
+| Q23 | Handshake protocol bump that binds `requesterSessionId` into the `HandshakeProve` JWS, once every organization runs `0.2.0` | CTO with Developer | stage 3 |
 | Q19 | The compiler from slots to Cedar: the five committed policy shapes round-trip; whether a set an officer hand-wrote outside those shapes is editable in the console at all (proposal: shown read-only with "edit the files and re-sign", never silently rewritten) | Developer (SUP-1380), Design Engineer (SUP-1377) | SUP-1380 start |
 | Q20 | Four-eyes approval as a setting: schema and flow, deferred past stage 2 | CTO | after SUP-1383 |
 | Q21 | Platform sealing for the state key (node-local attestation API), which would retire the deployer residual in §6 | CTO, platform roadmap | — |
@@ -594,13 +641,12 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `GET /internal/console/identity-provider` | public (loopback) | `identityProviderSchema {issuer, clientId, roleClaim, roles, evidence?}` | — |
 | `GET /internal/console/whoami` | any | `whoamiSchema {subjectHash, role, displayName?, authTime, expiresAt}` | — |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` + `generation`, `appliedBy?`, `history[]` | — |
-| `POST /internal/console/boundary/apply` | officer | `boundaryApplySchema {slots: BoundaryChangeRequest, basePolicyHash, reason}` → 200 `boundaryAppliedSchema {generation, policyHash, previousHash, receiptSpanId}` | `applied/<g>/`, `boundary.applied` |
+| `POST /internal/console/boundary/apply` | officer | `boundaryApplySchema {slots: BoundarySlots (whole set), summaries: Record<policyId, string>, basePolicyHash, reason}` — no actor field; → 200 `boundaryAppliedSchema {generation, policyHash, previousHash, receiptSpanId}` | `applied/<g>/`, `boundary.applied` |
 | `POST /internal/console/boundary/proposals` | operator | unchanged; kept for a node without a provider | in-memory, as today |
 | `GET /internal/console/peers` | viewer | `consolePeersSchema` + `generation` | — |
 | `POST /internal/console/peers/inspect` | officer | `{hostname}` → `peerInspectionSchema` — the four checks' verdicts over a pinned channel, the observed digest, the identity document; nothing applied | `handshake.peer.*` spans as for any verification |
 | `POST /internal/console/peers/apply` | officer | `peersApplySchema {baseGeneration, add?: PackPeer, approve?: ApprovedDigest, revoke?: {hostname, digest?}, reason}` → `{generation, receiptSpanId}` | `trust/<g>.json`, `peers.applied`; closes sessions on revoke |
-| `GET /internal/trust/applied` | gate (loopback) | `appliedTrustSchema {generation, trust, signature}` | — |
-| `POST /internal/sessions/close` (gate) | node (loopback) | `{hostname?, exchangeHash?, generation}` | — |
+| `GET /internal/trust/applied` | gate (loopback, pulled on every hello and `/a2a` request, 1 s cache) | `appliedTrustSchema {generation, trust, signature, closed: [{hostname, exchangeHash?, reason, sinceGeneration}]}` | — |
 | `GET /internal/console/sessions` | viewer | `sessionListSchema`, many rows | — |
 | `POST /internal/console/sessions` | operator | `sessionStartSchema` + `parameters {criteria, attributeClasses, peers[], outputKinds[]}` → `{sessionId}` | `sessions/<id>.json`, `session.started` |
 | `POST /internal/console/sessions/<id>/stop` | operator | — | `session.stopped`, `session.closed` per agreement |
