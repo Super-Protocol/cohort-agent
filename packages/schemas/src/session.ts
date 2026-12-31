@@ -499,10 +499,46 @@ export const approvedPeerSchema = z
 export const publicNodeStatusSchema = z
   .object({
     version: z.literal('1'),
-    /** `cohort.session_id`. */
+    /**
+     * `cohort.session_id` — the session **in force**, which this whole document is
+     * about (ADR-010 §5.1).
+     *
+     * One node now holds several sessions, and this is one document: a board draws
+     * a card per organization, not per session. The one in force is the newest
+     * session this node has written a receipt in — the session its operator just
+     * started, or the one whose hello most recently arrived — and on a deployment
+     * whose console nobody has touched it is the bootstrap session, which is the
+     * only store there is. Which sessions there are at all is `sessions` below.
+     */
     sessionId: z.string().min(1),
-    /** Session start, from the receipt store of this session. */
+    /** Session start, from the receipt store of the session in force. */
     startedAt: z.iso.datetime(),
+    /**
+     * Every session this node currently holds a receipt store for, newest first
+     * (ADR-010 §5.1).
+     *
+     * A node outlives a session since an operator can start one from the console
+     * and a responder files under the requester's id, so the two fields above are
+     * the session in force and this is every one of them. It carries ids and
+     * windows and nothing else: which organizations a session reached and what it
+     * produced are on the fields above for this node's own, and a peer reads the
+     * rest of a session out of the published bundle.
+     *
+     * Optional, so a `0.1.8` reader of this document is unaffected and a node that
+     * holds only its bootstrap session may leave it off.
+     */
+    sessions: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            startedAt: z.iso.datetime(),
+            /** When an operator stopped it; absent while it is open. */
+            stoppedAt: z.iso.datetime().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     /** The node's clock when it answered, so the board's UTC time comes from a node. */
     observedAt: z.iso.datetime(),
     identity: nodeIdentityViewSchema,

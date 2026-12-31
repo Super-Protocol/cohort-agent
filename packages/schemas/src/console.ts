@@ -6,6 +6,7 @@ import {
   evidenceDigestSchema,
   hostnameSchema,
   keyIdSchema,
+  sessionIdSchema,
   sha256Schema,
   tokenSchema,
 } from './common.js';
@@ -203,16 +204,31 @@ export const sessionSummarySchema = z
      * instead would be a window this node measured and did not observe.
      */
     endedAt: z.iso.datetime().optional(),
+    /**
+     * The hash of the parameters this session was started with (ADR-010 §5.1).
+     *
+     * Present on a session an operator started from the console, which is the only
+     * kind that has parameters of its own: the bootstrap act runs the signed brief,
+     * and a session this node learned about from a caller's hello is the *caller's*
+     * — its parameters are a document that node signed, not this one.
+     */
+    parametersHash: sha256Schema.optional(),
+    /** When an operator stopped it. Absent on a session nobody stopped. */
+    stoppedAt: z.iso.datetime().optional(),
   })
   .strict();
 
 /**
  * The sessions this node holds.
  *
- * One process is one session (`COHORT_SESSION_ID`), so this is a list of one
- * today and is a list anyway: the receipt store is keyed by session, the console
- * is a document rather than a live board, and a surface built around a single row
- * would have to be rebuilt the first time a node outlives a session.
+ * Many rows since ADR-010 §5.1: an operator starts sessions from the console and
+ * a responder files under the requester's id, so one node holds a receipt store
+ * per session and each row is what *this* node knows about one of them — who took
+ * part as far as it saw, how its own handshakes went, what crossed its own
+ * boundary. A row about a session another organization started is this node's half
+ * of it and says nothing about the other halves.
+ *
+ * Newest first, which is the order the receipts index serves them in.
  *
  * The `verdict` column of the sessions list is deliberately not here. A verdict is
  * what `verify` concluded over a bundle, and `verify` is a reader of the published
@@ -1211,19 +1227,125 @@ export const peerInspectionSchema = z
 /* --------------------------------------------------------------- console: sessions */
 
 /**
- * Start a session: the one console write that changes something now.
+ * One criterion of a session's question.
  *
- * It is a write the node already had — the opening act of `CohortDriverService`,
- * which handshakes each organization the signed study brief addresses and sends it
- * the criteria. There is nothing to parameterise: whom to ask is the brief's, where
- * they are is the pack's, and what may be asked is the boundary's. A body that
- * named any of them would be a caller choosing what the officer signed.
+ * The same shape the study brief carries, and deliberately the same declaration:
+ * the criteria an operator starts a session with are the brief's criteria, edited
+ * or not, and `CohortCriteria` is a rewriting of them (`study-brief.ts` parses a
+ * brief with this schema). Two declarations of what a criterion is would be two
+ * answers to what the closed vocabulary admits.
+ */
+export const sessionCriterionSchema = z
+  .object({
+    id: tokenSchema,
+    op: z.enum(['eq', 'in', 'gte', 'lte', 'between']),
+    value: z.union([
+      tokenSchema,
+      z.array(tokenSchema).min(1),
+      z.object({ low: z.number(), high: z.number() }).strict(),
+    ]),
+  })
+  .strict();
+
+/**
+ * The parameters a session is started with (ADR-010 §5.1).
+ *
+ * **A session is signed state, and this is the state.** The node mints
+ * `s-<ulid>`, writes these parameters into `sessions/<id>.json` signed by the
+ * organization signing key, records their hash on `session.started`, and runs the
+ * opening act with *them* rather than with the brief verbatim — so a reader of the
+ * bundle can see what was asked, and a second run of the same study is a second
+ * session with parameters of its own.
+ *
+ * What is **not** here is as deliberate as what is: where a peer is, which digests
+ * are approved for it, what may be asked at all, and the dataset the question is
+ * about are the officer-signed pack's and the boundary's. Every parameter below is
+ * checked against them before anything is minted, and one the signed set makes
+ * uncheckable is a 422 naming the field — an attribute class the entity set does
+ * not declare, an output kind no permit policy names, a peer the pack does not.
+ *
+ * `minSampleSize` and `roundingWidth` are the brief's and are not parameters
+ * either: they are the floor the boundary tests and the width a result is rounded
+ * to, and an operator who could lower either on the way in would be an operator
+ * editing the boundary from the session screen.
+ *
+ * One `outputKind` and not a list, because one exchange proposes one
+ * (`exchangeProposalSchema`): a session that asked for two kinds would be two
+ * exchanges per peer, which is two sessions.
+ */
+export const sessionParametersSchema = z
+  .object({
+    /** Whom to ask, by the name the signed pack knows them under. */
+    peerOrganizations: z.array(tokenSchema).min(1),
+    /** The classes the question is about; every one of them declared in the signed entity set. */
+    attributeClasses: z.array(tokenSchema).min(1),
+    outputKind: z.enum(['aggregate', 'range', 'psi-cardinality']),
+    criteria: z.array(sessionCriterionSchema).min(1),
+  })
+  .strict();
+
+/**
+ * Start a session (ADR-010 §5.1).
+ *
+ * `parameters` is optional, and its absence means the brief's own: a deployment
+ * whose console nobody has edited starts the session the signed brief describes,
+ * which is the act the node runs at bootstrap. What it does not mean is "no
+ * parameters" — the brief's are written into the signed document and hashed onto
+ * the receipt either way, so every session says what it was run with.
+ *
+ * `requestedBy` is kept for the client that already sends it and is not what the
+ * receipt records: who started a session is the token's subject, as an opaque
+ * hash, and never a name a body carried (§1.4, §2.3).
  */
 export const sessionStartRequestSchema = z
   .object({
     requestedBy: z.string().min(1).max(200),
+    parameters: sessionParametersSchema.optional(),
   })
   .strict();
+
+/**
+ * A session as this node signed it: the state, and the signature over it.
+ *
+ * Written into the session's own bundle as `sessions/<id>.json`, where a reader
+ * who fetched the bundle can check it against the signing key `identity.json`
+ * publishes — the same shape, and the same verification routine, as the settings
+ * document and the applied policy set beside it (§2.2).
+ *
+ * A deployment whose pack names no identity provider holds no signing key and so
+ * writes no document: it applies nothing, and an unsigned file in that place would
+ * be a claim with nothing behind it. The session still runs, still mints an id and
+ * still records `session.started` with the parameters' hash, which is what keeps
+ * the recording stand valid (§7.4).
+ */
+export const sessionDocumentSchema = z
+  .object({
+    version: z.literal('1'),
+    /** `s-<ulid>`, minted by this node; also the receipt store this session files in. */
+    sessionId: sessionIdSchema,
+    organization: tokenSchema,
+    startedAt: z.iso.datetime(),
+    parameters: sessionParametersSchema,
+    /** `sha256/<base64url>` over the canonical form of `parameters`, as `session.started` carries it. */
+    parametersHash: sha256Schema,
+    /** The meaning hash in force when the session started. */
+    policyHash: sha256Schema,
+    /** The generation of this organization's applied state at that moment. */
+    generation: z.int().min(0),
+    /**
+     * Who started it, as `sha256(iss + "|" + sub)` and never a name (§2.3).
+     *
+     * Absent on a node with no identity provider, where there is nobody to
+     * authenticate and the console enforces nothing.
+     */
+    startedBy: sha256Schema.optional(),
+    /** The signing key this document is signed with. */
+    signerKid: keyIdSchema,
+  })
+  .strict();
+
+/** A session document with the signing key's signature over its canonical form. */
+export const signedSessionSchema = z.object({ session: sessionDocumentSchema, signature: z.string().min(1) }).strict();
 
 /**
  * What starting a session answers with.
@@ -1233,15 +1355,61 @@ export const sessionStartRequestSchema = z
  * and the console reads the result off the receipt stream rather than off this
  * response. `accepted: false` is this deployment having nothing to ask — a node
  * with no study brief is not a node that failed.
+ *
+ * `sessionId` is the id this start minted and the store its receipts are filed in.
+ * On a refusal it is the bootstrap session's, because nothing was minted: a
+ * response naming an id no store exists under would be an id a reader cannot
+ * fetch.
  */
 export const sessionStartSchema = z
   .object({
     accepted: z.boolean(),
     sessionId: z.string().min(1),
-    /** The organizations the brief addresses, by display name. */
+    /** The organizations this session asks, by display name. */
     asking: z.array(z.string().min(1)),
+    /** The hash of the parameters this session was started with. Absent on a refusal. */
+    parametersHash: sha256Schema.optional(),
     /** Why nothing was started. Absent when something was. */
     reason: z.enum(['no-study-brief', 'already-running']).optional(),
+  })
+  .strict();
+
+/**
+ * What stopping a session answers with (ADR-010 §5.1, §4.2).
+ *
+ * The agreements this node held for the session are gone by the time this answers
+ * — not revoked, which is neither an outcome nor a stage: they stop existing, and
+ * a message that arrives on one afterwards meets the path that already exists for
+ * "no agreement matching the message", where the peer re-handshakes. Each one is a
+ * `session.closed` receipt with `reason: operator.stopped`, and the session itself
+ * is a `session.stopped`.
+ *
+ * A re-run is a new session with parameters of its own; nothing here reopens one.
+ */
+export const sessionStoppedSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    stoppedAt: z.iso.datetime(),
+    /**
+     * How many agreements this closed, and how many runs it stopped half-way.
+     *
+     * `gateSessions` and not `sessions`, beside a `sessionId` that means the other
+     * thing entirely: an agreement binds a **gate** session on its first message
+     * (`AdmittedSession`, 15 minutes), while the id above is the cohort session a
+     * reader merges a bundle by. `BoundaryApplied.closed.sessions` counts the same
+     * gate sessions under the shorter name and keeps it — nothing named `sessionId`
+     * sits beside it there, and renaming a published field is a change of its own
+     * (CTO review of SUP-1403).
+     */
+    closed: z.object({ agreements: z.int().min(0), gateSessions: z.int().min(0) }).strict(),
+    /**
+     * The `session.stopped` this call wrote.
+     *
+     * Absent on a second stop of the same session, which closes nothing and writes
+     * nothing: the stop that happened is the one with the receipt, and a second
+     * span would make the session's rail read as two ends to one session.
+     */
+    receiptSpanId: z.string().min(1).max(64).optional(),
   })
   .strict();
 
@@ -1258,6 +1426,10 @@ export type ConsolePeer = z.infer<typeof consolePeerSchema>;
 export type PeerApprovalProposal = z.infer<typeof peerApprovalProposalSchema>;
 export type PeerApprovalChangeRequest = z.infer<typeof peerApprovalChangeRequestSchema>;
 export type ConsolePeers = z.infer<typeof consolePeersSchema>;
+export type SessionCriterion = z.infer<typeof sessionCriterionSchema>;
+export type SessionParameters = z.infer<typeof sessionParametersSchema>;
+export type SessionDocument = z.infer<typeof sessionDocumentSchema>;
+export type SignedSession = z.infer<typeof signedSessionSchema>;
 export type ConsolePackPeer = z.infer<typeof packPeerSchema>;
 export type ConsoleApprovedDigest = z.infer<typeof approvedDigestSchema>;
 export type PeerRevoke = z.infer<typeof peerRevokeSchema>;
@@ -1273,6 +1445,7 @@ export type PeerInspect = z.infer<typeof peerInspectSchema>;
 export type PeerInspection = z.infer<typeof peerInspectionSchema>;
 export type SessionStartRequest = z.infer<typeof sessionStartRequestSchema>;
 export type SessionStart = z.infer<typeof sessionStartSchema>;
+export type SessionStopped = z.infer<typeof sessionStoppedSchema>;
 
 /* ------------------------------------------------- console: identity and roles */
 

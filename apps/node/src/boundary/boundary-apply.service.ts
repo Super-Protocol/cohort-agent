@@ -24,7 +24,7 @@ import type {
 import { boundaryAppliedSchema, boundaryPreviewedSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
-import type { ConsoleActor } from '../auth/console-actor.js';
+import { actorAttributes, type ConsoleActor } from '../auth/console-actor.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
@@ -231,7 +231,7 @@ export class BoundaryApplyService {
         'policy.signer_kid': set.signerKid,
         'change.generation': generation,
         'change.reason_hash': reasonHash,
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...actorAttributes(actor, this.#idpEvidenceDigest),
       },
     });
     await this.state.attachReceipt(generation, spanId);
@@ -399,25 +399,6 @@ interface BuiltGeneration {
  */
 function sessionsOf(closed: readonly { sessionId?: string }[]): number {
   return new Set(closed.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size;
-}
-
-/** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
-  return {
-    'actor.role': actor.role,
-    'actor.subject_hash': actor.subjectHash,
-    'actor.token_hash': actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
-    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
-    'idp.issuer': actor.issuer,
-    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
-    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
-    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
-  };
 }
 
 /** The same actor, as the durable record keeps them. */
