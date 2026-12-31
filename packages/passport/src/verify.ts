@@ -201,6 +201,58 @@ export async function verifyPassportChain(params: VerifyChainParams): Promise<Ch
   return { ok: true, chain: { links, root, leaf } };
 }
 
+/**
+ * The chain a later message declares, against the chain its receiver admitted at prove time
+ * (SUP-1401).
+ *
+ * A `LabRequest` carries `passportChain` — by architecture 5.1 the credential the data leg is
+ * driven under — and until this existed nothing on the receiving side read it: the caller, the
+ * exchange and the gate session were all checked against the agreement, and the one field that
+ * names a credential was taken on the message's word. A chain that is never compared is a
+ * declared binding that cannot be wrong, which is a fail-open on the message's integrity even
+ * where authorization is unaffected.
+ *
+ * No token is read, deliberately. The only chain an admitted exchange may be driven under is the
+ * one that was already verified against the issuers, the audience and the holder's key when it
+ * was presented (`verifyPassportChain`), so the question here is identity with that chain and not
+ * validity of another: re-verifying would be a second chance for a chain nobody admitted to pass.
+ *
+ * `undefined` when the declared chain is the admitted one — the shape the node's call sites read
+ * as "nothing to refuse". An admitted chain that is empty refuses everything, which is the
+ * fail-closed direction: a receiver that holds no chain for an exchange has nothing a message
+ * could match, and the same direction `request-basis` fails in on the sending side.
+ */
+export function declaredChainRefusal(
+  declared: readonly string[],
+  admitted: readonly string[],
+): PassportRefusal | undefined {
+  if (admitted.length === 0) {
+    return refuse(
+      'binding',
+      'passport.chain-not-admitted',
+      'this node holds no admitted chain for the exchange the message names',
+    );
+  }
+  if (declared.length !== admitted.length) {
+    return refuse(
+      'binding',
+      'passport.chain-not-admitted',
+      `the message declares ${declared.length} link(s) where ${admitted.length} were admitted`,
+    );
+  }
+  for (const [index, link] of declared.entries()) {
+    if (link !== admitted[index]) {
+      return refuse(
+        'binding',
+        'passport.chain-not-admitted',
+        'the message declares a chain this node admitted for no exchange of this caller',
+        index,
+      );
+    }
+  }
+  return undefined;
+}
+
 async function verifyLink(args: {
   token: string;
   index: number;

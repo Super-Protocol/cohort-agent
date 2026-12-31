@@ -212,6 +212,33 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
     expect(clinic.handshake.presentedChain(hash, labC.hostname)).toBeUndefined();
   });
 
+  /**
+   * And the other end of that credential: the laboratory holds the chain it admitted with the
+   * agreement, so the `LabRequest` that opened the leg was compared against it rather than taken
+   * on its own word (SUP-1401).
+   *
+   * In the committed arc the two agree, which is the point — this is the arc the comparison must
+   * not refuse. What it proves against real tokens is that the chain the requester presented and
+   * the chain the responder recorded are one document, so the comparison the unit cases make in
+   * both directions (`psi-session.service.spec.ts`) is made here over the real thing.
+   */
+  it('holds, on the laboratory, the very chain the Clinic presented to it, and refuses nothing', () => {
+    const hash = String(
+      laboratoryOutcomes().find((span) => span.attributes['peer.hostname'] === labA.hostname)?.attributes[
+        'exchange.hash'
+      ] ?? '',
+    );
+    const agreement = labA.admittedExchanges.live().find((entry) => entry.exchangeHash === hexDigest(hash));
+
+    expect(agreement?.passportChain).toEqual(clinic.handshake.presentedChain(hash, labA.hostname));
+    expect(agreement?.passportChain?.length).toBeGreaterThan(0);
+
+    // Nothing on the live leg was refused for its chain: the only `passport.verify` receipts Lab A
+    // wrote are the handshake's, and none of them says the chain was not the admitted one.
+    const reasons = labA.receipts.named(SPAN.passportVerify).map((span) => span.attributes['passport.reason']);
+    expect(reasons).not.toContain('passport.chain-not-admitted');
+  });
+
   it('computes the intersection the corpus was generated to contain', () => {
     const run = clinic.receipts.named(SPAN.psiRun).at(-1);
     expect(run?.attributes['psi.side']).toBe('client');

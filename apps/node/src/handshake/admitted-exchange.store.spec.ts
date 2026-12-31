@@ -24,6 +24,10 @@ function admit(
       hostname: args.callerHost,
       spiffeId: `spiffe://${args.callerHost}/cohort-agent/node/${'1'.repeat(12)}`,
       evidenceDigest: args.evidenceDigest ?? 'b'.repeat(64),
+      // The chain the caller presented with its `HandshakeProve`. Kept with the agreement, because
+      // a `LabRequest` on it declares the chain its data leg runs under and is held to this one
+      // (SUP-1401); what a revoke closes does not depend on it.
+      passportChain: [`leaf.addressed.to.${args.callerHost}`],
     } as unknown as AdmittedCaller,
     request: {
       context: {
