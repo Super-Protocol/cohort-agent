@@ -537,8 +537,15 @@ found by building it.
 5. **The outcome is read from the library's log, and `altered` from what the node saw.** A rail
    that stops a generation answers HTTP 200 with the configuration's refusal sentence, so only
    `activated_rails[].stop` tells a refusal from a completion; an answer with no log is an error of
-   the model step, never a conclusion. `altered` is decided by comparing the answer with the texts
-   the relay actually handed over, not by reading the log's `executed_actions` — those carry the
+   the model step, never a conclusion. `altered` is decided from what the node saw on **both** sides
+   of the pass, and not from the log: on the answer, by comparing it with the texts the relay
+   actually handed over; on the prompt, by whether any relay call during the pass carried exactly
+   the messages the node built. The second half is the one a configuration change could reach
+   quietly — a configuration without `passthrough`, or an input rail that edits rather than stops,
+   asks the model something the agent did not ask and the answer comes back intact, which without
+   the check reads as `passed` with a prompt hash nobody asked for (CTO pre-review, 2026-12-31).
+   "Any call" rather than "the only call", because an LLM-backed rail asks its judge question first
+   and the real question second. Neither half reads the log's `executed_actions` — those carry the
    text of everything the rails looked at, and the node reads three fields per rail
    (`type`, `name`, `stop`) and nothing else.
 6. **Two things the library does that a confidential deployment must not.** NeMo Guardrails 0.25.0

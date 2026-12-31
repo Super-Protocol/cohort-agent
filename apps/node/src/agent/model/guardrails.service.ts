@@ -63,8 +63,8 @@ export class GuardrailsService implements OnModuleInit {
   readonly #logger = new Logger(GuardrailsService.name);
   #facts: GuardrailsFacts | null = null;
   #archived: ArchivedGuardrails | null = null;
-  /** The completion currently in flight, and the texts the Router produced for it. */
-  #inFlight: { readonly call: RouterCall; readonly produced: string[] } | null = null;
+  /** The completion currently in flight: what the node asked for, and what came back. */
+  #inFlight: InFlightCompletion | null = null;
   /** The tail of the queue of completions waiting for the relay to be free. */
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -158,6 +158,13 @@ export class GuardrailsService implements OnModuleInit {
     if (inFlight === null) {
       throw new ModelUnavailableError('the model relay is open only while the node is waiting on a completion');
     }
+    // Whether *this* call is the one the node asked for. A rails configuration that
+    // rewrote the prompt — a configuration without `passthrough`, or an input rail
+    // that edits rather than stops — would otherwise have its rewrite recorded as
+    // `passed` with a prompt hash the agent never asked for. The node holds both
+    // sides, so it compares them rather than trusting the configuration to be the
+    // committed one (ADR-010 §8a item 5).
+    if (sameMessages(messages, inFlight.requested)) inFlight.asRequested = true;
     const text = await inFlight.call(messages);
     inFlight.produced.push(text);
     return text;
@@ -168,11 +175,11 @@ export class GuardrailsService implements OnModuleInit {
     messages: readonly GuardrailsMessage[],
     call: RouterCall,
   ): Promise<GuardrailsVerdict> {
-    const produced: string[] = [];
-    this.#inFlight = { call, produced };
+    const inFlight: InFlightCompletion = { call, requested: messages, produced: [], asRequested: false };
+    this.#inFlight = inFlight;
     try {
       const answer = await this.#ask(url, messages);
-      const verdict = verdictOf(answer, produced);
+      const verdict = verdictOf(answer, inFlight.produced, inFlight.asRequested);
       this.#facts = this.#facts === null ? null : { ...this.#facts, lastOutcome: verdict.outcome };
       return verdict;
     } finally {
@@ -216,20 +223,34 @@ export class GuardrailsService implements OnModuleInit {
 }
 
 /**
- * What a rails pass did, from the sidecar's log and from what the Router
- * produced for it.
+ * What a rails pass did, from the sidecar's log and from what the node observed
+ * on both sides of it.
  *
  * The log decides `blocked`: a rail that stopped the generation sets `stop`, and
  * the answer's text is then the configuration's refusal rather than a completion
  * — both arrive as HTTP 200, so nothing else tells them apart.
  *
- * What the node itself observed decides `altered`: the texts the Router produced
- * during this completion are known here exactly, because the relay collected
- * them. An answer that is none of them is an answer an output rail rewrote. This
- * is deliberately not read out of the library's log, which would mean reading the
- * executed actions — and those carry the text of everything the rails looked at.
+ * `altered` is decided by the node and not by the log, in both directions:
+ *
+ *  - **The prompt.** `asRequested` is whether any relay call during this pass
+ *    carried exactly the messages the node built. A rails configuration that
+ *    rewrote the prompt did not ask the model what the agent asked, and a receipt
+ *    that called that `passed` would name a prompt hash the agent never asked
+ *    for. Phrased as "any call", because an LLM-backed rail asks its judge
+ *    question first and the real question second.
+ *  - **The completion.** The texts the Router produced during this pass are known
+ *    here exactly, because the relay collected them; an answer that is none of
+ *    them is an answer an output rail rewrote.
+ *
+ * Neither is read out of the library's log, which would mean reading the executed
+ * actions — and those carry the text of everything the rails looked at.
  */
-export function verdictOf(answer: unknown, produced: readonly string[]): GuardrailsVerdict {
+export function verdictOf(
+  answer: unknown,
+  produced: readonly string[],
+  /** Whether the model was asked what the node asked for. `false` where no call was made. */
+  asRequested: boolean,
+): GuardrailsVerdict {
   const parsed = guardrailsAnswerSchema.safeParse(answer);
   if (!parsed.success) {
     throw new ModelUnavailableError(
@@ -248,10 +269,36 @@ export function verdictOf(answer: unknown, produced: readonly string[]): Guardra
     // the model, and an answer the model never produced is not a completion.
     return { outcome: 'blocked', inputRails, outputRails, text: null };
   }
-  if (!produced.includes(text)) {
+  if (!asRequested || !produced.includes(text)) {
     return { outcome: 'altered', inputRails, outputRails, text };
   }
   return { outcome: 'passed', inputRails, outputRails, text };
+}
+
+/**
+ * The completion the relay is open for.
+ *
+ * `asRequested` is the one mutable field and the relay is the only writer: it is
+ * set the moment a call carries the messages the node built, and read once the
+ * pass is over. Mutable rather than derived, because the relay sees each call as
+ * it happens and the alternative — keeping every relayed prompt to compare
+ * afterwards — would hold note text in this service for the length of a pass.
+ */
+interface InFlightCompletion {
+  readonly call: RouterCall;
+  /** The messages the node built for this completion, as it sent them to the sidecar. */
+  readonly requested: readonly GuardrailsMessage[];
+  /** What the Router produced, in order, for every call the rails made. */
+  readonly produced: string[];
+  asRequested: boolean;
+}
+
+/** Whether two message lists are the same prompt: same roles, same text, same order. */
+function sameMessages(left: readonly GuardrailsMessage[], right: readonly GuardrailsMessage[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((message, index) => message.role === right[index]?.role && message.content === right[index]?.content)
+  );
 }
 
 /**

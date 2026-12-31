@@ -411,6 +411,13 @@ carrying a direct identifier: local, deterministic, and costing no second model
 call. A deployment whose pack signs no rails runs none and says so — the facts are
 `null`, no chip appears, and `verify` states that the bundle names no rails.
 
+The node decides the outcome from both sides of the pass and not from the
+library's log: a completion counts as `passed` only when some call to the relay
+carried exactly the messages the node built *and* the answer is one the Router
+produced. A rails configuration that rewrote the prompt, or an output rail that
+rewrote the answer, is `altered` — the span then still names a real prompt hash
+and a real completion hash, and says that they are not what was asked.
+
 **What a run records.** `agent.model.call` carries `guardrails.version`,
 `guardrails.config_hash`, `guardrails.input_rails`, `guardrails.output_rails` and
 `guardrails.outcome: passed | blocked | altered` — ids, a hash and an enum, and

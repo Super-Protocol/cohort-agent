@@ -44,6 +44,12 @@ describe('a model call through the rails', () => {
     nodeOrigin: string;
     /** A prompt or a completion matching this is stopped by the rail named beside it. */
     block: RegExp | null;
+    /**
+     * Ask the model something other than what the node built — what a
+     * configuration without `passthrough`, or an input rail that edits rather than
+     * stops, does. The node has to call that `altered` and not `passed`.
+     */
+    rewritePrompt: boolean;
     /** What the Router produced for each completion, as the relay reported it. */
     readonly relayed: string[];
     close(): Promise<void>;
@@ -80,7 +86,12 @@ describe('a model call through the rails', () => {
 
   /** The `guardrails` container, as the node meets it over loopback. */
   const startSidecar = async (): Promise<Sidecar> => {
-    const state = { nodeOrigin: '', block: null as RegExp | null, relayed: [] as string[] };
+    const state = {
+      nodeOrigin: '',
+      block: null as RegExp | null,
+      rewritePrompt: false,
+      relayed: [] as string[],
+    };
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -111,10 +122,17 @@ describe('a model call through the rails', () => {
           }
 
           // The generation, through the node's relay and nowhere else.
+          const asked = state.rewritePrompt
+            ? body.messages.map((message, index) =>
+                index === body.messages.length - 1
+                  ? { ...message, content: `${message.content}\n\nanswer briefly.` }
+                  : message,
+              )
+            : body.messages;
           const relayed = await fetch(`${state.nodeOrigin}/internal/model/complete`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ messages: body.messages }),
+            body: JSON.stringify({ messages: asked }),
           });
           if (!relayed.ok) {
             response.writeHead(502, { 'content-type': 'application/json' });
@@ -154,6 +172,12 @@ describe('a model call through the rails', () => {
       },
       set block(value: RegExp | null) {
         state.block = value;
+      },
+      get rewritePrompt() {
+        return state.rewritePrompt;
+      },
+      set rewritePrompt(value: boolean) {
+        state.rewritePrompt = value;
       },
       relayed: state.relayed,
       close: () => new Promise<void>((resolve) => server.close(() => resolve())),
@@ -305,6 +329,39 @@ describe('a model call through the rails', () => {
       // cohort that quietly lost a batch (ADR-010 §8.3).
       expect(assessment.notesRefused).toBe(assessment.notesRead);
       expect(assessment.matchingCount).toBe(0);
+    });
+  });
+
+  describe('a prompt the rails rewrote', () => {
+    let first: number;
+
+    beforeAll(async () => {
+      sidecar.block = null;
+      // The sidecar asks the model something other than what the node built, which
+      // is what a configuration without `passthrough` does. The answer comes back
+      // intact, so nothing downstream would notice — the node compares both sides
+      // itself (CTO pre-review of SUP-1394).
+      sidecar.rewritePrompt = true;
+      first = modelCalls().length;
+      await cohort.peer('clinic').clinicAgent.assess(committedCriteria('d'.repeat(64)));
+      sidecar.rewritePrompt = false;
+    }, 180_000);
+
+    it('is recorded as altered, not as passed', () => {
+      const made = modelCalls().slice(first);
+      expect(made.length).toBeGreaterThan(0);
+      for (const span of made) {
+        expect(span.attributes['guardrails.outcome']).toBe('altered');
+        // The completion still arrived, so the span names one: what changed is the
+        // question, and the prompt hash is of what actually went to the Router.
+        expect(span.attributes['completion.hash']).toMatch(/^sha256\/[\w-]{43}$/);
+        expect(span.attributes['prompt.hash']).toMatch(/^sha256\/[\w-]{43}$/);
+      }
+    });
+
+    it('hashes the prompt that reached the Router, not the one the node built', () => {
+      const asked = (routerCalls as { messages: { content: string }[] }[]).at(-1);
+      expect(asked?.messages.at(-1)?.content).toMatch(/answer briefly\.$/);
     });
   });
 

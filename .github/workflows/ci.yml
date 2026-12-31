@@ -137,13 +137,12 @@ jobs:
           # requirements file pins, because that version also travels in every
           # signed pack (`trust.model.guardrails.version`) and a bump in one place
           # and not the other is a node that refuses to start (ADR-010 §8.2).
+          # One line, and not a `>-` block like the two below it: folding joins the
+          # lines with a space, which `sh -c` does not mind and `python -c` dies on
+          # — the program then begins with a space and raises `IndentationError`
+          # before it imports anything (CTO pre-review of SUP-1394).
           - app: guardrails
-            smoke: >-
-              python -c "
-              import nemoguardrails, cohort_guardrails;
-              print('nemoguardrails', nemoguardrails.__version__);
-              assert cohort_guardrails.PROVIDER_NAME == 'cohort_node_relay'
-              "
+            smoke: python -c "import nemoguardrails, cohort_guardrails; print('nemoguardrails', nemoguardrails.__version__); assert cohort_guardrails.PROVIDER_NAME == 'cohort_node_relay'"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

@@ -160,6 +160,7 @@ describe('what the node reads out of the sidecar’s answer', () => {
         { type: 'output', name: 'regex check output', stop: false },
       ]),
       ['{"findings":[]}'],
+      true,
     );
     expect(verdict).toEqual({
       outcome: 'passed',
@@ -178,6 +179,7 @@ describe('what the node reads out of the sidecar’s answer', () => {
     const verdict = verdictOf(
       answer("I'm sorry, I can't respond to that.", [{ type: 'input', name: 'regex check input', stop: true }]),
       [],
+      false,
     );
     expect(verdict.outcome).toBe('blocked');
     expect(verdict.inputRails).toEqual(['regex check input']);
@@ -187,15 +189,39 @@ describe('what the node reads out of the sidecar’s answer', () => {
 
   /** An answer the model never produced is not a completion, stop flag or not. */
   it('is `blocked` when the rails answered without reaching the model', () => {
-    expect(verdictOf(answer('a predefined answer', []), []).outcome).toBe('blocked');
+    expect(verdictOf(answer('a predefined answer', []), [], false).outcome).toBe('blocked');
   });
 
   it('is `altered` when the answer is not the text the Router produced', () => {
-    const verdict = verdictOf(answer('[redacted]', [{ type: 'output', name: 'regex check output', stop: false }]), [
-      '{"findings":[{"noteId":"n-1"}]}',
-    ]);
+    const verdict = verdictOf(
+      answer('[redacted]', [{ type: 'output', name: 'regex check output', stop: false }]),
+      ['{"findings":[{"noteId":"n-1"}]}'],
+      true,
+    );
     expect(verdict.outcome).toBe('altered');
     expect(verdict.text).toBe('[redacted]');
+  });
+
+  /**
+   * The other half of `altered`, and the one a configuration change could reach
+   * without anybody noticing: the rails asked the model something other than what
+   * the node built — a configuration without `passthrough`, or an input rail that
+   * edits rather than stops. The answer then comes back intact and would read as
+   * `passed` with a prompt hash the agent never asked for, so the outcome has to
+   * come from what the node saw on *both* sides (CTO pre-review of SUP-1394).
+   */
+  it('is `altered` when the model was asked something other than what the node built', () => {
+    const verdict = verdictOf(
+      answer('{"findings":[]}', [
+        { type: 'input', name: 'regex check input', stop: false },
+        { type: 'output', name: 'regex check output', stop: false },
+      ]),
+      ['{"findings":[]}'],
+      false,
+    );
+    expect(verdict.outcome).toBe('altered');
+    // The completion is still the one that came back: what changed is the question.
+    expect(verdict.text).toBe('{"findings":[]}');
   });
 
   /**
@@ -205,8 +231,8 @@ describe('what the node reads out of the sidecar’s answer', () => {
    * conclusion (ADR-010 §8.1).
    */
   it('refuses an answer that carries no rails log', () => {
-    expect(() => verdictOf({ choices: [{ message: { content: 'x' } }] }, ['x'])).toThrow(ModelUnavailableError);
-    expect(() => verdictOf({ choices: [{ message: { content: 'x' } }] }, ['x'])).toThrow(/without the rails log/);
+    expect(() => verdictOf({ choices: [{ message: { content: 'x' } }] }, ['x'], true)).toThrow(ModelUnavailableError);
+    expect(() => verdictOf({ choices: [{ message: { content: 'x' } }] }, ['x'], true)).toThrow(/without the rails log/);
   });
 
   /**
@@ -234,6 +260,7 @@ describe('what the node reads out of the sidecar’s answer', () => {
         },
       },
       ['ok'],
+      true,
     );
     expect(JSON.stringify(verdict)).not.toContain('metformin');
     expect(verdict.inputRails).toEqual(['regex check input']);
