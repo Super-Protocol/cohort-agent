@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { NOT_STARTED } from '@/lib/room';
 import { FourChecks } from './FourChecks';
@@ -49,6 +50,37 @@ export const WithoutColour: Story = {
     <div className="grid max-w-3xl gap-6" style={{ filter: 'grayscale(1)' }}>
       <Row label={product.outcome.declined.label} states={['pass', 'pass', 'pass', 'declined']} />
       <Row label={product.outcome.blocked.label} states={['pass', 'pass', 'fail', 'skipped']} />
+    </div>
+  ),
+};
+
+/**
+ * The row that is **not** a handshake (SUP-1389).
+ *
+ * On the operator console's peer card a public fetch answers two of the four
+ * checks and nothing can answer the other two yet: the third is this
+ * organization's own decision and the fourth happens between two enclaves. Two
+ * full bars beside two empty ones read as *two of four failed* to a reader who
+ * does not stop for the paragraph underneath, so each grey one says what it is
+ * waiting for.
+ *
+ * The notes are inside this component's own grid rather than drawn under it,
+ * which is what keeps them folding with the bars at the narrow width below.
+ */
+export const WaitingOnSomethingElse: Story = {
+  render: () => (
+    <div className="grid max-w-3xl gap-6">
+      <FourChecks
+        states={['pass', 'pass', 'pending', 'pending']}
+        notes={{ digest: operator.peers.decidedByYou, boundary: operator.peers.decidedLater }}
+      />
+      {/* The same row at the width where the strip folds to two columns. */}
+      <div className="max-w-56">
+        <FourChecks
+          states={['pass', 'pass', 'pending', 'pending']}
+          notes={{ digest: operator.peers.decidedByYou, boundary: operator.peers.decidedLater }}
+        />
+      </div>
     </div>
   ),
 };

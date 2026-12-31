@@ -589,8 +589,14 @@ failing.
 | No standards chips | `StandardChip`, five placements: `Cedar` on the rule panel, `IETF RATS` on the four-check row, `OAuth 2.1 · OIDC` on the provider fact in who-am-I, `OpenTelemetry` on the history's receipt column, `MCP` on the records server | Denis asked for the CEO's eight to be visible "but reasonably": one canonical place (SUP-1387's Overview table) and a chip only where the standard acts |
 | `APPROVED BY · M. Halvorsen` under `Draft — not signed` | The applied pair is drawn only where something is applied; while a draft is open the running hash is in the aside, under `Running now` | A card headed "approved by" under a draft reads as the draft's approval |
 | `CHAINS TO A ROOT WE PINNED` with nothing under it | The root's name, its `kid` and when it was pinned | A label with no value is a hole, on the densest screen |
-| Two grey bars that read as *two of four failed* | `Your decision` and `At handshake` under them, aligned to the strip's own columns | The paragraph below always explained it; a reader giving the card ten seconds does not reach the paragraph |
+| Two grey bars that read as *two of four failed* | `Your decision` and `At handshake` under them, through a new optional `notes` prop on `FourChecks` | The paragraph below always explained it; a reader giving the card ten seconds does not reach the paragraph |
 | Generations 1–3 showed `—` for their receipt, and the rollback sat in the receipt column | Every generation ≥ 1 shows its span id and `Open`; the rollback has a column of its own | The rows **are** receipts — a `—` said a generation had none, which would mean the table was reading something else |
+
+The sub-labels went **into** `FourChecks` rather than under it, and that is not tidiness: the four
+names are laid out by that component's own grid, which folds to two columns below 17rem. A second
+row of labels drawn beside it is aligned by matching classnames by eye and stops folding with the
+bars the moment either changes — which the first attempt here did. A row given no `notes` renders
+exactly as it always has, so the Session Room is untouched.
 
 Two things the frames showed once the chips were in, fixed in the same round: the Cedar panel's
 heading was being truncated to `THE RULE BOTH EN…` to fit the chip and the count on one row (it
