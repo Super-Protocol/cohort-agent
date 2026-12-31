@@ -132,8 +132,9 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
       );
       continue;
     }
-    const set = archived.find((candidate) => candidate.hash === hash);
-    if (set === undefined) {
+    const signer = text(loaded.attributes['policy.signer_kid']);
+    const sameHash = archived.filter((candidate) => candidate.hash === hash);
+    if (sameHash.length === 0) {
       step.fail(
         `${loaded.node}: policy.loaded names ${String(hash)} and the archived set(s) mean ${archived.map((candidate) => candidate.hash).join(', ')}`,
         undefined,
@@ -141,10 +142,16 @@ export async function checkCedar(params: CedarCheckParams): Promise<void> {
       );
       continue;
     }
-    const signer = text(loaded.attributes['policy.signer_kid']);
-    if (signer !== set.signerKid) {
+    /* By the hash **and** the signer, because a rollback produces two archived
+       sets with one meaning hash: generation 0 as the officer signed it, and the
+       generation that rolled back to it as the node signed it (ADR-010 §3.6).
+       Picking by the hash alone matched the officer's copy against a
+       `policy.loaded` that names the signing key, and read a correct bundle as a
+       set signed by another key. */
+    const set = sameHash.find((candidate) => candidate.signerKid === signer);
+    if (set === undefined) {
       step.fail(
-        `${loaded.node}: policy.loaded names signer ${String(signer)} and the archived set is signed by ${set.signerKid}`,
+        `${loaded.node}: policy.loaded names signer ${String(signer)} and the archived set(s) of that meaning are signed by ${sameHash.map((candidate) => candidate.signerKid).join(', ')}`,
         undefined,
         fit(`${params.names.ofNode(loaded.node)}: the archived policy set is signed by another key`),
       );
@@ -359,7 +366,11 @@ async function checkProvenance(args: {
   // generations, and this runs once per archived set: requiring the chain to end
   // at the set being checked would fail every generation but the newest, and the
   // decisions taken under those are exactly the ones the bundle carries them for.
-  const link = records.find((signed) => signed.record.policyHash === set.hash);
+  // The **last** generation with this hash, not the first. A rollback is a new
+  // generation whose meaning hash equals an older one (ADR-010 §3.6), so a chain
+  // can carry the same hash twice — and the change a reader is owed is the one
+  // that put it in force, not the one it was rolled back to.
+  const link = records.findLast((signed) => signed.record.policyHash === set.hash);
   if (link === undefined) {
     step.fail(
       `${organization}: the chain carries ${records.map((signed) => signed.record.policyHash).join(', ')} and the archived set means ${set.hash}`,
@@ -371,12 +382,23 @@ async function checkProvenance(args: {
 
   const newest = link.record;
   const digest = document === undefined ? 'an unarchived deployment' : hexDigest(document.evidenceDigest).slice(0, 12);
+  if (newest.actor === undefined) {
+    /* The hash in the bundle is generation 0's and no later generation carries it,
+       so this is the officer's own origin set, re-signed by the node — which a
+       re-anchor does (§3.4). Nobody authorized it through the console, and the
+       line must not say an officer did: the one sentence ADR-010 §2.6 forbids is
+       the console claiming an authorization that did not happen. */
+    step.pass(
+      `boundary ${set.hash}: generation ${newest.generation} of ${organization}, the set its officer signed, re-signed inside deployment ${digest}`,
+    );
+    return true;
+  }
   step.headline(
-    `boundary ${set.hash}: applied through the console by an officer, authorized by ${String(newest.actor?.issuer)} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,
+    `boundary ${set.hash}: applied through the console by an officer, authorized by ${newest.actor.issuer} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,
     undefined,
     fit(`${name}: boundary applied by an officer, authorized by its identity provider — signed inside the deployment`),
   );
-  if (newest.actor?.idpEvidenceDigest === undefined) {
+  if (newest.actor.idpEvidenceDigest === undefined) {
     step.notProven(
       `${organization}: the chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
       undefined,

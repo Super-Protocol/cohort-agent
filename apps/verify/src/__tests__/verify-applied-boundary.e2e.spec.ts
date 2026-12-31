@@ -55,6 +55,7 @@ describe('verify over a boundary an officer applied mid-session', () => {
   let report: VerifyReport;
   let appliedHash: string;
   let generation0Hash: string;
+  let rolledBack: { generation: number; policyHash: string };
 
   const stepOf = (id: StepId) => report.steps.find((step) => step.id === id);
   const linesOf = (id: StepId) => stepOf(id)?.findings.map((finding) => finding.line) ?? [];
@@ -96,11 +97,7 @@ describe('verify over a boundary an officer applied mid-session', () => {
       },
       body: JSON.stringify({
         slots: page.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
-        summaries: Object.fromEntries(
-          page.source
-            .flatMap((file) => [...file.text.matchAll(/@id\("([^"]+)"\)\s*\n@summary\("((?:[^"\\]|\\.)*)"\)/g)])
-            .map((match) => [match[1] as string, (match[2] as string).replace(/\\(["\\])/g, '$1')]),
-        ),
+        summaries: summariesOf(page),
         basePolicyHash: page.policy.hash,
         reason: 'the ethics board raised the floor',
       }),
@@ -115,6 +112,28 @@ describe('verify over a boundary an officer applied mid-session', () => {
       datasetId: 'clinic-records',
       proposal: { ...CLINIC_PROPOSAL, minSampleSize: 15 },
     });
+
+    // Then the officer rolls it back, which is a **new** generation whose meaning
+    // hash equals generation 0's (ADR-010 §3.6): history is never rewound. The
+    // chain therefore carries one hash twice, which is the case step 5a has to read
+    // forwards — the change a reader is owed is the one that put the set in force,
+    // not the one it was rolled back to.
+    const back = await fetch(`${lab.nodeOrigin}/internal/console/boundary/apply`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${await idp.token({ roles: ['officer'], preferredUsername: 'a.officer' })}`,
+      },
+      body: JSON.stringify({
+        slots: page.slots,
+        summaries: summariesOf(page),
+        basePolicyHash: appliedHash,
+        reason: 'the board changed its mind',
+      }),
+    });
+    expect(back.status).toBe(200);
+    rolledBack = (await back.json()) as { generation: number; policyHash: string };
+    expect(rolledBack.policyHash).toBe(generation0Hash);
 
     for (const peer of [clinic, lab]) await peer.receipts.flush();
 
@@ -174,6 +193,21 @@ describe('verify over a boundary an officer applied mid-session', () => {
     }
   });
 
+  it('reads a rolled-back generation forwards: the change that put the set in force', () => {
+    // Generation 0 and generation 2 mean the same thing, and only generation 2 was
+    // applied through the console. Reading the chain from the front would have
+    // named generation 0 — which nobody authorized — for generation 2's change, and
+    // said "authorized by undefined" where an issuer should be.
+    const lines = linesOf('cedar').filter((line) => line.startsWith(`boundary ${generation0Hash}:`));
+
+    expect(rolledBack.generation).toBe(2);
+    expect(lines.some((line) => line.includes('applied through the console by an officer, authorized by'))).toBe(true);
+    expect(lines.every((line) => !line.includes('undefined'))).toBe(true);
+    // Generation 0's own directory is still the officer's set and still reads as
+    // one: it verifies with the officer key and never reaches step 5a.
+    expect(linesOf('cedar').some((line) => line.includes(`(${generation0Hash}) signed by`))).toBe(true);
+  });
+
   it('says the identity provider is not attested where the pack pins no evidence for it', () => {
     const notProven = stepOf('cedar')?.findings.filter((finding) => finding.status === 'not-proven') ?? [];
 
@@ -228,6 +262,15 @@ describe('verify over a boundary an officer applied mid-session', () => {
     ).toBe(true);
   }, 60_000);
 });
+
+/** The `@summary` of each policy, as the officer wrote it in the set in force. */
+function summariesOf(page: ConsoleBoundary): Record<string, string> {
+  return Object.fromEntries(
+    page.source
+      .flatMap((file) => [...file.text.matchAll(/@id\("([^"]+)"\)\s*\n@summary\("((?:[^"\\]|\\.)*)"\)/g)])
+      .map((match) => [match[1] as string, (match[2] as string).replace(/\\(["\\])/g, '$1')]),
+  );
+}
 
 function gateFetcher(peers: readonly Peer[]): typeof fetch {
   return async (input, init) => {

@@ -230,11 +230,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // like a fact and is not. The verdict is inside its cache window, so this costs no network.
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      // This node's own boundary, not the hash the peer's decision answered with:
-      // the session's `policyHash` is what *this* node evaluated under, and the
-      // egress gateway refuses a message on a session whose boundary has since
-      // moved here (ADR-010 §4.2).
-      policyHash: this.boundary.policyHash,
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: this.#requesterPolicyHash(decision),
     });
 
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
@@ -488,11 +489,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       proposal,
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      // This node's own boundary, not the hash the peer's decision answered with:
-      // the session's `policyHash` is what *this* node evaluated under, and the
-      // egress gateway refuses a message on a session whose boundary has since
-      // moved here (ADR-010 §4.2).
-      policyHash: this.boundary.policyHash,
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: this.#requesterPolicyHash(decision),
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
@@ -595,11 +597,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       proposal,
       peerSpiffeId: inbound.peerSpiffeId,
       cohortHandle: inbound.cohortHandle ?? cohortHandleFor(inbound.exchangeHash),
-      // This node's own boundary, not the hash the peer's decision answered with:
-      // the session's `policyHash` is what *this* node evaluated under, and the
-      // egress gateway refuses a message on a session whose boundary has since
-      // moved here (ADR-010 §4.2).
-      policyHash: this.boundary.policyHash,
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: this.#requesterPolicyHash(decision),
     });
     const draft: DraftCohortResult = {
       messageType: 'CohortResult',
@@ -743,6 +746,19 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * session actually compares (`PsiSessionService` reads the trust domain out of it, and the trust
    * domain *is* the evidence hostname, architecture 1.2) — rather than inventing a digest.
    */
+  /**
+   * The meaning hash this node's own engine evaluated an exchange under.
+   *
+   * Falls back to the hash in force for an exchange the handshake service no
+   * longer holds — its cache is bounded — which is the right fallback and not a
+   * silent one: it is the same value a session built a moment after the
+   * evaluation would carry, and the window it leaves open is the window this
+   * lookup exists to close in the normal case.
+   */
+  #requesterPolicyHash(decision: HandshakeDecision): string {
+    return this.handshake.requesterPolicyHash(decision.exchangeHash) ?? this.boundary.policyHash;
+  }
+
   async #spiffeIdOf(hostname: string): Promise<string> {
     const verdict = await this.verifier.verifyPeer(hostname);
     if (verdict.outcome === 'VERIFIED') return verdict.peer.identity.spiffeId;

@@ -79,6 +79,8 @@ export class OutboundHandshakeService {
    * A2A message names, so a caller asks with the one it has (`admitted-session.ts`).
    */
   readonly #presented = new Map<string, PresentedExchange>();
+  /** The meaning hash this node's own engine evaluated each exchange under. */
+  readonly #requesterPolicyHashes = new Map<string, string>();
 
   // Every dependency is named explicitly rather than inferred from its type, the
   // same way the gate does it (SUP-1242): a container that resolves differently
@@ -164,6 +166,7 @@ export class OutboundHandshakeService {
       request,
       entities: this.boundary.engine.entityStore.entities,
     });
+    this.#rememberPolicyHash(hash, requesterEvaluation.policyHash);
 
     if (requesterEvaluation.decision === 'deny') {
       return this.finish(
@@ -230,6 +233,7 @@ export class OutboundHandshakeService {
       entities: this.boundary.engine.entityStore.entities,
       counterProposal,
     });
+    this.#rememberPolicyHash(raisedHash, evaluation.policyHash);
 
     if (evaluation.decision === 'deny') {
       return {
@@ -296,6 +300,37 @@ export class OutboundHandshakeService {
    * again. Insertion order is eviction order; a re-admission of the same exchange replaces its
    * entry rather than adding one.
    */
+  /**
+   * The meaning hash **this node's own** engine evaluated an exchange under
+   * (ADR-010 §4.2).
+   *
+   * `undefined` for an exchange this node did not initiate, or one whose entry has
+   * been evicted. A caller then has nothing better than the hash in force, which
+   * is right for everything except the window this exists to close.
+   */
+  requesterPolicyHash(exchangeHash: string): string | undefined {
+    return this.#requesterPolicyHashes.get(hexDigest(exchangeHash));
+  }
+
+  /**
+   * Kept per exchange rather than read when the session is built, because an apply
+   * can land in between (ADR-010 §2.2 swaps the engine) — and a session that
+   * carried the new hash for a decision taken under the old one would let the
+   * egress gateway pass a message the officer has already narrowed the boundary
+   * under. The evaluation is the fact; the engine's current hash is a guess about
+   * it that is wrong exactly when it matters.
+   */
+  #rememberPolicyHash(exchangeHash: string, policyHash: string): void {
+    const key = hexDigest(exchangeHash);
+    this.#requesterPolicyHashes.delete(key);
+    this.#requesterPolicyHashes.set(key, policyHash);
+    while (this.#requesterPolicyHashes.size > PRESENTED_CHAIN_LIMIT) {
+      const oldest = this.#requesterPolicyHashes.keys().next();
+      if (oldest.done === true) break;
+      this.#requesterPolicyHashes.delete(oldest.value);
+    }
+  }
+
   #remember(exchangeHash: string, entry: PresentedExchange): void {
     const key = hexDigest(exchangeHash);
     this.#presented.delete(key);

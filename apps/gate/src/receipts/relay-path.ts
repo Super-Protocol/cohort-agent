@@ -21,17 +21,32 @@ export function relayPath(path: string | string[]): string | null {
 /**
  * What a file of a bundle may be called: letters, digits and the three
  * punctuation marks the layout uses (`spans/clinic.otlp.json`,
- * `trust/cloud-0123456789ab.root.pem`, `handshake/lab-a-0123456789ab.prove.jws`).
+ * `trust/cloud-0123456789ab.root.pem`, `handshake/lab-a-0123456789ab.prove.jws`),
+ * excluding `.` and `..` by name.
  *
  * An allowlist rather than a denylist of `..`, because the thing being defended
  * against is every spelling of a path separator and every encoding of a dot, and
- * those are unbounded while the names a bundle actually holds are not.
+ * those are unbounded while the characters a bundle name uses are not.
+ *
+ * It deliberately allows a **leading** dot, dash or underscore. `tokens/<jti>.jwt`
+ * is named after a `jti` a *caller* chose — `jtiOf` in
+ * `apps/node/src/receipts/session-bundle.service.ts` accepts `[A-Za-z0-9._-]`, and
+ * a passport is archived before it is verified — so a stricter first character
+ * would let one crafted passport put a key in a published manifest that this gate
+ * then refuses to serve, turning the session's verdict FAILED from the outside.
+ * The two dot-only segments are the ones that mean something to a path resolver,
+ * and they are the two this refuses.
  */
-export const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const SAFE_SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/;
 /**
- * The deepest path the bundle layout has, counting the session id the receipts
- * surface puts in front of it:
- * `<session-id>/policies/<organization>/g<generation>/boundary.cedar` — a
- * generation an officer applied, archived beside generation 0 (ADR-010 §2.2).
+ * A bound on how deep a relayed path may go.
+ *
+ * The deepest the layout actually has is five, counting the session id the
+ * receipts surface puts in front of it —
+ * `<session-id>/policies/<organization>/g<generation>/boundary.cedar`, a
+ * generation an officer applied (ADR-010 §2.2). This is deliberately not that
+ * number: the defence is `SAFE_SEGMENT`, and a bound set to the exact current
+ * depth would make the next directory the layout grows a bundle the gate silently
+ * stops publishing. It is here to stop a pathological path and nothing else.
  */
-const MAX_BUNDLE_DEPTH = 5;
+const MAX_BUNDLE_DEPTH = 8;

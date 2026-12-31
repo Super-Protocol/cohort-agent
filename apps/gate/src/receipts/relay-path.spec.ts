@@ -42,10 +42,9 @@ describe('a path the gate relays', () => {
       '.',
       '',
       'spans//clinic.otlp.json',
-      'spans/.hidden',
       'spans/clinic.otlp.json\u0000',
       'spans/clinic\\clinic.otlp.json',
-      'a/b/c/d/e/f',
+      'a/b/c/d/e/f/g/h/i',
     ]) {
       expect(relayPath(path.split('/')), path).toBeNull();
     }
@@ -53,5 +52,15 @@ describe('a path the gate relays', () => {
 
   it('refuses a segment longer than any name a bundle has', () => {
     expect(relayPath([`${'a'.repeat(200)}.json`])).toBeNull();
+  });
+
+  it('passes a token named after a jti a caller chose, dots and dashes and all', () => {
+    // `tokens/<jti>.jwt` is named from the caller's own passport, and a passport is
+    // archived before it is verified. A rule that refused a leading dot would let
+    // one crafted passport put a key in a published manifest that this gate then
+    // refuses to serve — which turns the session's verdict FAILED from the outside.
+    for (const jti of ['.x.jwt', '-x.jwt', '_x.jwt', '..x.jwt']) {
+      expect(relayPath(['s-clinic', 'tokens', jti]), jti).toBe(`s-clinic/tokens/${jti}`);
+    }
   });
 });
