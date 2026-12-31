@@ -356,6 +356,12 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // (ADR-010 §5).
       '/internal/console/settings',
       '/internal/console/data-sources',
+      // The archive SUP-1404 added. It is every document this deployment holds in
+      // one file — both chains, every signed set, and on request the access tokens
+      // that authorized each change — so the gate answering 404 for it is the
+      // difference between an officer's download and a public one (ADR-010 §3.7).
+      '/internal/console/export',
+      '/internal/console/import',
       // The rails sidecar's one address. Open to the sidecar only while the node is
       // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
       '/internal/model/complete',

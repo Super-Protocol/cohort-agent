@@ -372,6 +372,66 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    identified by. A session bundle copies the slice of the ledger its policy set depends on into
    `policies/<org>/provenance.json`, so a bundle stays self-contained.
 
+#### 3a. Amendments from the implementation (SUP-1404, 2026-12-31)
+
+Six things §3.7 and the appendix decided needed changing or pinning down. Recorded here rather than
+edited into §3.7, so a reader can see which were design and which were found by building it.
+
+1. **The archive is one JSON document, not `application/zip`.** The appendix says zip. Everything in
+   an archive is already JSON whose signatures are checked over canonical text, so a container would
+   be a wrapper around documents that are their own evidence — and no zip library is a dependency of
+   this repository, so it would be a new one inside an image whose digest is attested. The deciding
+   argument is the import: it parses officer-supplied bytes **inside the enclave**, and `JSON.parse`
+   behind a Zod schema is a surface this repository already reasons about where an archive extractor
+   is not. Policy-set files travel base64 inside it, exactly as `applied/<g>.json` already stores
+   them.
+
+2. **The signing keys travel as public halves only, and the archive is not sealed.** §3.7 says
+   "`keys.json` public halves" and then, in a parenthesis, that the keys are "exported sealed under
+   `stateKey`, so only a deployment holding the same pack can open them". The first is what is built
+   and the parenthesis is dropped, for two reasons. A retired key verifies what it signed and signs
+   nothing ever again, so the private half has no use on the far side of an import and would be
+   signing material in a file an officer downloads — the schema refuses a JWK carrying a `d`. And
+   sealing the archive would put decryption *before* the officer check, so an archive another
+   officer signed would fail to open rather than be refused with its reason, which is the one answer
+   §3.7 promises. What the unsealed archive costs is stated rather than hidden: an export carrying
+   the private store is a file of bearer credentials, and the officer who downloads it is
+   responsible for where it lands.
+
+3. **The private store needs a fresh authentication; the published half does not.** An export
+   authorizes nothing, so the route carries no step-up. `?includePrivate=true` is a different act —
+   it hands over the access tokens that authorized every change — and it needs the ten-minute
+   `auth_time` an officer write needs. It cannot be on the route, for the reason a settings
+   section's role cannot: a route decorator cannot see a query parameter. The refusal is the shape
+   the guard produces, so a caller cannot tell which half of the node refused. The flag is read
+   strictly — `true` or `1` — because "present at all" is the reading that hands somebody a token
+   file on `?includePrivate=false`.
+
+4. **The node's JSON body limit is a decision, not a default.** Express allows 100 kB, which is
+   ample for every console write there has ever been and **smaller than an archive**: the Clinic's
+   own, after four generations, is 118 kB. A node that answered 413 to its own export would be a
+   node whose recovery path works until the first organization uses it. 16 MB, bounded because an
+   unbounded body on a route that parses inside the enclave is an allocation a caller sizes.
+
+5. **An import re-signs the trust section and does not re-sign the set.** The boundary set crosses
+   verbatim, under the source deployment's `signerKid`, because a set this node signed is a set this
+   node applied and an import is the one change where that is not what happened — adopting the key as
+   retired is what keeps it verifying, at that start and at every later one. The trust section is
+   re-signed by the key in force, because it is a value this node applies rather than a document an
+   officer signed, and carrying the source's signature would be carrying one the next start resolves
+   to a retired key for no gain. The settings are re-stamped at the new generation for a third
+   reason: `settings/<g>.json` is looked up by the document's own `generation`, so carrying the
+   source's number across would file it in a slot this claim may already hold.
+
+6. **The scheduled export writes to the claim, and that is not durability.** §5.4's schedule writes
+   onto the very volume a version move and a VM boot wipe. What the schedule buys is therefore that
+   a *current* archive exists at the moment an officer needs one, rather than depending on somebody
+   having remembered to take one before a planned move; the officer still downloads it. Saying so is
+   the honest shape of the setting — a sink outside the claim would need a service for the node to
+   push to, and sharing state through anything but the claim and the published ledger is not a thing
+   this architecture does. The claim keeps the newest two archives, because an archive is the one
+   thing on a permanent 1 Gi volume that grows with the chain *and* is written on a timer.
+
 ### 4. Peer visibility
 
 1. **A changed meaning hash reaches a peer at its next handshake, and no earlier.** Nothing is
@@ -938,8 +998,8 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `POST /internal/console/keys/rotate` | officer | `{reason}` → `{kid, previousKid, receiptSpanId}` | `keys.json`, `key.rotated` |
 | `POST /internal/console/roots/import` | officer | `pinnedRootSchema` as `policy pin-root` writes it | `trust/<g>.json`, `root.imported` (`quote.verified_by: cli`) |
 | `GET /internal/console/facts` | viewer | `nodeFactsSchema` (§9) | — |
-| `GET /internal/console/export?includePrivate=` | officer | archive (`application/zip`) | — |
-| `POST /internal/console/import` | officer | archive | `set.imported` |
+| `GET /internal/console/export?includePrivate=` | officer | `consoleExportSchema` — one archive (`application/json`, §3.7a item 1); `?includePrivate=true` adds the private store and needs a fresh authentication (§3.7a item 3) | — |
+| `POST /internal/console/import` | officer | `consoleExportSchema` → 200 `setImportedSchema {generation, trustGeneration, policyHash, source, adoptedKeys, receiptSpanId}`; 422 `{field}` with `officer` for an archive another officer's generation 0 signed | `applied/<g>.json`, `trust/<g>.json`, `set.imported` |
 | `GET /internal/console/ledger` | viewer | `ledgerSchema` — the organization-level receipts with their signatures | — |
 | `GET /.well-known/cohort-agent/ledger/` (gate) | public | the same, as a bundle | — |
 
@@ -953,4 +1013,6 @@ Receipt attribute names, fixed here so the copy file and `verify` can be written
 `policy.previous_hash`, `settings.section`, `session.parameters_hash`, `session.reason`,
 `key.previous_kid`, `peer.signing_key_kid`, `actor.acr`, `actor.amr`, `state.found`,
 `quote.verified_by`, `guardrails.config_hash`, `guardrails.version`, `guardrails.input_rails`,
-`guardrails.output_rails`, `guardrails.outcome`.
+`guardrails.output_rails`, `guardrails.outcome`, and on `set.imported` (§3.7, SUP-1404)
+`import.source_host`, `import.source_evidence_digest`, `import.source_generation`,
+`import.generations`, `import.adopted_kids`.

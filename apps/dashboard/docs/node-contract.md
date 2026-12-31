@@ -17,6 +17,15 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/console/data-sources` | `consoleDataSourcesSchema` | the datasets an operator may bind (`operator`, not `viewer`) |
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
 
+`GET /internal/console/export` and `POST /internal/console/import` (`consoleExportSchema`,
+`setImportedSchema`) are on the node and deliberately **not** on this surface yet (SUP-1404). They
+are an officer's recovery path — the archive of both chains, and the import that brings the applied
+boundary, the peers and the history back after a listing version move or a boot of the confidential
+VM — and the export with `?includePrivate=true` is a file of access tokens. Until there is a screen
+designed for handing one of those to a browser, an officer takes it through the node's own loopback
+surface. The contract for both is in
+[`docs/product-surface-contract.md`](../../../docs/product-surface-contract.md).
+
 ## The two writes, and what the screen does with each answer
 
 The boundary editor (SUP-1400) is the first screen on this surface that **changes** something, and

@@ -10,8 +10,10 @@ import {
   boundaryPreviewSchema,
   type ConsoleBoundary,
   type ConsoleDataSources,
+  type ConsoleExport,
   type ConsolePeers,
   type ConsoleSettings,
+  consoleExportSchema,
   type IdentityProvider,
   type KeyRotated,
   type KeyRotationRequest,
@@ -29,6 +31,7 @@ import {
   peersApplySchema,
   type SessionList,
   type SessionStart,
+  type SetImported,
   type SettingsApplied,
   type SettingsApply,
   sessionStartRequestSchema,
@@ -47,9 +50,16 @@ import {
   HttpStatus,
   Inject,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import type { ZodType } from 'zod';
+import {
+  ArchiveRefused,
+  ArchiveUnavailable,
+  PrivateExportForbidden,
+  StateArchiveService,
+} from '../archive/state-archive.service.js';
 import { actorOf } from '../auth/console-actor.js';
 import { PublicOnLoopback, RequiresRole } from '../auth/require-role.decorator.js';
 import {
@@ -106,6 +116,7 @@ export class ConsoleController {
     @Inject(SettingsViewService) private readonly settings: SettingsViewService,
     @Inject(SettingsApplyService) private readonly settingsApply: SettingsApplyService,
     @Inject(PeersApplyService) private readonly peersApply: PeersApplyService,
+    @Inject(StateArchiveService) private readonly archive: StateArchiveService,
   ) {}
 
   /**
@@ -464,6 +475,71 @@ export class ConsoleController {
     return await withPolicy(() => this.peersApply.apply({ request: change, actor, ...optionalToken(authorization) }));
   }
 
+  /**
+   * The archive of everything this organization has applied (ADR-010 §3.7).
+   *
+   * `officer`, and no `fresh` on the route: an export authorizes nothing and a
+   * step-up in front of reading would be a step-up in front of reading. The one
+   * exception is `?includePrivate=true`, which carries the access tokens that
+   * authorized each change — a file of bearer credentials, which
+   * {@link StateArchiveService} refuses behind a stale authentication in the same
+   * 403 shape the guard produces. It cannot be on the route: a route decorator
+   * cannot see a query parameter, exactly as it cannot see which settings section
+   * a body names.
+   *
+   * Officer rather than viewer for the archive at all, private store or not: it
+   * is every document this deployment holds in one file, and a surface a viewer
+   * could pull the whole sealed chain through is a wider surface than reading the
+   * pages it was taken from.
+   *
+   * **One JSON document and not a zip** (§3.7a), served as an attachment so a
+   * browser offers to save it rather than rendering a megabyte of base64.
+   */
+  @Get('export')
+  @RequiresRole('officer')
+  @Header('cache-control', 'no-store')
+  @Header('content-type', 'application/json; charset=utf-8')
+  async export(@Req() request: unknown, @Query('includePrivate') includePrivate?: string): Promise<ConsoleExport> {
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.archive.export({ includePrivate: isTrue(includePrivate), actor }));
+  }
+
+  /**
+   * Import an archive: verify it whole, adopt its signing keys as retired, apply
+   * its newest generation here (ADR-010 §3.7).
+   *
+   * `fresh`, like every officer write, and this is the widest of them: it puts a
+   * boundary and a peers list in force out of a file. What bounds it is the
+   * anchor — generation 0 of the archive has to verify against the officer key of
+   * the pack **this** node runs with — so the widest thing an officer can do with
+   * it is restore what their own officer signature already covers. An archive
+   * another officer signed is a 422 with the reason, because changing officers is
+   * a re-signed pack (§3.4) and not an import.
+   *
+   * 200 and not 202: by the time this answers, both generations are on the state
+   * volume, the receipt is in the published ledger, the engine evaluates the
+   * imported set and the gate reads the imported peers.
+   */
+  @Post('import')
+  @RequiresRole('officer', { fresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async import(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<SetImported> {
+    const archive = parse(consoleExportSchema, body) as ConsoleExport;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.archive.import({ archive, actor, ...optionalToken(authorization) }));
+  }
+
   @Get('sessions')
   @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
@@ -558,7 +634,27 @@ function asHttp(cause: unknown): unknown {
       HttpStatus.FORBIDDEN,
     );
   }
-  if (cause instanceof SettingsUnavailable) {
+  if (cause instanceof ArchiveRefused) {
+    /* 422 with the field, which is this route's whole vocabulary: an archive is a
+       document an officer uploads and "it does not import" is useless next to
+       "generation 0 of it was signed by another officer". `officer` is the field
+       that answer comes back under (ADR-010 §3.7). */
+    return new HttpException(
+      { status: 'archive-refused', field: cause.field, reason: cause.message },
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+  if (cause instanceof PrivateExportForbidden) {
+    /* The same shape the guard and the settings sections produce: a caller must
+       not be able to tell from the answer where in the node the refusal came
+       from, and the dashboard draws one screen for "sign in again" whichever
+       produced it. */
+    return new HttpException(
+      { status: 'forbidden', reason: cause.reason, requiredRole: cause.requiredRole, role: 'officer' },
+      HttpStatus.FORBIDDEN,
+    );
+  }
+  if (cause instanceof ArchiveUnavailable || cause instanceof SettingsUnavailable) {
     return new HttpException({ status: cause.reason, reason: cause.message }, HttpStatus.NOT_FOUND);
   }
   if (cause instanceof ApplyUnavailable) {
@@ -589,6 +685,17 @@ function asHttp(cause: unknown): unknown {
 function optionalToken(authorization: string | undefined): { token?: string } {
   const match = /^Bearer (.+)$/i.exec((authorization ?? '').trim());
   return match?.[1] === undefined ? {} : { token: match[1] };
+}
+
+/**
+ * A boolean in a query string, read strictly.
+ *
+ * `true` and `1` and nothing else — in particular not "present at all", which is
+ * the reading that makes `?includePrivate=false` hand somebody a file of access
+ * tokens (ADR-010 §3.7).
+ */
+function isTrue(value: string | undefined): boolean {
+  return value === 'true' || value === '1';
 }
 
 function parse<T>(schema: ZodType<T>, body: unknown): T {

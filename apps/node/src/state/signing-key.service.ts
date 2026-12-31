@@ -221,6 +221,61 @@ export class SigningKeyService {
     };
   }
 
+  /**
+   * Adopt signing keys out of an import as **retired** keys of this node
+   * (ADR-010 §3.7).
+   *
+   * Public halves only, which is all a retired key is: it verifies what it signed
+   * and signs nothing ever again, so there is nothing here that could put this
+   * node's name on a document it did not apply. What adopting them buys is the
+   * one thing an import needs — `verifierFor` resolves the `kid` of every record
+   * and every policy set the archive carries, so the documents the source
+   * deployment signed keep verifying here, at this start and at every later one.
+   *
+   * Each key's thumbprint is recomputed against the id it travels under, for the
+   * reason {@link importSigningKey} does it: a `kid` is a claim about a JWK, and
+   * an archive is a file an officer uploads.
+   *
+   * A key already held or already retired is skipped rather than refused. An
+   * officer who imports the same archive twice is not making a second claim, and
+   * the key in force is never demoted by an import — a node that retired its own
+   * current key because an archive happened to name it would have signed its last
+   * document.
+   *
+   * Sealed before this returns, so a restart finds what was adopted. The caller
+   * rebuilds `identity.json` afterwards, which is what publishes them as
+   * `keys.retiredSigning[]`.
+   */
+  async adoptRetired(keys: readonly { kid: string; publicJwk: JWK; retiredAt?: string }[]): Promise<string[]> {
+    const sealed = this.sealed;
+    if (sealed === null || this.#key === null) {
+      throw new Error('this deployment adopts no signing keys: its pack names no identity provider');
+    }
+
+    const adopted: RetiredSigningKey[] = [];
+    for (const entry of keys) {
+      if (entry.kid === this.#key.kid) continue;
+      if (this.#retired.some((held) => held.kid === entry.kid)) continue;
+      adopted.push({
+        kid: entry.kid,
+        publicJwk: entry.publicJwk,
+        retiredAt: entry.retiredAt ?? new Date().toISOString(),
+        // The thumbprint check is inside `importVerifyKey`, which refuses a JWK
+        // that is not the key its id labels.
+        publicKey: await importVerifyKey(entry.publicJwk, entry.kid),
+      });
+    }
+    if (adopted.length === 0) return [];
+
+    this.#retired = [...this.#retired, ...adopted];
+    // `#persist` re-exports the private half of the key in force, which this
+    // process holds only as a non-extractable handle — so the sealed JWK is the
+    // one already on the claim, re-sealed verbatim beside the longer retired list.
+    await this.#reseal(sealed);
+    this.#log.log(`adopted ${adopted.length} signing key(s) as retired: ${adopted.map((key) => key.kid).join(', ')}`);
+    return adopted.map((key) => key.kid);
+  }
+
   /** A key by its id, current or retired, for verifying a document it signed. */
   verifierFor(kid: string): webcrypto.CryptoKey | undefined {
     if (this.#key?.kid === kid) return this.#key.publicKey;
@@ -242,6 +297,35 @@ export class SigningKeyService {
     // rewritten in place on a rotation, so its replay defence is the path and
     // the rotation counter it carries inside, which the chain's records name.
     await sealed.put(KEYS_PATH, 0, stored);
+  }
+
+  /**
+   * Re-seal `keys.json` with the retired list this process now holds, keeping the
+   * sealed private half exactly as it is.
+   *
+   * {@link SigningKeyService.#persist} cannot be used for this: it writes the
+   * private JWK of the key in force, and after the start that generated it this
+   * process holds only a non-extractable handle. So the stored envelope is read,
+   * its `signing` half is carried through verbatim, and only `retired` moves —
+   * which is the whole of what adopting a key changes.
+   *
+   * A claim with no `keys.json` is unreachable here: `ensure` has run, so either
+   * the key was generated and sealed or this deployment holds no state at all,
+   * and the caller refused on the second.
+   */
+  async #reseal(sealed: SealedState): Promise<void> {
+    const stored = await sealed.get<StoredKeys>(KEYS_PATH, 0);
+    if (stored === undefined) {
+      throw new Error('the signing key is in force and the state volume holds no keys.json to re-seal');
+    }
+    await sealed.put(KEYS_PATH, 0, {
+      ...stored,
+      retired: this.#retired.map((entry) => ({
+        kid: entry.kid,
+        publicJwk: entry.publicJwk,
+        retiredAt: entry.retiredAt,
+      })),
+    } satisfies StoredKeys);
   }
 }
 

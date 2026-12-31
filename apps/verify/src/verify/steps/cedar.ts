@@ -408,11 +408,32 @@ async function checkProvenance(args: {
     );
     return false;
   }
-  step.headline(
-    `boundary ${set.hash}: applied through the console by an officer, authorized by ${newest.actor.issuer} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,
-    undefined,
-    fit(`${name}: boundary applied by an officer, authorized by its identity provider — signed inside the deployment`),
-  );
+  if (newest.importedFrom === undefined) {
+    step.headline(
+      `boundary ${set.hash}: applied through the console by an officer, authorized by ${newest.actor.issuer} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,
+      undefined,
+      fit(
+        `${name}: boundary applied by an officer, authorized by its identity provider — signed inside the deployment`,
+      ),
+    );
+  } else {
+    /* A generation an officer **imported** rather than applied (ADR-010 §3.7).
+       The set was signed inside the deployment the archive came from, which this
+       deployment holds the signing key of only as a retired one — so "signed
+       inside deployment <this digest>" would be a claim about the wrong enclave.
+       What is true of this generation is two things, and the headline says both:
+       the officer of *this* deployment authorized putting it in force, and the
+       document it put in force was signed in the deployment the record names. */
+    const source =
+      newest.importedFrom.evidenceDigest === undefined
+        ? (newest.importedFrom.hostname ?? 'a deployment the record does not name')
+        : `deployment ${hexDigest(newest.importedFrom.evidenceDigest).slice(0, 12)}`;
+    step.headline(
+      `boundary ${set.hash}: restored through the console by an officer from the export of ${source} at generation ${newest.importedFrom.generation}, authorized by ${newest.actor.issuer} (identity attested by the identity provider, not by hardware); the set itself was signed in that deployment, by a key ${organization} now holds as retired`,
+      undefined,
+      fit(`${name}: boundary restored by an officer from an export — signed in the deployment it was exported from`),
+    );
+  }
   if (newest.actor.idpEvidenceDigest === undefined) {
     step.notProven(
       `${organization}: the chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
