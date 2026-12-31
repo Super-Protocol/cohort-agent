@@ -101,6 +101,14 @@ export interface Peer {
   readonly sessions: SessionStore;
   readonly passports: PassportService;
   readonly passportStore: PassportStore;
+  /**
+   * The generation in force, and the engine that holds it.
+   *
+   * Exposed because a suite that opens the window ADR-010 §2.2 leaves between a
+   * decision and what states it has to hook the evaluation itself, and the engine
+   * is the only object that is the set a decision was taken under (SUP-1408).
+   */
+  readonly boundary: BoundaryService;
   /** This workload's SVID — what a passport addressed to it carries as `aud`. */
   readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
@@ -391,6 +399,7 @@ export class Cohort {
         sessions: gate.get(SessionStore),
         passports: node.get(PassportService),
         passportStore: node.get(PassportStore),
+        boundary: node.get(BoundaryService),
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
         receiptsDirectory,

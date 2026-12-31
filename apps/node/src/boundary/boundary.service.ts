@@ -32,6 +32,17 @@ import { OrganizationStateService } from '../state/organization-state.service.js
  * than holding the engine, so a swap is visible to the next evaluation and never
  * to one in flight — a Cedar decision is synchronous and reads one engine from
  * start to finish.
+ *
+ * With one exception, which is the same rule and not a relaxation of it: a party
+ * that **decides** reads the engine once into a local and keeps it for that whole
+ * decision — the evaluation, the entity set archived so the decision can be
+ * replayed, and the probes of a counter-proposal search. Those are not several
+ * readers; they are one decision, and the archive is a statement about the set
+ * that took it. Reading again at the archive would name the set in force at that
+ * instant, which inside the window §2.2 opens is a different set — the classes
+ * slot moves the entity store without moving the meaning hash — and `verify`
+ * compares the archived file's hash to the one the evaluation's receipt names
+ * (SUP-1408).
  */
 @Injectable()
 export class BoundaryService implements OnModuleInit {
