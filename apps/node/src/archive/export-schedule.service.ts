@@ -204,6 +204,16 @@ export const EXPORT_DIRECTORY = `${STATE_VERSION}/exports`;
  * finer than this would be a tick that reads a settings document sixty times to
  * learn the same thing, and one coarser would make "daily" mean "daily, give or
  * take a shift".
+ *
+ * **The first tick is an hour after start, not at it** (CTO review of #112), and
+ * that is the behaviour rather than an oversight. An export at start-up would run
+ * on every Pod restart — a reschedule inside the VM, an `unpublish → reconfigure
+ * → publish`, a crash loop — and each one would take a full archive of both
+ * chains and the ledger while the node is still opening its state. What the
+ * schedule is for is an archive that is current within a day or a week, and an
+ * hour's delay on a daily interval is inside that by a factor of twenty-four. An
+ * officer who wants one *now* has `GET /internal/console/export`, which is the
+ * interface for a deliberate export and does not wait for anything.
  */
 const TICK_MS = 60 * 60 * 1000;
 const INTERVAL_MS: Record<'daily' | 'weekly', number> = {

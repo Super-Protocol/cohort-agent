@@ -1293,15 +1293,18 @@ export class OrganizationStateService implements OnModuleInit {
       Object.entries(entry.files ?? {}).map(([name, encoded]) => [name, Buffer.from(encoded, 'base64')]),
     );
     const label = `generation ${generation} of ${this.config.organization} on the state volume`;
-    const signerKid = entry.signed.record.signerKid;
     return await this.#load1(label, {
       generation,
       policyHash: entry.signed.record.policyHash,
       files,
-      key:
-        generation === 0
-          ? { kid: anchor.signerKid, jwk: this.config.officer.jwk as Record<string, unknown> }
-          : signingJwkOf(this.keys, signerKid, label),
+      key: setKeyOf({
+        config: this.config,
+        anchor,
+        generation,
+        signerKid: entry.signed.record.signerKid,
+        keys: this.keys,
+        label,
+      }),
       slots: entry.slots,
       summaries: entry.summaries,
     });
@@ -1636,6 +1639,47 @@ export function diffOf(
     moved.push({ id, ...optional('from', from), ...optional('to', to) });
   }
   return moved;
+}
+
+/**
+ * The key a stored generation's policy set is verified against — the officer's or
+ * a signing key's, decided by the `kid` the record names and not by the
+ * generation number.
+ *
+ * **Generation 0 is not the only generation an officer can have signed the set
+ * of** (SUP-1404, CTO review of #112). An import writes the archive's newest set
+ * verbatim at a generation above 0, and a deployment that configured itself and
+ * never edited its boundary — settings, peers, a rotation — has generation 0's
+ * own set as the newest set there is. Importing it lands an officer-signed set at
+ * generation N, and a selector keyed on `generation === 0` then resolved the
+ * officer's `kid` through the signing keys, which it is not one of: the import
+ * answered 200 and the next start refused the claim it had just recovered.
+ *
+ * Deciding on the `kid` is not a weakening. `verifyPolicySet` holds the
+ * signature's own JWS header to the key id it is given *and* verifies against
+ * that key's public half, so naming the officer here admits only a set the
+ * officer really signed; and the record carrying the `kid` is itself signed by
+ * this node's signing key, which is what a host operator rewriting the volume
+ * does not have.
+ */
+function setKeyOf(args: {
+  config: NodeConfig;
+  anchor: PolicySet;
+  generation: number;
+  signerKid: string;
+  keys: SigningKeyService;
+  label: string;
+}): { kid: string; jwk: Record<string, unknown> } {
+  const { anchor, generation, signerKid } = args;
+  /* `generation === 0` is kept beside the `kid` test and is not redundant to
+     read: generation 0 **is** the pack, and `#load` has already re-anchored a
+     chain whose origin names another officer before anything reaches here, so
+     this arm says out loud what that comparison guarantees rather than leaving
+     the origin's key to be inferred from a `kid` match. */
+  if (generation === 0 || signerKid === anchor.signerKid) {
+    return { kid: anchor.signerKid, jwk: args.config.officer.jwk as Record<string, unknown> };
+  }
+  return signingJwkOf(args.keys, signerKid, args.label);
 }
 
 function signingJwkOf(

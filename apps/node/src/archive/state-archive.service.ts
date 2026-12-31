@@ -4,7 +4,9 @@ import { SPAN } from '@cohort-agent/receipts';
 import type {
   ChangeActor,
   ConsoleExport,
+  ExportedGeneration,
   ExportedSigningKey,
+  ExportedTrustGeneration,
   ImportedSource,
   SetImported,
   SettingsDocument,
@@ -259,23 +261,42 @@ export class StateArchiveService {
       ...(args.token === undefined ? {} : { token: args.token }),
     });
 
-    // The trust chain's own generation, re-signed by the key in force: a trust
-    // section is a value this node applies and not a document an officer signed,
-    // so the signature over it is this node's and carrying the source's would be
-    // carrying a signature the next start resolves to a retired key for no gain.
-    const trust = await this.applied.append({
-      trust: verified.newestTrust,
-      change: {},
-      record: {
-        name: SPAN.setImported,
-        at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
-        reasonHash,
-        importedFrom: source,
-      },
-      reason,
-      ...(args.token === undefined ? {} : { token: args.token }),
-    });
+    /* The trust chain's own generation, re-signed by the key in force: a trust
+       section is a value this node applies and not a document an officer signed,
+       so the signature over it is this node's and carrying the source's would be
+       carrying a signature the next start resolves to a retired key for no gain.
+
+       **The two appends are not one transaction** (§3a item 7). A failure here
+       leaves the boundary chain imported and the trust chain where it was, and a
+       retry then imports the set a second time on top — a second generation with
+       the same meaning hash, which is what a rollback already is and which history
+       never rewinds. Both chains are valid in that state and the node starts on
+       it; what is wrong is that they disagree about what was recovered, and the
+       officer is owed that fact in words rather than having to infer it from two
+       generation numbers. Hence the log line, and not a rollback: undoing an
+       append would mean deleting a generation, which is the one thing this design
+       does not do. */
+    let trust: { generation: number };
+    try {
+      trust = await this.applied.append({
+        trust: verified.newestTrust,
+        change: {},
+        record: {
+          name: SPAN.setImported,
+          at: new Date().toISOString(),
+          actor: changeActorOf(actor, this.#idpEvidenceDigest),
+          reasonHash,
+          importedFrom: source,
+        },
+        reason,
+        ...(args.token === undefined ? {} : { token: args.token }),
+      });
+    } catch (cause) {
+      this.#log.error(
+        `the import of ${this.config.organization} put generation ${generation} of the boundary chain in force and failed to append the trust generation that belongs with it: the two chains now disagree about what was recovered, the applied trust is still generation ${previousTrustGeneration}, and importing the same archive again will take a second boundary generation — ${messageOf(cause)}`,
+      );
+      throw cause;
+    }
     /* The section this node verifies against, put in force with no `await`
        between it and the append — the peers apply's own rule: `append` has already
        moved what `GET /internal/trust/applied` serves, so a verifier replaced
@@ -446,9 +467,25 @@ export class StateArchiveService {
            pack *this* node runs with, so an archive whose origin set another
            officer signed is refused here and nowhere else. The signature, not the
            key id: `verifyPolicySet` checks both, and comparing ids alone would
-           accept a set signed by a key that merely claims the officer's `kid`. */
+           accept a set signed by a key that merely claims the officer's `kid`.
+
+           A generation **above** 0 whose record names that same officer kid takes
+           the officer key too (SUP-1404, CTO review of #112). That is an archive
+           taken from a deployment which was itself recovered this way: an import
+           writes the source's newest set verbatim, and where the source never
+           edited its boundary that set is generation 0's own, officer-signed, now
+           filed at a generation above 0. Resolving its `kid` through the signing
+           keys alone made recovery work once and not twice.
+
+           Generation 0 stays an arm of its own rather than folding into the `kid`
+           test, because it is what produces the `officer` refusal below: an
+           archive whose origin another officer signed names a `kid` this pack's
+           officer does not have, and it is owed that answer rather than "a key the
+           archive does not list". */
         const key =
-          entry.generation === 0 ? this.state.officerKey : this.#signingKeyFor(verifiers, keys, record.signerKid);
+          entry.generation === 0 || record.signerKid === this.state.officerKey.kid
+            ? this.state.officerKey
+            : this.#signingKeyFor(verifiers, keys, record.signerKid);
         let loaded: Awaited<ReturnType<OrganizationStateService['materialiseImported']>>;
         try {
           loaded = await this.state.materialiseImported({
@@ -522,6 +559,25 @@ export class StateArchiveService {
         );
       }
       previousTrustHash = record.trustHash;
+    }
+
+    /* `source` is the archive's own account of where it came from, and it is the
+       only field in it that nothing else checks — it travels onto the
+       `set.imported` record and into `verify`'s headline for that generation, so
+       an archive that over-claimed its last generation would have this node sign
+       a record naming a generation the archive does not carry. Held to the chains
+       beside it rather than trusted (CTO review of #112). */
+    if (archive.source.generation !== (archive.generations.at(-1) as ExportedGeneration).generation) {
+      throw new ArchiveRefused(
+        'generations',
+        `this archive says it was taken at generation ${archive.source.generation} and carries generations up to ${(archive.generations.at(-1) as ExportedGeneration).generation}`,
+      );
+    }
+    if (archive.source.trustGeneration !== (archive.trust.at(-1) as ExportedTrustGeneration).generation) {
+      throw new ArchiveRefused(
+        'trust',
+        `this archive says it was taken at trust generation ${archive.source.trustGeneration} and carries trust generations up to ${(archive.trust.at(-1) as ExportedTrustGeneration).generation}`,
+      );
     }
 
     /* The one check `replace` would make at apply time, made here instead: the

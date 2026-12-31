@@ -374,8 +374,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 
 #### 3a. Amendments from the implementation (SUP-1404, 2026-12-31)
 
-Six things §3.7 and the appendix decided needed changing or pinning down. Recorded here rather than
-edited into §3.7, so a reader can see which were design and which were found by building it.
+Eight things §3.7 and the appendix decided needed changing or pinning down. Recorded here rather
+than edited into §3.7, so a reader can see which were design and which were found by building it.
+Items 7 and 8 came out of the CTO's review of #112.
 
 1. **The archive is one JSON document, not `application/zip`.** The appendix says zip. Everything in
    an archive is already JSON whose signatures are checked over canonical text, so a container would
@@ -423,7 +424,35 @@ edited into §3.7, so a reader can see which were design and which were found by
    reason: `settings/<g>.json` is looked up by the document's own `generation`, so carrying the
    source's number across would file it in a slot this claim may already hold.
 
-6. **The scheduled export writes to the claim, and that is not durability.** §5.4's schedule writes
+6. **An officer can have signed the set of a generation above 0, so the key a stored set is
+   verified against is decided by the `kid` its record names and not by the generation number.**
+   An import writes the archive's newest set verbatim, and a deployment that configured itself and
+   never edited its boundary — settings, peers, a rotation — has generation 0's own set as the
+   newest set there is. Importing that lands an officer-signed set at generation N > 0. A selector
+   keyed on `generation === 0`, which is what both the claim's loader and the import's verification
+   had, then resolved the officer's `kid` through the *signing* keys, which it is not one of: the
+   import answered 200 and **the next start refused the claim it had just recovered**, which is the
+   no-degraded-mode rule firing on state that was in fact sound. Deciding on the `kid` is not a
+   weakening — `verifyPolicySet` holds the signature's own JWS header to the key id it is given and
+   verifies against that key's public half, so naming the officer admits only a set the officer
+   really signed, and the record carrying the `kid` is itself signed by this node's signing key.
+   Generation 0 stays a separate arm on the **import** path, because it is what produces the
+   `officer` refusal: an archive whose origin another officer signed is owed that answer rather
+   than "a key the archive does not list". Found by review, not by the suite, whose source always
+   applied a boundary at generation 1; the settings-only source is a case of its own now.
+
+7. **The two appends an import makes are not one transaction, and the officer is told so in
+   words.** A failure between the boundary append and the trust append leaves the boundary chain
+   imported and the trust chain where it was. Both chains are valid in that state and the node
+   starts on it; what is wrong is that they disagree about what was recovered, and a retry takes a
+   *second* boundary generation with the same meaning hash — which is what a rollback already is
+   (§3.6) and which history never rewinds. There is no rollback to offer, because undoing an append
+   would mean deleting a generation and nothing in this design deletes one. So the half-state is an
+   `error` log naming both generations rather than a silent inconsistency, and an archive's
+   `source` is held to the chains it carries so the record cannot name a generation the archive
+   does not have.
+
+8. **The scheduled export writes to the claim, and that is not durability.** §5.4's schedule writes
    onto the very volume a version move and a VM boot wipe. What the schedule buys is therefore that
    a *current* archive exists at the moment an officer needs one, rather than depending on somebody
    having remembered to take one before a planned move; the officer still downloads it. Saying so is

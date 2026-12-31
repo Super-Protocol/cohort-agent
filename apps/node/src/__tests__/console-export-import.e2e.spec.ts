@@ -403,6 +403,30 @@ describe('an organization’s applied state, exported and imported', () => {
       expect(body.reason).toMatch(/are not the ones its own settings/);
     });
 
+    /**
+     * `source` is the archive's own account of where it came from and the only
+     * field nothing else checks: it travels onto the `set.imported` record and
+     * into `verify`'s headline for that generation, so an archive that
+     * over-claimed its last generation would have this node sign a record naming
+     * a generation the archive does not carry (CTO review of #112).
+     */
+    it('refuses one whose source names a generation it does not carry', async () => {
+      const response = await importArchive({
+        ...archive,
+        source: { ...archive.source, generation: archive.source.generation + 5 },
+      });
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'generations' });
+
+      const trust = await importArchive({
+        ...archive,
+        source: { ...archive.source, trustGeneration: archive.source.trustGeneration + 5 },
+      });
+      expect(trust.status).toBe(422);
+      await expect(trust.json()).resolves.toMatchObject({ field: 'trust' });
+    });
+
     it('refuses an officer whose authentication is older than ten minutes', async () => {
       const response = await importArchive(archive, await officer({ authenticatedMinutesAgo: 30 }));
 
@@ -669,6 +693,157 @@ describe('an organization’s applied state, exported and imported', () => {
          it. */
     }, 240_000);
   });
+});
+
+/**
+ * An archive whose newest set is the one the **officer** signed (ADR-010 §3.7,
+ * SUP-1404, CTO review of #112).
+ *
+ * The case the suite above cannot reach, because its source applies a boundary at
+ * generation 1 and every archive it takes therefore carries a set signed by a
+ * signing key. A deployment that configured itself and never touched its boundary
+ * — settings, peers, a rotation — has generation 0's own set as the newest one
+ * there is, and that set is signed by the officer.
+ *
+ * Importing it writes an officer-signed set at a generation above 0, which is the
+ * one shape neither `#materialise` nor the import's own verification used to have
+ * a key for: both reached for the officer key on `generation === 0` alone and
+ * otherwise resolved the `kid` through the signing keys, which an officer kid is
+ * not one of. The import answered 200 and the **next start** refused the claim it
+ * had just recovered — the no-degraded-mode rule firing on state that was in fact
+ * sound.
+ *
+ * So the restart is the assertion, not a postscript to it: an import whose set no
+ * adopted key signed is exactly where "documents still verify at every later
+ * start" is load-bearing.
+ */
+describe('an archive whose newest set is the one its officer signed', () => {
+  let cohort: Cohort;
+  let clinic: Peer;
+  let idp: FakeIdentityProvider;
+  let stateKey: string;
+  let archive: ConsoleExport;
+  let officerKid: string;
+  let packHash: string;
+
+  beforeAll(async () => {
+    idp = await startIdentityProvider({ displayName: 'Clinic identity' });
+    stateKey = randomBytes(32).toString('base64');
+    cohort = await start(mkdtempSync(join(tmpdir(), 'cohort-state-clinic-settings-only-')));
+
+    // One generation, and it moves the **settings**: the boundary stays exactly
+    // where the officer signed it, so generation 0's set is the newest set the
+    // archive will carry.
+    const page = (await (await get('/internal/console/settings', await viewer())).json()) as ConsoleSettings;
+    const applied = await post(
+      '/internal/console/settings/apply',
+      {
+        section: 'organization',
+        value: { ...page.settings.organizationSettings, displayName: 'Clinic, configured only' },
+        baseGeneration: page.generation,
+        reason: 'this deployment configures itself and never edits its boundary',
+      },
+      await officer(),
+    );
+    expect(applied.status).toBe(200);
+
+    const boundary = (await (await get('/internal/console/boundary', await officer())).json()) as ConsoleBoundary;
+    packHash = boundary.policy.hash;
+    officerKid = boundary.policy.signerKid;
+    archive = (await (await get('/internal/console/export', await officer())).json()) as ConsoleExport;
+  }, 240_000);
+
+  afterAll(async () => {
+    await cohort?.stop();
+    await idp?.close();
+  });
+
+  async function start(directory: string): Promise<Cohort> {
+    const run = await Cohort.start(['clinic'], {
+      identityProviders: { clinic: idp.pack },
+      oidcClientSecrets: { clinic: 'the-dashboards-secret' },
+      stateDirectories: { clinic: directory },
+      stateKeys: { clinic: stateKey },
+    });
+    clinic = run.peer('clinic');
+    return run;
+  }
+
+  const officer = (): Promise<string> => idp.token({ roles: ['officer'], preferredUsername: 'c.officer' });
+  const viewer = (): Promise<string> => idp.token({ roles: ['viewer'] });
+
+  const get = async (path: string, token: string): Promise<Response> =>
+    await fetch(`${clinic.nodeOrigin}${path}`, {
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+    });
+
+  const post = async (path: string, body: unknown, token: string): Promise<Response> =>
+    await fetch(`${clinic.nodeOrigin}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+
+  it('is an archive whose only set is generation 0’s, signed by the officer', () => {
+    expect(archive.source.generation).toBe(1);
+    expect(archive.generations.map((entry) => entry.generation)).toEqual([0, 1]);
+    // The settings generation carries no set of its own, so the newest set in the
+    // archive is the officer's own — which is the whole point of this suite.
+    expect(archive.generations[1]?.files).toBeUndefined();
+    expect(archive.generations[0]?.signed.record.signerKid).toBe(officerKid);
+    expect(archive.officerKid).toBe(officerKid);
+  });
+
+  it('imports onto a wiped claim and survives the restart that follows', async () => {
+    await cohort.stop();
+    const wiped = mkdtempSync(join(tmpdir(), 'cohort-state-clinic-settings-only-wiped-'));
+    cohort = await start(wiped);
+
+    const imported = await post('/internal/console/import', archive, await officer());
+    expect(imported.status).toBe(200);
+    const body = (await imported.json()) as SetImported;
+    expect(body.generation).toBe(1);
+    // The officer's own set, put in force at a generation above 0 and recorded
+    // under the officer's `kid` — the shape that used to break the next start.
+    expect(body.policyHash).toBe(packHash);
+
+    /* The assertion. A start re-reads the generation off the claim and verifies
+       the signature over its set against the key the record names; an officer kid
+       resolved through the signing keys alone is a node refusing the state it
+       just recovered. */
+    await cohort.stop();
+    cohort = await start(wiped);
+
+    const page = (await (await get('/internal/console/boundary', await officer())).json()) as ConsoleBoundary;
+    expect(page.generation).toBe(1);
+    expect(page.policy.hash).toBe(packHash);
+    expect(page.policy.signerKid).toBe(officerKid);
+    expect(clinic.node.get(BoundaryService).signerKid).toBe(officerKid);
+
+    // And the settings the source was configured with came back with it.
+    const settings = (await (await get('/internal/console/settings', await viewer())).json()) as ConsoleSettings;
+    expect(settings.settings.organizationSettings.displayName).toBe('Clinic, configured only');
+  }, 240_000);
+
+  /**
+   * And once more from the deployment that was itself recovered this way: its own
+   * export carries an officer-signed set at a generation above 0, which the
+   * import's verification has to have a key for as well — otherwise recovery
+   * works once and not twice.
+   */
+  it('exports again from the recovered deployment, and that archive imports too', async () => {
+    const second = (await (await get('/internal/console/export', await officer())).json()) as ConsoleExport;
+    expect(second.generations.at(-1)?.signed.record.signerKid).toBe(officerKid);
+    expect(second.generations.at(-1)?.files).toBeDefined();
+
+    await cohort.stop();
+    const twice = mkdtempSync(join(tmpdir(), 'cohort-state-clinic-settings-only-twice-'));
+    cohort = await start(twice);
+
+    const imported = await post('/internal/console/import', second, await officer());
+    expect(imported.status).toBe(200);
+    expect(clinic.node.get(BoundaryService).policyHash).toBe(packHash);
+  }, 240_000);
 });
 
 /** A fresh ES256 key, for the two refusals that need one nobody's officer holds. */
