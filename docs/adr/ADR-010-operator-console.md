@@ -2,7 +2,9 @@
 
 Status: accepted after review (SUP-1376, stage 1 of SUP-1375): the Developer's, DevOps's and a
 parallel CTO pass's reviews on PR #84 are folded in; the Design Engineer reviews the flows it
-implies (SUP-1377). Date: 2026-12-31.
+implies (SUP-1377). Date: 2026-12-31. Amended the same day (SUP-1390): the identity provider as a
+chart component was built, reviewed and rejected (Alternatives considered); §3.3 records the
+username rather than the e-mail; Q18 carries the storage facts DevOps read on the recording clouds.
 
 Numbered 010 because ADR-009 is the dashboard-on-live-node-state decision; the issue that asked
 for this record called it ADR-009 before that was checked.
@@ -251,7 +253,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    signing key, with the `peers.applied` record; `settings/<generation>.json` — organization and
    agent settings, signed; `sessions/<session-id>.json` — the parameters each console-started
    session ran with, signed; `private/actors.json` — the mapping from `actor.subject_hash` to
-   the display name and e-mail the token carried, for the console's own history screen only;
+   the `preferred_username` and, when the token carries one, the display name, for the console's
+   own history screen only — the access token carries no e-mail: the realm maps it into the ID
+   token alone (SUP-1378's realm contract), and the node records only what it verified;
    `private/tokens/<jti>.jwt` — the tokens that authorized changes, for the organization's
    auditor. Generations are monotonic and append-only; nothing is ever deleted.
 4. **The pack is generation 0 and remains the anchor.** On first start with an empty claim the
@@ -563,6 +567,21 @@ status page already carries the hashes a peer needs.
   key over generation 0, and keys are adopted as retired.
 - **Four-eyes approval in stage 2.** Right for a real deployment; a second officer on camera is
   not what the stage asks. Designed as `settings.approvals.required: 1|2` and deferred.
+- **Keycloak as a component of the cohort-agent chart** (SUP-1390, PR #86, built from the #83
+  draft of this record and measured on kind). One deployment per organization and a sign-in that
+  works the moment the listing is deployed, with the realm document attested beside the node. But
+  Keycloak and PostgreSQL then sit inside the digest **every peer** approves: each Keycloak patch
+  is a new listing version and a re-signing of every peer's pack (§7.2), for a change that has
+  nothing to do with what the node does with data; `idp.evidence_digest` on every receipt becomes
+  the deployment's own digest and says nothing; and an organization with a provider of its own
+  runs an unused Keycloak in every node. Rejected on 2026-12-31. The identity provider is a
+  separate deployment in the organization's own cluster space, pinned through
+  `trust.identityProvider.evidence` (§6), and the officer changes it in settings (§5.4) without
+  touching any peer. What #86 built carries into SUP-1378's listing unchanged in substance: the
+  realm `cohort` (composite roles, `cohort-console` with PKCE S256 required, not full-scope, the
+  audience mapper, `basic` for `auth_time`, the browser flow with OTP conditional on `officer`),
+  the idempotent bootstrap Job fed from a Secret, the derived-credential rule, the `identity.py`
+  and `realm.py` invariants, and the measurements.
 
 ## Consequences
 
@@ -621,7 +640,7 @@ status page already carries the hashes a peer needs.
 |---|---|---|---|
 | Q16 | Keycloak's evidence on the recording clouds: digest per cloud build, whether its signer is hardware-bound at the floor, and the exact JWKS and issuer URLs for the five realms | DevOps (SUP-1378) | SUP-1379 start |
 | Q17 | Realm backup and restore procedure, and whether a restore keeps the realm's signing keys. Preliminary answer (DevOps, 2026-12-31): the keys live in the realm database, a PostgreSQL dump-and-restore keeps them, a partial JSON export does not; to be tested on the stand | DevOps (SUP-1378) | stage 3 |
-| Q18 | Storage classes the recording clouds offer and what backs them, whether 1 Gi binds, and that a bound claim's cluster-filled fields do not move the snapshot (clinical-documentation suggests not; unmeasured for this listing). Goes into the `0.2.0` measurement | DevOps with Developer (SUP-1384) | SUP-1384 |
+| Q18 | Storage classes the recording clouds offer and what backs them, whether 1 Gi binds, and that a bound claim's cluster-filled fields do not move the snapshot (clinical-documentation suggests not; unmeasured for this listing). Goes into the `0.2.0` measurement. Partial answer (DevOps, SUP-1390, 2026-12-31, read-only): a tenant credential cannot list StorageClasses; every PVC on `cohort-rec-a` and `cohort-rec-b` is `local-path` (`rancher.io/local-path`, default, `Delete`, `WaitForFirstConsumer`, `/var/lib/rancher/k8s-storage`), the only class in swarm-cloud's source; it is backed by the LUKS state disk that sp-vm `luksFormat`s with a random key on every boot, so a boot empties every claim; no durable class exists anywhere in the platform (the one Longhorn manifest in sp-vm is not shipped). Each cloud has 4 nodes (3× DC8es_v6 + 1× DC16es_v6); free capacity a: 26.25 CPU / 124.7 GiB / 1052 GiB, b: 20.05 CPU / 115.5 GiB / 1046 GiB, CPU the binding axis. 1 Gi binding and the snapshot question remain for SUP-1384 | DevOps with Developer (SUP-1384) | SUP-1384 |
 | Q22 | NeMo Guardrails: the library version to pin, the sidecar image and its resource floor, and the custom LLM provider that calls back to the node's loopback relay (§8) | Developer, new stage-2 issue | stage 2 |
 | Q23 | Handshake protocol bump that binds `requesterSessionId` into the `HandshakeProve` JWS, once every organization runs `0.2.0` | CTO with Developer | stage 3 |
 | Q19 | The compiler from slots to Cedar: the five committed policy shapes round-trip; whether a set an officer hand-wrote outside those shapes is editable in the console at all (proposal: shown read-only with "edit the files and re-sign", never silently rewritten) | Developer (SUP-1380), Design Engineer (SUP-1377) | SUP-1380 start |
