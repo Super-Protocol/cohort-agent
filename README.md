@@ -3,14 +3,23 @@
 A reference application for cross-organization AI-agent collaboration on Super
 Swarm. Each organization deploys its own node into its own confidential cloud.
 Two nodes that have never met attest each other, agree a boundary their privacy
-officers signed, and exchange a typed result — or refuse, by name and by reason,
-before a single record reaches the peer.
+officers authorized, and exchange a typed result — or refuse, by name and by
+reason, before a single record reaches the peer.
+
+Each organization **operates** its own node, too. An officer signs in to the
+console through the organization's own identity provider, changes the boundary in
+plain language and applies it; the node signs the new policy set with a key held
+inside the enclave, on that authorized request, and records the change as a
+published receipt. Peers see the new meaning hash at their next handshake and no
+earlier. Nothing in the browser holds a key, and nothing on any screen is a claim
+the node did not sign or record.
 
 Apache-2.0. See [`LICENSE`](LICENSE).
 
-This page describes `main` at `6925e5b3`, marketplace listing version `0.1.6`,
-and the session recorded on 2026-12-28 under
-[`recordings/2026-12-28/`](recordings/2026-12-28/README.md).
+This page describes `main` at `7e5dd0a` and the session recorded on 2026-12-28
+under [`recordings/2026-12-28/`](recordings/2026-12-28/README.md). The newest
+marketplace listing version measured and declared in
+[`listing/`](listing/README.md) is `0.1.8`.
 
 ## The case
 
@@ -58,6 +67,8 @@ Each row is a directory you can read, not a claim about an architecture.
 | A2A typed messages | [`packages/schemas`](packages/schemas/README.md), [`packages/egress`](packages/egress/README.md) | The four JSON Schemas the Agent Card advertises, and the nine-rule gateway every outbound message passes |
 | Model Context Protocol | [`apps/records-mcp`](apps/records-mcp) | Serves the organization's own records to its own agent over `@modelcontextprotocol/sdk` 1.32.3, inside the perimeter |
 | OpenTelemetry receipts | [`packages/receipts`](packages/receipts/README.md), [`apps/verify`](apps/verify) | Signs each span with the node's receipt key, and replays the whole bundle offline |
+| OAuth 2.1, OpenID Connect | [`apps/node/src/auth`](apps/node/src/auth), [`apps/dashboard`](apps/dashboard/README.md) | Authorization Code with PKCE `S256` in the dashboard container; the node validates the access token on every console write and reads the role from the claim the signed pack points at |
+| NeMo Guardrails | [`apps/guardrails`](apps/guardrails/README.md) | Runs the input and output rails the officer signed, in a Python sidecar that reaches a model only through the node's loopback relay |
 
 The two attestation packages under the Business Source License are confined to
 `apps/verify` — `policy pin-root` and `verify` — and are never imported by a
@@ -109,7 +120,7 @@ list its privacy officer approved.
 ## Layout
 
 ```text
-apps/        node, gate, records-mcp, dashboard, verify
+apps/        node, gate, records-mcp, guardrails, dashboard, verify
 packages/    peer-attestation, boundary, egress, passport, receipts, psi, schemas
 policies/    one signed Cedar policy set and organization pack per organization
 data/        synthetic notes and laboratory identifier sets, marked as synthetic
@@ -125,14 +136,21 @@ spikes/      the stage-1 spikes, kept for the record
   published recording offline, from a clone and nothing else. Three commands.
 - **[Deploy your own organization](docs/deploy-your-organization.md)** — what a
   deployment supplies, in what order, and what moves its evidence digest.
+- **[Operate your organization](docs/operate-your-organization.md)** — sign in,
+  change the boundary and apply it, bind a dataset, move the agent settings,
+  rotate the signing key.
+- **[Identity and authorization](docs/identity-and-authorization.md)** — who signs
+  what, what a change receipt records, and what `verify` proves about an
+  authorization.
 - **[Write your own policy bundle](docs/write-a-policy-bundle.md)** — the Cedar
   policy set and the organization pack a privacy officer signs.
 - **[The product surface contract](docs/product-surface-contract.md)** — what a
   node serves its own console and Session Room, and why no sentence is in any of
   it.
-- **[FAQ](docs/faq.md)** — why Cedar; why a private set intersection when both
-  sides already run in a TEE; what "compatible with the WIMSE draft" means; what
-  the receipts prove and what they do not.
+- **[FAQ](docs/faq.md)** — why Cedar; who signs what now that a console can change
+  the boundary; why a private set intersection when both sides already run in a
+  TEE; what "compatible with the WIMSE draft" means; what the receipts prove and
+  what they do not.
 
 Design background, which none of the guides repeat:
 [`docs/architecture.md`](docs/architecture.md),

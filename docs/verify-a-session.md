@@ -4,7 +4,7 @@ Re-check a Cohort Agent session without an account, a key or access to any
 cloud. You need a clone of this repository, Node 22 and pnpm. Everything here
 runs offline.
 
-This page describes `main` at `6925e5b3` and the session recorded on
+This page describes `main` at `7e5dd0a` and the session recorded on
 2026-12-28.
 
 ## Check the published recording
@@ -39,11 +39,12 @@ VERIFIED
 ! Root TCB status, revocation and registry: not proven offline (--collateral), 3 roots
 ! Laboratory C: no archived evidence, no observed key binding — refused, nothing to re-check
 ! Model endpoint signer: not hardware-bound
+! Clinic: its model calls name no guardrails configuration
 ! 1 approved peer of 1 organization were not asked in this session
-  5 nodes, 313 spans, offline re-check against anchor/, 0.7 s
+  5 nodes, 313 spans, offline re-check against anchor/, 0.8 s
 ```
 
-Exit code 0. The run took 0.7 s and reached no network.
+Exit code 0. The run took 0.8 s and reached no network.
 
 ## Read the verdict
 
@@ -81,7 +82,7 @@ archived request behind a Cedar decision.
 The verdict is the one line with no mark on it. `✓`, `!` and `×` are checks;
 `VERIFIED`, `INCOMPLETE` and `NOT VERIFIED` are not.
 
-## The four `!` lines, and why each is there by design
+## The five `!` lines, and why each is there by design
 
 A `!` is not a failure. It is a clause no bundle can close on its own, printed
 rather than hidden.
@@ -97,9 +98,68 @@ rather than hidden.
   bound to measured hardware. `requireHardwareBoundSigner` is waived for that
   one endpoint and for nothing else, and the waiver is printed rather than
   hidden ([ADR-001](adr/ADR-001-trust-model-and-peer-attestation.md) item 6).
+- **No guardrails configuration.** None of the recording's `agent.model.call`
+  spans carries a rails configuration hash, so the bundle does not say whether
+  any rails ran. A deployment is allowed to run none, which is why this is
+  printed rather than passed in silence: a node without rails must not read like
+  a node with them.
 - **Approved peers never asked.** The packs approve more peers than this session
   contacted. One arc is not a full mesh, and the report says which were left
   out rather than implying a mesh.
+
+## A boundary an officer changed half-way through
+
+A session may carry two meaning hashes: the set the node was deployed with, and
+the set an officer applied through the console while the session was open. The
+bundle is append-only, so it archives both, and each decision is replayed against
+the set its own receipt names.
+
+Two checks run over the applied one, and neither of them trusts the node that
+applied it on its own word.
+
+- **The signing key is attested by observation.** `identity.json` lists the
+  organization signing key, and the *other* node's signed
+  `handshake.peer.identity` span records having seen that key id served on the
+  hostname whose TLS leaf is in the deployment's evidence. A node does not attest
+  itself.
+- **The chain reaches the officer.** The set verifies with a signing key that
+  document lists, and `provenance.json` carries an unbroken chain of applied
+  records back to a set the published officer key signed — each record signed by
+  the signing key, each naming its predecessor's policy hash, the role, an opaque
+  subject hash and the issuer that authorized it.
+
+The report then carries one line per applied generation. From `apps/verify`'s own
+end-to-end run over such a session, where the provider is the suite's local one:
+
+```text
+✓ Lab A: boundary applied by an officer, authorized by its identity provider — signed inside the de…
+! Lab A: identity provider: not attested
+```
+
+`--verbose` prints it in full:
+
+```text
+boundary sha256/AGnGV6epBpB2r9iEWSvtnrmqJnvIq0l3dzSV6fKX0hw: applied through the console by an officer, authorized by http://127.0.0.1:37767 (identity attested by the identity provider, not by hardware); signed inside deployment 45ef61b52212
+lab-a: the chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested
+```
+
+Read the parenthesis literally. The deployment that signed is attested by
+hardware. The person who authorized it is attested by an identity provider, which
+is software somebody else runs — and where the organization has not pinned that
+provider's own deployment evidence, the second line says so rather than letting
+the first imply more than it proves.
+
+Two failures fall out of the same rule, and they are failures rather than
+unproven clauses:
+
+- a set signed by a signing key with **no chain** behind it — the forged-set case:
+  a set the node signed and never applied;
+- a chain whose **origin the anchor's pack does not sign**.
+
+The applied **trust** section — the peers and digests an officer approved at
+runtime — is its own chain, checked the same way, and prints its own line. Who
+signs what, and what the chain is worth, is
+[Identity and authorization](identity-and-authorization.md).
 
 ## The anchor is this repository, not the bundle
 
