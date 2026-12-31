@@ -1,6 +1,7 @@
 import { hostnameSchema, type McpFacts, type NodeFacts } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import { GuardrailsService } from '../agent/model/guardrails.service.js';
 import { RECORDS, type RecordsPort } from '../agent/records.client.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
@@ -49,6 +50,7 @@ export class NodeFactsService {
     @Inject(SessionProjection) private readonly projection: SessionProjection,
     @Inject(RECEIPT_RECORDER) private readonly recorder: RecorderFacts,
     @Inject(RECORDS) private readonly records: RecordsPort,
+    @Inject(GuardrailsService) private readonly guardrails: GuardrailsService,
   ) {}
 
   /** The facts document, as `GET /internal/console/facts` serves it. */
@@ -70,11 +72,12 @@ export class NodeFactsService {
       receipts: { keyKid: this.recorder.receiptKey.kid, count: this.projection.receipts.length },
       records: await this.#recordsFacts(),
       lastObservedBy: this.#lastObservedBy(),
-      /* The rails are SUP-1394's and no deployment runs them yet, so there is no
-         version and no config hash to read: the row says "not in this
-         deployment", which is the one answer a standards table may give for a
-         library this Pod does not contain. */
-      guardrails: null,
+      /* The rails as the service that loaded them reports them (SUP-1394): it
+         recomputed the hash of the mounted configuration at start-up and refused
+         to start on a mismatch, so a version here is a version this Pod is
+         running. `null` where the pack signs no rails, and the row then says
+         "not in this deployment" rather than naming a library nobody installed. */
+      guardrails: this.guardrails.facts,
     };
     return nodeFactsOf(sources, now);
   }

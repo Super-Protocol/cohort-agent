@@ -176,9 +176,12 @@ function linesOf(document: NodeFacts, id: StandardId, now: Date): string[] | nul
     case 'guardrails': {
       const guardrails = standards.guardrails;
       if (guardrails === null) return null;
+      /* `lastOutcome` is served and deliberately not drawn here: what the rails
+         did to one completion is a receipt, and the Session Room and the model
+         call are where a run is read. This row is what the deployment runs. */
       return [
-        fill(copy.guardrailsLibrary, { version: guardrails.libraryVersion }),
-        fill(copy.guardrailsConfig, { hash: guardrails.configHash }),
+        fill(copy.guardrailsLibrary, { version: guardrails.version }),
+        fill(copy.guardrailsConfig, { hash: shorten(guardrails.configHash, 'policyHash') }),
       ];
     }
   }

@@ -9,6 +9,7 @@ import {
   sha256Schema,
   tokenSchema,
 } from './common.js';
+import { guardrailsFactsSchema } from './guardrails.js';
 import { handshakeOutcomeSchema } from './handshake.js';
 import { nodePolicyViewSchema } from './session.js';
 
@@ -749,14 +750,12 @@ export const spiffeFactsSchema = z
   })
   .strict();
 
-/** NeMo Guardrails: the rails around the local agent's model calls (ADR-010 §8). */
-export const guardrailsFactsSchema = z
-  .object({
-    libraryVersion: z.string().min(1),
-    /** The hash of the signed rails configuration the node started with. */
-    configHash: z.string().min(1),
-  })
-  .strict();
+/* NeMo Guardrails: `guardrailsFactsSchema` of `guardrails.ts`, which SUP-1394
+   declared for this table and for `verify` — the version pinned in the sidecar
+   image, the hash of the configuration inside the officer's signature, and what
+   the last completion's rails did. This file had its own two-field copy of it
+   while the rails were nobody's yet; one shape, served by the service that
+   actually loads them (`GuardrailsService.facts`). */
 
 /**
  * What this node is running of each standard — the Overview table's own document
@@ -802,5 +801,4 @@ export type OtelFacts = z.infer<typeof otelFactsSchema>;
 export type McpFacts = z.infer<typeof mcpFactsSchema>;
 export type A2aFacts = z.infer<typeof a2aFactsSchema>;
 export type SpiffeFacts = z.infer<typeof spiffeFactsSchema>;
-export type GuardrailsFacts = z.infer<typeof guardrailsFactsSchema>;
 export type NodeFacts = z.infer<typeof nodeFactsSchema>;

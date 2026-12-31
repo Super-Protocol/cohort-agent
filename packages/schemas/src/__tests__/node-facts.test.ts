@@ -34,6 +34,9 @@ const FACTS = {
       spiffeId: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/45ef61b52212',
       instance: 'i-01',
     },
+    /* SUP-1394's own `guardrailsFactsSchema`, which this document reuses rather
+       than declaring a second shape for the same rails. `null` is the deployment
+       whose pack signs none. */
     guardrails: null,
   },
 };
@@ -70,5 +73,19 @@ describe('the standards facts document', () => {
     const empty = { ...FACTS, standards: { ...FACTS.standards, mcp: {} } };
 
     expect(nodeFactsSchema.safeParse(empty).success).toBe(false);
+  });
+
+  it('takes the rails exactly as the guardrails service reports them', () => {
+    const rails = { version: '0.25.0', configHash: `sha256/${'c'.repeat(43)}`, lastOutcome: 'passed' };
+    const withRails = { ...FACTS, standards: { ...FACTS.standards, guardrails: rails } };
+
+    expect(nodeFactsSchema.parse(withRails).standards.guardrails).toEqual(rails);
+    // One shape for the rails, so the table cannot drift from `verify` (SUP-1394).
+    expect(
+      nodeFactsSchema.safeParse({
+        ...FACTS,
+        standards: { ...FACTS.standards, guardrails: { libraryVersion: '0.25.0', configHash: 'x' } },
+      }).success,
+    ).toBe(false);
   });
 });

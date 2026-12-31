@@ -108,8 +108,24 @@ describe('the standards facts a node serves about itself', () => {
     });
   });
 
+  it('serves the rails the service loaded, as it reports them', () => {
+    const withRails: FactSources = {
+      ...CLINIC,
+      guardrails: { version: '0.25.0', configHash: `sha256/${'c'.repeat(43)}`, lastOutcome: 'passed' },
+    };
+
+    // Verbatim from `GuardrailsService.facts`, which recomputed the hash of the
+    // mounted configuration at start-up and refused to start on a mismatch
+    // (SUP-1394): a version here is a version this Pod is running.
+    expect(nodeFactsOf(withRails, AT).standards.guardrails).toEqual({
+      version: '0.25.0',
+      configHash: `sha256/${'c'.repeat(43)}`,
+      lastOutcome: 'passed',
+    });
+  });
+
   describe('a fact this deployment does not have', () => {
-    it('is null for a deployment whose pack names no model, so the rails row says so', () => {
+    it('is null for a deployment whose pack signs no rails, so that row says so', () => {
       expect(nodeFactsOf(CLINIC, AT).standards.guardrails).toBeNull();
     });
 

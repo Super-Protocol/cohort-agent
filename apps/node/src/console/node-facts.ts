@@ -55,7 +55,15 @@ export interface FactSources {
    * The node does not attest itself (ADR-009) and this is not it doing so.
    */
   readonly lastObservedBy: { readonly hostname: string; readonly at: Date } | null;
-  /** The rails around the local agent's model calls (§8). `null` until SUP-1394. */
+  /**
+   * The rails every completion of this deployment runs under (ADR-010 §8).
+   *
+   * `GuardrailsService.facts` verbatim: the version pinned in the sidecar image,
+   * the configuration hash inside the officer's signature, and what the last
+   * completion's rails did. `null` where the pack signs no rails — a laboratory
+   * with no model dependency at all, and a clinic whose pack declares a model and
+   * no rails, which the node says rather than compensates for (SUP-1394).
+   */
   readonly guardrails: GuardrailsFacts | null;
 }
 

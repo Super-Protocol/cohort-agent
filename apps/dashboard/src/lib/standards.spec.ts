@@ -132,6 +132,20 @@ describe('the standards table, as the node feeds it', () => {
     ]);
   });
 
+  it('reads the rails as the node reports them, and leaves the last outcome to the receipts', () => {
+    const withRails: NodeFacts = {
+      ...CLINIC,
+      standards: {
+        ...CLINIC.standards,
+        guardrails: { version: '0.25.0', configHash: `sha256/${'5c1ab83f'}${'c'.repeat(35)}`, lastOutcome: 'blocked' },
+      },
+    };
+
+    // What the deployment runs, and not what the last completion did: a rails
+    // outcome is a receipt, read where a run is read.
+    expect(rowOf(withRails, 'guardrails')?.facts).toEqual(['NeMo Guardrails 0.25.0', `config 5c1a${HAIR}b83f`]);
+  });
+
   describe('a standard this deployment does not run', () => {
     it('has no facts at all, which the page draws as "not in this deployment"', () => {
       expect(rowOf(CLINIC, 'guardrails')?.facts).toBeNull();
