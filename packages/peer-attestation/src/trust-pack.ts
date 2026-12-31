@@ -227,6 +227,13 @@ export class TrustStore {
     if (trust.version !== '1') {
       throw new UnsignedPackError(`unsupported applied trust version ${String(trust.version)}`);
     }
+    if (typeof trust.organization !== 'string' || trust.organization.length === 0) {
+      // The one field `replace` can compare against a store that already exists
+      // and this cannot: there is no store yet. So it is checked for being there
+      // at all — a section with no organization on it is a section a reader
+      // cannot attribute, and `verify` names organizations when it reports.
+      throw new UnsignedPackError('the applied trust section names no organization');
+    }
     await assertRootFingerprints(trust.roots);
     assertRootQuoteVerdicts(trust.roots);
     return new TrustStore(trust, officerKid);

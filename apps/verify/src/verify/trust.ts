@@ -174,6 +174,12 @@ async function loadAppliedTrust(
   }
   const trust = document.trust;
   if (trust === undefined || typeof trust !== 'object') return { ok: false, reason: `${key} carries no trust section` };
+  if (trust.organization !== organization) {
+    // The envelope and the section it carries are two documents, and only the
+    // second is what the signature covers: a section for another organization
+    // inside an envelope that names this one is the edit that check exists for.
+    return { ok: false, reason: `${key} carries a trust section of ${String(trust.organization)}` };
+  }
 
   const hash = await sha256OfText(jcs(trust as never));
   if (hash !== document.trustHash) {

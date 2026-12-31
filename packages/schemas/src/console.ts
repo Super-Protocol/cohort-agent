@@ -880,6 +880,15 @@ export const peerRevokeSchema = z
  * `baseGeneration` is the compare-and-swap. At least one of the three changes has
  * to be present: an apply that changes nothing would be a signed generation and a
  * published receipt for nothing having happened.
+ *
+ * **`add` is meant to travel with an `approve` for the same host.** A peer added
+ * with no approved version is not a revoked peer — nobody withdrew anything — so
+ * its first handshake meets the verifier's pre-check "the pack approves no digest
+ * for this peer", which is an `ERROR` about a misconfigured deployment and not a
+ * decision about the peer (ADR-001 item 5). That is the honest answer for a list
+ * somebody half-filled, and it is why the console's own flow sends both in one
+ * request: one apply, one generation, one receipt, and a peer that is either
+ * askable or absent (ADR-010 §4a item 4).
  */
 export const peersApplySchema = z
   .object({

@@ -57,8 +57,17 @@ export class AppliedTrustReader {
   #readAt: number | null = null;
   #checkedAt = 0;
   #inFlight: Promise<void> | null = null;
-  /** The exchange hashes already dropped, so one closure is acted on once. */
-  readonly #dropped = new Set<string>();
+  /**
+   * The closures already acted on, so one is acted on once.
+   *
+   * Bounded by the document it reads rather than by a clock: the node ages a
+   * closure out after one gate-session lifetime, so a key the newest document no
+   * longer names can never come back — the chain is append-only and
+   * `sinceGeneration` only goes up. Pruning to what the document still lists
+   * therefore keeps this exactly as large as the node's own list, instead of
+   * growing by one key per closure for the life of the Pod.
+   */
+  #dropped = new Set<string>();
 
   constructor(
     @Inject(GATE_CONFIG) private readonly config: GateConfig,
@@ -177,8 +186,10 @@ export class AppliedTrustReader {
    * host goes.
    */
   #close(closed: readonly ClosedEntry[]): void {
+    const seen = new Set<string>();
     for (const entry of closed) {
       const key = `${entry.hostname}|${entry.exchangeHash ?? '*'}|${entry.sinceGeneration}`;
+      seen.add(key);
       if (this.#dropped.has(key)) continue;
       this.#dropped.add(key);
       /* Both sides spell the same 32 bytes differently and always have: a gate
@@ -202,6 +213,9 @@ export class AppliedTrustReader {
         );
       }
     }
+    // Only what this document still names. A closure the node has aged out is one
+    // no gate session can be about any more, so remembering it buys nothing.
+    this.#dropped = seen;
   }
 
   /** Whether the document in force is too old to verify against, and why. */

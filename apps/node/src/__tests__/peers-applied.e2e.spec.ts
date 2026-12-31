@@ -422,6 +422,8 @@ describe('a version an officer approved on the console', () => {
       });
 
     let openSessionId: string;
+    /** A second session of the same peer that this node holds **no** agreement for. */
+    let agreementlessSessionId: string;
     let revoked: PeersApplied;
     let pharmaDigest: string;
 
@@ -435,6 +437,30 @@ describe('a version an officer approved on the console', () => {
       expect(clinic.sessions.find(openSessionId)).not.toBeNull();
       const page = await peersPage();
       expect(page.peers.find((peer) => peer.organization === 'pharma')?.open.agreements).toBe(1);
+    });
+
+    it('and from a second session of the same peer that no agreement is behind', async () => {
+      /* The state a boundary change leaves (§4a item 7): the node drops its
+         agreements and the gate's sessions deliberately stay, so a peer that
+         re-handshakes afterwards holds one session with an agreement and one
+         without. Reproduced here by taking the agreement away from under the
+         first session, which is exactly what `closeOtherThan` does on an apply. */
+      const second = await pharmaAsks();
+      expect(second.outcome).toBe('ADMITTED');
+      agreementlessSessionId = second.sessionId ?? '';
+      expect(agreementlessSessionId).not.toBe(openSessionId);
+
+      for (const agreement of clinic.admittedExchanges.live()) {
+        if (agreement.callerHost === pharma.hostname) clinic.admittedExchanges.forget(agreement.exchangeHash);
+      }
+      // Both sessions are at the gate's door and neither has an agreement behind
+      // it; the next handshake puts one back.
+      expect(clinic.sessions.find(agreementlessSessionId)).not.toBeNull();
+      const third = await pharmaAsks();
+      expect(third.outcome).toBe('ADMITTED');
+      openSessionId = third.sessionId ?? '';
+      expect(clinic.admittedExchanges.live().filter((entry) => entry.callerHost === pharma.hostname)).toHaveLength(1);
+      expect(clinic.sessions.find(agreementlessSessionId)).not.toBeNull();
     });
 
     it('refuses a version this organization does not approve, naming the field', async () => {
@@ -477,15 +503,23 @@ describe('a version an officer approved on the console', () => {
       expect(closed?.attributes['change.generation']).toBe(revoked.generation);
     });
 
-    it('names the closed session in the document its gate pulls, and the gate drops it', async () => {
+    it('names the closed sessions in the document its gate pulls, and the gate drops every one', async () => {
       const document = (await (await fetch(`${clinic.nodeOrigin}/internal/trust/applied`)).json()) as AppliedTrust;
-      expect(document.closed.map((entry) => entry.hostname)).toContain(pharma.hostname);
-      expect(document.closed.every((entry) => entry.reason === 'approval.revoked')).toBe(true);
+      const mine = document.closed.filter((entry) => entry.hostname === pharma.hostname);
+      expect(mine.every((entry) => entry.reason === 'approval.revoked')).toBe(true);
+      // The agreement that was closed, **and** the peer as a whole: the second is
+      // what reaches a session this node held no agreement for.
+      expect(mine.some((entry) => entry.exchangeHash !== undefined)).toBe(true);
+      expect(mine.some((entry) => entry.exchangeHash === undefined)).toBe(true);
 
       // What the gate does on its next read, a second later on a deployment.
       await afterTheCacheLapses();
 
       expect(clinic.sessions.find(openSessionId)).toBeNull();
+      // The one no agreement was behind goes too — a revoked peer holding a
+      // credential the gate still accepts at the door is the state this ends.
+      expect(clinic.sessions.find(agreementlessSessionId)).toBeNull();
+      expect(clinic.sessions.live().map((session) => session.callerHost)).not.toContain(pharma.hostname);
       expect(clinic.gate.get(AppliedTrustReader).generation).toBe(document.generation);
     });
 

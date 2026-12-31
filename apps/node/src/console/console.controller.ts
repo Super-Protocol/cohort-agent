@@ -357,7 +357,8 @@ export class ConsoleController {
     @Req() request: unknown,
     @Headers('authorization') authorization?: string,
   ): Promise<SettingsApplied> {
-    const change = parse(settingsApplySchema, body) as SettingsApply;    const actor = actorOf(request);
+    const change = parse(settingsApplySchema, body) as SettingsApply;
+    const actor = actorOf(request);
     if (actor === undefined) {
       // Unreachable through the guard, which refuses an unauthenticated request
       // before the handler and never routes here on a node with no provider.
@@ -409,6 +410,7 @@ export class ConsoleController {
     return await withPolicy(() => this.settingsApply.rotate({ reason, actor, ...optionalToken(authorization) }));
   }
 
+  /**
    * What a host is running, with nothing applied (ADR-010 §4.4).
    *
    * Officer and **no** `fresh`: an inspection authorizes nothing, and a step-up

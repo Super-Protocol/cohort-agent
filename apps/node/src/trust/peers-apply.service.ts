@@ -334,19 +334,28 @@ export class PeersApplyService {
     if (hostname === undefined) return { agreements: 0, sessions: 0 };
 
     const closed = this.admitted.closeForPeer(hostname);
-    const entries: ClosedAgreement[] = closed.map((agreement) => ({
-      hostname,
-      exchangeHash: agreement.exchangeHash,
-      reason: 'approval.revoked' as const,
-      sinceGeneration: generation,
-    }));
-    /* A peer with no live agreement still has its gate sessions named: a session
-       the gate holds and this node has no agreement for is a session that can
-       carry nothing past the session layer, but leaving it open would leave a
-       revoked peer with a credential the gate still accepts at the door. */
-    if (entries.length === 0) {
-      entries.push({ hostname, reason: 'approval.revoked', sinceGeneration: generation });
-    }
+    /* **The hostname-wide closure, on every revoke**, and the per-agreement ones
+       beside it.
+       The per-agreement entries are what lets the gate drop exactly the session
+       an agreement was being driven from; the hostname-wide one is what makes the
+       revoke complete. The gate can hold a session this node has no agreement
+       for, and that state is ordinary rather than exotic: §4a item 5 is that a
+       boundary change closes the node's agreements and deliberately leaves the
+       gate's sessions standing, so a peer that re-handshook across one holds a
+       session with an agreement and a session without. Naming only the agreements
+       would drop the first and leave the second at the door for up to a session
+       lifetime — nothing could pass it, because the node answers `not-admitted`,
+       but a revoked peer holding a credential the gate still accepts is the state
+       this whole path exists to end. */
+    const entries: ClosedAgreement[] = [
+      { hostname, reason: 'approval.revoked' as const, sinceGeneration: generation },
+      ...closed.map((agreement) => ({
+        hostname,
+        exchangeHash: agreement.exchangeHash,
+        reason: 'approval.revoked' as const,
+        sinceGeneration: generation,
+      })),
+    ];
     this.applied.noteClosed(entries);
 
     for (const agreement of closed) {

@@ -151,6 +151,33 @@ describe('a revoke the node applied', () => {
     expect(response.status).toBe(403);
   });
 
+  it('acts on a closure once, though the document keeps naming it until it ages out', async () => {
+    // The node carries a closure for one gate-session lifetime, so the gate reads
+    // the same entry once a second for fifteen minutes. A reader that acted on it
+    // each time would drop the session the peer opened **after** it was approved
+    // back — a revoke that kept revoking.
+    open = await harness();
+    const reader = open.app.get(AppliedTrustReader);
+    const revoked = await handshake(open);
+    expect(revoked.outcome).toBe('ADMITTED');
+
+    const closure = [{ hostname: open.caller.hostname, reason: 'approval.revoked', sinceGeneration: 1 }];
+    open.node.applyTrust(await document({ ...open.trust.trust, revoked: [open.caller.hostname] }, 1, closure));
+    // Each read is past the one before it: the reader reuses one read for a
+    // second by contract, and a `now` inside that window is answered from cache.
+    await reader.refresh(Date.now() + 2_000);
+    expect(open.app.get(SessionStore).find(revoked.sessionId as string)).toBeNull();
+
+    // Approved back, a new session — and the same closure still in the document.
+    open.node.applyTrust(await document(open.trust.trust, 2, closure));
+    await reader.refresh(Date.now() + 4_000);
+    const again = await handshake(open);
+    expect(again.outcome).toBe('ADMITTED');
+    await reader.refresh(Date.now() + 6_000);
+
+    expect(open.app.get(SessionStore).find(again.sessionId as string)).not.toBeNull();
+  });
+
   it('drops every session of a peer the closure names without an exchange', async () => {
     open = await harness();
     const admitted = await handshake(open);
