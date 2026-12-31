@@ -117,11 +117,18 @@ export class OutboundHandshakeService {
 
   async initiate(args: InitiateArgs): Promise<HandshakeDecision> {
     /* The store decided once, before anything is written, like the responder's
-       half decides it (ADR-010 §5.1, shape 2). `forSession` and not `open`: on
-       this side the id is one this node minted and already holds, so an id it
-       does not hold is a caller mistake rather than a session to create — and the
-       default is the honest place to file a receipt about it. */
-    const session = this.recorders.forSession(args.requesterSessionId);
+       half decides it (ADR-010 §5.1, shape 2).
+
+       Opened and not merely looked up, which makes this the complete path: the id
+       is one *this* node minted — the console mints it and so does a mid-arc leg,
+       carrying the session it is answering — so a handshake named as part of a
+       session is a session this node is running, whether or not anything has
+       written a receipt under it yet. `open` is idempotent and memoised on the
+       promise, so the second leg of an act finds the store the first opened. */
+    const session =
+      args.requesterSessionId === undefined
+        ? this.recorders.default
+        : await this.recorders.open(args.requesterSessionId);
 
     const hostname = this.hostnameOf(args.peerOrganization);
     if (hostname === undefined) {

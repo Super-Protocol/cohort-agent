@@ -102,8 +102,7 @@ export class HandshakeService {
        gate's own live sessions, and refusing early costs the caller one round
        trip instead of three. BLOCKED at `pre-check`, which is the stage every
        refusal this gate makes before it has verified anything carries. */
-    const heldBy =
-      hello.requesterSessionId === undefined ? null : this.sessions.callerOf(hello.requesterSessionId);
+    const heldBy = hello.requesterSessionId === undefined ? null : this.sessions.callerOf(hello.requesterSessionId);
     if (heldBy !== null && heldBy !== hello.callerHost) {
       return this.#refuse(
         'BLOCKED',
