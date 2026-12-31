@@ -1,0 +1,486 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { APPLIED_TRUST_CACHE_MS, AppliedTrustReader } from '@cohort-agent/gate';
+import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
+import { SPAN } from '@cohort-agent/receipts';
+import type { AppliedTrust, ConsolePeers, Ledger, PeerInspection, PeersApplied } from '@cohort-agent/schemas';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { AppliedTrustService } from '../state/applied-trust.service.js';
+import { type FakeIdentityProvider, startIdentityProvider } from '../testing/identity-provider.js';
+import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
+
+/**
+ * A version an officer approved on the console, and a version they revoked — end
+ * to end (ADR-010 §4.4, SUP-1381).
+ *
+ * Two real pairs of containers with a real identity provider beside the Clinic.
+ * Laboratory C is the storyboard's own patched deployment: its evidence is valid,
+ * fresh and hardware-bound, and it attests to a digest the Clinic's officer never
+ * approved — which is why the Clinic BLOCKS it at `attestation.digest` today and
+ * why it is the right peer for this suite.
+ *
+ * What the suite is for is the one claim this stage rests on: **the version the
+ * officer approved is the version the next handshake is decided by** — not a copy
+ * of the list, not a description of it, but the signed trust generation the node
+ * put in force and the gate pulled over loopback. And the other direction with
+ * it: a revoke closes what was agreed under the approval it withdrew, and the
+ * peer's next handshake meets the same stage with the opposite answer.
+ *
+ * Every step of the apply is the real one — the compare-and-swap, the
+ * organization signing key, the AES-256-GCM envelopes on the state volume, the
+ * receipt in the published ledger, the `TrustStore.replace` in both containers —
+ * and the only stand-in is the provider's login page.
+ */
+describe('a version an officer approved on the console', () => {
+  let cohort: Cohort;
+  let clinic: Peer;
+  let labC: Peer;
+  /** The organization that asks the Clinic, and therefore the one with an agreement to close. */
+  let pharma: Peer;
+  let idp: FakeIdentityProvider;
+  /** What Laboratory C actually attests to: the patched version nobody approved. */
+  let patched: string;
+  let applied: PeersApplied;
+
+  beforeAll(async () => {
+    idp = await startIdentityProvider({ displayName: 'Clinic identity' });
+    cohort = await Cohort.start(['clinic', 'lab-c', 'pharma'], {
+      identityProviders: { clinic: idp.pack },
+      oidcClientSecrets: { clinic: 'the-dashboards-secret' },
+      stateDirectories: { clinic: mkdtempSync(join(tmpdir(), 'cohort-state-clinic-')) },
+      stateKeys: { clinic: randomBytes(32).toString('base64') },
+    });
+    clinic = cohort.peer('clinic');
+    labC = cohort.peer('lab-c');
+    pharma = cohort.peer('pharma');
+    patched = labC.fake.evidenceDigestHex;
+  }, 180_000);
+
+  afterAll(async () => {
+    await cohort?.stop();
+    await idp?.close();
+  });
+
+  const officer = (claims: Record<string, unknown> = {}): Promise<string> =>
+    idp.token({ roles: ['officer'], preferredUsername: 'c.officer', ...claims });
+
+  const get = async (path: string, token: string): Promise<Response> =>
+    await fetch(`${clinic.nodeOrigin}${path}`, {
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+    });
+
+  const post = async (path: string, body: unknown, token: string): Promise<Response> =>
+    await fetch(`${clinic.nodeOrigin}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+
+  const peersPage = async (): Promise<ConsolePeers> =>
+    (await (await get('/internal/console/peers', await officer())).json()) as ConsolePeers;
+
+  /**
+   * The gate's next read, taken on the real clock.
+   *
+   * The reader reuses one read for a second by contract, and the suite is not
+   * asking it to be faster than that — a fake future `now` would poison the very
+   * cache window under test.
+   */
+  const afterTheCacheLapses = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, APPLIED_TRUST_CACHE_MS + 100));
+    await clinic.gate.get(AppliedTrustReader).refresh();
+  };
+
+  const askLabC = () =>
+    clinic.handshake.initiate({
+      peerOrganization: 'lab-c',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL },
+    });
+
+  describe('before anything is applied', () => {
+    it('is BLOCKED at the digest stage, because the version it runs is one nobody approved', async () => {
+      const decision = await askLabC();
+
+      expect(decision.outcome).toBe('BLOCKED');
+      expect(decision.stage).toBe('attestation.digest');
+      const digest = clinic.receipts.named(SPAN.handshakePeerDigest).at(-1);
+      expect(digest?.attributes['peer.observed_digest']).toBe(patched);
+      expect(digest?.attributes.decision).toBe('refused');
+    });
+
+    it('is trust generation 0, which is the section the officer signed in the pack', async () => {
+      const page = await peersPage();
+
+      expect(page.generation).toBe(0);
+      expect(page.editable).toBe(true);
+      expect(page.history?.map((entry) => entry.generation)).toEqual([0]);
+      const entry = page.peers.find((peer) => peer.organization === 'lab-c');
+      expect(entry?.source).toBe('pack');
+      expect(entry?.approvedDigests).not.toContain(patched);
+      expect(entry?.open).toEqual({ agreements: 0, sessions: 0 });
+    });
+  });
+
+  describe('inspecting the host, which applies nothing', () => {
+    it('reports the four checks, the version it observed and the document it served', async () => {
+      const response = await post('/internal/console/peers/inspect', { hostname: labC.hostname }, await officer());
+      expect(response.status).toBe(200);
+      const inspection = (await response.json()) as PeerInspection;
+
+      expect(inspection.hostname).toBe(labC.hostname);
+      expect(inspection.approved).toBe(true);
+      expect(inspection.observedDigest).toBe(patched);
+      expect(inspection.hardwareBound).toBe(true);
+      expect(inspection.checks).toEqual([
+        { id: 'evidence', outcome: 'pass' },
+        { id: 'chain', outcome: 'pass' },
+        expect.objectContaining({ id: 'digest', outcome: 'fail', reason: 'digest.not-approved' }),
+        // Never answered by a fetch: a Cedar decision happens between two enclaves
+        // at a handshake, and a check that never ran is never green.
+        { id: 'boundary', outcome: 'pending' },
+      ]);
+      // The document this host served on the channel whose leaf was pinned —
+      // which is the whole reason an officer can tell which deployment they are
+      // about to approve.
+      const identity = inspection.identity as unknown as IdentityDocument;
+      expect(identity.hostname).toBe(labC.hostname);
+      expect(identity.evidenceDigest).toBe(patched);
+    });
+
+    it('applies nothing: the generation does not move and the peer is still BLOCKED', async () => {
+      await post('/internal/console/peers/inspect', { hostname: labC.hostname }, await officer());
+
+      expect((await peersPage()).generation).toBe(0);
+      expect((await askLabC()).outcome).toBe('BLOCKED');
+    });
+
+    it('refuses an operator, because it opens a channel to a host the body names', async () => {
+      const token = await idp.token({ roles: ['operator'], preferredUsername: 'c.operator' });
+      const response = await post('/internal/console/peers/inspect', { hostname: labC.hostname }, token);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ requiredRole: 'officer' });
+    });
+  });
+
+  describe('applying the approval', () => {
+    it('refuses a change against a generation that has moved, naming the one in force', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: 7,
+          approve: { hostname: labC.hostname, cloudBuild: 'api-6d36444', listingVersion: 'v0.2.0', digest: patched },
+          reason: 'a stale screen',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ status: 'stale-trust', currentGeneration: 0 });
+    });
+
+    it('refuses a digest for a cloud build the peer does not run, naming the field', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: 0,
+          approve: { hostname: labC.hostname, cloudBuild: 'api-elsewhere', listingVersion: 'v0.2.0', digest: patched },
+          reason: 'the wrong build',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'approve.cloudBuild' });
+    });
+
+    it('refuses a version for a host this organization does not approve at all', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: 0,
+          approve: {
+            hostname: 'lab-d.conf-apps.superprotocol.dev',
+            cloudBuild: 'api-6d36444',
+            listingVersion: 'v0.2.0',
+            digest: patched,
+          },
+          reason: 'a host nobody added',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'approve.hostname' });
+    });
+
+    it('refuses a change that names nothing, because an apply that changes nothing is not a change', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        { baseGeneration: 0, reason: 'nothing at all' },
+        await officer(),
+      );
+
+      expect(response.status).toBe(400);
+    });
+
+    it('refuses an officer whose authentication is older than the step-up allows', async () => {
+      const stale = await idp.token({
+        roles: ['officer'],
+        preferredUsername: 'c.officer',
+        authenticatedMinutesAgo: 60,
+      });
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: 0,
+          approve: { hostname: labC.hostname, cloudBuild: 'api-6d36444', listingVersion: 'v0.2.0', digest: patched },
+          reason: 'a silent refresh is not an authentication',
+        },
+        stale,
+      );
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ reason: 'stale-auth' });
+    });
+
+    it('signs the generation, records it, and answers with the chain it extended', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: 0,
+          approve: { hostname: labC.hostname, cloudBuild: 'api-6d36444', listingVersion: 'v0.2.0', digest: patched },
+          reason: 'Laboratory C has published the patched build and its evidence was inspected',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(200);
+      applied = (await response.json()) as PeersApplied;
+      expect(applied.generation).toBe(1);
+      expect(applied.trustHash).toMatch(/^sha256\/[A-Za-z0-9_-]{43}$/);
+      expect(applied.previousHash).not.toBe(applied.trustHash);
+      expect(applied.receiptSpanId).toMatch(/^[0-9a-f]{16}$/);
+      // Nothing was agreed with this peer, so nothing closed.
+      expect(applied.closed).toEqual({ agreements: 0, sessions: 0 });
+    });
+
+    it('is the version the next handshake is decided by', async () => {
+      const decision = await askLabC();
+
+      expect(decision.outcome).toBe('ADMITTED');
+      const digest = clinic.receipts.named(SPAN.handshakePeerDigest).at(-1);
+      expect(digest?.attributes['peer.observed_digest']).toBe(patched);
+      expect(digest?.attributes.decision).toBe('approved');
+      expect(digest?.attributes['peer.expected_digests']).toContain(patched);
+    });
+
+    it('publishes the change as a receipt, with the role and the opaque subject that authorized it', async () => {
+      const receipt = clinic.node
+        .get(AppliedTrustService)
+        .records.find((signed) => signed.record.generation === 1)?.record;
+      expect(receipt?.name).toBe(SPAN.peersApplied);
+      expect(receipt?.approved?.digest).toBe(patched);
+      expect(receipt?.actor?.role).toBe('officer');
+      expect(receipt?.actor?.subjectHash).toMatch(/^sha256\/[A-Za-z0-9_-]{43}$/);
+      expect(receipt?.actor?.issuer).toBe(idp.issuer);
+      expect(receipt?.receiptSpanId).toBe(applied.receiptSpanId);
+      // No name, no e-mail and no free text: the ledger is published.
+      expect(JSON.stringify(receipt)).not.toContain('c.officer');
+      expect(JSON.stringify(receipt)).not.toContain('Laboratory C has published');
+    });
+
+    it('shows it on the peers page as applied, by the person the private store knows', async () => {
+      const page = await peersPage();
+
+      expect(page.generation).toBe(1);
+      const entry = page.peers.find((peer) => peer.organization === 'lab-c');
+      expect(entry?.approvedDigests).toContain(patched);
+      expect(entry?.source).toBe('applied');
+      // The display name comes from this node's private store and from no receipt.
+      expect(entry?.approvedBy).toBe('c.officer');
+      expect(entry?.receiptSpanId).toBe(applied.receiptSpanId);
+      expect(page.history?.[0]).toMatchObject({
+        generation: 1,
+        reason: 'Laboratory C has published the patched build and its evidence was inspected',
+        appliedBy: 'c.officer',
+      });
+    });
+
+    it('answers a retried request with what it did, rather than with a 409 about a change that happened', async () => {
+      const token = await officer();
+      const change = {
+        baseGeneration: 1,
+        approve: {
+          hostname: labC.hostname,
+          cloudBuild: 'api-6d36444',
+          listingVersion: 'v0.3.0',
+          digest: 'a'.repeat(64),
+        },
+        reason: 'a request whose answer was lost',
+      };
+      const first = (await (await post('/internal/console/peers/apply', change, token)).json()) as PeersApplied;
+      // The same body with the same token, as a client whose first attempt timed
+      // out after the generation landed sends it.
+      const retry = await post('/internal/console/peers/apply', change, token);
+
+      expect(retry.status).toBe(200);
+      await expect(retry.json()).resolves.toMatchObject({ generation: first.generation });
+      expect(clinic.node.get(AppliedTrustService).generation).toBe(first.generation);
+    });
+
+    it('serves the generation to its own gate, and to nothing on the network', async () => {
+      const document = (await (await fetch(`${clinic.nodeOrigin}/internal/trust/applied`)).json()) as AppliedTrust;
+
+      expect(document.generation).toBe(clinic.node.get(AppliedTrustService).generation);
+      expect(document.trust.approvedDigests.some((entry) => entry.digest === patched)).toBe(true);
+      expect(document.records.map((signed) => signed.record.generation)).toEqual([
+        ...Array(document.generation + 1).keys(),
+      ]);
+      // The gate relays none of it — the 404 is asserted end to end in
+      // `console-endpoints.e2e.spec.ts` — and what it does with it is pull it on
+      // its own next hello, which is the direction the whole design turns on.
+      await afterTheCacheLapses();
+      expect(clinic.gate.get(AppliedTrustReader).generation).toBe(document.generation);
+    });
+
+    it('carries the applied chain on the console ledger, beside the boundary chain', async () => {
+      const ledger = (await (await get('/internal/console/ledger', await officer())).json()) as Ledger;
+
+      expect(ledger.trustGeneration).toBe(clinic.node.get(AppliedTrustService).generation);
+      expect(ledger.trustRecords?.map((signed) => signed.record.generation)).toContain(1);
+      // The boundary chain did not move: the two are separate chains over separate
+      // documents, which is why they are two.
+      expect(ledger.generation).toBe(0);
+    });
+  });
+
+  describe('revoking a version', () => {
+    /**
+     * Pharma, not Laboratory C, and that is the storyboard rather than a
+     * convenience: the Clinic is Pharma's responder and Laboratory C's requester,
+     * so the only peer the Clinic has an **agreement** with is the one that asks
+     * it. A revoke closes what was agreed, and there is nothing to close on the
+     * side that does the asking — the requester's own run is stopped by its
+     * egress gateway instead (ADR-010 §4.2).
+     */
+    const pharmaAsks = () =>
+      pharma.handshake.initiate({
+        peerOrganization: 'clinic',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL },
+      });
+
+    let openSessionId: string;
+    let revoked: PeersApplied;
+    let pharmaDigest: string;
+
+    it('starts from an open agreement, admitted under the approval about to be withdrawn', async () => {
+      pharmaDigest = pharma.fake.evidenceDigestHex;
+      const decision = await pharmaAsks();
+
+      expect(decision.outcome).toBe('ADMITTED');
+      openSessionId = decision.sessionId ?? '';
+      expect(clinic.admittedExchanges.live().map((entry) => entry.callerHost)).toContain(pharma.hostname);
+      expect(clinic.sessions.find(openSessionId)).not.toBeNull();
+      const page = await peersPage();
+      expect(page.peers.find((peer) => peer.organization === 'pharma')?.open.agreements).toBe(1);
+    });
+
+    it('refuses a version this organization does not approve, naming the field', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: clinic.node.get(AppliedTrustService).generation,
+          revoke: { hostname: pharma.hostname, digest: 'f'.repeat(64) },
+          reason: 'a version nobody approved',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'revoke.digest' });
+    });
+
+    it('closes the agreement it was admitted under, and says how many runs stop', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: clinic.node.get(AppliedTrustService).generation,
+          revoke: { hostname: pharma.hostname },
+          reason: 'the sponsor withdrew its build pending a review',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(200);
+      revoked = (await response.json()) as PeersApplied;
+      expect(revoked.closed.agreements).toBe(1);
+      expect(clinic.admittedExchanges.live().map((entry) => entry.callerHost)).not.toContain(pharma.hostname);
+
+      // One `session.closed` per agreement, naming the version it was admitted
+      // under and why it stopped — which is what a reader of the rail came for.
+      const closed = clinic.receipts.named(SPAN.sessionClosed).at(-1);
+      expect(closed?.attributes.reason).toBe('approval.revoked');
+      expect(closed?.attributes['peer.hostname']).toBe(pharma.hostname);
+      expect(closed?.attributes['peer.evidence_digest']).toBe(pharmaDigest);
+      expect(closed?.attributes['change.generation']).toBe(revoked.generation);
+    });
+
+    it('names the closed session in the document its gate pulls, and the gate drops it', async () => {
+      const document = (await (await fetch(`${clinic.nodeOrigin}/internal/trust/applied`)).json()) as AppliedTrust;
+      expect(document.closed.map((entry) => entry.hostname)).toContain(pharma.hostname);
+      expect(document.closed.every((entry) => entry.reason === 'approval.revoked')).toBe(true);
+
+      // What the gate does on its next read, a second later on a deployment.
+      await afterTheCacheLapses();
+
+      expect(clinic.sessions.find(openSessionId)).toBeNull();
+      expect(clinic.gate.get(AppliedTrustReader).generation).toBe(document.generation);
+    });
+
+    it('BLOCKS the peer at the digest stage on its next handshake, with no new outcome and no new stage', async () => {
+      const decision = await pharmaAsks();
+
+      expect(decision.outcome).toBe('BLOCKED');
+      expect(decision.stage).toBe('attestation.digest');
+      const digest = clinic.gateReceipts.named(SPAN.handshakePeerDigest).at(-1);
+      expect(digest?.attributes['peer.observed_digest']).toBe(pharmaDigest);
+      // Nothing at all is approved for it now, which is what a revoke of the whole
+      // peer means — and the entry is still in the list, so this is a decision
+      // about the peer rather than a pack nobody filled in.
+      expect(digest?.attributes['peer.expected_digests']).toEqual([]);
+      expect((await peersPage()).peers.map((peer) => peer.organization)).toContain('pharma');
+    });
+
+    it('is admitted again when the officer approves the version back', async () => {
+      const response = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: clinic.node.get(AppliedTrustService).generation,
+          approve: {
+            hostname: pharma.hostname,
+            cloudBuild: 'api-6d36444',
+            listingVersion: 'v0.2.0',
+            digest: pharmaDigest,
+          },
+          reason: 'the review closed and the build was approved again',
+        },
+        await officer(),
+      );
+      expect(response.status).toBe(200);
+
+      const decision = await pharmaAsks();
+
+      expect(decision.outcome).toBe('ADMITTED');
+      // A new agreement, not the one that was closed: the peer re-handshook.
+      expect(hexDigest(decision.exchangeHash)).toMatch(/^[0-9a-f]{64}$/);
+      expect(decision.sessionId).not.toBe(openSessionId);
+    });
+  });
+});

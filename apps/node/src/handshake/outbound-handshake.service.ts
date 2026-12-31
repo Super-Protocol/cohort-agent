@@ -506,7 +506,7 @@ export class OutboundHandshakeService {
   }
 
   private hostnameOf(organization: string): string | undefined {
-    return this.config.peers.find((peer) => peer.organization === organization)?.hostname;
+    return this.config.trust.peers.find((peer) => peer.organization === organization)?.hostname;
   }
 
   /**

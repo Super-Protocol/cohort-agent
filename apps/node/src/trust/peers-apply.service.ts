@@ -1,0 +1,531 @@
+import { sha256OfText } from '@cohort-agent/boundary';
+import { encodeSignerBinding, type PackTrust, PeerVerifier } from '@cohort-agent/peer-attestation';
+import { SPAN } from '@cohort-agent/receipts';
+import type {
+  ClosedAgreement,
+  PeerCheck,
+  PeerInspect,
+  PeerInspection,
+  PeersApplied,
+  PeersApply,
+} from '@cohort-agent/schemas';
+import { peerInspectionSchema, peersAppliedSchema } from '@cohort-agent/schemas';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+
+import type { ConsoleActor } from '../auth/console-actor.js';
+import { ApplyUnavailable, UncheckableChange } from '../boundary/boundary-apply.service.js';
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
+import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { AppliedTrustService } from '../state/applied-trust.service.js';
+import { LedgerService } from '../state/ledger.service.js';
+import { OrganizationStateService } from '../state/organization-state.service.js';
+
+/** The screen the officer was looking at is not the trust in force (409). */
+export class StaleTrust extends Error {
+  constructor(
+    readonly currentGeneration: number,
+    readonly currentHash: string,
+  ) {
+    super(`the applied trust has moved since this screen was drawn; it is now generation ${currentGeneration}`);
+    this.name = 'StaleTrust';
+  }
+}
+
+/**
+ * Approving and revoking who may ask, applied (ADR-010 §4.4).
+ *
+ * The peers half of what SUP-1380 built for the boundary, and the same five
+ * steps in the same order: **validate, sign, record, switch, close** — every step
+ * that can fail runs before anything is in force, so a failure leaves the
+ * previous trust section verifying and nothing half-written, and the receipt is
+ * emitted only for a section that **is** in force.
+ *
+ * ## What an apply is, and is not
+ *
+ * It is a delta — `add`, `approve`, `revoke` — and not the whole list, which is
+ * the opposite of the boundary's apply and is the right shape here. A trust
+ * section is a set of independent approvals rather than one sentence a compiler
+ * writes, so "approve this version for this peer" is a complete description of
+ * what the officer did; "the whole list, with this one added" would also
+ * re-assert every approval they did not look at.
+ *
+ * It cannot pin a root. A root is in a pack because a human verified the TEE
+ * quote embedded in it against a live control plane, and `policy pin-root` is
+ * where that happens (ADR-001 item 4); adding a peer on a cloud this organization
+ * pins no root for is refused here with the field that is wrong, and the answer
+ * is to import a root first (§4.4's `POST /internal/console/roots/import`).
+ *
+ * ## No new outcome
+ *
+ * A revoke produces no new handshake outcome and no new stage. The peer's entry
+ * stays with no approved version against it, so its next handshake reaches the
+ * digest stage and is BLOCKED there with the version it is running in the span —
+ * which is the one thing a reader of the rail needs to see. What the revoke
+ * *does* do is close what was agreed under the approval it withdrew: this node's
+ * own agreements go at once, and the sessions the gate holds for that peer are
+ * named in the applied-trust document the gate pulls (§4.2).
+ */
+@Injectable()
+export class PeersApplyService {
+  readonly #log = new Logger(PeersApplyService.name);
+  /**
+   * One apply at a time.
+   *
+   * The compare-and-swap is over the generation in force, and two concurrent
+   * applies that both read the same base would both pass it: the second would be
+   * writing generation N+1 over a chain the first had already moved. A promise
+   * chain is enough — an apply is one signature and a handful of writes, there is
+   * one officer, and a queue of two is a correct outcome for both.
+   */
+  #applying: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
+    @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
+    @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
+    @Inject(LedgerService) private readonly ledger: LedgerService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
+    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+  ) {}
+
+  /**
+   * The identity provider's own approved deployment digest, where the pack pins
+   * one (ADR-010 §6). Recorded on every change receipt so a reader can tell which
+   * Keycloak authorized it.
+   */
+  get #idpEvidenceDigest(): string | undefined {
+    return this.config.identityProvider?.evidence?.digest;
+  }
+
+  /**
+   * What a host is running, with nothing applied (ADR-010 §4.4).
+   *
+   * Officer rather than operator and no step-up: an inspection authorizes
+   * nothing, and a step-up in front of a question would be a step-up in front of
+   * reading. The four checks are the Session Room's four, in its order, and
+   * `boundary` is always `pending` — a Cedar decision happens between two
+   * enclaves at a handshake and cannot be taken by fetching anything.
+   */
+  async inspect(request: PeerInspect, now: Date = new Date()): Promise<PeerInspection> {
+    const observed = await this.verifier.inspect(request);
+    const endpoint = observed.endpoint;
+    const hardwareBound = endpoint?.signerBinding.hardwareBound === true;
+    const rootPinned = endpoint !== undefined && endpoint.rootFingerprint !== '';
+    const refusal = observed.refusal;
+
+    const checks: PeerCheck[] = [
+      check('evidence', endpoint !== undefined ? 'pass' : 'fail', evidenceRefusal(refusal)),
+      check(
+        'chain',
+        endpoint === undefined ? 'pending' : hardwareBound && rootPinned ? 'pass' : 'fail',
+        endpoint === undefined
+          ? undefined
+          : hardwareBound
+            ? undefined
+            : signerDetail(encodeSignerBinding(endpoint.signerBinding)),
+      ),
+      check(
+        'digest',
+        endpoint === undefined ? 'pending' : observed.digestApproved ? 'pass' : 'fail',
+        endpoint === undefined || observed.digestApproved
+          ? undefined
+          : {
+              reason: 'digest.not-approved',
+              detail: `${observed.hostname} attests to ${endpoint.evidenceDigest}, which this organization has not approved for cloud build ${observed.cloudBuild}`,
+            },
+      ),
+      // Never answered by a fetch, and never shown as green because of it.
+      check('boundary', 'pending'),
+    ];
+
+    const approval = this.config.trust.approvals.find(
+      (entry) => entry.hostname === observed.hostname && entry.digest === endpoint?.evidenceDigest,
+    );
+    return peerInspectionSchema.parse({
+      version: '1',
+      observedAt: now.toISOString(),
+      hostname: observed.hostname,
+      cloud: observed.cloud,
+      cloudBuild: observed.cloudBuild,
+      approved: observed.approved,
+      approvedDigests: [...observed.approvedDigests],
+      checks,
+      ...(endpoint === undefined
+        ? {}
+        : {
+            observedDigest: endpoint.evidenceDigest,
+            tlsFingerprint: endpoint.tlsFingerprint,
+            rootName: endpoint.rootName,
+            rootFingerprint: endpoint.rootFingerprint,
+            hardwareBound,
+            bundleIssuedAt: endpoint.bundleIssuedAt,
+          }),
+      ...(observed.identity === undefined ? {} : { identity: observed.identity }),
+      ...(approval === undefined ? {} : { listingVersion: approval.listingVersion }),
+      /* No `satisfies` here, and not for want of a type: `identity` is an
+         `IdentityDocument` and the schema's field is a loose object, which infers
+         an index signature an interface does not satisfy. The structural check is
+         the `parse` this line is inside — which is the check that runs in
+         production too, rather than only in the compiler. */
+    });
+  }
+
+  /** The officer's authorized change to who may ask, applied. */
+  async apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {
+    const run = this.#applying.then(
+      () => this.#apply(args),
+      () => this.#apply(args),
+    );
+    this.#applying = run.catch(() => undefined);
+    return await run;
+  }
+
+  async #apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {
+    const { request, actor } = args;
+    if (!this.applied.durable) throw new ApplyUnavailable('no-identity-provider');
+    const change = {
+      ...optional('add', request.add),
+      ...optional('approve', request.approve),
+      ...optional('revoke', request.revoke),
+    };
+
+    /* A retried request, not a second change. A client whose first attempt timed
+       out after the generation landed sends the same body with the same token,
+       and the base it names has moved because that attempt succeeded — so this is
+       answered with what it did rather than with the 409 a genuinely stale screen
+       gets (ADR-010 §6, replay). Answered before the compare-and-swap, for the
+       same reason the boundary's is. */
+    const duplicate = this.applied.alreadyApplied({ tokenJti: actor.jti, change });
+    if (duplicate !== undefined) {
+      const { previousHash, receiptSpanId } = duplicate.record;
+      if (previousHash === undefined || receiptSpanId === undefined) {
+        // Unreachable: only generation 0 has no previous hash and no receipt, and
+        // generation 0 is never produced by an apply.
+        throw new Error(
+          `trust generation ${duplicate.record.generation} was recorded without a link to the section before it`,
+        );
+      }
+      return peersAppliedSchema.parse({
+        generation: duplicate.record.generation,
+        trustHash: duplicate.record.trustHash,
+        previousHash,
+        receiptSpanId,
+        closed: { agreements: 0, sessions: 0 },
+      } satisfies PeersApplied);
+    }
+
+    const inForce = this.applied.inForce;
+    if (request.baseGeneration !== inForce.generation) {
+      throw new StaleTrust(inForce.generation, inForce.trustHash);
+    }
+
+    const next = this.#validate(inForce.trust, request);
+    const reasonHash = await sha256OfText(request.reason);
+
+    const { generation } = await this.applied.append({
+      trust: next,
+      change,
+      record: {
+        name: SPAN.peersApplied,
+        at: new Date().toISOString(),
+        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        reasonHash,
+      },
+      reason: request.reason,
+      ...(args.token === undefined ? {} : { token: args.token }),
+    });
+    await this.state.rememberActor(actor.subjectHash, actor.displayName);
+
+    // Only now: the generation is on the claim, so this receipt is a receipt of a
+    // section that **is** about to be in force. The record is then re-sealed
+    // naming the span, so a reader of the chain can find the very receipt.
+    const spanId = this.ledger.emit({
+      name: SPAN.peersApplied,
+      attributes: {
+        'trust.previous_hash': inForce.trustHash,
+        'trust.hash': this.applied.inForce.trustHash,
+        'trust.signer_kid': this.applied.inForce.signerKid,
+        'change.generation': generation,
+        'change.reason_hash': reasonHash,
+        'peer.hostname': hostnameOf(request),
+        'peer.changes': changesOf(request),
+        ...(request.approve === undefined ? {} : { 'peer.approved_digest': request.approve.digest }),
+        ...(request.revoke?.digest === undefined ? {} : { 'peer.revoked_digest': request.revoke.digest }),
+        ...attributesOf(actor, this.#idpEvidenceDigest),
+      },
+    });
+    await this.applied.attachReceipt(generation, spanId);
+
+    // The section this node verifies against, replaced inside the same critical
+    // section: there is no instant in which the generation is on the claim and the
+    // verifier is still holding the one before it.
+    await this.config.trust.replace(next);
+
+    const closed = await this.#close(request, generation, inForce.trustHash);
+    await this.ledger.flush();
+    this.#log.log(
+      `trust generation ${generation} of ${this.config.organization} applied: ${inForce.trustHash} -> ${this.applied.inForce.trustHash}, closing ${closed.agreements} agreement(s)`,
+    );
+
+    return peersAppliedSchema.parse({
+      generation,
+      trustHash: this.applied.inForce.trustHash,
+      previousHash: inForce.trustHash,
+      receiptSpanId: spanId,
+      closed,
+    } satisfies PeersApplied);
+  }
+
+  /**
+   * Close what was agreed under the approval this apply withdrew (§4.2).
+   *
+   * This node's own agreements go at once — an agreement is not revoked, it stops
+   * existing, which a later message meets as "no agreement matching the message"
+   * and which makes the peer re-handshake. The gate's sessions are **named**
+   * rather than dropped: the gate binds `0.0.0.0` as the Ingress target, so a
+   * close endpoint on it would be a public primitive for dropping another peer's
+   * sessions, and the closures therefore travel in the document the gate pulls.
+   *
+   * The pinned channel and the cached verdict for that peer go too: a verdict
+   * reached up to thirty seconds ago under an approval that has since been
+   * withdrawn must not satisfy the next handshake.
+   */
+  async #close(
+    request: PeersApply,
+    generation: number,
+    previousHash: string,
+  ): Promise<{ agreements: number; sessions: number }> {
+    const hostname = request.revoke?.hostname;
+    if (hostname === undefined) return { agreements: 0, sessions: 0 };
+
+    const closed = this.admitted.closeForPeer(hostname);
+    const entries: ClosedAgreement[] = closed.map((agreement) => ({
+      hostname,
+      exchangeHash: agreement.exchangeHash,
+      reason: 'approval.revoked' as const,
+      sinceGeneration: generation,
+    }));
+    /* A peer with no live agreement still has its gate sessions named: a session
+       the gate holds and this node has no agreement for is a session that can
+       carry nothing past the session layer, but leaving it open would leave a
+       revoked peer with a credential the gate still accepts at the door. */
+    if (entries.length === 0) {
+      entries.push({ hostname, reason: 'approval.revoked', sinceGeneration: generation });
+    }
+    this.applied.noteClosed(entries);
+
+    for (const agreement of closed) {
+      /* Into the session stream, where §4.2 puts it: the rail a reader watches is
+         the Session Room's receipt stream, and the ledger carries the
+         organization-level records §3.8 enumerates — of which `session.closed`,
+         being about one agreement of one session, is not one. */
+      this.receipts.emit({
+        name: SPAN.sessionClosed,
+        attributes: {
+          reason: 'approval.revoked',
+          'exchange.hash': agreement.exchangeHash,
+          'peer.hostname': agreement.callerHost,
+          'peer.evidence_digest': agreement.callerDigest,
+          'trust.previous_hash': previousHash,
+          'trust.hash': this.applied.inForce.trustHash,
+          'change.generation': generation,
+        },
+      });
+    }
+    await this.verifier.discard(hostname);
+    return { agreements: closed.length, sessions: sessionsOf(closed) };
+  }
+
+  /**
+   * The section this change produces, or the field that makes it uncheckable
+   * (422).
+   *
+   * Everything refused here is refused because the **signed trust section** makes
+   * it uncheckable, and nothing is refused on this node's own opinion: a digest
+   * is approved for a peer on a cloud build, so a digest approved for a build the
+   * peer does not run is an approval of nothing; a peer is on a cloud, so a peer
+   * on a cloud with no pinned root is a peer nothing could ever verify. What is
+   * *wise* to approve is the officer's judgement and no check here makes it for
+   * them.
+   */
+  #validate(trust: PackTrust, request: PeersApply): PackTrust {
+    const peers = [...trust.peers];
+    if (request.add !== undefined) {
+      const { add } = request;
+      if (peers.some((peer) => peer.hostname === add.hostname)) {
+        throw new UncheckableChange('add.hostname', `${add.hostname} is already a peer of the trust in force`);
+      }
+      if (this.config.trust.rootsFor(add.cloud).length === 0) {
+        throw new UncheckableChange(
+          'add.cloud',
+          `this organization pins no attestation root for ${add.cloud}, so nothing served by ${add.hostname} could be verified; import a root for that cloud first`,
+        );
+      }
+      peers.push(add);
+    }
+
+    let approvedDigests = [...trust.approvedDigests];
+    const revoked = new Set(trust.revoked ?? []);
+
+    if (request.approve !== undefined) {
+      const { approve } = request;
+      if (
+        request.revoke !== undefined &&
+        request.revoke.hostname === approve.hostname &&
+        (request.revoke.digest === undefined || request.revoke.digest === approve.digest)
+      ) {
+        throw new UncheckableChange(
+          'approve.digest',
+          `this change approves ${approve.digest} for ${approve.hostname} and revokes it in the same request; apply one of the two`,
+        );
+      }
+      const peer = peers.find((candidate) => candidate.hostname === approve.hostname);
+      if (peer === undefined) {
+        throw new UncheckableChange(
+          'approve.hostname',
+          `${approve.hostname} is not a peer of the trust in force and this change does not add it`,
+        );
+      }
+      if (peer.cloudBuild !== approve.cloudBuild) {
+        throw new UncheckableChange(
+          'approve.cloudBuild',
+          `${approve.hostname} is approved on cloud build ${peer.cloudBuild} and this change approves a digest for ${approve.cloudBuild}; a digest is only comparable on the build that collected it`,
+        );
+      }
+      approvedDigests = [
+        ...approvedDigests.filter(
+          (entry) => !(entry.hostname === approve.hostname && entry.digest === approve.digest.toLowerCase()),
+        ),
+        { ...approve, digest: approve.digest.toLowerCase() },
+      ];
+      revoked.delete(approve.hostname);
+    }
+
+    if (request.revoke !== undefined) {
+      const { hostname, digest } = request.revoke;
+      if (!peers.some((peer) => peer.hostname === hostname)) {
+        throw new UncheckableChange('revoke.hostname', `${hostname} is not a peer of the trust in force`);
+      }
+      const withdrawn = approvedDigests.filter(
+        (entry) => entry.hostname === hostname && (digest === undefined || entry.digest === digest.toLowerCase()),
+      );
+      if (withdrawn.length === 0) {
+        throw new UncheckableChange(
+          digest === undefined ? 'revoke.hostname' : 'revoke.digest',
+          digest === undefined
+            ? `this organization approves no version of ${hostname}, so there is nothing to revoke`
+            : `${digest} is not a version this organization approves for ${hostname}`,
+        );
+      }
+      approvedDigests = approvedDigests.filter((entry) => !withdrawn.includes(entry));
+      /* A peer left with no approved version is *revoked*, and the section says
+         so. Without that, the next handshake would meet the pre-check's "the pack
+         approves no digest for this peer", which is an ERROR about a misconfigured
+         deployment — and a revoke is a decision about the peer, which ADR-010 §4.2
+         fixes as BLOCKED at the digest stage. */
+      if (approvedDigests.some((entry) => entry.hostname === hostname)) revoked.delete(hostname);
+      else revoked.add(hostname);
+    }
+
+    // `revoked` is deleted rather than set to an empty array where nothing is
+    // revoked, so that the canonical form of a section nobody has ever revoked
+    // from is the pack's own — which is what makes a revoke-then-approve round
+    // trip hash back to where it started.
+    const next: PackTrust = { ...trust, peers, approvedDigests };
+    if (revoked.size === 0) delete next.revoked;
+    else next.revoked = [...revoked].sort();
+    return next;
+  }
+}
+
+/** One check of an inspection, with the stable reason behind a failure. */
+function check(
+  id: PeerCheck['id'],
+  outcome: PeerCheck['outcome'],
+  refusal?: { reason: string; detail: string },
+): PeerCheck {
+  return { id, outcome, ...(refusal === undefined ? {} : { reason: refusal.reason, detail: refusal.detail }) };
+}
+
+/** The refusal to put on the evidence check, where the inspection stopped at one. */
+function evidenceRefusal(
+  refusal: { stage: string; reason: string; detail: string } | undefined,
+): { reason: string; detail: string } | undefined {
+  if (refusal === undefined) return undefined;
+  return { reason: refusal.reason, detail: refusal.detail.slice(0, 500) };
+}
+
+/** Why the chain check failed when the evidence verified: the signer is not hardware-bound. */
+function signerDetail(binding: string): { reason: string; detail: string } {
+  return {
+    reason: 'evidence.signer-not-hardware-bound',
+    detail: `the evidence signer presents ${binding}, which is a holder of this cloud's PKI token rather than measured hardware`,
+  };
+}
+
+/** Which peer a change is about. One hostname: `add`, `approve` and `revoke` each name one. */
+function hostnameOf(request: PeersApply): string {
+  return request.add?.hostname ?? request.approve?.hostname ?? request.revoke?.hostname ?? '';
+}
+
+function changesOf(request: PeersApply): string[] {
+  return [
+    ...(request.add === undefined ? [] : ['add']),
+    ...(request.approve === undefined ? [] : ['approve']),
+    ...(request.revoke === undefined ? [] : ['revoke']),
+  ];
+}
+
+/**
+ * How many gate sessions the closed agreements were being driven from.
+ *
+ * An agreement binds a gate session on its first message, so an agreement nobody
+ * has sent a message on closes no session — which is the difference the
+ * confirmation screen states between "this closes two agreements" and "this stops
+ * one run half-way".
+ */
+function sessionsOf(closed: readonly { sessionId?: string }[]): number {
+  return new Set(closed.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size;
+}
+
+/** The actor, as the published receipt carries them (§2.3). */
+function attributesOf(
+  actor: ConsoleActor,
+  idpEvidenceDigest: string | undefined,
+): Record<string, string | number | boolean | string[]> {
+  return {
+    'actor.role': actor.role,
+    'actor.subject_hash': actor.subjectHash,
+    'actor.token_hash': actor.tokenHash,
+    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
+    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
+    'idp.issuer': actor.issuer,
+    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
+    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
+    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
+    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
+  };
+}
+
+/** The same actor, as the durable record keeps them. */
+function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined) {
+  return {
+    subjectHash: actor.subjectHash,
+    role: actor.role,
+    tokenHash: actor.tokenHash,
+    ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
+    ...(actor.authTime === undefined ? {} : { authTime: actor.authTime.toISOString() }),
+    ...(actor.acr === undefined ? {} : { acr: actor.acr }),
+    ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
+    issuer: actor.issuer,
+    ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
+    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
+  };
+}
+
+/** A field is present or absent, never present and undefined. */
+function optional<K extends string, V>(key: K, value: V | null | undefined): Record<K, V> | Record<string, never> {
+  return value === null || value === undefined ? {} : ({ [key]: value } as Record<K, V>);
+}

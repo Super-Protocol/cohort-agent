@@ -64,6 +64,17 @@ export interface AdmittedExchange {
    * cannot read.
    */
   readonly policyHash: string;
+  /**
+   * The version the caller was attested to be running when this was admitted,
+   * 64 lower-case hex (ADR-010 §4.2).
+   *
+   * Recorded so a `session.closed` receipt written by a revoke can name the
+   * version the agreement was admitted under. The closure itself is **not**
+   * decided by it: a revoke closes every agreement with that peer, whichever
+   * version each was admitted under, because the alternative is leaving one
+   * standing on an approval the officer has withdrawn.
+   */
+  readonly callerDigest: string;
   readonly admittedAt: number;
 }
 
@@ -124,6 +135,7 @@ export class AdmittedExchangeStore {
       request: args.request,
       decision: args.decision,
       policyHash: hexDigest(args.policyHash),
+      callerDigest: hexDigest(args.caller.evidenceDigest),
       admittedAt: args.now ?? Date.now(),
     };
     this.#admitted.set(exchangeHash, admitted);
@@ -191,5 +203,51 @@ export class AdmittedExchangeStore {
       }
     }
     return closed;
+  }
+
+  /**
+   * Drop every live agreement with one peer, and answer what was dropped
+   * (ADR-010 §4.2).
+   *
+   * The revoke path's half of {@link closeOtherThan}, and the shape of the two is
+   * deliberately the same: a dry run answers the "this would close N agreements"
+   * the confirmation screen shows, produced by the very code that will do the
+   * closing, so the officer is never shown a number a second implementation
+   * arrived at.
+   *
+   * **Every agreement with that peer, whichever version it was admitted under.**
+   * A revoke that named one digest could in principle spare an agreement admitted
+   * under another, and sparing it would mean leaving a live agreement resting on
+   * an approval the organization has withdrawn — a re-handshake costs one round
+   * trip and tells the peer the truth, so this closes wide and fails closed.
+   */
+  closeForPeer(hostname: string, options: { dryRun?: boolean; now?: number } = {}): readonly AdmittedExchange[] {
+    const closed = this.live(options.now).filter((entry) => entry.callerHost === hostname);
+    if (options.dryRun !== true) {
+      for (const entry of closed) this.#admitted.delete(entry.exchangeHash);
+      if (closed.length > 0) {
+        this.#logger.log(`${closed.length} agreement(s) with ${hostname} were closed: its approval was revoked`);
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * What is open with one peer right now: the agreements, and how many runs they
+   * are being driven from.
+   *
+   * What a revoke of that peer would close, counted by the store the revoke will
+   * empty — so the confirmation an officer reads and the apply that follows it
+   * cannot disagree. An agreement binds a gate session on its first message, so
+   * an agreement nobody has sent a message on closes no session: that is the
+   * difference between "this closes two agreements" and "this stops one run
+   * half-way".
+   */
+  openFor(hostname: string, now = Date.now()): { agreements: number; sessions: number } {
+    const open = this.live(now).filter((entry) => entry.callerHost === hostname);
+    return {
+      agreements: open.length,
+      sessions: new Set(open.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size,
+    };
   }
 }

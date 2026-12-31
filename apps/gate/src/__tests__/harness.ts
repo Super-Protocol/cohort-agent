@@ -51,6 +51,8 @@ export interface Harness {
   caller: FakePeer;
   node: StubNode;
   clock: TestClock;
+  /** The store the gate verifies against, which an applied generation replaces. */
+  trust: TrustStore;
   /** The document the stub `node` publishes — the gate must serve exactly this. */
   nodeIdentity: IdentityDocument;
   exchangeHash: string;
@@ -67,6 +69,8 @@ export interface HarnessOptions {
   /** Start with a node that has published nothing, as it is before its keys exist. */
   withoutNodeIdentity?: boolean;
   nonceTtlMs?: number;
+  /** How long this gate's sessions live, which also bounds how stale its trust may be. */
+  sessionTtlMs?: number;
 }
 
 export async function harness(options: HarnessOptions = {}): Promise<Harness> {
@@ -115,7 +119,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     packFile: '/does/not/exist',
     nodeUrl: node.url,
     nonceTtlMs: options.nonceTtlMs ?? 60_000,
-    sessionTtlMs: 900_000,
+    sessionTtlMs: options.sessionTtlMs ?? 900_000,
   };
 
   const clock: TestClock = { now: Date.now() };
@@ -139,6 +143,7 @@ export async function harness(options: HarnessOptions = {}): Promise<Harness> {
     caller,
     node,
     clock,
+    trust,
     nodeIdentity,
     exchangeHash: await sha256OfJson(EXCHANGE_REQUEST),
     async close(): Promise<void> {

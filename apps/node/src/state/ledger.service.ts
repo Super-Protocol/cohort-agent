@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
-import type { Provenance, SignedRecord } from '@cohort-agent/schemas';
+import type { Provenance, SignedRecord, SignedTrustRecord } from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
@@ -48,6 +48,7 @@ export class LedgerService {
   #recorder: ReceiptRecorder | null = null;
   #receipts: TracerReceipts | null = null;
   #provenance: Provenance | null = null;
+  #trustProvenance: TrustProvenance | null = null;
   #opened: Promise<void> | null = null;
 
   constructor(
@@ -136,6 +137,33 @@ export class LedgerService {
     await recorder.store.writeDerived(PROVENANCE_FILE, `${jcs(provenance as never)}\n`);
   }
 
+  /** The applied trust chain, as the ledger publishes it beside the boundary's. */
+  get trustProvenance(): TrustProvenance | null {
+    return this.#trustProvenance;
+  }
+
+  /**
+   * Re-publish the applied **trust** chain after it moved (ADR-010 §3.3).
+   *
+   * A second derived file rather than more records in `provenance.json`, and the
+   * reason is the reason the chains are two: `verify` step 5a walks
+   * `provenance.json` link by link over policy hashes, and a trust record whose
+   * `previousHash` is a trust hash would be a link that step cannot follow. A
+   * reader of the published ledger gets both files and knows which is which from
+   * their names.
+   */
+  async publishTrust(records: readonly SignedTrustRecord[]): Promise<void> {
+    const recorder = this.#recorder;
+    const provenance: TrustProvenance = {
+      version: '1',
+      organization: this.config.organization,
+      records: [...records],
+    };
+    this.#trustProvenance = provenance;
+    if (recorder === null) return;
+    await recorder.store.writeDerived(TRUST_PROVENANCE_FILE, `${jcs(provenance as never)}\n`);
+  }
+
   /**
    * The identity document, copied into the ledger bundle.
    *
@@ -197,6 +225,23 @@ export const LEDGER_DIRECTORY = 'ledger';
  */
 export const LEDGER_SESSION_ID = 'ledger';
 export const PROVENANCE_FILE = 'provenance.json';
+/** The applied trust chain, beside it (ADR-010 §3.3). */
+export const TRUST_PROVENANCE_FILE = 'trust-provenance.json';
+
+/**
+ * `trust-provenance.json` — the applied trust chain a bundle carries.
+ *
+ * The same shape as `provenanceSchema` with trust records in it. Declared here
+ * rather than in `packages/schemas` because nothing parses it on the way in yet:
+ * `verify` reads the applied trust **document** out of `trust/<org>.applied-trust.json`,
+ * which carries its own copy of the chain, and this file is the ledger's published
+ * view of the same records for a reader who has no session bundle.
+ */
+export interface TrustProvenance {
+  version: '1';
+  organization: string;
+  records: SignedTrustRecord[];
+}
 
 /**
  * One file of the exported bundle, or `undefined` where it is gone.

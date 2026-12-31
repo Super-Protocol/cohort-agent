@@ -71,6 +71,16 @@ export interface PackTrust {
   roots: PinnedRoot[];
   peers: PackPeer[];
   approvedDigests: ApprovedDigest[];
+  /**
+   * Peers whose every approved version an officer withdrew (ADR-010 §4.4).
+   *
+   * Only an **applied** generation carries this; a pack never does, because a
+   * pack is written rather than edited. The entry stays in `peers` with no digest
+   * against it, and this is what tells the verifier that the empty list is a
+   * decision about the peer and not a pack somebody forgot to fill in — the
+   * difference between BLOCKED at the digest stage and an ERROR at the pre-check.
+   */
+  revoked?: string[];
   /** The Confidential Router. Not a peer: the hardware-bound signer requirement is waived. */
   modelEndpoint?: ModelEndpointTrust;
 }
@@ -101,23 +111,52 @@ export interface LoadTrustStoreOptions {
 }
 
 /**
- * Roots, peers and approved digests, read once from the signed organization pack.
+ * Roots, peers and approved digests, read from the signed organization pack and
+ * replaced by an applied trust generation.
  *
- * A node refuses to start without one (ADR-001 item 4): every lookup here is the only way the
- * verifier learns what to trust, and there is no setter.
+ * A node refuses to start without a pack (ADR-001 item 4): every lookup here is the only way the
+ * verifier learns what to trust, and {@link TrustStore.replace} is the one way it moves.
+ *
+ * ## Why there is a setter now
+ *
+ * There was none until ADR-010 §4.4, and the reason is still true: nothing on a
+ * request path may widen trust. What changed is that an organization's officer
+ * can now authorize a change through the console, the node signs the new trust
+ * section into a generation of its sealed state, and the gate **pulls** that
+ * document over loopback and replaces its store with it. So the setter exists,
+ * takes a whole trust section rather than an addition, and is called by exactly
+ * two callers — the node's own apply path and the gate's reader of
+ * `GET /internal/trust/applied`. The document both of them hand it has been
+ * verified against the signing key before it gets here, and the roots in it are
+ * re-checked by `replace` itself: a replacement is held to the same bar as a load.
  */
 export class TrustStore {
   readonly organization: string;
   readonly officerKid: string;
-  readonly #roots: Map<string, TrustedRoot[]>;
-  readonly #pinnedRoots: Map<string, PinnedRoot[]>;
-  readonly #peers: Map<string, PackPeer>;
-  readonly #digests: Map<string, string[]>;
-  readonly #modelEndpoint: ModelEndpointTrust | null;
+  #trust: PackTrust;
+  #roots: Map<string, TrustedRoot[]>;
+  #pinnedRoots: Map<string, PinnedRoot[]>;
+  #peers: Map<string, PackPeer>;
+  #digests: Map<string, string[]>;
+  #revoked: Set<string>;
+  #modelEndpoint: ModelEndpointTrust | null;
 
   private constructor(trust: PackTrust, officerKid: string) {
     this.organization = trust.organization;
     this.officerKid = officerKid;
+    this.#trust = trust;
+    this.#roots = new Map();
+    this.#pinnedRoots = new Map();
+    this.#peers = new Map();
+    this.#digests = new Map();
+    this.#revoked = new Set();
+    this.#modelEndpoint = null;
+    this.#index(trust);
+  }
+
+  /** Build every lookup off one trust section. The only writer of the fields above. */
+  #index(trust: PackTrust): void {
+    this.#trust = trust;
     this.#roots = new Map();
     this.#pinnedRoots = new Map();
     for (const root of trust.roots) {
@@ -136,6 +175,7 @@ export class TrustStore {
       digests.push(approved.digest.toLowerCase());
       this.#digests.set(key, digests);
     }
+    this.#revoked = new Set(trust.revoked ?? []);
     this.#modelEndpoint = trust.modelEndpoint ?? null;
   }
 
@@ -171,8 +211,92 @@ export class TrustStore {
     return new TrustStore(pack.trust, pack.officer.kid);
   }
 
+  /**
+   * A store over an applied trust generation, for a reader that is not the
+   * deployment that applied it (ADR-010 §4.4).
+   *
+   * `verify` is the caller: it finds an applied trust document in a session
+   * bundle, checks its signature against a signing key `identity/<org>.json`
+   * lists and walks the chain of records back to the section the pack's officer
+   * signed, and then needs the same lookups a node makes. The **signature is the
+   * caller's to check** — this takes a section whose provenance has already been
+   * established and holds it to the root assertions, exactly as `replace` does.
+   * `officerKid` is the anchor the chain was walked back to.
+   */
+  static async applied(trust: PackTrust, officerKid: string): Promise<TrustStore> {
+    if (trust.version !== '1') {
+      throw new UnsignedPackError(`unsupported applied trust version ${String(trust.version)}`);
+    }
+    await assertRootFingerprints(trust.roots);
+    assertRootQuoteVerdicts(trust.roots);
+    return new TrustStore(trust, officerKid);
+  }
+
+  /**
+   * Put an applied trust generation in force (ADR-010 §4.4).
+   *
+   * The whole section, never an addition: a store that could be handed one more
+   * approved digest would be a store a bug can widen, while a store that takes a
+   * document somebody signed is only ever as wide as that document. The roots are
+   * re-checked here with the very assertions `load` runs, because a generation is
+   * written by this node and read back off a volume outside the TEE — "we wrote
+   * it" is not a reason to check it less.
+   *
+   * The officer kid is **not** replaced. It is the anchor of the chain every
+   * applied generation descends from, and a deployment that accepted a new one
+   * here would have accepted a new officer from a document the old officer's
+   * signature no longer covers.
+   */
+  async replace(trust: PackTrust): Promise<void> {
+    if (trust.version !== '1') {
+      throw new UnsignedPackError(`unsupported applied trust version ${String(trust.version)}`);
+    }
+    if (trust.organization !== this.organization) {
+      throw new UnsignedPackError(
+        `applied trust names organization ${trust.organization}, and this deployment is ${this.organization}`,
+      );
+    }
+    await assertRootFingerprints(trust.roots);
+    assertRootQuoteVerdicts(trust.roots);
+    this.#index(trust);
+  }
+
+  /**
+   * The trust section in force, as it is signed, served and archived.
+   *
+   * A copy of the structure rather than the indexes above, because what the node
+   * signs into a generation and the gate reads back has to be one document with
+   * one canonical form — a section re-assembled from three maps would hash
+   * differently for the same trust.
+   */
+  get trust(): PackTrust {
+    return this.#trust;
+  }
+
+  /** Every approved peer, in the order the trust section lists them. */
+  get peers(): readonly PackPeer[] {
+    return this.#trust.peers;
+  }
+
+  /** Every approved version, in the order the trust section lists them. */
+  get approvals(): readonly ApprovedDigest[] {
+    return this.#trust.approvedDigests;
+  }
+
   peer(hostname: string): PackPeer | null {
     return this.#peers.get(hostname) ?? null;
+  }
+
+  /**
+   * Whether an officer withdrew every approved version of this peer.
+   *
+   * The verifier asks before it reads "no approved digest" as a misconfigured
+   * pack: a revoked peer is a decision this organization took, and the next
+   * handshake has to reach the digest stage and be BLOCKED there with the digest
+   * it observed in its span (ADR-010 §4.2 — no new outcome and no new stage).
+   */
+  isRevoked(hostname: string): boolean {
+    return this.#revoked.has(hostname);
   }
 
   rootsFor(cloud: string): TrustedRoot[] {

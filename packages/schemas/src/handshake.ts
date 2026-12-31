@@ -116,6 +116,28 @@ export const identityDocumentSchema = z
       .object({
         identity: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
         receipt: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
+        /**
+         * The organization signing key, where the deployment has one
+         * (ADR-010 §2.1).
+         *
+         * Optional, and absent on every node whose pack names no identity
+         * provider: such a node applies nothing and signs nothing, so publishing
+         * a key would imply otherwise. Declared here because this schema is what
+         * the gate's admitted-caller envelope carries the caller's document in,
+         * and a strict schema that did not know the field refused **every**
+         * handshake whose caller holds a signing key — the whole document is
+         * parsed, so one unrecognized key is an ERROR at the responder's
+         * pre-check (found by SUP-1381's own suite, where the console-enabled
+         * organization is the one that calls out).
+         */
+        signing: z
+          .object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) })
+          .strict()
+          .optional(),
+        /** Signing keys this node has retired; documents they signed still verify. */
+        retiredSigning: z
+          .array(z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict())
+          .optional(),
       })
       .strict(),
     signature: z.string().min(1),

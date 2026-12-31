@@ -24,8 +24,10 @@ import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
+import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
 
@@ -88,6 +90,8 @@ export class ConsoleService {
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
+    @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
   ) {}
 
   /**
@@ -150,6 +154,13 @@ export class ConsoleService {
       retiredSigningKids: this.keys.retired.map((key) => key.kid),
       generation: this.state.inForce.generation,
       records: [...this.state.records],
+      // The applied **trust** chain, beside the boundary's rather than merged
+      // into it: the two are checked against different documents, and `verify`
+      // step 5a walks the boundary chain link by link over policy hashes
+      // (ADR-010 §3.3). Absent on a deployment that applies nothing.
+      ...(this.applied.durable
+        ? { trustRecords: [...this.applied.records], trustGeneration: this.applied.generation }
+        : {}),
     });
   }
 
@@ -206,26 +217,37 @@ export class ConsoleService {
   }
 
   /**
-   * Who may ask this organization anything, and under which version.
+   * Who may ask this organization anything, and under which version
+   * (ADR-010 §4.4).
    *
-   * Both halves are the officer-signed pack's: a peer is here because the officer
-   * approved it, and the digests beside it are the ones approved for it on the
-   * build that collects its evidence. What the session added is this node's own
-   * observation — the digest it saw, the decision the last handshake reached, and
-   * the proposal it admitted — and each of those is absent until there is one.
+   * Both halves come from the **trust in force**: the officer-signed pack's
+   * section at generation 0, and the generation an officer applied through this
+   * console after that. A page that read the section the pack was mounted with
+   * would show a list this node stopped verifying against the moment a version
+   * was approved — which is the same mistake the boundary page made before
+   * SUP-1380 read its classes off the entity store in force.
    *
-   * All three are read from the session projection, which keeps what this node
-   * did for as long as the session. The last request used to be read from
-   * `AdmittedExchangeStore` instead, and that store expires an agreement with
-   * the gate's session lifetime — so the column was populated for fifteen minutes
-   * after an exchange and empty for the rest of the deployment's life, which is
-   * when a person actually opens the console (SUP-1347).
+   * What the session added is this node's own observation — the digest it saw,
+   * the decision the last handshake reached, and the proposal it admitted — and
+   * each of those is absent until there is one. All three are read from the
+   * session projection, which keeps what this node did for as long as the
+   * session. The last request used to be read from `AdmittedExchangeStore`
+   * instead, and that store expires an agreement with the gate's session lifetime
+   * — so the column was populated for fifteen minutes after an exchange and empty
+   * for the rest of the deployment's life, which is when a person actually opens
+   * the console (SUP-1347).
+   *
+   * `open` is what a revoke of each peer would close, counted by the very store
+   * the revoke will empty, so the confirmation screen and the apply cannot
+   * disagree about how many runs stop.
    */
   peersPage(now: Date = new Date()): ConsolePeers {
-    const peers: ConsolePeer[] = this.config.peers.map((peer) => {
+    const durable = this.applied.durable;
+    const peers: ConsolePeer[] = this.config.trust.peers.map((peer) => {
       const observed = this.projection.peers.find((candidate) => candidate.hostname === peer.hostname);
       // The last decision about this peer, in the order the receipts were written.
       const outcome = [...this.projection.outcomes].reverse().find((entry) => entry.hostname === peer.hostname);
+      const approval = durable ? this.applied.approvalOf(peer.hostname) : undefined;
       return {
         organization: peer.organization,
         displayName: peer.displayName,
@@ -233,6 +255,14 @@ export class ConsoleService {
         cloud: peer.cloud,
         cloudBuild: peer.cloudBuild,
         approvedDigests: this.config.trust.approvedDigests(peer.hostname, peer.cloudBuild),
+        open: this.admitted.openFor(peer.hostname),
+        // Which document this peer came in on. `applied` only where a generation
+        // of this console's own put it there — a peer the pack carried is the
+        // officer's out-of-band decision and the screen says so differently.
+        source: approval === undefined ? ('pack' as const) : ('applied' as const),
+        ...optional('approvedAt', approval?.record.at),
+        ...optional('approvedBy', this.state.displayNameOf(approval?.record.actor?.subjectHash ?? '')),
+        ...optional('receiptSpanId', approval?.record.receiptSpanId),
         ...optional('observedDigest', observed?.observedDigest),
         ...optional('outcome', outcomeOf(outcome?.outcome)),
         ...optional('lastRequest', this.projection.lastRequestOf(peer.hostname)),
@@ -245,6 +275,13 @@ export class ConsoleService {
       officerKid: this.config.officer.kid,
       peers,
       proposals: [...this.#peerProposals].reverse(),
+      generation: this.applied.generation,
+      /* Whether an officer of this organization can apply a change to this list
+         at all. `false` on a deployment whose pack names no identity provider:
+         it holds no signing key and no state, so the writes below record
+         proposals a human applies out of band (ADR-010 §7.4). */
+      editable: durable,
+      ...(durable ? { history: this.applied.history((subject) => this.state.displayNameOf(subject)) } : {}),
     });
   }
 
@@ -258,7 +295,7 @@ export class ConsoleService {
    * whose proposal nobody could sign.
    */
   proposePeerApproval(request: PeerApprovalChangeRequest, now: Date = new Date()): PeerApprovalProposal {
-    const peer = this.config.peers.find((candidate) => candidate.organization === request.organization);
+    const peer = this.config.trust.peers.find((candidate) => candidate.organization === request.organization);
     if (peer === undefined) {
       throw new ConsoleRejection(`"${request.organization}" is not a peer this organization's pack approves`);
     }
@@ -307,7 +344,7 @@ export class ConsoleService {
 
     const asking = this.pharma.brief.peerOrganizations.map(
       (organization) =>
-        this.config.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
+        this.config.trust.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
     );
 
     if (this.driver.acting) {

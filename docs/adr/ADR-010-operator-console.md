@@ -417,6 +417,77 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    gate session lifetime and then refuses — a gate that cannot reach its node fails closed to
    the officer's original list, never open.
 
+#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31)
+
+Seven things §4.4 and the appendix decided needed changing or pinning down. They are recorded
+here rather than edited into §4, so that a reader can see which of them were design and which were
+found by building it.
+
+1. **The applied trust is its own chain, not more rows in the boundary's.** §3.3 names
+   `trust/<generation>.json` beside `applied/<generation>/` and the appendix gives `peers/apply` a
+   `baseGeneration` of its own, which only works if the two chains number independently — and they
+   must, because they are checked against different documents. A boundary record links to the one
+   before it by `policyHash`; a trust record links by the hash of the canonical form of the trust
+   section. `verify` step 5a walks `provenance.json` link by link over policy hashes, so a trust
+   record in that file would be a link it cannot follow. The ledger therefore publishes
+   `trust-provenance.json` beside `provenance.json`, `GET /internal/console/ledger` carries
+   `trustRecords` and `trustGeneration` beside `records` and `generation`, and the two generations
+   move independently.
+2. **Generation 0 of the trust chain is the pack's section with the officer's own signature on
+   it.** The node re-signs nothing it did not change, so generation 0 of this chain is checkable
+   against the officer key alone — which is what lets `verify` anchor an applied section without
+   trusting any key the node publishes.
+3. **A revoked peer keeps its entry, and the section says it was revoked.** `PackTrust` gains
+   `revoked: string[]`, which only an applied generation ever carries. Without it, a peer left with
+   no approved digest meets the verifier's pre-check "the pack approves no digest for this peer",
+   which is an `ERROR` about a misconfigured deployment (ADR-001 item 5) — and §4.2 fixes a revoke
+   as **BLOCKED at `attestation.digest`**. With it the verification runs to the digest stage and
+   refuses there, so the span carries the version that was turned away and the rail shows what
+   happened. "This organization revoked this peer" and "nobody filled this pack in" are two facts,
+   and the section is what tells them apart.
+4. **An inspection is its own entry point, and takes an optional cloud.** `POST
+   …/peers/inspect` reports the digest verdict instead of enforcing it, because the ordinary
+   verification stops at the digest stage and never fetches `identity.json` — which is exactly the
+   state a host running an unapproved version is in. It is a method of its own
+   (`PeerVerifier.inspect`) rather than a flag on `verifyPeer`, because a boolean that turned the
+   digest check into an observation would be one boolean away from admitting a peer nobody
+   approved; its answer is an `InspectedPeer` and no handshake path accepts that type. The body
+   takes an optional `cloud` and `cloudBuild`, used **only** where the trust in force does not
+   already name the host as a peer: a host that is not yet a peer has no entry to read them from,
+   and they decide which pinned root the evidence is checked against. For an approved peer the
+   entry's own cloud wins over anything the body asks for. The four check ids are the Session
+   Room's (`evidence`, `chain`, `digest`, `boundary`) and `boundary` is always `pending`.
+5. **A revoke closes every agreement with that peer, whichever version each was admitted under.**
+   An agreement records the caller's evidence digest so the `session.closed` receipt can name the
+   version, but the closure is not decided by it: sparing an agreement admitted under a version the
+   revoke did not name would leave a live agreement resting on an approval the organization has
+   withdrawn. A re-handshake costs one round trip.
+6. **`session.closed` is a session receipt, not a ledger record.** §4.2 says "a reader of the rail
+   sees why a run stopped half-way", and the rail is the Session Room's receipt stream; §3.8
+   enumerates the organization-level records the ledger carries and `session.closed` is not among
+   them. SUP-1380 emitted it into the ledger; both paths now emit it into the session stream.
+7. **`verify` holds an applied trust section to the rule of step 5a.** A session bundle archives
+   `trust/<org>.applied-trust-g<N>.json` beside the officer-signed section — one file per
+   generation, because the bundle is append-only and a session that saw an apply names two. The
+   loader takes the highest generation, checks that the section canonicalises to the hash its chain
+   records, that each record verifies with a signing key `identity/<org>.json` publishes, that the
+   chain is unbroken, that every generation above 0 names an actor, and that the origin is the
+   section the bundle's own officer signed — and only then builds the store the digest step reads.
+   A section with no chain is FAILED, not "not proven", for the reason an applied policy set with
+   no chain is. Without this a digest approved through the console would have made every bundle of
+   that session unverifiable, which §4.4 did not state and the implementation had to.
+
+Two further corrections, both outside §4, were forced by writing the suite:
+
+- **The admitted-caller envelope now knows about the signing key.** `identityDocumentSchema` is
+  strict and did not declare `keys.signing` or `keys.retiredSigning`, which §2.1 added to
+  `identity.json`. The gate carries the caller's document inside that envelope, so **every**
+  handshake whose caller holds a signing key was refused with an `ERROR` at the responder's
+  pre-check. No suite had a console-enabled organization call *out* until this one.
+- **One source for who the peers are.** `NodeConfig.peers` was a copy of the pack's list taken at
+  start-up; it became a lie the moment an officer could approve or revoke at runtime. Every reader
+  goes through `TrustStore.peers`, which is the section in force.
+
 ### 5. Sessions, agent settings, data sources, organization settings, key rotation
 
 1. **A session is signed state.** `POST /internal/console/sessions` (operator) takes the
