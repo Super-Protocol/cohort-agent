@@ -109,7 +109,7 @@ export class PsiSessionService implements OnModuleDestroy {
       // A role statement, not a refusal of the caller: this organization holds notes rather than
       // identifiers, so there is nothing here to intersect. Said plainly, because a Clinic that
       // received a lab request is a misconfigured pack and not an attack.
-      throw new PsiSessionError('this organization holds no identifier set to intersect');
+      throw new NoIdentifierSetError();
     }
 
     const session = admittedSessionOf({
@@ -519,14 +519,40 @@ export class PsiSessionError extends Error {
 /**
  * The boundary declined the run itself, as opposed to refusing the message that asked for it.
  *
- * Its own class because the two travel differently: a binding refusal says only that this node has
- * no matching session, while a DECLINED is a policy decision the asking organization is entitled to
- * hear (`InternalController` answers it as `not-admitted`, architecture 2.5).
+ * Its own class because the gate's reason is worth keeping apart from a binding refusal's one
+ * sentence in the log and in the suites: a binding refusal says only that this node has no
+ * matching session, while a DECLINED is a policy decision this organization's own engine reached
+ * (architecture 2.5). What crosses the boundary is the same `not-admitted` either way — nothing a
+ * caller may be told distinguishes "no agreement of mine covers this" from "mine declined it".
  */
 export class PsiRunDeclinedError extends PsiSessionError {
   constructor(reason: string) {
     super(reason);
     this.name = 'PsiRunDeclinedError';
+  }
+}
+
+/**
+ * This organization holds notes rather than identifiers, so there is nothing here to intersect
+ * (SUP-1409).
+ *
+ * Its own class for the same reason {@link PsiRunDeclinedError} is: what crosses the boundary is
+ * an enum, and this is the one refusal of a `LabRequest` that is a statement about **this
+ * organization's role** rather than a fact about the message. Every other refusal on that path is
+ * a binding failure — no agreement matches, the declared chain is not the admitted one, the
+ * attribute class is outside the admitted scope — and those are what `not-admitted` is one answer
+ * for. Before this class existed the `instanceof` ladder in `InternalController` had the split
+ * the other way round and answered all of them `not-accepted-by-this-role`, telling a caller this
+ * node is the wrong kind of organization when the truth was that its message matched nothing.
+ *
+ * A Clinic that received a lab request is a misconfigured pack rather than an attack, which is
+ * why the role may be said at all: it is reached only after the binding checks have passed, so
+ * the caller already holds the agreement the answer is about.
+ */
+export class NoIdentifierSetError extends PsiSessionError {
+  constructor() {
+    super('this organization holds no identifier set to intersect');
+    this.name = 'NoIdentifierSetError';
   }
 }
 
