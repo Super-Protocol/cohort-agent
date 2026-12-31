@@ -376,6 +376,57 @@ structurally, in three layers, and each is tested:
   refusal's own diagnostics quote none of it (a rejected value travels as its
   shape).
 
+## 7a. The rails beside the guardrail
+
+Everything in section 7 is a **typed** guardrail: the agent's own output is a
+closed shape and the gateway refuses anything else. Since ADR-010 §8 there is a
+library beside it — NeMo Guardrails, running in a `guardrails` sidecar in the same
+Pod — and the two are not the same thing. The typed guardrail decides what may
+leave the perimeter. The rails decide what may reach the model and what the model
+may hand back.
+
+**The call.** `RouterModelClient` sends each completion to the sidecar on
+`127.0.0.1`. The sidecar runs the input rails, asks for the completion through the
+node's loopback relay `POST /internal/model/complete` — which is this same client,
+making the real call over the channel its evidence check pinned, with the API key
+and the four sampling settings out of the signed pack — and then runs the output
+rails before answering. Nothing about section 4 changes: the sidecar holds no key,
+knows no hostname and has no channel, and the relay accepts messages and nothing
+else, so a rails configuration cannot change how the model is sampled. The
+configuration runs in NeMo's `passthrough` mode, so the prompts of section 6 reach
+the Router byte for byte.
+
+**The relay is open only while the node is waiting on a completion it started
+itself.** Between model calls it answers 503 to anything in the Pod. A loopback
+port that proxied the Router on demand would be a way around every check in
+section 4 for whatever shares this network namespace.
+
+**What the rails are.** They ship in the organization pack under `guardrails`,
+mounted read-only into the sidecar, and `trust.model.guardrails {version,
+configHash}` is inside the officer's signature. The node recomputes the hash of
+the mounted directory at start-up and **refuses to start** when it differs, as it
+refuses a policy set whose files do not match its manifest. The committed set is
+two regular expressions, one per direction, that stop a prompt or a completion
+carrying a direct identifier: local, deterministic, and costing no second model
+call. A deployment whose pack signs no rails runs none and says so — the facts are
+`null`, no chip appears, and `verify` states that the bundle names no rails.
+
+**What a run records.** `agent.model.call` carries `guardrails.version`,
+`guardrails.config_hash`, `guardrails.input_rails`, `guardrails.output_rails` and
+`guardrails.outcome: passed | blocked | altered` — ids, a hash and an enum, and
+never a rail's reason or the text it looked at. A `blocked` call names the prompt
+it was asked with and no completion, because there was none; the agent treats it
+as it treats a refused note, so the count comes back short and `notesRefused` says
+by how much rather than a batch quietly vanishing. A sidecar that cannot be
+reached, times out, or answers without the rails log is an **error** of the model
+step and never a conclusion.
+
+**What the rails are not.** They do not make the model safe and they do not bound
+what a sequence of answers reveals — that is the k-threshold and the count bands
+(ADR-004, ADR-006). The honest sentence about them is "input and output rails ran
+under configuration `<hash12>`", and it is honest only because the hash is signed
+and `verify` can re-state it.
+
 ## 8. Configuration
 
 Everything organization-specific is in the signed pack (ADR-007 item 6). What the
@@ -389,6 +440,9 @@ environment carries is where things are:
 | `COHORT_RECORDS_MCP_URL` | `node` | Where the node reaches it: `http://127.0.0.1:8082/mcp`, the same everywhere. |
 | `COHORT_STUDY_BRIEF` | `node` | A study brief from a file, overriding the pack's. Development and the suites. |
 | `COHORT_DRIVER_AUTOSTART`, `COHORT_DRIVER_INTERVAL_MS`, `COHORT_DRIVER_TIMEOUT_MS` | `node` | Whether the opening act starts itself, and how it waits. The timeout bounds the readiness probe **and** the handshake retries — one window per peer, half an hour by default — and nothing re-arms the act past it, so a recording that publishes its spaces over a longer stretch than that raises it. |
+| `COHORT_GUARDRAILS_DIR`, `COHORT_GUARDRAILS_URL` | `node` | Where the rails configuration was mounted and where the sidecar answers — `/etc/cohort/guardrails` and `http://127.0.0.1:8083`, the same everywhere. A pair: either both or neither, and the URL must be `http` on loopback. With neither, the node runs no rails; with both and a pack that signs none, it logs that it is running none; with a pack that signs rails and neither, it refuses to start (ADR-010 §8). |
+| `GUARDRAILS_PORT`, `COHORT_GUARDRAILS_DIR`, `COHORT_NODE_RELAY_URL` | `guardrails` | Where it listens (127.0.0.1 only), the configuration it serves, and the one address it may call — the node's `POST /internal/model/complete`. Refused at start-up if it is not `http` on loopback. |
+| `NEMO_GUARDRAILS_NO_USAGE_STATS`, `DO_NOT_TRACK` | `guardrails` | Both `1`, in the image and in the Pod spec. NeMo Guardrails reports adoption events and a heartbeat to NVIDIA unless opted out, and a container inside a confidential perimeter reports nothing anywhere. |
 | `COHORT_DRIVER_EXCHANGE_TIMEOUT_MS` | `node` | The same window for a handshake made mid-arc — the laboratory leg and the session a `CohortResult` travels back over — at the same interval. Two minutes by default: every deployment of the arc has been handshaked once by then, so this waits out a transient inside the cluster rather than a human publishing a space, and a laboratory of the pack and a sponsor's screen are both waiting on it (SUP-1285). |
 
 The **study brief is in the signed pack** (`trust.study`), like the dataset pointer and everything

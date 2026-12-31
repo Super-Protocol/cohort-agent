@@ -133,6 +133,17 @@ jobs:
               && exit 0; sleep 1; done; exit 1
           - app: verify
             smoke: node /app/dist/cli.js --help
+          # The one Python image. Its smoke prints the library version the
+          # requirements file pins, because that version also travels in every
+          # signed pack (`trust.model.guardrails.version`) and a bump in one place
+          # and not the other is a node that refuses to start (ADR-010 §8.2).
+          - app: guardrails
+            smoke: >-
+              python -c "
+              import nemoguardrails, cohort_guardrails;
+              print('nemoguardrails', nemoguardrails.__version__);
+              assert cohort_guardrails.PROVIDER_NAME == 'cohort_node_relay'
+              "
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -163,6 +174,40 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --entrypoint sh "cohort-agent/${{ matrix.app }}:ci" -c "$SMOKE"
+
+      # The provider that is the sidecar's only way to reach a model, tested in the
+      # image that ships it rather than in a virtual environment beside it: what
+      # these assert about is this code against the library version this image
+      # pins, and a `pip install` in a job of its own would be a second resolution
+      # of the same requirements file (ADR-010 §8.1).
+      - name: The relay provider inside the guardrails image
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint python \
+            -v "${PWD}/apps/guardrails/tests:/app/tests:ro" \
+            cohort-agent/guardrails:ci -m unittest discover -s /app/tests -t /app
+
+      # The rails configuration the packs are signed over has to be one NeMo
+      # Guardrails can actually load: a configuration that parses here and fails
+      # on a cloud is a node whose every model call errors, twenty minutes later.
+      - name: The committed rails configuration loads
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint python \
+            -v "${PWD}/guardrails:/etc/cohort/guardrails:ro" \
+            cohort-agent/guardrails:ci -c "
+          from nemoguardrails import RailsConfig, register_provider
+          from cohort_guardrails import CohortNodeRelay, PROVIDER_NAME
+          register_provider(PROVIDER_NAME, CohortNodeRelay)
+          config = RailsConfig.from_path('/etc/cohort/guardrails')
+          assert config.passthrough is True, 'the agent\'s prompts must reach the model unchanged'
+          assert [model.engine for model in config.models] == [PROVIDER_NAME], config.models
+          assert config.rails.input.flows == ['regex check input'], config.rails.input.flows
+          assert config.rails.output.flows == ['regex check output'], config.rails.output.flows
+          print('rails configuration loads:', config.rails.input.flows, config.rails.output.flows)
+          "
 
       # The node image is the only one that carries the PSI WebAssembly module, and SUP-1275
       # prunes four packages out of that dependency's subtree. The module is instantiated on

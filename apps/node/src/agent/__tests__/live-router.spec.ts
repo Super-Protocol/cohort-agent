@@ -9,6 +9,7 @@ import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
+import { GuardrailsService } from '../model/guardrails.service.js';
 import { RouterModelClient } from '../model/router-model.client.js';
 import { clinicConfig } from './clinic-config.js';
 import { committedCriteria } from './criteria.js';
@@ -81,7 +82,15 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
     agent: new ClinicAgentService(
       config,
       receipts,
-      new RouterModelClient(config, verifier, new RecordingBundle().asService),
+      new RouterModelClient(
+        config,
+        verifier,
+        new RecordingBundle().asService,
+        // The live Router behind no sidecar: this suite is about the endpoint, and
+        // a service that was never started reports no rails (`guardrails.spec.ts`
+        // is what covers the hash check and `guardrails.e2e.spec.ts` the loop).
+        new GuardrailsService(config, new RecordingBundle().asService),
+      ),
       new LocalRecords(),
     ),
   };

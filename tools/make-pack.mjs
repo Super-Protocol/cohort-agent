@@ -22,7 +22,10 @@
  *   pnpm nx run @cohort-agent/peer-attestation:build   # this script signs with its jcs
  *   node tools/make-pack.mjs <spec.json>
  *
- * A spec may also carry `modelEndpoint` and `model` (the Confidential Router: its
+ * A spec may also carry `guardrails` (`{directory, version}` — the rails this
+ * organization's model calls run under: the directory's files travel in the pack and
+ * the hash of them is signed inside `trust.model.guardrails`, ADR-010 §8.2) and
+ * `modelEndpoint` and `model` (the Confidential Router: its
  * base path, the model name, the sampling settings and, under `model.apiKey`, the
  * key), `study` (a path to the typed study brief the sponsor asks) and
  * `identityProvider` (the issuer, client id, display name, role claim and, under
@@ -45,10 +48,11 @@
  * (`policies/README.md`).
  */
 import { createHash, createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes } from 'node:crypto';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { guardrailsConfigHash, guardrailsConfigNames } from '../packages/peer-attestation/dist/guardrails-config.js';
 import { jcs } from '../packages/peer-attestation/dist/jcs.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,6 +69,34 @@ const POLICY_FILES = (directory) =>
         file === 'policy-set.sig',
     )
     .sort();
+
+/**
+ * The rails configuration the sidecar runs, and the hash the officer signs over it
+ * (ADR-010 §8.2).
+ *
+ * Both halves come from here so they cannot disagree: the files go into the pack's
+ * `guardrails` sibling, which the chart renders into the sidecar's Secret, and the
+ * hash goes into `trust.model.guardrails`, which is under the signature. The node
+ * recomputes it from what was mounted and refuses to start when it differs, and the
+ * hash function is the one the node calls — imported, not reimplemented, because a
+ * second implementation here is the `policy-set.sig` mistake with a different file
+ * name.
+ */
+async function readGuardrails(spec, specPath) {
+  const directory = resolve(dirname(specPath), spec.guardrails.directory);
+  const files = guardrailsConfigNames(readdirSync(directory))
+    .filter((name) => statSync(join(directory, name)).isFile())
+    .map((name) => ({ path: name, bytes: readFileSync(join(directory, name)) }));
+  if (files.length === 0) throw new Error(`${directory} holds no rails configuration file`);
+  if (!files.some((file) => file.path === 'config.yml' || file.path === 'config.yaml')) {
+    throw new Error(`${directory} holds no config.yml; NeMo Guardrails loads a directory by that file`);
+  }
+  const { hash } = await guardrailsConfigHash(files);
+  return {
+    files: Object.fromEntries(files.map((file) => [file.path, file.bytes.toString('utf8')])),
+    signed: { version: spec.guardrails.version, configHash: hash },
+  };
+}
 
 const base64url = (input) => Buffer.from(input).toString('base64url');
 
@@ -146,7 +178,7 @@ function assertDisplayNames(spec) {
   }
 }
 
-function main(argv) {
+async function main(argv) {
   const specPath = argv[0];
   if (specPath === undefined) {
     process.stderr.write('usage: node tools/make-pack.mjs <spec.json>\n');
@@ -191,6 +223,16 @@ function main(argv) {
     throw new Error('model.apiKey is required beside a model dependency: a node cannot call the Router without it');
   }
 
+  // The rails, where the spec names them. A spec that names rails and no model is
+  // refused rather than silently dropped: the sidecar is given its configuration by
+  // the node's deployment and runs rails around a model that does not exist, which
+  // is a pack somebody wrote expecting rails to run.
+  if (spec.guardrails !== undefined && spec.model === undefined) {
+    throw new Error('guardrails beside no model: there is nothing for the rails to run around');
+  }
+  const guardrails = spec.guardrails === undefined ? undefined : await readGuardrails(spec, specPath);
+  if (guardrails !== undefined) model.guardrails = guardrails.signed;
+
   // The identity provider is split the same way and for the same reason: who may
   // authorize a change to this organization's boundary is signed state, and the
   // client secret it authorizes with is a credential (ADR-010 §1.3, SUP-1379).
@@ -234,6 +276,9 @@ function main(argv) {
     policies: Object.fromEntries(
       POLICY_FILES(directory).map((file) => [file, readFileSync(join(directory, file), 'utf8')]),
     ),
+    // Beside `policies` and read the same way by the chart: a directory of files
+    // that is mounted whole, with the hash of it under the officer's signature.
+    ...(guardrails === undefined ? {} : { guardrails: guardrails.files }),
   };
 
   const out = resolve(dirname(specPath), spec.out);
@@ -262,7 +307,7 @@ function main(argv) {
 }
 
 try {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
   process.stderr.write(`make-pack: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

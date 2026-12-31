@@ -14,6 +14,7 @@ import {
   SessionStore,
 } from '@cohort-agent/gate';
 import {
+  guardrailsConfigHash,
   type JsonValue,
   jcs,
   type PinnedChannelOptions,
@@ -38,12 +39,13 @@ import { Test } from '@nestjs/testing';
 import { CompactSign, importJWK } from 'jose';
 import { ClinicAgentService } from '../agent/clinic-agent.service.js';
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
+import { readGuardrailsConfig } from '../agent/model/guardrails.service.js';
 import { MODEL, type ModelPort } from '../agent/model/model.port.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
-import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
@@ -140,6 +142,16 @@ export interface CohortOptions {
   /** Organization to the Confidential Router its pack declares. */
   readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel; apiKey: string }>>;
   /**
+   * Organization to the rails sidecar its Pod runs (ADR-010 §8).
+   *
+   * The harness hashes the directory and writes the result into the pack's
+   * `trust.model.guardrails`, so a suite cannot get the signed hash and the
+   * mounted configuration out of step — which is the one failure the node's
+   * start-up check exists to catch, and therefore the one a suite must be able to
+   * produce on purpose and never by accident.
+   */
+  readonly guardrails?: Readonly<Record<string, { directory: string; url: string; version: string }>>;
+  /**
    * Organization to policy-set directory, where a suite needs a boundary the repository does not
    * commit (`policySetWithout`). The committed set of `policies/<org>` otherwise.
    */
@@ -194,6 +206,16 @@ export interface PackModelEndpoint {
   readonly rootPem: string;
   /** Lower-case hex, as the pack approves a digest. */
   readonly evidenceDigest: string;
+  /**
+   * Where this endpoint actually listens, for a suite that makes a real call.
+   *
+   * Absent in the suites that declare an endpoint only so that step 9 of `verify`
+   * has a host to check against a pack — they override the model port and nothing
+   * connects. A suite that drives the real `RouterModelClient` gives the
+   * `FakePeer`'s port and TLS root here, and the pinned channel then reaches it the
+   * way it reaches a peer (`guardrails.e2e.spec.ts`).
+   */
+  readonly channel?: { readonly port: number; readonly tlsRootPem: string };
 }
 
 /**
@@ -231,7 +253,18 @@ export class Cohort {
       );
     }
 
+    // The model endpoints a suite stood up itself, reachable on the same terms as a
+    // peer: a pinned channel is a pinned channel whatever is behind it.
+    const endpointChannels = new Map<string, { port: number; tlsRootPem: string }>();
+    for (const declared of Object.values(options.modelEndpoints ?? {})) {
+      if (declared.trust.channel !== undefined) endpointChannels.set(declared.trust.hostname, declared.trust.channel);
+    }
+
     const channelOptions: ChannelOptionsFactory = (hostname) => {
+      const endpoint = endpointChannels.get(hostname);
+      if (endpoint !== undefined) {
+        return { port: endpoint.port, tlsCa: [endpoint.tlsRootPem], connectAddress: '127.0.0.1' };
+      }
       const fake = [...fakes.values()].find((peer) => peer.hostname === hostname);
       if (fake === undefined) return {};
       return {
@@ -246,7 +279,21 @@ export class Cohort {
       const fake = fakes.get(organization);
       if (pack === undefined || fake === undefined) throw new Error(`${organization} did not start`);
 
-      const endpoint = options.modelEndpoints?.[organization];
+      const guardrails = options.guardrails?.[organization] ?? null;
+      const declared = options.modelEndpoints?.[organization];
+      const endpoint =
+        declared === undefined || guardrails === null
+          ? declared
+          : {
+              ...declared,
+              model: {
+                ...declared.model,
+                guardrails: {
+                  version: guardrails.version,
+                  configHash: (await guardrailsConfigHash(readGuardrailsConfig(guardrails.directory))).hash,
+                },
+              },
+            };
       const identityProvider = options.identityProviders?.[organization] ?? null;
       const oidcClientSecret = options.oidcClientSecrets?.[organization] ?? null;
       const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint, {
@@ -276,6 +323,7 @@ export class Cohort {
         sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
         modelApiKey: endpoint?.apiKey ?? null,
+        guardrails: guardrails === null ? null : { directory: guardrails.directory, url: guardrails.url },
         identityProvider,
         oidcClientSecret,
         autostartDriver: options.autostartDriver === true,
@@ -525,6 +573,7 @@ async function startNode(args: {
   policyDirectory: string;
   model: PackModel | null;
   modelApiKey: string | null;
+  guardrails: GuardrailsLocation | null;
   identityProvider: PackIdentityProvider | null;
   oidcClientSecret: string | null;
   autostartDriver: boolean;
@@ -547,6 +596,7 @@ async function startNode(args: {
     receiptsDirectory: args.receiptsDirectory,
     model: args.model,
     modelApiKey: args.modelApiKey,
+    guardrails: args.guardrails,
     identityProvider: args.identityProvider,
     oidcClientSecret: args.oidcClientSecret,
     recordsMcpUrl: args.recordsMcpUrl,

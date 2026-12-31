@@ -186,6 +186,8 @@ export const BUNDLE = {
   rootQuote: (name: string) => `trust/${name}.root-quote.json`,
   approvedDigests: (organization: string) => `trust/${organization}.approved-digests.json`,
   policySet: (organization: string) => `policies/${organization}`,
+  /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
+  guardrails: (organization: string) => `settings/${organization}.guardrails.json`,
   request: (exchangeHashHex: string) => `requests/${exchangeHashHex}.json`,
   entities: (organization: string, exchangeHashHex: string) => `entities/${organization}/${exchangeHashHex}.json`,
   /**

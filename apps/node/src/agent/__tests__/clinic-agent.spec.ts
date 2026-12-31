@@ -451,7 +451,12 @@ describe('the agent against a model that answers badly', () => {
         if (asked === 2)
           throw new ModelUnavailableError('api.router.test could not be reached for /v1/chat/completions');
         const text = answers.shift() ?? '{}';
-        return { text, promptHash: await sha256OfText(request.user), completionHash: await sha256OfText(text) };
+        return {
+          text,
+          promptHash: await sha256OfText(request.user),
+          completionHash: await sha256OfText(text),
+          guardrails: null,
+        };
       },
     };
     const { agent, receipts } = agentOver(flaky, new LocalRecords(subset));
