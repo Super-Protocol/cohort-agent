@@ -11,7 +11,12 @@ import {
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
-import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
+import {
+  DEFAULT_GUARDRAILS_START_TIMEOUT_MS,
+  type GuardrailsLocation,
+  NODE_CONFIG,
+  type NodeConfig,
+} from '../../config/node-config.js';
 import { SessionRecorders } from '../../receipts/session-recorders.service.js';
 import { ModelUnavailableError } from './model.port.js';
 
@@ -23,9 +28,6 @@ const GUARDRAILS_VERSION_PATH = '/internal/version';
 
 /** How often the version is asked for while the sidecar is still coming up, and the timeout of each ask. */
 const VERSION_POLL_INTERVAL_MS = 500;
-
-/** Used where a configuration carries no deadline of its own, which is every test fixture. */
-const DEFAULT_START_TIMEOUT_MS = 120_000;
 
 /** What one rails pass established, as the `agent.model.call` receipt records it. */
 export interface GuardrailsVerdict {
@@ -146,7 +148,7 @@ export class GuardrailsService implements OnModuleInit {
    * them, so neither is a state to run in.
    */
   async #assertLibraryVersion(sidecar: GuardrailsLocation, declared: string): Promise<void> {
-    const deadline = Date.now() + (sidecar.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS);
+    const deadline = Date.now() + (sidecar.startTimeoutMs ?? DEFAULT_GUARDRAILS_START_TIMEOUT_MS);
     let waited = false;
     for (;;) {
       const reported = await this.#reportedVersion(sidecar.url);
@@ -163,7 +165,7 @@ export class GuardrailsService implements OnModuleInit {
       if (Date.now() >= deadline) {
         throw new ModelUnavailableError(
           `the guardrails sidecar at ${sidecar.url} did not report its library version within ` +
-            `${sidecar.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS} ms; this pack signs rails, so there is no ` +
+            `${sidecar.startTimeoutMs ?? DEFAULT_GUARDRAILS_START_TIMEOUT_MS} ms; this pack signs rails, so there is no ` +
             'model call this node could make without it',
         );
       }
