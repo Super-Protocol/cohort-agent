@@ -107,6 +107,25 @@ export class NodeClient {
     return await response.text();
   }
 
+  /**
+   * The applied trust section this node has in force (ADR-010 §4.4).
+   *
+   * `null` on 404, which is a deployment whose pack names no identity provider:
+   * it applies nothing, so the mounted pack is the trust in force and the gate
+   * keeps serving from it. Anything else throws — a gate that read a transport
+   * failure as "there is no applied trust" would be a gate that quietly widened
+   * back to the pack every time the node was busy.
+   */
+  async appliedTrust(): Promise<unknown | null> {
+    const url = new URL('/internal/trust/applied', this.config.nodeUrl);
+    const response = await fetch(url, { headers: { accept: 'application/json' } });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`node answered ${response.status} for GET /internal/trust/applied`);
+    }
+    return response.json();
+  }
+
   /** Forwards an exchange request. Only ever called after `prove` succeeded. */
   async exchange(body: { caller: AdmittedCaller; exchangeRequest: unknown }): Promise<NodeExchangeResponse> {
     return this.#post('/internal/exchange', body);

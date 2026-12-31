@@ -260,6 +260,18 @@ export class OrganizationStateService implements OnModuleInit {
     return entries.reverse();
   }
 
+  /**
+   * The display name behind one `actor.subject_hash`, from the private store.
+   *
+   * One store of names for the whole node and not one per chain: the people who
+   * authorize a boundary change and a peers change are the same people, and the
+   * name is read off the same token. Served to the console's own history screens
+   * and to nothing else — a published record carries the hash alone (§2.3).
+   */
+  displayNameOf(subjectHash: string): string | undefined {
+    return this.#actors.get(subjectHash)?.displayName;
+  }
+
   /** The display name of whoever applied the set in force, from the private store. */
   get appliedBy(): string | undefined {
     const newest = this.#records.at(-1)?.record;

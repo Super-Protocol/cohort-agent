@@ -174,6 +174,23 @@ export class Bundle {
       .sort();
   }
 
+  /**
+   * The applied trust generations one organization archived, lowest first.
+   *
+   * A session that saw an apply carries two, because the bundle is append-only
+   * and the generation in force moved half-way through it. The loader takes the
+   * highest — the trust this organization ended the session verifying against —
+   * and holds it to an unbroken chain back to the officer's own section.
+   */
+  appliedTrustGenerations(organization: string): number[] {
+    const prefix = `trust/${organization}.applied-trust-g`;
+    return this.under('trust')
+      .filter((key) => key.startsWith(prefix) && key.endsWith('.json'))
+      .map((key) => Number(key.slice(prefix.length, -'.json'.length)))
+      .filter((generation) => Number.isInteger(generation) && generation >= 0)
+      .sort((left, right) => left - right);
+  }
+
   /** Exchange hashes, in the hex spelling the bundle names its files with. */
   get requestHashes(): string[] {
     return this.under('requests')
@@ -206,6 +223,8 @@ export const BUNDLE = {
   root: (name: string) => `trust/${name}.root.pem`,
   rootQuote: (name: string) => `trust/${name}.root-quote.json`,
   approvedDigests: (organization: string) => `trust/${organization}.approved-digests.json`,
+  /** One applied trust generation, beside the officer's own section (ADR-010 §4.4). */
+  appliedTrust: (organization: string, generation: number) => `trust/${organization}.applied-trust-g${generation}.json`,
   policySet: (organization: string) => `policies/${organization}`,
   /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
   guardrails: (organization: string) => `settings/${organization}.guardrails.json`,

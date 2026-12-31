@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-
 import { readPolicies, sha256OfJson } from '@cohort-agent/boundary';
+import type { TrustStore } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import { organizationPackSchema, type SessionParameters, sessionIdSchema } from '@cohort-agent/schemas';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,7 +72,11 @@ describe('a session started from the console', () => {
   const config = (overrides: Partial<NodeConfig> = {}): NodeConfig =>
     clinicConfig({
       organization: PHARMA_PACK.organization,
-      peers: PHARMA_PACK.trust.peers,
+      // The peers in force, which since SUP-1381 the node reads off the live trust
+      // store rather than off its configuration: an officer may add one through
+      // the console, and a session's parameters are checked against what is
+      // approved now.
+      trust: { peers: PHARMA_PACK.trust.peers } as unknown as TrustStore,
       officer: PHARMA_PACK.officer,
       packDocument: PHARMA_PACK,
       sessionId: 's-spec',
@@ -268,7 +272,13 @@ describe('a session started from the console', () => {
   describe('stopping a session', () => {
     const agreementOn = (exchangeHash: string, callerHost: string) =>
       admitted.record({
-        caller: { hostname: callerHost, spiffeId: `spiffe://${callerHost}/cohort-agent/node/abcdef123456` } as never,
+        caller: {
+          hostname: callerHost,
+          spiffeId: `spiffe://${callerHost}/cohort-agent/node/abcdef123456`,
+          // The chain this exchange was admitted under, which the agreement keeps
+          // since SUP-1401 so a later `LabRequest` is held to it.
+          passportChain: ['aaa.bbb.ccc'],
+        } as never,
         request: {
           context: {
             outputKind: 'range',

@@ -116,7 +116,9 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
          file are about exactly that filter. */
       sessionId: 's-clinic',
       officer: { kid: 'officer-key-1' },
-      peers: LABORATORIES.map((organization) => ({ organization, hostname: hostnameOf(organization) })),
+      // The peers of the trust in force, which is where every reader goes since
+      // ADR-010 §4.4 put an applied generation behind that question.
+      trust: { peers: LABORATORIES.map((organization) => ({ organization, hostname: hostnameOf(organization) })) },
     } as unknown as NodeConfig;
 
     const verifier = {

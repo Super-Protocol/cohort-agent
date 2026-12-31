@@ -119,7 +119,7 @@ export class SessionViewService {
       observedAt: now.toISOString(),
       identity: this.#identity(),
       ...optional('policy', this.policyView()),
-      approvedPeers: this.config.peers.map((peer) => this.#approvedPeer(peer)),
+      approvedPeers: this.config.trust.peers.map((peer) => this.#approvedPeer(peer)),
       peerVerdicts: this.projection.peers.map((peer) => this.#verdict(peer)),
       handshakes: this.#handshakes(),
       crossings: [...this.projection.crossings],
@@ -200,7 +200,7 @@ export class SessionViewService {
 
   /** One receipt, with the peer named as the officer-signed pack names it. */
   #receipt(receipt: ObservedReceipt): SessionReceipt {
-    const peer = this.config.peers.find((candidate) => candidate.hostname === receipt.hostname);
+    const peer = this.config.trust.peers.find((candidate) => candidate.hostname === receipt.hostname);
     return {
       spanId: receipt.spanId,
       name: receipt.name,
@@ -303,7 +303,7 @@ export class SessionViewService {
     const contacted = new Set(projection.outcomes.map((outcome) => outcome.hostname));
     return [
       this.config.boundary.displayName,
-      ...this.config.peers.filter((peer) => contacted.has(peer.hostname)).map((peer) => peer.displayName),
+      ...this.config.trust.peers.filter((peer) => contacted.has(peer.hostname)).map((peer) => peer.displayName),
     ];
   }
 
@@ -395,7 +395,9 @@ export class SessionViewService {
    * another organization reached about it.
    */
   #verdict(peer: ObservedPeer): PeerVerdictView {
-    const organization = this.config.peers.find((candidate) => candidate.hostname === peer.hostname)?.organization;
+    const organization = this.config.trust.peers.find(
+      (candidate) => candidate.hostname === peer.hostname,
+    )?.organization;
     return {
       hostname: peer.hostname,
       ...optional('organization', organization),

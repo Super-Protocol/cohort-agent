@@ -360,6 +360,11 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // The rails sidecar's one address. Open to the sidecar only while the node is
       // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
       '/internal/model/complete',
+      // The applied trust section, which this Pod's own gate pulls over loopback
+      // and which carries no token for the same reason `/internal/identity` does
+      // not: it is the Pod's surface and the gate holds no human token. What keeps
+      // it off the network is this 404 (ADR-010 §4.4).
+      '/internal/trust/applied',
     ]) {
       const response = await fetch(`${cohort.peer('clinic').gateOrigin}${path}`);
       expect(response.status, path).toBe(404);

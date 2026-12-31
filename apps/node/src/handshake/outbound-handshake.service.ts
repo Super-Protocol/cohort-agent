@@ -2,6 +2,8 @@ import {
   applyCounterProposal,
   BoundaryError,
   type BoundaryEvaluation,
+  type EvaluatedBoundary,
+  evaluatedBoundaryOf,
   exchangeHash,
   parseExchangeRequest,
 } from '@cohort-agent/boundary';
@@ -226,7 +228,7 @@ export class OutboundHandshakeService {
 
     // 3. The hash crosses the boundary, then the body and the passport chain.
     const leg: Leg = { channel, hostname, audience, plan, session };
-    const decision = await this.exchange(leg, request, hash, requesterEvaluation.policyHash);
+    const decision = await this.exchange(leg, request, hash, evaluatedBoundaryOf(requesterEvaluation));
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
       return this.finish(session, decision, hostname);
     }
@@ -296,7 +298,7 @@ export class OutboundHandshakeService {
     // The requester accepts, so the raised request is put to the responder once.
     // Whatever comes back, this is the last round: a second counter-proposal is
     // not followed, so the protocol's length never depends on the peer.
-    const answer = await this.exchange(leg, raised, raisedHash, evaluation.policyHash);
+    const answer = await this.exchange(leg, raised, raisedHash, evaluatedBoundaryOf(evaluation));
     if (answer.outcome === 'DECLINED' && answer.counterProposal !== undefined) {
       const { counterProposal: _ignored, ...final } = answer;
       return {
@@ -394,8 +396,8 @@ export class OutboundHandshakeService {
     leg: Leg,
     request: ExchangeRequest,
     hash: string,
-    /** The meaning hash this node's own engine evaluated this request under. */
-    policyHash: string,
+    /** The boundary this node's own engine evaluated this request under. */
+    boundary: EvaluatedBoundary,
   ): Promise<HandshakeDecision> {
     const { channel, hostname } = leg;
     let passportChain: PassportChain;
@@ -405,6 +407,12 @@ export class OutboundHandshakeService {
         audience: leg.audience,
         exchangeHash: hash,
         purpose: request.context.purpose,
+        // The boundary of the evaluation above, and never the one the engine holds
+        // the instant this signs: a passport is this node's signed statement about
+        // which boundary it decided this exchange under, so inside the window an
+        // apply opens (ADR-010 §2.2) it has to name the set that decided and not
+        // the set that replaced it (SUP-1402).
+        policy: boundary,
       });
       passportChain = presented.chain;
       await leg.session.bundle.recordPassports(passportChain);
@@ -413,7 +421,7 @@ export class OutboundHandshakeService {
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
-      this.#remember(hash, hostname, { chain: passportChain, request, policyHash });
+      this.#remember(hash, hostname, { chain: passportChain, request, policyHash: boundary.hash });
       /* And the interior of this arc files where the handshake does (ADR-010 §5.1,
          shape 2). The responder binds the exchange when it admits one; this is the
          same bind on the requester's side, beside the one other thing this node
@@ -445,14 +453,17 @@ export class OutboundHandshakeService {
         // one exchange — the responder records this on `handshake.peer.proof` and
         // on its `AdmittedCaller` envelope, so it is the caller's own statement
         // about which boundary it decided under and it has to be true.
-        callerPolicyHash: policyHash,
-        /* The signer of the set **in force**, not the pack's officer (ADR-010
-           §2.5). The officer kid for generation 0 and the organization signing
-           kid after an apply: a hello that announced the officer's key for a set
-           the officer did not sign would make the one claim §2.6 forbids, and the
-           callee's `verify` accepts either the anchor's officer kid or a signing
-           kid that `identity/<org>.json` lists. */
-        callerPolicySigner: this.boundary.signerKid,
+        callerPolicyHash: boundary.hash,
+        /* The signer of the set this node **evaluated under**, not the pack's
+           officer (ADR-010 §2.5). The officer kid for generation 0 and the
+           organization signing kid after an apply: a hello that announced the
+           officer's key for a set the officer did not sign would make the one
+           claim §2.6 forbids, and the callee's `verify` accepts either the
+           anchor's officer kid or a signing kid that `identity/<org>.json`
+           lists. It travels with the hash of the same evaluation rather than
+           being read off the engine, so the pair a responder records is one
+           set's and not two (SUP-1402). */
+        callerPolicySigner: boundary.signer,
         exchangeHash: hash,
         /* The session this node is running, so the responder files its half of
            this exchange under the same id and `verify --from` merges the two
@@ -591,7 +602,7 @@ export class OutboundHandshakeService {
   }
 
   private hostnameOf(organization: string): string | undefined {
-    return this.config.peers.find((peer) => peer.organization === organization)?.hostname;
+    return this.config.trust.peers.find((peer) => peer.organization === organization)?.hostname;
   }
 
   /**

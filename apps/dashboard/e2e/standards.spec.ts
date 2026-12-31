@@ -130,20 +130,41 @@ describe('the standards a reader can see', () => {
     }
   });
 
-  it('lands the Peers label on the peers, not on the top of the console', async () => {
+  /**
+   * The row that lost its link, and why it had to (SUP-1400).
+   *
+   * `IETF RATS` pointed at `/console#peers` — the fragment the read-only
+   * console's peer table answers to — and that was the label keeping its word for
+   * as long as `/console` was that screen. A deployment with an identity provider
+   * now has the operator console's boundary editor there, with no peer table on
+   * it, so the fragment would name an element the screen does not have and the
+   * reader would arrive at the boundary looking for peers. A row with nowhere to
+   * go draws no link (SUP-1344), and SUP-1381's peers screen is what it points at
+   * when there is one.
+   */
+  it('draws no link on the row whose screen this release does not serve', async () => {
     await signIn('/console/overview');
     const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: standardLabel('rats') }) });
+    await row.waitFor({ timeout: 30_000 });
 
-    await row.getByRole('link', { name: operator.nav.peers }).click();
+    await expect.poll(() => row.getByRole('link').count()).toBe(0);
+    /* And the row is still a row of facts: what it lost is the link, not the
+       cloud and the evidence digest this node serves for that standard. The
+       digest is grouped for reading, so the assertion is on the row's own words
+       rather than on the number as one string. */
+    const text = await row.innerText();
+    expect(text).toContain('evidence');
+    expect(text).toContain('cloud ');
+  });
+
+  it('lands the boundary label on the boundary this node is running', async () => {
+    await signIn('/console/overview');
+    const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: standardLabel('cedar') }) });
+
+    await row.getByRole('link', { name: operator.nav.boundary }).click();
     await page.waitForURL((url) => url.pathname === '/console', { timeout: 30_000 });
 
-    /* The peer table is below the fold of the console's own scroll pane, so the
-       fragment is the label keeping its word: without `#peers` the reader arrives
-       at the boundary and has to go looking for what the link named. */
-    expect(new URL(page.url()).hash).toBe('#peers');
-    const peers = page.locator('#peers');
-    await peers.waitFor({ timeout: 30_000 });
-    await expect.poll(() => peers.evaluate((node) => node.getBoundingClientRect().top < window.innerHeight)).toBe(true);
+    await page.getByText(operator.boundary.title, { exact: true }).waitFor({ timeout: 30_000 });
   });
 
   it('is behind the login, like every other screen of the console', async () => {

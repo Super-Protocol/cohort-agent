@@ -126,43 +126,39 @@ describe('the handshake documents', () => {
   });
 
   /**
-   * The organization signing key, which a node publishes since ADR-010 §2.1 and
-   * this schema refused until SUP-1403.
-   *
-   * It is a **closed** schema and it is what the responder validates the gate's
-   * envelope with, so a key it did not describe was not a key it ignored: every
-   * peer of a deployment that published one refused its handshake with
-   * `caller.identity.keys: Unrecognized key: "signing"` — which is every
-   * deployment whose pack names an identity provider. The first end-to-end run
-   * with a signing key on both sides of a real handshake is what found it.
+   * The document a node with a console publishes carries the organization signing key
+   * from start-up, and the keys it has retired after a rotation (ADR-010 §2.1,
+   * declared by SUP-1381). It is parsed whole on the responder's admitted-caller
+   * envelope, so one key use the schema does not know is an ERROR at that node's
+   * pre-check rather than a field quietly ignored — which is also why the object
+   * stays strict about a use nobody publishes.
    */
-  describe('the keys an identity document publishes', () => {
-    const key = (kid: string) => ({ kid, jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } });
-    const document = (keys: Record<string, unknown>) => ({
-      version: '1' as const,
-      hostname: 'clinic.conf-apps.superprotocol.dev',
+  it('accepts the signing keys a node with a console publishes, and nothing else', () => {
+    const key = { kid: 'bO4Dn9PrKcX1l0ApCsyvH8m2TQeU7fRz', jwk: { kty: 'EC', crv: 'P-256' } };
+    const document = {
+      version: '1',
+      hostname: 'lab-a.conf-apps.superprotocol.dev',
       evidenceDigest: 'a'.repeat(64),
-      spiffeId: `spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/${'a'.repeat(12)}`,
+      spiffeId: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e',
       instance: 'i-01',
-      issuedAt: '2026-12-31T12:00:00.000Z',
-      keys: { identity: key('identity-kid'), receipt: key('receipt-kid'), ...keys },
-      signature: 'eyJhbGciOiJFUzI1NiJ9..signature',
-    });
+      issuedAt: '2026-12-27T12:15:00.000Z',
+      keys: { identity: key, receipt: key },
+      signature: 'aaa.bbb.ccc',
+    };
 
-    it('accepts the two per-process keys on their own, as a node that applies nothing serves them', () => {
-      expect(identityDocumentSchema.safeParse(document({})).success).toBe(true);
-    });
-
-    it('accepts the signing key and the keys a rotation retired', () => {
-      const parsed = identityDocumentSchema.safeParse(
-        document({ signing: key('signing-kid'), retiredSigning: [key('retired-kid')] }),
-      );
-      expect(parsed.success).toBe(true);
-    });
-
-    it('still refuses a key nobody declared, because this envelope is what a responder trusts', () => {
-      expect(identityDocumentSchema.safeParse(document({ escrow: key('escrow-kid') })).success).toBe(false);
-    });
+    // A node whose pack names no identity provider: it applies nothing, so it signs
+    // nothing, and an absent key is a different claim from a key with no id.
+    expect(identityDocumentSchema.safeParse(document).success).toBe(true);
+    expect(
+      identityDocumentSchema.safeParse({
+        ...document,
+        keys: { ...document.keys, signing: key, retiredSigning: [key] },
+      }).success,
+    ).toBe(true);
+    // Still closed: a use nobody published is a document this one is not.
+    expect(identityDocumentSchema.safeParse({ ...document, keys: { ...document.keys, sealing: key } }).success).toBe(
+      false,
+    );
   });
 });
 

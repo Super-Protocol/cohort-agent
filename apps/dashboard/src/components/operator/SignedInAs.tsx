@@ -4,7 +4,7 @@ import { operator } from '@/copy/operator';
 import { cn } from '@/lib/cn';
 import { type Identity, type Role, sessionStateOf } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
-import { Action } from './Action';
+import { Action, ActionLink } from './Action';
 import { StandardChip } from './StandardChip';
 
 /**
@@ -119,7 +119,19 @@ export function WhoAmI({ identity, className }: { identity: Identity; className?
  * a screen-reader user meets for the first time when their session has already
  * gone.
  */
-export function SessionBanner({ identity, className }: { identity: Identity; className?: string }) {
+export function SessionBanner({
+  identity,
+  href,
+  className,
+}: {
+  identity: Identity;
+  /**
+   * Where authenticating again happens, which is the provider and not this
+   * origin (`/auth/login`). Absent in a story, where the banner is a frame.
+   */
+  href?: string;
+  className?: string;
+}) {
   const state = sessionStateOf(identity);
   if (state === 'active') return null;
   const copy = operator.session;
@@ -138,9 +150,15 @@ export function SessionBanner({ identity, className }: { identity: Identity; cla
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
         {expired ? copy.expiredNote : copy.expiringNote}
       </p>
-      <Action tone="signing" className="mt-4">
-        {expired ? copy.expiredAction : copy.expiringAction}
-      </Action>
+      {href === undefined ? (
+        <Action tone="signing" className="mt-4">
+          {expired ? copy.expiredAction : copy.expiringAction}
+        </Action>
+      ) : (
+        <ActionLink tone="signing" href={href} className="mt-4">
+          {expired ? copy.expiredAction : copy.expiringAction}
+        </ActionLink>
+      )}
     </section>
   );
 }
@@ -153,7 +171,7 @@ export function SessionBanner({ identity, className }: { identity: Identity; cla
  * have been and names how long ago they actually authenticated — `auth_time`,
  * which a silent refresh does not move.
  */
-export function StepUpNote({ identity, className }: { identity: Identity; className?: string }) {
+export function StepUpNote({ identity, href, className }: { identity: Identity; href?: string; className?: string }) {
   const copy = operator.session;
   return (
     <section
@@ -166,9 +184,15 @@ export function StepUpNote({ identity, className }: { identity: Identity; classN
           ago: fill(copy.minutes, { count: identity.authenticatedMinutesAgo }),
         })}
       </p>
-      <Action tone="signing" className="mt-4">
-        {copy.stepUpAction}
-      </Action>
+      {href === undefined ? (
+        <Action tone="signing" className="mt-4">
+          {copy.stepUpAction}
+        </Action>
+      ) : (
+        <ActionLink tone="signing" href={href} className="mt-4">
+          {copy.stepUpAction}
+        </ActionLink>
+      )}
     </section>
   );
 }

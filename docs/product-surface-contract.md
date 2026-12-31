@@ -119,13 +119,16 @@ rendering both.
 | `POST /internal/console/sessions/:id/stop` | operator | `sessionStoppedSchema` | closes this node's agreements for that session |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
 | `POST /internal/console/boundary/proposals` | operator | `boundaryProposalSchema` | records a change; applies none |
-| `GET /internal/console/peers` | viewer | `consolePeersSchema` | the officer-signed pack, plus this session |
+| `GET /internal/console/peers` | viewer | `consolePeersSchema` | the trust generation in force, plus this session |
 | `GET /internal/console/facts` | viewer | `nodeFactsSchema` | the installed packages, the pack, the receipts, the records server |
 | `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
+| `POST /internal/console/peers/inspect` | officer | `peerInspectionSchema` | the four checks over a pinned channel; applies nothing |
+| `POST /internal/console/peers/apply` | officer, fresh | `peersAppliedSchema` | signs a trust generation and puts it in force |
 | `GET /internal/console/settings` | viewer | `consoleSettingsSchema` | the settings in force, with which role may change each section |
 | `POST /internal/console/settings/apply` | operator on the route, the **section** decides | `settingsAppliedSchema` | signs `settings/<g>.json`, emits `settings.applied` |
 | `GET /internal/console/data-sources` | operator | `consoleDataSourcesSchema` | `list_datasets` over MCP, joined to the signed entity set |
 | `POST /internal/console/keys/rotate` | officer, fresh | `keyRotatedSchema` | retires the signing key, records the succession |
+| `GET /internal/trust/applied` | this Pod's gate, on loopback | `appliedTrustSchema` | the trust generation in force, signed |
 
 Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
 way in: a document this node cannot compose is a 500 here rather than a field the screen renders
@@ -368,6 +371,71 @@ two facts with two lifetimes, and the console reads the second.
 A proposal is only ever about a peer the pack already names. Adding an organization is not a digest
 approval — it needs a hostname, a cloud and a pinned root for that cloud, each established out of
 band — so a console that let a reader name a new one here would produce a proposal nobody could sign.
+
+Since ADR-010 §4.4 the page is drawn from the **trust generation in force** rather than from the
+section the pack was mounted with: `generation` is what an apply compares against, `editable` says
+whether an officer of this organization can apply one at all, `source` says whether a peer came in
+on the pack or on a generation of this console's own, and `open` is what a revoke of that peer would
+close — the agreements, and how many runs they are being driven from — counted by the very store the
+revoke will empty, so the confirmation screen and the apply cannot disagree.
+
+### `POST /internal/console/peers/inspect` — what a host is running
+
+Officer, and no step-up: an inspection authorizes nothing, and a step-up in front of a question would
+be a step-up in front of reading. Officer rather than operator because it opens a pinned channel to a
+host the body names and fetches two documents over it.
+
+The four checks are the Session Room's four and in its order. `evidence` and `chain` are about the
+host by itself; `digest` is this organization's own decision and is answered here rather than left
+`pending`, because the whole point is to see a version before approving it; `boundary` is always
+`pending` — a Cedar decision happens between two enclaves at a handshake and cannot be taken by
+fetching anything. A check that never ran is neutral, never red, and never green either.
+
+It is the one path whose digest verdict is **reported rather than enforced**, which is why it is a
+method of its own rather than a flag on the handshake's verification: the ordinary check stops at the
+digest stage and never fetches `identity.json`, and that is exactly the state a host running an
+unapproved version is in. Nothing it leaves behind lets a later handshake skip the digest check.
+
+### `POST /internal/console/peers/apply` — the officer's authorized change to who may ask
+
+200, and by the time it answers the trust section **is** the new one: the generation is on the state
+volume, the receipt is in the published ledger, the verifier checks against it, and whatever the
+revoke closed is closed.
+
+The body is a **delta** — `add`, `approve`, `revoke` — which is the opposite of the boundary's apply
+and is the right shape here: a trust section is a set of independent approvals rather than one
+sentence a compiler writes, so "approve this version for this peer" is a complete description of what
+the officer did, while "the whole list, with this one added" would also re-assert every approval they
+did not look at. `baseGeneration` is the compare-and-swap (409 with the generation in force), and an
+apply that names none of the three is a 400.
+
+What it cannot do: pin a root. A root is in a pack because a human verified the TEE quote embedded in
+it against a live control plane, so adding a peer on a cloud this organization pins no root for is a
+422 naming the field, and the answer is to import a root first.
+
+A revoke leaves the peer's entry in the list with no approved version against it, and the section
+records that it was revoked. The next handshake therefore reaches the digest stage and is BLOCKED
+there with the version the peer is running in its span — no new outcome and no new stage. It also
+closes every agreement with that peer and names the gate sessions in the document below.
+
+### `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
+
+The one document that crosses the loopback seam in this direction, and it is **pulled**: on every
+hello and every `/a2a` request, cached for a second and revalidated by `generation`. The gate binds
+`0.0.0.0` as the Ingress target, so any route on it is public, and an endpoint there that took
+"replace your trust" or "close these sessions" would be a public primitive for dropping another
+peer's sessions.
+
+It carries no token, like `/internal/identity` beside it: it is the Pod's own surface rather than a
+person's, the gate holds no human token, and what keeps it off the network is the gate's 404 — which
+`console-endpoints.e2e.spec.ts` asserts. 404 on a deployment whose pack names no identity provider,
+and the gate then keeps serving from the mounted pack, which is generation 0 and therefore never
+wider than what was applied.
+
+The gate fails closed: a read that fails leaves the last document standing for at most one gate
+session lifetime, and past that the gate refuses with an `ERROR` rather than verifying against a list
+that may have been narrowed an hour ago. A generation that goes backwards is refused outright, and so
+is a document that does not canonicalise to the hash it names.
 
 ### `GET /internal/console/facts` — what this node is running of each standard
 

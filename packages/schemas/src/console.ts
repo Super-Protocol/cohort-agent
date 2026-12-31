@@ -644,6 +644,20 @@ export const ledgerSchema = z
     /** The generation in force. */
     generation: z.int().min(0),
     records: z.array(signedRecordSchema),
+    /**
+     * The applied **trust** chain, which is its own chain (ADR-010 §3.3).
+     *
+     * Beside the boundary's rather than merged into it: the two are checked
+     * against different documents — one against a policy set's meaning hash, the
+     * other against the canonical form of a trust section — and a reader that
+     * walked one list would have to decide per entry which. `verify` step 5a
+     * reads `records` and this is not in `provenance.json` for that reason.
+     *
+     * Absent on a deployment that applies nothing, where there is no chain at all.
+     */
+    trustRecords: z.array(z.lazy(() => signedTrustRecordSchema)).optional(),
+    /** The applied trust generation in force, which moves independently of the boundary's. */
+    trustGeneration: z.int().min(0).optional(),
   })
   .strict();
 
@@ -740,6 +754,24 @@ export const consolePeerSchema = z
      * (SUP-1347).
      */
     lastRequest: exchangeProposalSchema.optional(),
+    /**
+     * What is open with this peer right now — what a revoke would close
+     * (ADR-010 appendix).
+     *
+     * Served beside the peer rather than computed on screen, because the
+     * confirmation an officer reads before revoking says "this closes two
+     * agreements and stops one run", and the number has to come from the very
+     * store the revoke will empty. Zero on a peer this node has never admitted,
+     * which is a fact and not an absence.
+     */
+    open: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),
+    /** Whether this peer is in the applied trust or only in the pack this node was mounted with. */
+    source: z.enum(['pack', 'applied']),
+    /** The display name of whoever applied the generation that approved it, from the private store. */
+    approvedBy: z.string().min(1).max(200).optional(),
+    approvedAt: z.iso.datetime().optional(),
+    /** The `peers.applied` span that approved it, which resolves until the next restart. */
+    receiptSpanId: z.string().min(1).max(64).optional(),
   })
   .strict();
 
@@ -788,6 +820,362 @@ export const consolePeersSchema = z
     officerKid: keyIdSchema,
     peers: z.array(consolePeerSchema),
     proposals: z.array(peerApprovalProposalSchema),
+    /** The applied trust generation this page was drawn from, which an apply compares against. */
+    generation: z.int().min(0),
+    /**
+     * Whether an officer of this organization can apply a change to it at all.
+     *
+     * `false` on a deployment whose pack names no identity provider: such a node
+     * holds no signing key and no state, so the console records proposals and
+     * applies nothing (ADR-010 §7.4). The same flag the boundary page carries,
+     * for the same reason — a screen has to know whether to draw a form or a
+     * sentence about signing out of band.
+     */
+    editable: z.boolean(),
+    /** Every applied trust generation, newest first. Absent where nothing is applied. */
+    history: z.array(z.lazy(() => trustChangeSchema)).optional(),
+  })
+  .strict();
+
+/* ---------------------------------------------------- console: peers applied (ADR-010 §4.4) */
+
+/**
+ * One peer of the trust in force, as the officer approved it.
+ *
+ * The same five fields `PackPeer` has in `@cohort-agent/peer-attestation`,
+ * written here as a schema because an applied generation is a document this node
+ * signs and parses on the way in and out — a trust section is no longer only
+ * something the pack carried in.
+ */
+export const packPeerSchema = z
+  .object({
+    hostname: hostnameSchema,
+    organization: tokenSchema,
+    displayName: z.string().min(1).max(40),
+    cloud: tokenSchema,
+    cloudBuild: tokenSchema,
+  })
+  .strict();
+
+/** One version approved for one peer on one collecting-cloud API build (ADR-007 item 6). */
+export const approvedDigestSchema = z
+  .object({
+    hostname: hostnameSchema,
+    cloudBuild: tokenSchema,
+    listingVersion: tokenSchema,
+    digest: evidenceDigestSchema,
+  })
+  .strict();
+
+/**
+ * Withdrawing approval: one version of one peer, or every version of it.
+ *
+ * `digest` absent is "this peer may ask nothing of us until it is approved
+ * again", and it is **not** the same as removing the peer from the list. The
+ * entry stays, with no approved version against it, so the next handshake reaches
+ * the digest stage and is BLOCKED there with the observed digest in its span —
+ * "the organization revoked this peer" is an answer about the peer, and a peer
+ * that had vanished from the list would be a configuration error instead
+ * (`pack.no-approved-digests` is an ERROR at the pre-check, ADR-001 item 5).
+ */
+export const peerRevokeSchema = z
+  .object({ hostname: hostnameSchema, digest: evidenceDigestSchema.optional() })
+  .strict();
+
+/**
+ * `POST /internal/console/peers/apply` — the officer's authorized change to who
+ * may ask, and under which version (ADR-010 §4.4).
+ *
+ * A delta rather than the whole list, which is the opposite of the boundary's
+ * apply and is the right shape here: the trust section is a set of independent
+ * approvals, not one sentence a compiler writes, so "approve this version" is a
+ * complete description of what the officer did and "the whole list, with this one
+ * added" is a description that also re-asserts every other approval they did not
+ * look at.
+ *
+ * `baseGeneration` is the compare-and-swap. At least one of the three changes has
+ * to be present: an apply that changes nothing would be a signed generation and a
+ * published receipt for nothing having happened.
+ *
+ * **`add` is meant to travel with an `approve` for the same host.** A peer added
+ * with no approved version is not a revoked peer — nobody withdrew anything — so
+ * its first handshake meets the verifier's pre-check "the pack approves no digest
+ * for this peer", which is an `ERROR` about a misconfigured deployment and not a
+ * decision about the peer (ADR-001 item 5). That is the honest answer for a list
+ * somebody half-filled, and it is why the console's own flow sends both in one
+ * request: one apply, one generation, one receipt, and a peer that is either
+ * askable or absent (ADR-010 §4a item 4).
+ */
+export const peersApplySchema = z
+  .object({
+    baseGeneration: z.int().min(0),
+    add: packPeerSchema.optional(),
+    approve: approvedDigestSchema.optional(),
+    revoke: peerRevokeSchema.optional(),
+    reason: z.string().min(1).max(500),
+  })
+  .strict()
+  .refine(
+    (change) => change.add !== undefined || change.approve !== undefined || change.revoke !== undefined,
+    'name at least one of add, approve or revoke: an apply that changes nothing is not a change',
+  );
+
+/** What an applied peers change answers with. */
+export const peersAppliedSchema = z
+  .object({
+    generation: z.int().min(1),
+    trustHash: sha256Schema,
+    previousHash: sha256Schema,
+    receiptSpanId: z.string().min(1).max(64),
+    /** The agreements the revoke closed, and how many runs they were being driven from. */
+    closed: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),
+  })
+  .strict();
+
+/** What one applied trust generation changed, as the history screen reads it. */
+export const trustChangeSchema = z
+  .object({
+    generation: z.int().min(0),
+    at: z.iso.datetime(),
+    trustHash: sha256Schema,
+    previousHash: sha256Schema.optional(),
+    signerKid: keyIdSchema,
+    actor: changeActorSchema.optional(),
+    /** The display name, from this node's private store. Never from a receipt. */
+    appliedBy: z.string().min(1).max(200).optional(),
+    reasonHash: sha256Schema.optional(),
+    /** The reason the officer gave, from the private store. */
+    reason: z.string().min(1).max(500).optional(),
+    receiptSpanId: z.string().min(1).max(64).optional(),
+    added: packPeerSchema.optional(),
+    approved: approvedDigestSchema.optional(),
+    revoked: peerRevokeSchema.optional(),
+  })
+  .strict();
+
+/**
+ * One applied trust generation's durable record — the signed half of a
+ * `peers.applied` receipt (ADR-010 §3.3).
+ *
+ * The trust chain's own record, and deliberately not an `appliedRecord` with the
+ * policy fields left out: the two chains are checked against different documents
+ * and a reader that could confuse them would be a reader that accepts a trust
+ * generation as a link of the boundary chain `verify` step 5a walks.
+ *
+ * `trustHash` is `sha256/<base64url>` over the canonical form of the trust
+ * section this generation put in force. `previousHash` is absent on generation 0,
+ * which is the section the officer signed in the pack, and present on every
+ * generation after it — which is what makes the chain a chain.
+ */
+export const trustRecordSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    /** The span name this record is the durable half of, e.g. `peers.applied`. */
+    name: z.string().min(1).max(64),
+    generation: z.int().min(0),
+    at: z.iso.datetime(),
+    trustHash: sha256Schema,
+    previousHash: sha256Schema.optional(),
+    /** The key that signed the trust section: the officer's at generation 0. */
+    signerKid: keyIdSchema,
+    /** Absent on generation 0, which no console request produced. */
+    actor: changeActorSchema.optional(),
+    reasonHash: sha256Schema.optional(),
+    receiptSpanId: z.string().min(1).max(64).optional(),
+    /** What this generation changed. Absent on generation 0 and on a re-anchor. */
+    added: packPeerSchema.optional(),
+    approved: approvedDigestSchema.optional(),
+    revoked: peerRevokeSchema.optional(),
+    /** Why generation 0 was rebuilt, on a re-anchored chain (§3.4). */
+    reason: z.enum(['pack.superseded', 'state.absent']).optional(),
+  })
+  .strict();
+
+/** A durable trust record with the signing key's signature over its canonical form. */
+export const signedTrustRecordSchema = z.object({ record: trustRecordSchema, signature: z.string().min(1) }).strict();
+
+/**
+ * One agreement an applied generation closed, as the document the gate pulls
+ * lists it (ADR-010 §4.2, §4.4).
+ *
+ * The gate drops the sessions named here on its next read; nothing is pushed to
+ * it and it gains no route. `exchangeHash` is absent where the closure is about
+ * the peer as a whole rather than about one agreement — the gate then drops every
+ * session it holds for that hostname.
+ */
+export const closedAgreementSchema = z
+  .object({
+    hostname: hostnameSchema,
+    /** 64 lower-case hex, as an A2A message and an admitted agreement write it. */
+    exchangeHash: evidenceDigestSchema.optional(),
+    /**
+     * Why it closed — the same three `session.closed` carries.
+     *
+     * Only `approval.revoked` is ever published **here**, and that is §4.2's
+     * decision rather than an omission: a boundary change drops the node's
+     * agreements and deliberately leaves the gate's session standing, because a
+     * message that then arrives meets the path that already exists for "no
+     * agreement matching the message" and the peer re-handshakes. A revoke cannot
+     * work that way — a revoked peer must not reach the node at all — so it is
+     * the one cause whose closures the gate has to be told about. The other two
+     * stay in the enum because this list and `session.closed` are one
+     * vocabulary, and a reason invented at a call site is how they stop being one.
+     */
+    reason: z.enum(['boundary.changed', 'approval.revoked', 'operator.stopped']),
+    /** The generation that closed it, so the gate can tell new closures from ones it has seen. */
+    sinceGeneration: z.int().min(1),
+  })
+  .strict();
+
+/**
+ * `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
+ * (ADR-010 §4.4).
+ *
+ * The one document that crosses the loopback seam in this direction, and it is
+ * **pulled**: the gate binds `0.0.0.0` as the Ingress target, so any route on it
+ * is public and a "close these sessions" endpoint there would be a primitive for
+ * dropping another peer's sessions. So the node serves and the gate asks, on every
+ * hello and every `/a2a` request, cached for a second and revalidated by
+ * `generation`.
+ *
+ * `trust` is loose for the reason the pack's own trust section is: a pinned root
+ * is an opaque document whose fingerprint and quote verdict `TrustStore` re-checks
+ * at load, and a second description of it here would be a second answer about what
+ * a root is.
+ */
+export const appliedTrustSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    generation: z.int().min(0),
+    /** The trust section in force, in the shape `TrustStore` loads. */
+    trust: z.looseObject({
+      version: z.literal('1'),
+      organization: tokenSchema,
+      roots: z.array(z.looseObject({})),
+      peers: z.array(packPeerSchema),
+      approvedDigests: z.array(approvedDigestSchema),
+      /** Hostnames whose every approval an officer withdrew; the entries stay. */
+      revoked: z.array(hostnameSchema).optional(),
+    }),
+    /** `sha256/<base64url>` over the canonical form of `trust`. */
+    trustHash: sha256Schema,
+    /**
+     * Compact JWS over the canonical form of `trust`, by the organization signing
+     * key at a generation above 0 and by the officer key at generation 0.
+     *
+     * The officer's own `trustSignature` at generation 0, verbatim: the pack is
+     * the anchor and the node re-signs nothing it did not change.
+     */
+    signature: z.string().min(1),
+    signerKid: keyIdSchema,
+    /** Every record from generation 0 to this one, so the reader can walk the chain. */
+    records: z.array(signedTrustRecordSchema),
+    /** The agreements closed since the previous generation. */
+    closed: z.array(closedAgreementSchema),
+  })
+  .strict();
+
+/* ---------------------------------------------------- console: peer inspection */
+
+/**
+ * One of the four checks, and what this inspection concluded about it.
+ *
+ * The same four the Session Room draws and in the same order
+ * (`CHECK_ORDER` in `apps/dashboard/src/lib/room.ts`), because an officer
+ * inspecting a host and a reader watching a handshake are looking at one
+ * vocabulary. `boundary` is always `pending` here and that is a property of what
+ * an inspection is: a Cedar decision happens between two enclaves at a handshake
+ * and cannot be taken by fetching anything. A check that never ran is neutral,
+ * never red — and never green either.
+ */
+export const peerCheckSchema = z
+  .object({
+    id: z.enum(['evidence', 'chain', 'digest', 'boundary']),
+    outcome: z.enum(['pass', 'fail', 'pending']),
+    /** The stable `AttestationReason` behind a failure. Prose is the copy file's. */
+    reason: z.string().min(1).max(64).optional(),
+    detail: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+
+/**
+ * `POST /internal/console/peers/inspect` — what a host is running, before
+ * anything is approved (ADR-010 §4.4).
+ *
+ * The four checks over a pinned channel, the digest observed and the identity
+ * document served on that same channel, with **nothing applied**. It is how an
+ * officer sees a version they have not approved: the ordinary verification stops
+ * at the digest stage and never fetches the document, so this one reports the
+ * digest verdict and carries on — which is the one difference, and why it is a
+ * separate entry point rather than a flag on the handshake's.
+ *
+ * `cloud` and `cloudBuild` are the applied trust's where it names this peer, and
+ * the officer's where it does not: a host that is not yet a peer has no entry to
+ * read them from, and they decide which pinned root the evidence is checked
+ * against. A cloud this organization pins no root for is `chain: fail` with
+ * `pack.no-root-for-cloud` — the honest answer, and the one that says a root has
+ * to be imported first.
+ */
+export const peerInspectSchema = z
+  .object({
+    hostname: hostnameSchema,
+    cloud: tokenSchema.optional(),
+    cloudBuild: tokenSchema.optional(),
+  })
+  .strict();
+
+export const peerInspectionSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    hostname: hostnameSchema,
+    /**
+     * The cloud and build the evidence was checked against: the peer entry's, or
+     * the officer's where the trust in force names no entry.
+     *
+     * Absent where the inspection could establish neither — a host that is not a
+     * peer and whose body named no cloud. That is an answer rather than a fault:
+     * nothing pins a root for a cloud nobody named, so there was nothing to check
+     * the evidence against, and the `chain` check says so.
+     */
+    cloud: tokenSchema.optional(),
+    cloudBuild: tokenSchema.optional(),
+    /** Whether this host is a peer of the trust in force at all. */
+    approved: z.boolean(),
+    /** The digests approved for it right now, which `version` is decided against. */
+    approvedDigests: z.array(evidenceDigestSchema),
+    checks: z.array(peerCheckSchema),
+    /** What the host attested to, where the evidence verified. */
+    observedDigest: evidenceDigestSchema.optional(),
+    /** `sha256/<base64url>` of the TLS leaf the channel was pinned to. */
+    tlsFingerprint: sha256Schema.optional(),
+    rootName: z.string().min(1).max(200).optional(),
+    rootFingerprint: sha256Schema.optional(),
+    /** Whether the evidence signer is bound to measured hardware (ADR-001 item 1). */
+    hardwareBound: z.boolean().optional(),
+    bundleIssuedAt: z.iso.datetime().optional(),
+    /** The identity document, exactly as it was served over the pinned channel. */
+    identity: z.looseObject({}).optional(),
+    /** The listing version the observed digest is approved as, where one is. */
+    listingVersion: tokenSchema.optional(),
+    /**
+     * The step that stopped the inspection, where the platform's half verified
+     * and the application's did not.
+     *
+     * The four checks are the Session Room's four and none of them is about
+     * `identity.json` — it is this application's own document rather than
+     * anything the platform vouches for. So an endpoint that verified and a
+     * document that did not is reported here, beside three checks that say
+     * truthfully what was observed and an `identity` that is absent. A screen
+     * that had only the four would have had to colour one of them for a step it
+     * is not about.
+     */
+    refusal: z
+      .object({ reason: z.string().min(1).max(64), detail: z.string().min(1).max(500) })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -987,6 +1375,19 @@ export type SessionCriterion = z.infer<typeof sessionCriterionSchema>;
 export type SessionParameters = z.infer<typeof sessionParametersSchema>;
 export type SessionDocument = z.infer<typeof sessionDocumentSchema>;
 export type SignedSession = z.infer<typeof signedSessionSchema>;
+export type ConsolePackPeer = z.infer<typeof packPeerSchema>;
+export type ConsoleApprovedDigest = z.infer<typeof approvedDigestSchema>;
+export type PeerRevoke = z.infer<typeof peerRevokeSchema>;
+export type PeersApply = z.infer<typeof peersApplySchema>;
+export type PeersApplied = z.infer<typeof peersAppliedSchema>;
+export type TrustChange = z.infer<typeof trustChangeSchema>;
+export type TrustRecord = z.infer<typeof trustRecordSchema>;
+export type SignedTrustRecord = z.infer<typeof signedTrustRecordSchema>;
+export type ClosedAgreement = z.infer<typeof closedAgreementSchema>;
+export type AppliedTrust = z.infer<typeof appliedTrustSchema>;
+export type PeerCheck = z.infer<typeof peerCheckSchema>;
+export type PeerInspect = z.infer<typeof peerInspectSchema>;
+export type PeerInspection = z.infer<typeof peerInspectionSchema>;
 export type SessionStartRequest = z.infer<typeof sessionStartRequestSchema>;
 export type SessionStart = z.infer<typeof sessionStartSchema>;
 export type SessionStopped = z.infer<typeof sessionStoppedSchema>;

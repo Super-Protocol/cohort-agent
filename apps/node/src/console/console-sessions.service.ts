@@ -142,7 +142,7 @@ export class ConsoleSessionsService {
     this.#check(parameters);
     const asking = parameters.peerOrganizations.map(
       (organization) =>
-        this.config.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
+        this.config.trust.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
     );
 
     if (this.driver.acting) {
@@ -306,7 +306,7 @@ export class ConsoleSessionsService {
    */
   #check(parameters: SessionParameters): void {
     for (const organization of parameters.peerOrganizations) {
-      if (!this.config.peers.some((peer) => peer.organization === organization)) {
+      if (!this.config.trust.peers.some((peer) => peer.organization === organization)) {
         throw new UncheckableParameter(
           'parameters.peerOrganizations',
           `"${organization}" is not a peer this organization's pack approves`,

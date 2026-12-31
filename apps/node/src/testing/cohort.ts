@@ -45,6 +45,7 @@ import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
@@ -66,6 +67,9 @@ import { SigningRecordingReceipts } from './signing-recording-receipts.js';
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 export const CLOUD_BUILD = 'api-6d36444';
+
+/** The two reads the gate makes of its own node, which no caller causes. */
+const GATE_HOUSEKEEPING = ['/internal/identity', '/internal/trust/applied'];
 
 /** The proposal the storyboard's Clinic puts to a laboratory (architecture 4.3). */
 export const CLINIC_PROPOSAL: ExchangeProposal = {
@@ -447,11 +451,17 @@ export async function rootPassportFor(args: {
     },
   });
   if ('error' in plan) throw new Error(plan.error);
+  // No evaluation precedes this one — the helper builds the request by hand — so the
+  // boundary the passport states is the one in force as it is issued, which is the
+  // only true answer available here. The production path states its evaluation's
+  // instead (SUP-1402).
+  const boundary = args.from.node.get(BoundaryService);
   const presented = await args.from.passports.present({
     plan,
     audience: args.to.svid,
     exchangeHash: await exchangeHash(args.request),
     purpose: context.purpose,
+    policy: { hash: boundary.policyHash, signer: boundary.signerKid },
   });
   return presented.chain;
 }
@@ -630,7 +640,6 @@ async function startNode(args: {
     organization: args.organization,
     officer: args.pack.officer,
     packDocument: args.packDocument,
-    peers: args.pack.trust.peers,
     hostname: hostnameOf(args.organization),
     instance: 'i-01',
     policyDirectory: args.policyDirectory,
@@ -682,8 +691,16 @@ async function startNode(args: {
   // Counting what reached the node is the only way to assert that a BLOCKED peer
   // caused nothing to answer: the gate refuses before it forwards, so the proof
   // is that nothing arrived here at all.
+  //
+  // The gate's own housekeeping is left out, because it is not the gate
+  // forwarding anything: `GET /internal/identity` is how it obtains the document
+  // it publishes, and `GET /internal/trust/applied` is how it keeps its trust
+  // level with the generation its node applied (ADR-010 §4.4). Both happen
+  // whether or not a caller was admitted, so counting them would make "nothing
+  // reached the node" false for every refusal in every suite.
   app.use((request: { url?: string }, _response: unknown, next: () => void) => {
-    args.nodeRequests.push(request.url ?? '');
+    const url = request.url ?? '';
+    if (!GATE_HOUSEKEEPING.includes(url)) args.nodeRequests.push(url);
     next();
   });
   await app.init();
