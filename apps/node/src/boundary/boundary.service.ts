@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 
 /**
@@ -41,7 +41,7 @@ export class BoundaryService implements OnModuleInit {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
   ) {}
 
@@ -119,8 +119,8 @@ export class BoundaryService implements OnModuleInit {
    * set that may never have been a directory at all.
    */
   async #record(set: PolicySet, generation: number): Promise<void> {
-    await this.bundle.recordPolicySet(set, generation);
-    await this.bundle.recordProvenance(this.state.records);
+    await this.recorders.recordPolicySet(set, generation);
+    await this.recorders.recordProvenance(this.state.records);
 
     this.receipts.emit({
       name: SPAN.policyLoaded,

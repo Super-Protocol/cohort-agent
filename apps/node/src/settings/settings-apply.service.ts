@@ -20,7 +20,7 @@ import { CONSOLE_TOKEN_VALIDATOR } from '../auth/token-validator.provider.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 import { type PreparedRotation, SigningKeyService } from '../state/signing-key.service.js';
@@ -114,7 +114,7 @@ export class SettingsApplyService {
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(CONSOLE_TOKEN_VALIDATOR) private readonly validator: TokenValidator | null,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
   ) {}
@@ -179,8 +179,8 @@ export class SettingsApplyService {
     // decided by (§5.2): the determinism claim of `docs/local-agent.md` is about
     // the sampling numbers, and a bundle without them is a bundle that claim
     // cannot be checked against.
-    await this.bundle.recordSettings(document.settings);
-    await this.bundle.recordProvenance(this.state.records);
+    await this.recorders.recordSettings(document.settings);
+    await this.recorders.recordProvenance(this.state.records);
     await this.ledger.flush();
     this.#log.log(
       `generation ${generation} of ${this.config.organization} applied ${request.section} (receipt ${spanId})`,
@@ -267,7 +267,7 @@ export class SettingsApplyService {
     // observing the old kid would be recording a binding for a key that signs
     // nothing (ADR-010 §2.1).
     await this.identity.rebuild();
-    await this.bundle.recordProvenance(this.state.records);
+    await this.recorders.recordProvenance(this.state.records);
     await this.ledger.flush();
     this.#log.log(`generation ${generation} of ${this.config.organization} retired ${previousKid} for ${kid}`);
 

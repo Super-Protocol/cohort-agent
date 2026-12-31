@@ -88,6 +88,25 @@ export const hostnameSchema = z
  */
 export const keyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,86}$/, 'must be a base64url key id');
 
+/**
+ * A session this node minted: `s-` and a ULID (ADR-010 §5.1).
+ *
+ * Crockford base32 and therefore no `I`, `L`, `O` or `U`, which is what keeps a
+ * transcribed id unambiguous. The shape is load-bearing twice over: a responder
+ * validates a **caller's** id against it before opening a receipt store named
+ * after it, and the id is a directory name under the receipts root — so anything
+ * that is not this pattern is refused before it reaches a path
+ * (`ReceiptStore.open` holds it to one segment as well, which is the second
+ * check and not the first).
+ *
+ * `COHORT_SESSION_ID` is deliberately **not** held to this: the listing sets it
+ * to values like `s-clinic` and the recording sets one id across five
+ * deployments, and this pattern is about ids a node mints.
+ */
+export const sessionIdSchema = z
+  .string()
+  .regex(/^s-[0-9A-HJKMNP-TV-Z]{26}$/, 'must be s- followed by a ULID in Crockford base32');
+
 /** A bare hex digest, as a listing and an organization pack declare one. */
 export const evidenceDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'must be 64 lower-case hex digits');
 

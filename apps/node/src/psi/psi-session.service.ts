@@ -17,7 +17,7 @@ import { admittedSessionOf } from '../egress/admitted-session.js';
 
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { IdentifierSetProvider } from './identifier-set.provider.js';
 import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-round.js';
 import { PsiRunGate } from './psi-run.gate.js';
@@ -57,7 +57,7 @@ export class PsiSessionService implements OnModuleDestroy {
   readonly #preparing = new Set<string>();
 
   constructor(
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(IdentifierSetProvider) private readonly identifiers: IdentifierSetProvider,
@@ -251,7 +251,14 @@ export class PsiSessionService implements OnModuleDestroy {
     } catch (cause) {
       // The step failed, so the receipt says so; a refusal would be a normal outcome and this is
       // not one (ADR-006).
-      this.#receipt({ facts, inputSize, resultHash: '', side: 'server', status: 'error' });
+      this.#receipt({
+        facts,
+        exchangeHash: prepared.session.exchangeHash,
+        inputSize,
+        resultHash: '',
+        side: 'server',
+        status: 'error',
+      });
       throw cause;
     } finally {
       // One request per session, so the key is spent either way — the library marks the party
@@ -262,6 +269,7 @@ export class PsiSessionService implements OnModuleDestroy {
 
     this.#receipt({
       facts,
+      exchangeHash: prepared.session.exchangeHash,
       inputSize,
       // The responder learns no cardinality in this mode, so it has no result to hash. The
       // attribute is present and empty rather than absent: a reader of the bundle is told that
@@ -271,6 +279,7 @@ export class PsiSessionService implements OnModuleDestroy {
     });
 
     const sent = await this.egress.answerCaller({
+      receipts: this.recorders.forExchange(prepared.session.exchangeHash).receipts,
       request: {
         schema: 'PsiRound',
         envelope: dataEnvelope(
@@ -311,6 +320,7 @@ export class PsiSessionService implements OnModuleDestroy {
     try {
       const sent = await this.egress.sendToPeer({
         hostname: args.hostname,
+        receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
         request: {
           schema: 'PsiRound',
           envelope: dataEnvelope(
@@ -350,6 +360,7 @@ export class PsiSessionService implements OnModuleDestroy {
       });
       const receiptSpanId = this.#receipt({
         facts: party.facts,
+        exchangeHash: args.session.exchangeHash,
         inputSize: party.inputSize,
         resultHash,
         side: 'client',
@@ -390,6 +401,7 @@ export class PsiSessionService implements OnModuleDestroy {
     const vocabulary = { criterionIds: args.criterionIds ?? [] };
     return args.hostname === undefined
       ? await this.egress.answerCaller({
+          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
@@ -400,6 +412,7 @@ export class PsiSessionService implements OnModuleDestroy {
         })
       : await this.egress.sendToPeer({
           hostname: args.hostname,
+          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
@@ -429,7 +442,10 @@ export class PsiSessionService implements OnModuleDestroy {
    */
   #refuseChain(refusal: PassportRefusal, admitted: { exchangeHash: string; callerHost: string }): never {
     this.#logger.warn(`a LabRequest declared an unadmitted passport chain: ${refusal.detail}`);
-    this.receipts.emit({
+    // Filed where this exchange files: a refused chain belongs to the session the
+    // agreement it was presented against belongs to (ADR-010 §5.1), which is the
+    // same store the `handshake.outcome` that admitted it is in.
+    this.recorders.forExchange(admitted.exchangeHash).receipts.emit({
       name: SPAN.passportVerify,
       attributes: {
         ...refusedAttributes(refusal, admitted.exchangeHash),
@@ -452,12 +468,16 @@ export class PsiSessionService implements OnModuleDestroy {
 
   #receipt(args: {
     facts: PsiSessionFacts;
+    /** The exchange this run was agreed under: which session it files under (§5.1). */
+    exchangeHash: string;
     inputSize: number;
     resultHash: string;
     side: 'client' | 'server';
     status?: 'ok' | 'error';
   }): string {
-    return this.receipts.emit({
+    // The run belongs to the exchange it was agreed under, so its receipt is filed
+    // where that exchange's handshake was (ADR-010 §5.1).
+    return this.recorders.forExchange(args.exchangeHash).receipts.emit({
       name: SPAN.psiRun,
       ...(args.status === undefined ? {} : { status: args.status }),
       attributes: {

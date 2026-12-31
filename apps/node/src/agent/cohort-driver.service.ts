@@ -18,6 +18,7 @@ import { EgressService } from '../egress/egress.service.js';
 import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
@@ -70,6 +71,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   /**
@@ -244,6 +246,8 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
     const sent = await this.egress.sendToPeer({
       hostname,
+      // The crossing belongs to the session this act is running (ADR-010 §5.1).
+      receipts: this.recorders.forExchange(session.exchangeHash).receipts,
       request: {
         schema: 'CohortCriteria',
         envelope: dataEnvelope(`criteria-${session.exchangeHash}`, criteria),
@@ -386,7 +390,18 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // act spends on a pack of the same size.
       const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
-        { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
+        {
+          peerOrganization: peer.organization,
+          datasetId: assessment.datasetId,
+          proposal,
+          // The session this leg is part of: the one this node is **answering**,
+          // read off the exchange the sponsor opened (ADR-010 §5.1). A laboratory
+          // brought in mid-arc files its half under the requester's id, which is
+          // what puts every participant of one session in one bundle. The default
+          // resolves to `COHORT_SESSION_ID`, which `exchange()` leaves out of the
+          // hello — so a bootstrap arc announces nothing, as before.
+          requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+        },
         peer.hostname,
         deadline,
       );
@@ -528,6 +543,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     });
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(admitted.exchangeHash).receipts,
       request: {
         schema: 'LabRequest',
         envelope: dataEnvelope(`lab-${session.exchangeHash}`, request),
@@ -594,7 +610,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // end of the exchange — on `cohort-dev` a `pin.transport` here left the Clinic holding a result
     // it never delivered, and the only thing that moved it was restarting the sponsor (SUP-1285).
     const decision = await this.#handshakeWithin(
-      { peerOrganization: organization, datasetId: assessment.datasetId, proposal },
+      {
+        peerOrganization: organization,
+        datasetId: assessment.datasetId,
+        proposal,
+        // The result travels back inside the session it answers, so the sponsor
+        // files the crossing it receives under the id it asked under
+        // (ADR-010 §5.1). Read off the inbound exchange, like the laboratory leg.
+        requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+      },
       hostname,
       Date.now() + this.config.driver.exchangeTimeoutMs,
     );
@@ -637,6 +661,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     };
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(outbound.exchangeHash).receipts,
       request: {
         schema: 'CohortResult',
         envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),

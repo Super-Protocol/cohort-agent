@@ -12,7 +12,7 @@ import {
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
-import { SessionBundleService } from '../../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../../receipts/session-recorders.service.js';
 import { ModelUnavailableError } from './model.port.js';
 
 /** What one rails pass established, as the `agent.model.call` receipt records it. */
@@ -70,7 +70,7 @@ export class GuardrailsService implements OnModuleInit {
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -105,7 +105,7 @@ export class GuardrailsService implements OnModuleInit {
     // be able to say which rails a conclusion was reached under, and a reference
     // to a mounted Secret is a reference to something that no longer exists by
     // the time anybody checks (ADR-010 §8.3).
-    await this.bundle.recordGuardrails(this.#archived);
+    await this.recorders.recordGuardrails(this.#archived);
     this.#logger.log(
       `rails loaded: NeMo Guardrails ${declared.version}, configuration ${declared.configHash} ` +
         `(${files.length} file(s)) from ${directory.directory}`,

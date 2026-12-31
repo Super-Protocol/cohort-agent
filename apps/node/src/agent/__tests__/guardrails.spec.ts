@@ -105,7 +105,7 @@ describe('the node refuses to start on rails it cannot vouch for', () => {
         },
         guardrails: options.directory === null ? null : { directory: options.directory, url: 'http://127.0.0.1:8083' },
       }),
-      new RecordingBundle().asService,
+      new RecordingBundle().asRecorders,
     );
     await service.onModuleInit();
     return service;

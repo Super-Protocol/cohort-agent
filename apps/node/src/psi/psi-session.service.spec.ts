@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
+import { SessionProjection } from '../session/session-projection.service.js';
+import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import type { IdentifierSetProvider } from './identifier-set.provider.js';
 import type { PsiRunDecision, PsiRunGate } from './psi-run.gate.js';
 import { PsiSessionError, PsiSessionService } from './psi-session.service.js';
@@ -143,7 +146,17 @@ describe('the responder’s answer to a LabRequest', () => {
       set: { directory: '/dataset', size: IDENTIFIERS.length, identifiers: IDENTIFIERS },
     } as unknown as IdentifierSetProvider;
 
-    service = new PsiSessionService(receipts, {} as unknown as EgressService, admitted, identifiers, runGate);
+    /* The registry rather than one transport since ADR-010 §5.1: this service
+       resolves the store by the exchange a round is on. The stand-in answers every
+       session with the `RecordingReceipts` above, so the assertions below are over
+       the spans this service wrote, whichever session it filed them in. */
+    service = new PsiSessionService(
+      new RecordingRecorders(receipts, new RecordingBundle().asService, new SessionProjection()).asRecorders,
+      {} as unknown as EgressService,
+      admitted,
+      identifiers,
+      runGate,
+    );
   });
 
   afterEach(() => {

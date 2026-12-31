@@ -24,8 +24,7 @@ import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { type PassportPlan, PassportService } from '../passport/passport.service.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { type SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
 
 export interface InitiateArgs {
   /** The organization to talk to; the pack says where it is and what to expect. */
@@ -43,6 +42,20 @@ export interface InitiateArgs {
    * of a fresh chain under the bounds its own officer signed.
    */
   readonly taskId?: string;
+  /**
+   * The session this handshake is part of (ADR-010 §5.1).
+   *
+   * The console-started act names the id it minted, so it reaches the responder in
+   * the hello and both sides file under it. A **mid-arc** leg — the Clinic
+   * delegating to a laboratory while it answers a sponsor — names the session it
+   * is answering, which it reads off the agreement; that is why this is an
+   * argument and not a field on this service, because one Clinic serves two
+   * sponsors and a field would be the last one's.
+   *
+   * Absent is the bootstrap act and every `0.1.8` caller: the hello carries no id
+   * and both sides file under their own `COHORT_SESSION_ID`, as before.
+   */
+  readonly requesterSessionId?: string;
 }
 
 /** What a peer's gate answers a `HandshakeHello` with (SUP-1242's contract). */
@@ -97,18 +110,32 @@ export class OutboundHandshakeService {
   // under a test transform than in the image is not worth the brevity.
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PassportService) private readonly passports: PassportService,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   async initiate(args: InitiateArgs): Promise<HandshakeDecision> {
+    /* The store decided once, before anything is written, like the responder's
+       half decides it (ADR-010 §5.1, shape 2).
+
+       Opened and not merely looked up, which makes this the complete path: the id
+       is one *this* node minted — the console mints it and so does a mid-arc leg,
+       carrying the session it is answering — so a handshake named as part of a
+       session is a session this node is running, whether or not anything has
+       written a receipt under it yet. `open` is idempotent and memoised on the
+       promise, so the second leg of an act finds the store the first opened. */
+    const session =
+      args.requesterSessionId === undefined
+        ? this.recorders.default
+        : await this.recorders.open(args.requesterSessionId);
+
     const hostname = this.hostnameOf(args.peerOrganization);
     if (hostname === undefined) {
       return this.error(
+        session,
         'error.protocol',
         `the pack of ${this.config.organization} knows no peer "${args.peerOrganization}"`,
         UNKNOWN_HASH,
@@ -119,7 +146,7 @@ export class OutboundHandshakeService {
     // chosen after the request has been hashed.
     const plan = this.passports.plan({ proposal: args.proposal, taskId: args.taskId });
     if ('error' in plan) {
-      return this.error('error.pre-check', plan.error, UNKNOWN_HASH, hostname);
+      return this.error(session, 'error.pre-check', plan.error, UNKNOWN_HASH, hostname);
     }
 
     let request: ExchangeRequest;
@@ -128,13 +155,14 @@ export class OutboundHandshakeService {
       request = this.buildRequest(args, plan);
       hash = await exchangeHash(request);
     } catch (cause) {
-      return this.errorFrom(cause, UNKNOWN_HASH, hostname);
+      return this.errorFrom(session, cause, UNKNOWN_HASH, hostname);
     }
 
     // 1. Attestation. `PeerVerifier` emits the per-step spans itself.
     const verdict = await this.verifier.verifyPeer(hostname);
     if (verdict.outcome !== 'VERIFIED') {
       return this.finish(
+        session,
         {
           outcome: verdict.outcome === 'ERROR' ? 'ERROR' : 'BLOCKED',
           stage: `attestation.${verdict.stage}` as HandshakeStage,
@@ -148,11 +176,17 @@ export class OutboundHandshakeService {
     // What the verification actually saw, archived for the bundle: the evidence bundle as it was
     // fetched on the pinned channel, the leaf it was pinned to, and the document served on it
     // (ADR-006 decision 5). A second fetch at export time would be a second observation.
-    await this.bundle.recordPeer(verdict.peer);
+    await session.bundle.recordPeer(verdict.peer);
 
     const channel = this.verifier.channelFor(hostname);
     if (channel === null) {
-      return this.error('error.protocol', `the channel to ${hostname} was discarded after it verified`, hash, hostname);
+      return this.error(
+        session,
+        'error.protocol',
+        `the channel to ${hostname} was discarded after it verified`,
+        hash,
+        hostname,
+      );
     }
 
     // The passport is addressed to the workload this node just attested, by the
@@ -166,12 +200,12 @@ export class OutboundHandshakeService {
         request,
         side: 'requester',
         round: 0,
-        receipts: this.receipts,
+        receipts: session.receipts,
       });
     } catch (cause) {
-      return this.errorFrom(cause, hash, hostname);
+      return this.errorFrom(session, cause, hash, hostname);
     }
-    await this.bundle.recordExchange({
+    await session.bundle.recordExchange({
       exchangeHash: hash,
       request,
       entities: this.boundary.engine.entityStore.entities,
@@ -179,6 +213,7 @@ export class OutboundHandshakeService {
 
     if (requesterEvaluation.decision === 'deny') {
       return this.finish(
+        session,
         {
           outcome: 'DECLINED',
           stage: 'boundary.requester',
@@ -192,21 +227,26 @@ export class OutboundHandshakeService {
     }
 
     // 3. The hash crosses the boundary, then the body and the passport chain.
-    const leg: Leg = { channel, hostname, audience, plan };
+    const leg: Leg = { channel, hostname, audience, plan, session };
     const decision = await this.exchange(leg, request, hash, evaluatedBoundaryOf(requesterEvaluation));
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
-      return this.finish(decision, hostname);
+      return this.finish(session, decision, hostname);
     }
 
     // 4. One counter-proposal, evaluated once. What it moved is recorded with the
     //    outcome: the offer is in the response body and in no span, so without it
     //    a reader of the receipts sees a refusal with no trace of what was
     //    refused (SUP-1249).
-    return this.finish(await this.followCounterProposal(leg, request, decision, decision.counterProposal), hostname, {
-      field: 'minSampleSize',
-      from: request.context.minSampleSize,
-      to: decision.counterProposal.minSampleSize,
-    });
+    return this.finish(
+      session,
+      await this.followCounterProposal(leg, request, decision, decision.counterProposal),
+      hostname,
+      {
+        field: 'minSampleSize',
+        from: request.context.minSampleSize,
+        to: decision.counterProposal.minSampleSize,
+      },
+    );
   }
 
   private async followCounterProposal(
@@ -221,7 +261,7 @@ export class OutboundHandshakeService {
       raised = applyCounterProposal(request, counterProposal);
       raisedHash = await exchangeHash(raised);
     } catch (cause) {
-      return this.errorFrom(cause, declined.exchangeHash, leg.hostname);
+      return this.errorFrom(leg.session, cause, declined.exchangeHash, leg.hostname);
     }
 
     let evaluation: BoundaryEvaluation;
@@ -230,13 +270,13 @@ export class OutboundHandshakeService {
         request: raised,
         side: 'requester',
         round: 1,
-        receipts: this.receipts,
+        receipts: leg.session.receipts,
       });
     } catch (cause) {
-      return this.errorFrom(cause, raisedHash, leg.hostname);
+      return this.errorFrom(leg.session, cause, raisedHash, leg.hostname);
     }
 
-    await this.bundle.recordExchange({
+    await leg.session.bundle.recordExchange({
       exchangeHash: raisedHash,
       request: raised,
       entities: this.boundary.engine.entityStore.entities,
@@ -375,15 +415,29 @@ export class OutboundHandshakeService {
         policy: boundary,
       });
       passportChain = presented.chain;
-      await this.bundle.recordPassports(passportChain);
+      await leg.session.bundle.recordPassports(passportChain);
       // Kept because the caller needs both again: a `LabRequest` carries the chain the responder
       // admitted (architecture 5.1) and the gateway compares it against the session's, and a PSI
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
       this.#remember(hash, hostname, { chain: passportChain, request, policyHash: boundary.hash });
+      /* And the interior of this arc files where the handshake does (ADR-010 §5.1,
+         shape 2). The responder binds the exchange when it admits one; this is the
+         same bind on the requester's side, beside the one other thing this node
+         remembers about its own exchange. Without it the criteria this act is
+         about to send, the PSI rounds and the result that comes back all resolve
+         through `forExchange` to the **default** store, while the handshake that
+         opened them is filed under the session's — the split arc shape 3 was
+         rejected for, on the side that minted the id.
+
+         Bound before the hello and not after the decision: everything downstream
+         resolves by this hash, and a bind that waited for an outcome would be a
+         bind that an early return could skip. An exchange that is then DECLINED
+         has no interior, so the entry is simply never read. */
+      this.recorders.bindExchange(hash, leg.session.sessionId);
     } catch (cause) {
-      return this.errorFrom(cause, hash);
+      return this.errorFrom(leg.session, cause, hash);
     }
 
     let answer: unknown;
@@ -411,17 +465,35 @@ export class OutboundHandshakeService {
            set's and not two (SUP-1402). */
         callerPolicySigner: boundary.signer,
         exchangeHash: hash,
+        /* The session this node is running, so the responder files its half of
+           this exchange under the same id and `verify --from` merges the two
+           without five deployments having been configured with one
+           `COHORT_SESSION_ID` (ADR-010 §5.1).
+
+           Absent where this leg is the bootstrap act's: the default session's id
+           is `COHORT_SESSION_ID`, which is not an id this node minted and is not
+           the shape a responder accepts, so sending it would be sending a value
+           the other side would drop. A `0.1.8` responder drops the field either
+           way, which is the compatibility case and is tested. */
+        ...(leg.session.sessionId === this.config.sessionId ? {} : { requesterSessionId: leg.session.sessionId }),
       });
     } catch (cause) {
-      return this.error('error.protocol', transportReason(`the hello to ${hostname} failed`, cause), hash, hostname);
+      return this.error(
+        leg.session,
+        'error.protocol',
+        transportReason(`the hello to ${hostname} failed`, cause),
+        hash,
+        hostname,
+      );
     }
 
-    const refusal = this.refusalOf(answer, hash, hostname);
+    const refusal = this.refusalOf(leg.session, answer, hash, hostname);
     if (refusal !== undefined) return refusal;
 
     const challenge = challengeOf(answer);
     if (challenge === undefined) {
       return this.error(
+        leg.session,
         'error.protocol',
         `${hostname} answered the hello with neither a challenge nor a refusal`,
         hash,
@@ -437,7 +509,7 @@ export class OutboundHandshakeService {
         callerHost: this.config.hostname,
         exchangeHash: hash,
       });
-      await this.bundle.recordProof(hostname, jws);
+      await leg.session.bundle.recordProof(hostname, jws);
       proved = await this.post(channel, hostname, '/a2a/handshake/prove', {
         nonce: challenge.nonce,
         jws,
@@ -445,18 +517,24 @@ export class OutboundHandshakeService {
         passportChain,
       });
     } catch (cause) {
-      return this.error('error.protocol', transportReason(`the proof to ${hostname} failed`, cause), hash, hostname);
+      return this.error(
+        leg.session,
+        'error.protocol',
+        transportReason(`the proof to ${hostname} failed`, cause),
+        hash,
+        hostname,
+      );
     }
 
     // A node-side refusal — a passport this peer would not accept — comes back as
     // the node's own decision under the gate's BLOCKED, so the decision is read
     // first and the attestation-shaped refusal only when there is none.
     if (!hasDecision(proved)) {
-      const proveRefusal = this.refusalOf(proved, hash, hostname);
+      const proveRefusal = this.refusalOf(leg.session, proved, hash, hostname);
       if (proveRefusal !== undefined) return proveRefusal;
     }
 
-    return this.decisionOf(proved, hash, hostname);
+    return this.decisionOf(leg.session, proved, hash, hostname);
   }
 
   /**
@@ -465,11 +543,17 @@ export class OutboundHandshakeService {
    * `AttestationStage` and `AttestationReason`, so the two sides' receipts name
    * the same step.
    */
-  private refusalOf(answer: unknown, hash: string, hostname: string): HandshakeDecision | undefined {
+  private refusalOf(
+    session: SessionReceipts,
+    answer: unknown,
+    hash: string,
+    hostname: string,
+  ): HandshakeDecision | undefined {
     if (answer === null || typeof answer !== 'object') return undefined;
     const value = answer as Record<string, unknown>;
     if (value.outcome !== 'BLOCKED' && value.outcome !== 'ERROR') return undefined;
     return this.finish(
+      session,
       {
         outcome: value.outcome,
         stage: `attestation.${String(value.stage)}` as HandshakeStage,
@@ -481,11 +565,12 @@ export class OutboundHandshakeService {
   }
 
   /** The node's own decision, as the callee's node produced it and its gate relayed it. */
-  private decisionOf(answer: unknown, hash: string, hostname: string): HandshakeDecision {
+  private decisionOf(session: SessionReceipts, answer: unknown, hash: string, hostname: string): HandshakeDecision {
     const value = (answer ?? {}) as Record<string, unknown>;
     const parsed = handshakeDecisionSchema.safeParse(value.decision);
     if (!parsed.success) {
       return this.error(
+        session,
         'error.protocol',
         `${hostname} answered with a decision that does not match the published schema: ${parsed.error.issues
           .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
@@ -543,10 +628,10 @@ export class OutboundHandshakeService {
     });
   }
 
-  private errorFrom(cause: unknown, hash: string, hostname?: string): HandshakeDecision {
+  private errorFrom(session: SessionReceipts, cause: unknown, hash: string, hostname?: string): HandshakeDecision {
     const stage: HandshakeStage =
       cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
-    return this.error(stage, messageOf(cause), hash, hostname);
+    return this.error(session, stage, messageOf(cause), hash, hostname);
   }
 
   /**
@@ -555,9 +640,15 @@ export class OutboundHandshakeService {
    * two apart, which is why the outcome is a separate value and not a DECLINED
    * with a different reason.
    */
-  private error(stage: HandshakeStage, reason: string, hash: string, hostname?: string): HandshakeDecision {
+  private error(
+    session: SessionReceipts,
+    stage: HandshakeStage,
+    reason: string,
+    hash: string,
+    hostname?: string,
+  ): HandshakeDecision {
     this.#logger.error(`handshake ERROR at ${stage}: ${reason}`);
-    return this.finish({ outcome: 'ERROR', stage, reason, exchangeHash: hash }, hostname);
+    return this.finish(session, { outcome: 'ERROR', stage, reason, exchangeHash: hash }, hostname);
   }
 
   /**
@@ -571,8 +662,13 @@ export class OutboundHandshakeService {
    * that cannot be told apart. `counter.*` is what the single counter-proposal
    * moved: the offer travelled in a response body and in no span at all.
    */
-  private finish(decision: HandshakeDecision, hostname?: string, counter?: CounterMove): HandshakeDecision {
-    this.receipts.emit({
+  private finish(
+    session: SessionReceipts,
+    decision: HandshakeDecision,
+    hostname?: string,
+    counter?: CounterMove,
+  ): HandshakeDecision {
+    session.receipts.emit({
       name: SPAN.handshakeOutcome,
       attributes: {
         outcome: decision.outcome,
@@ -627,6 +723,8 @@ interface Leg {
   readonly hostname: string;
   readonly audience: string;
   readonly plan: PassportPlan;
+  /** The store every receipt of this leg is filed in (ADR-010 §5.1). */
+  readonly session: SessionReceipts;
 }
 
 function hasDecision(answer: unknown): boolean {
