@@ -6,6 +6,7 @@ import {
   evidenceDigestSchema,
   hostnameSchema,
   keyIdSchema,
+  sessionIdSchema,
   sha256Schema,
   tokenSchema,
 } from './common.js';
@@ -159,6 +160,27 @@ export const admittedCallerSchema = z
      * written.
      */
     passportChain: passportChainSchema,
+    /**
+     * The **requester's** session id, where the hello carried one
+     * (ADR-010 §5.1).
+     *
+     * Named apart from the gate-minted `sessionId` that
+     * {@link handshakeDecisionSchema} already carries, because they are different
+     * things: that one is this gate's handle on an admitted exchange, and this one
+     * is the session the *caller* is running, which every participant files its
+     * receipts under so `verify --from` merges them without five deployments
+     * having been configured with one `COHORT_SESSION_ID`.
+     *
+     * Optional, and its absence is the compatibility case rather than a fault: a
+     * `0.1.8` gate picks five named fields out of a hello and drops the rest, so a
+     * caller that sends it reaches a responder that ignores it — and a caller that
+     * sends none is a responder filing under its own `COHORT_SESSION_ID`, exactly
+     * as before. It stays **outside** the `HandshakeProve` JWS, whose binding
+     * covers `{nonce, calleeHost, callerHost, exchangeHash}`: adding it would
+     * change the proof for every `0.1.8` responder, which is the protocol bump Q23
+     * defers until all five organizations run `0.2.0`.
+     */
+    requesterSessionId: sessionIdSchema.optional(),
   })
   .strict();
 
@@ -188,6 +210,15 @@ export const internalInitiateSchema = z
     peerOrganization: tokenSchema,
     datasetId: tokenSchema,
     proposal: exchangeProposalSchema,
+    /**
+     * The session this handshake is part of, where the caller is running one
+     * (ADR-010 §5.1).
+     *
+     * The console-started act names it so the id reaches the responder in the
+     * hello; the bootstrap act names none and the node files under
+     * `COHORT_SESSION_ID`, which is what the listing constant remains for.
+     */
+    requesterSessionId: sessionIdSchema.optional(),
   })
   .strict();
 

@@ -19,6 +19,7 @@ import type { PassportCheck, PassportService } from '../passport/passport.servic
 import { SessionProjection } from '../session/session-projection.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import { ADMITTED_EXCHANGE_TTL_MS, AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
@@ -156,6 +157,7 @@ describe('the responder-side handshake', () => {
   let bundle: RecordingBundle;
   let admitted: AdmittedExchangeStore;
   let projection: SessionProjection;
+  let recorders: RecordingRecorders;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
   /** What the passport check answers. The chain itself is `@cohort-agent/passport`'s suite. */
@@ -177,13 +179,12 @@ describe('the responder-side handshake', () => {
     admitted = new AdmittedExchangeStore();
     bundle = new RecordingBundle();
     projection = new SessionProjection();
+    recorders = new RecordingRecorders(receipts, bundle.asService, projection);
     service = new InboundHandshakeService(
-      receipts,
+      recorders.asRecorders,
       { engine } as unknown as BoundaryService,
       passports,
       admitted,
-      bundle.asService,
-      projection,
     );
   });
 
