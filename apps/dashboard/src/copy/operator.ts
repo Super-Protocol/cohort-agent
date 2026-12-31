@@ -1,0 +1,365 @@
+/**
+ * Every user-facing string of the **operator console** — the product the console
+ * becomes once a person signs in and can change something (SUP-1377, stage 1 of
+ * SUP-1375).
+ *
+ * ## Why a third copy file
+ *
+ * `dashboard.ts` is the audit board, `product.ts` is the product surface of
+ * SUP-1309 — the Session Room, the read-only console, Receipts and Verify. Those
+ * strings are filmed and the glossary over them is locked. This file is the
+ * surface that did not exist before: a sign-in, a boundary a person edits, an
+ * apply that signs, peers added by hand, sessions started with parameters, and
+ * the organization's own settings.
+ *
+ * Keeping it separate is deliberate while the concept is under review: the whole
+ * of what is new is one file a reader can read end to end, and reverting it
+ * reverts the concept without touching a filmed string.
+ *
+ * ## The rules it inherits, unchanged
+ *
+ * - **The eight terms are still the glossary** — perimeter, boundary, channel,
+ *   envelope, four checks, sealed, passport, receipt. Four words are added here
+ *   and they name things that are new rather than renaming things that are not:
+ *   *sign in*, *role*, *version*, *draft*.
+ * - **Nothing on screen the node did not sign or record.** The hardest line in
+ *   this file is `boundary.draftTitle`: a draft is not signed and not recorded,
+ *   and the screen says so in the heading rather than implying it by styling.
+ * - **An action this deployment cannot perform is not drawn as a button**
+ *   (SUP-1344). Every role note below is the sentence that stands where the
+ *   control would have been for the role that does not have it.
+ * - **Business wording outside, runbook wording inside.** The reader of this
+ *   surface is the organization's own operator, so "enclave" and "token" are
+ *   allowed here the way they are in their runbook; "perimeter" stays the word
+ *   for the room their agent works in.
+ *
+ * `{braced}` values are substituted by the component that renders the string.
+ */
+
+export const operator = {
+  /**
+   * The one screen in front of the sign-in.
+   *
+   * It says what the console is for before asking for an identity, because a
+   * person who arrives at a login with no idea what is behind it is a person who
+   * is about to type a password into a page they cannot place.
+   */
+  signIn: {
+    eyebrow: 'Organization console',
+    title: 'Sign in to {organization}',
+    lede: 'This is where your organization sets what its agent may answer, who may ask it, and what it answers from. Every change is signed inside the perimeter and recorded as a receipt.',
+    action: 'Sign in with {provider}',
+    actionNote: 'Your password never reaches this node. It checks the token {provider} issues you.',
+    signing: 'Taking you to {provider}',
+    signingNote: 'Finish signing in there. This page is waiting for {provider} to send you back.',
+    /** What a person may still do without an identity. */
+    publicTitle: 'What stays public',
+    publicNote:
+      'The proofs, the receipts and verify need no sign-in: anybody can check a session this organization took part in. Everything that changes something is behind this door.',
+    publicAction: 'Verify a session without signing in',
+    /**
+     * The step-up: an officer write needs an `auth_time` inside ten minutes, so
+     * the dashboard re-authenticates with `prompt=login` when the sign-in is
+     * older (ADR-010 §6, stolen-token row). It is the same door, asked again,
+     * and the heading says which change is waiting behind it.
+     */
+    stepUp: {
+      title: 'Confirm it is you',
+      note: 'Applying a change needs a sign-in no older than ten minutes. This is the same identity provider, asked again; the draft is kept.',
+      action: 'Confirm with {provider}',
+    },
+    errors: {
+      noRole: {
+        title: 'Your account has no role here',
+        note: '{provider} signed you in, but this organization’s console has no role for your account. A privacy officer grants officer, operator or viewer in {provider}, and this page works the moment they do.',
+        action: 'Try again',
+      },
+      unreachable: {
+        title: '{provider} did not answer',
+        note: 'The node could not reach the identity provider, so it cannot check anybody’s token and will not let anybody in. Nothing is wrong with the organization’s own data, and the public pages below still work.',
+        action: 'Try again',
+      },
+      rejected: {
+        title: 'The node rejected that token',
+        note: 'The token came back from {provider} but did not pass the node’s own checks — issuer, audience, signature or expiry. Signing in again gets a fresh one; if it fails twice, the deployment’s issuer settings and {provider} disagree.',
+        action: 'Sign in again',
+      },
+    },
+  },
+
+  /** The three roles, and the one sentence each of them is. */
+  roles: {
+    officer: { label: 'Privacy officer', may: 'Changes the boundary, approvals and organization settings.' },
+    operator: { label: 'Operator', may: 'Runs sessions and manages data sources.' },
+    viewer: { label: 'Viewer', may: 'Reads everything behind this sign-in. Changes nothing.' },
+  },
+
+  /** The header every signed-in screen carries, the Session Room included. */
+  header: {
+    signedInAs: 'Signed in as',
+    via: 'via {provider}',
+    signOut: 'Sign out',
+    roleNote: 'Your role decides which controls this console draws at all.',
+  },
+
+  nav: {
+    organization: 'Organization',
+    overview: 'Overview',
+    boundary: 'Boundary',
+    versions: 'Change history',
+    peers: 'Peers',
+    sources: 'Data sources',
+    settings: 'Settings',
+    activity: 'Activity',
+    sessions: 'Sessions',
+    receipts: 'Receipts',
+    passports: 'Agent passports',
+  },
+
+  /**
+   * Editing the boundary — the flow this release exists for.
+   *
+   * Three states and they are not interchangeable: the **applied** sentence
+   * (what the node is running and signed), the **draft** (what this person has
+   * typed and nobody has signed), and the **review** (what the node compiled out
+   * of the draft, with the hash it would have). The screen never lets the three
+   * look alike.
+   */
+  boundary: {
+    title: 'What our agent may answer',
+    lede: 'Not a setting the application tries to respect: the rule the enclave evaluates before anything leaves, on both sides of every exchange.',
+    edit: 'Change the sentence',
+    editNoteViewer: 'Changing the boundary is the privacy officer’s. You are signed in as a viewer.',
+    editNoteOperator: 'Changing the boundary is the privacy officer’s. You are signed in as an operator.',
+    /** The applied version, as the badge beside the sentence. */
+    applied: 'Applied',
+    /**
+     * The one sentence ADR-010 §2.6 allows about who did this. The node signed
+     * it; the officer authorized it. "The officer signed the boundary" is on the
+     * list of sentences this product may not speak.
+     */
+    appliedBy: 'Applied by {who} · signed by the node, {when}',
+    authorizedThrough: 'Authorized through {provider}',
+    /** The draft, and the heading is the honesty: nothing about it is recorded. */
+    draftTitle: 'Draft — not signed, not recorded',
+    draftNote:
+      'Nothing on this screen has left the browser. The node knows nothing about this draft until you send it to be compiled.',
+    draftDiscard: 'Discard the draft',
+    draftReview: 'Review and sign',
+    /**
+     * The word for each slot of the sentence, for the lines that have to refer
+     * to one — the change line, the choice list's own heading.
+     *
+     * They are the sentence's words, not the Cedar attribute's: the officer
+     * changed "the smallest group", and `minSampleSize` is what the engine calls
+     * the same thing in the text beside it.
+     */
+    slotLabels: {
+      aggregate: 'the kind of answer',
+      range: 'the second kind of answer',
+      classes: 'the attribute classes',
+      minimum: 'the smallest group',
+    } as Record<string, string | undefined>,
+    /** The open choice list on a slot. */
+    choiceTitle: 'Allowed values for {slot}',
+    choiceNote: 'These are the values this policy template defines. Anything else is a new template, not an edit.',
+    changedSlot: 'changed',
+    review: {
+      title: 'What you are about to sign',
+      note: 'The node compiled this set and computed the hash below. Nothing is signed until you apply.',
+      sentence: 'The sentence, as it will read',
+      cedar: 'The rule both engines will evaluate',
+      added: 'added',
+      removed: 'removed',
+      hash: 'Meaning hash',
+      hashNote: 'Both come from the node: the second is what this set would hash to, if you applied it.',
+      hashNow: 'Running now',
+      hashNext: 'After you apply',
+      peers: 'What your peers will see',
+      peersNote:
+        'Every peer re-checks this hash at its next handshake — not before. What was already agreed under the old sentence is closed, and a run in flight stops with a receipt that says why.',
+      reason: 'Why you are changing it',
+      reasonPlaceholder: 'The sentence the next reader of the history will see',
+      reasonNote:
+        'It goes into this organization’s own history. The published receipt carries only its hash, because the receipt is public and a reason is not.',
+      recordedAs: 'Recorded as',
+      recordedNote:
+        'The published receipt carries your account as a hash, the token this request came with, both meaning hashes and whether a second factor was used — no name and no e-mail. Your name is in this organization’s own history, which is where this line comes from.',
+      apply: 'Apply and sign',
+      cancel: 'Back to the draft',
+    },
+    signing: {
+      title: 'The node is signing',
+      note: 'The organization key is generated and held inside the perimeter and never leaves it. The node is signing the new set in there, on your authorization, and writing the receipt.',
+      step: 'Signing the set inside the perimeter',
+    },
+    applied2: {
+      title: 'Applied and signed',
+      note: 'Version {version} is what this node now serves, and what every peer checks at its next handshake.',
+      receipt: 'Open the receipt',
+      history: 'See the change history',
+    },
+    refused: {
+      title: 'The node did not sign it',
+      note: 'Nothing changed. The boundary that was running is still running, and no receipt was written.',
+      reasonExpired:
+        'Your sign-in expired between the review and the apply, so the node had no authorization to sign under. Sign in again and apply the same draft.',
+      /**
+       * The compare-and-swap refusal (ADR-010 §2.2): the apply carries the hash
+       * the officer was looking at, and the node refuses it if that is no longer
+       * the hash in force. Two officers editing the same sentence is the case
+       * this exists for, and the second one must see the first one's change
+       * rather than overwrite it.
+       */
+      reasonStale:
+        'Somebody else applied a change while you were reviewing this one, so the sentence you compiled against is no longer the one in force. Your draft is kept; read the new sentence and apply it again.',
+      actionStale: 'Read the sentence that is in force',
+      action: 'Sign in again',
+    },
+  },
+
+  /** The history, which is the other half of "applied, not proposed". */
+  versions: {
+    title: 'Change history',
+    lede: 'One row per version this node has served. Append-only: rolling back is applying an earlier sentence again, under a new signature and a new receipt.',
+    columns: {
+      version: 'Version',
+      hash: 'Meaning hash',
+      who: 'Applied by',
+      when: 'When',
+      change: 'What changed',
+      receipt: 'Receipt',
+    },
+    rollback: 'Apply this sentence again',
+    current: 'Running now',
+    diff: 'See the diff',
+    empty: 'No changes yet',
+    emptyNote:
+      'This node is running the set it was deployed with. The first change an officer applies is the first row here.',
+  },
+
+  /** Adding a peer: the flow where only half the four checks can be answered. */
+  peers: {
+    title: 'Who may ask, and under which version',
+    lede: 'A peer may ask this organization something because an officer approved a version of it. Nothing else admits one.',
+    add: 'Add a peer',
+    addNoteViewer: 'Approving a peer is the privacy officer’s. You are signed in as a viewer.',
+    hostname: 'Its hostname',
+    hostnamePlaceholder: 'name.conf-apps.superprotocol.dev',
+    fetch: 'Fetch its evidence',
+    fetching: 'Asking {hostname} for its evidence',
+    fetchingNote: 'A public request to its well-known endpoint. It reveals nothing about this organization.',
+    fetchFailed: 'That host did not answer',
+    fetchFailedNote:
+      'No evidence came back, so there is nothing to approve. Check the hostname; a node that is up answers this without any credential.',
+    /** The card, and the sentence that keeps it honest. */
+    evidenceTitle: 'What {hostname} says it is',
+    answeredNow: 'Answered by the evidence',
+    decidedLater: 'Decided at the handshake',
+    decidedLaterNote:
+      'Two of the four checks cannot be answered here: nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake. Neither is drawn as passed.',
+    cloud: 'Cloud',
+    version: 'Version it is running',
+    boundaryHash: 'Its boundary',
+    approve: 'Approve this version',
+    approveTitle: 'What you are about to sign',
+    approveNote:
+      'Approving writes this host, this cloud and this version digest into the organization’s approvals, and the node signs the new set. A peer running anything else stops at the third check.',
+    approving: 'The node is signing the approval',
+    approved: 'Approved',
+    approvedBy: 'Approved {when} by {who}',
+    revoke: 'Revoke',
+    revokeTitle: 'Revoke {name}',
+    revokeNote:
+      'Its next handshake stops at the third check, and what is already agreed with it is closed: a run in flight stops at its next message with a receipt saying why. Nothing is pushed to the peer — it learns when it next asks.',
+    notApproved: 'Not approved',
+  },
+
+  /** Running something, which is the operator's half of the product. */
+  sessions: {
+    title: 'Sessions',
+    lede: 'One row per collaboration this organization took part in.',
+    start: 'Start a session',
+    startNoteViewer: 'Starting a session is the operator’s. You are signed in as a viewer.',
+    parameters: 'What to ask',
+    kind: 'Kind of question',
+    classes: 'Attribute classes',
+    minimum: 'Smallest group',
+    peers: 'Who to ask',
+    bounded: 'Bounded by your own boundary',
+    boundedNote:
+      'Only what the applied sentence permits is offered here. A question your own boundary forbids is not a question this form can build.',
+    launch: 'Start',
+    running: 'Running',
+    runningNote: 'Started {when}. The Session Room shows every step as its receipt is written.',
+    open: 'Open the Session Room',
+    stop: 'Stop',
+    stopNote:
+      'Stopping closes what was agreed with every peer in it and writes a receipt saying so. Everything that already crossed stays recorded.',
+    rerun: 'Run again',
+    rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
+    agentTitle: 'Agent settings',
+    agentNote:
+      'Both are signed state, changed the way the boundary is: review, apply, sign, receipt. They have different owners — which model this agent may talk to is a trust decision and the privacy officer’s; how it samples is the operator’s.',
+    model: 'Model endpoint',
+    modelOwner: 'Privacy officer',
+    sampling: 'Sampling',
+    samplingOwner: 'Operator',
+  },
+
+  /** Where the records come from. */
+  sources: {
+    title: 'Where the records come from',
+    lede: 'The agent never reads a record. It asks this source for a count or a range over a class of attributes, inside the perimeter, and the boundary decides whether the answer may leave.',
+    bind: 'Bind a dataset',
+    bound: 'Bound',
+    dataset: 'Dataset',
+    datasetNote:
+      'The records server is a container of this deployment; what is bound here is which of the datasets it serves this agent answers from.',
+    endpoint: 'MCP endpoint',
+    probe: 'Last probe',
+    probeOk: 'Answered {when}',
+    probeFailed: 'No answer {when}',
+    classes: 'Attribute classes it exposes',
+    classesNote:
+      'These are properties of the dataset in the signed set, not settings of this screen: changing which classes exist, or whether the records are real, is a change to the boundary and so a privacy officer’s. A class the dataset does not declare cannot be asked about, whatever else the boundary permits.',
+    syntheticTitle: 'Synthetic or real',
+    synthetic: 'Synthetic records',
+    real: 'Real records',
+    switchToReal: 'Switch to real records',
+    realNote:
+      'Every session from now on is a session about people. The boundary is the same rule it was, and a refusal now matters to somebody.',
+    bindNoteViewer: 'Binding a dataset is the operator’s. You are signed in as a viewer.',
+    switchNote:
+      'Real records change nothing about what may leave — the boundary is the same rule — but every session from then on is a session about people. The switch is signed and recorded like any other change.',
+    empty: 'No source bound',
+    emptyNote: 'The agent can answer nothing until a source is bound. Nothing is filled in here in the meantime.',
+  },
+
+  /** The organization itself. */
+  organization: {
+    title: 'Organization',
+    lede: 'Who runs this deployment, under which identity provider, and with which key it signs.',
+    name: 'Name',
+    nameNote: 'The name every peer sees in a handshake and every receipt carries.',
+    people: 'People and roles',
+    peopleNote:
+      'Roles come from {provider}. They are granted and revoked there, not here, so this list is what the node was told at your sign-in.',
+    idp: 'Identity provider',
+    issuer: 'Issuer',
+    clientId: 'Client id',
+    test: 'Test the connection',
+    key: 'Signing key',
+    keyNote:
+      'Generated inside the perimeter and never exported. The deployment’s own proof is what binds it to this hardware.',
+    keyCreated: 'In use since',
+    rotate: 'Rotate the key',
+    rotateNote:
+      'A new key is generated inside the perimeter and signs everything from then on. The old one is kept for verifying old receipts, so nothing already signed stops verifying.',
+    exports: 'Exports',
+    exportSet: 'Download the signed set',
+    exportReceipts: 'Download the receipts',
+    settingsNote: 'Settings are changed by a privacy officer. Your role reads them.',
+    exportNote: 'Both are served by the node with the signatures that cover them. Neither needs this console.',
+  },
+} as const;
