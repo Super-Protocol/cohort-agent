@@ -15,8 +15,9 @@ frames are the design of record for the build, which is SUP-1379 to SUP-1382, an
 work of SUP-1387.
 
 **The concept gate passed on 2026-12-31**: Denis reviewed the concept frames — "ну норм", the
-console reads as applying rather than proposing and the signing moment is honest enough. The two
-CTO notes from that review are decisions 7 and 8 below.
+console reads as applying rather than proposing and the signing moment is honest enough. The CEO
+reviewed the same frames line by line, and the CTO reviewed the hi-fi pass; decisions 7 to 10 are
+what came out of those three readings.
 
 ## What changed in the world
 
@@ -34,7 +35,7 @@ issuer, and what moved. The officer's key out of band still anchors the chain.
 So the console gains a write path, and the design's problem is the one that creates: **make it
 impossible to mistake a draft for a rule.**
 
-## Eight decisions
+## Ten decisions
 
 ### 1. The draft, the review and the applied sentence never look alike
 
@@ -142,6 +143,42 @@ The chip has no colour of its own: the outcome colours mean admitted, declined a
 standards chip borrowing one would cost a reader three seconds deciding whether `Cedar` passed
 something.
 
+### 9. The officer applies; the node signs. One panel says so, six times
+
+The concept frames said `Apply and sign`, `What you are about to sign`, `Review and sign` — and
+ADR-010 §2.6 forbids exactly that reading: a button addressed to a person that says "and sign"
+makes that person the signer. The officer **applies**. The node signs, inside the perimeter, on an
+authorized request.
+
+So every change in this console goes through one panel (`ApplyPanel`), in one order:
+
+1. **What it does to what is open**, with the node's own counts: *Applying closes 2 open agreements
+   and stops 1 running session. Each gets a receipt saying why. Peers pick up the new rule at their
+   next handshake.* On the concept frames this was third and grey; the CEO moved it first, and a
+   count of none is written as a sentence (`nothing is open with any peer right now`) rather than
+   as a `0`.
+2. **What exactly changes** — the diff, the evidence card, the field.
+3. **Why**, in the officer's own words. The apply endpoint requires it; only its hash is published.
+4. **Who it is recorded as**, in one line, with the receipt's anatomy under `Details`.
+5. **One filled button**, `Apply`, with `Your node signs and records it` beside it.
+
+Six screens use it: the boundary, a peer approval, a revocation, the sampling, the model endpoint,
+the organization's name and its identity provider. A person who has applied one change recognises
+the next one before reading it — and a revocation is no longer a button in a table row, which is
+what it was and what it should not have been for the second most consequential act in the product.
+
+### 10. A set the console did not write is shown, never re-shaped
+
+The sentence is a rendering of five policy shapes. An officer can sign a set that says something
+those shapes cannot — a weekday clause, a second dataset — and ADR-010 leaves open (Q19) whether
+the console should edit it at all. It should not: a console that offered to "edit" such a set would
+either rewrite it into something it understands or claim to have kept something it did not.
+
+So the `custom` stage draws the Cedar as the content, says *this set was written by hand*, gives
+nobody an edit control whatever their role, and names where a change to it happens instead: the
+officer edits the files, signs them, and the deployment is rolled onto them — the way this set
+arrived.
+
 ## Wording
 
 `src/copy/operator.ts` is the third copy file, and it is separate on purpose while the concept is
@@ -149,6 +186,11 @@ under review: the whole of what is new is one file a reader can read end to end,
 reverts the concept without touching a filmed string. The eight locked terms are unchanged; four
 words are added, and each names something that did not exist before — *sign in*, *role*, *version*,
 *draft*.
+
+The CEO's review (2026-12-31) rewrote six lines and this file took all of them, with one exception
+the CTO ruled on: **"meaning hash" stays**. §2.6 fixes the change-history line as
+`meaning hash <old12> → <new12>`, `verify` prints it, and a second word for one thing is worse than
+a dull word for it.
 
 ADR-010 §2.6 fixes what may be said about who did a thing, and this file obeys it:
 
@@ -167,12 +209,12 @@ Every one of these is a story, light and dark:
 | Screen | States |
 |---|---|
 | Sign in | idle · signing · **step-up** ("confirm it is you", for an officer write older than ten minutes) · no role · provider unreachable · token rejected |
-| Boundary | applied · draft with a choice open · review · signing · signed · refused (sign-in expired) · refused (**somebody else applied first**) · viewer · operator · loading |
+| Boundary | applied · draft with a choice open · review · review on a quiet node · signing · signed · refused (sign-in expired) · refused (**somebody else applied first**) · viewer · operator · **hand-written set** · loading |
 | Change history | versions with both hashes · empty · viewer |
-| Peers | idle · fetching · evidence · stale evidence · approving · host did not answer · viewer |
-| Sessions | start (bounded by the sentence) · running · finished and re-run · no model in this deployment · viewer |
+| Peers | idle · fetching · evidence · stale evidence · approving · **revoking** · revoking with nothing open · host did not answer · viewer |
+| Sessions | start (bounded by the sentence) · running · finished and re-run · **changing the sampling** (operator) · **changing the model endpoint** (officer) · no model in this deployment · viewer |
 | Data sources | bound · source unreachable · real records · nothing bound · viewer |
-| Organization | settings · importing an export · import refused (another officer's archive) · imported · viewer |
+| Organization | settings · **renaming** · **changing the identity provider** · importing an export · import refused (another officer's archive) · imported · viewer |
 | Overview | the eight standards · a deployment with no model · loading · viewer |
 
 The two refusals of an apply are different screens because they are different next actions: a
@@ -212,5 +254,10 @@ Two things the hi-fi pass owes this concept, both noted rather than hidden:
    them, it is the one element on a 1920 frame that can cover another one's text, and it would add
    a Radix dependency this repository does not carry. The list is reachable by keyboard as it
    stands (`aria-expanded`, `aria-controls`, buttons in a list).
-2. **The inputs are `readOnly`** — a reason, a hostname, a dataset. They are the shape of the
-   control, not its behaviour, and the behaviour arrives with the endpoints in SUP-1379/1380.
+2. **The inputs are `readOnly`** — a reason, a hostname, a dataset, a sampling line. They are the
+   shape of the control, not its behaviour, and the behaviour arrives with the endpoints in
+   SUP-1379/1380.
+3. **The counts in an apply panel come from the node**, and the endpoint that serves them is being
+   added by the CTO alongside `POST /internal/console/boundary/preview`. Until then the frames take
+   them as a prop, and the quiet-node story is there to prove the sentence still reads when they are
+   zero.

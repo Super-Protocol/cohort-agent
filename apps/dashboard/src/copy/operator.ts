@@ -218,7 +218,12 @@ export const operator = {
    */
   boundary: {
     title: 'What our agent may answer',
-    lede: 'Not a setting the application tries to respect: the rule the enclave evaluates before anything leaves, on both sides of every exchange.',
+    /**
+     * The CEO's own line (2026-12-31). It says the same thing the first one did
+     * and says it to somebody who has never read an ADR, and it uses the
+     * business words the brief fixes: *confidential hardware*, never TEE.
+     */
+    lede: 'This isn’t a preference the application tries to honour. It’s the rule confidential hardware enforces before anything leaves — on both sides of every exchange.',
     edit: 'Change the sentence',
     editNoteViewer: 'Changing the boundary is the privacy officer’s. You are signed in as a viewer.',
     editNoteOperator: 'Changing the boundary is the privacy officer’s. You are signed in as an operator.',
