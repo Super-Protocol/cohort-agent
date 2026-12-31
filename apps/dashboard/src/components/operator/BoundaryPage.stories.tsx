@@ -8,6 +8,9 @@ import {
   draftSlots,
   HASH_NEXT,
   HASH_NOW,
+  handWrittenSource,
+  impact,
+  impactNone,
   longNameOfficer,
   officer,
   operatorIdentity,
@@ -39,8 +42,11 @@ const meta = {
         'Signed',
         'RefusedStale',
         'Refused',
+        'ReviewQuiet',
         'Viewer',
         'Operator',
+        'Custom',
+        'CustomViewer',
         'Loading',
         'Laptop1440',
       ],
@@ -54,6 +60,7 @@ const meta = {
   },
   args: {
     identity: officer,
+    impact,
     slots: boundarySlots,
     draft: changedSlots,
     preview,
@@ -276,6 +283,41 @@ export const Loading: Story = {
         <Pending label={operator.loading.boundary} lines={4} />
         <p className="text-sm text-muted-foreground">{operator.loading.note}</p>
       </ConsoleMain>
+    </Frame>
+  ),
+};
+
+/**
+ * A set an officer wrote by hand, outside the five shapes this console compiles
+ * (Q19 of ADR-010).
+ *
+ * There is no sentence to render — inventing one would be the console claiming
+ * it understood a rule it cannot write — so the Cedar is the content. Nobody
+ * gets an edit control, whatever their role, and the screen says where a change
+ * to this set happens instead: the officer edits the files and signs them, the
+ * way this set arrived.
+ */
+export const Custom: Story = {
+  args: { stage: 'custom', source: handWrittenSource, slots: [] },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.boundary.custom.title)).toBeInTheDocument();
+    await expect(canvas.queryByRole('button', { name: operator.boundary.edit })).toBeNull();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+  render: (args) => (
+    <Frame>
+      <BoundaryPage {...args} />
+    </Frame>
+  ),
+};
+
+/** The same set read by a viewer: the same page, because nobody may edit it. */
+export const CustomViewer: Story = {
+  args: { identity: viewer, stage: 'custom', source: handWrittenSource, slots: [] },
+  render: (args) => (
+    <Frame identity={viewer}>
+      <BoundaryPage {...args} />
     </Frame>
   ),
 };
