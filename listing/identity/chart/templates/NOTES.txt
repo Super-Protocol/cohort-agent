@@ -1,0 +1,4 @@
+Issuer:    {{ include "cohort-identity.issuer" . }}
+Client ID: {{ include "cohort-identity.clientId" . }}
+JWKS:      {{ include "cohort-identity.issuer" . }}/protocol/openid-connect/certs
+Evidence:  https://{{ .Values.hostname }}/.well-known/swarm-evidence

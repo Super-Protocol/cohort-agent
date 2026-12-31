@@ -44,6 +44,16 @@ jobs:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
         run: listing/tests/app.sh
 
+      # The organization's identity provider, a listing of its own (ADR-010 §1, SUP-1378): the
+      # same two halves over `listing/identity/`.
+      - name: Identity chart tests
+        run: listing/identity/tests/run.sh
+
+      - name: Identity listing definition
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
+        run: listing/identity/tests/app.sh
+
       # No file under listing/ may be covered by nothing. The chart tests cover
       # the chart, `app.sh` covers the definitions; anything else that appears
       # here fails this job by name rather than passing because no check looked
@@ -58,6 +68,9 @@ jobs:
             ! -path 'listing/tests/*' \
             ! -path 'listing/app.yaml' \
             ! -path 'listing/versions/labc/app.yaml' \
+            ! -path 'listing/identity/chart/*' \
+            ! -path 'listing/identity/tests/*' \
+            ! -path 'listing/identity/app.yaml' \
             -print | sort)
           if [[ -n "${unchecked}" ]]; then
             echo '::group::unchecked listing files'

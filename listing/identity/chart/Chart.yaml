@@ -1,0 +1,14 @@
+apiVersion: v2
+name: cohort-identity
+description: >-
+  The organization's identity provider for the Cohort Agent console: Keycloak 26 and its
+  PostgreSQL, realm `cohort`, the `cohort-console` client, in a deployment and a cluster space of
+  its own beside the node (ADR-010).
+type: application
+# 0.1.0 (SUP-1378) is the identity component of #86 (SUP-1390, closed), moved out of the node's
+# chart into a listing of its own, as the merged ADR-010 decides: Keycloak inside the node's
+# digest would make every Keycloak patch a re-approval by every peer, would leave
+# `idp.evidence_digest` with nothing to name, and would force an unused Keycloak on an
+# organization that has its own provider.
+version: 0.1.0
+appVersion: "26.1.2"

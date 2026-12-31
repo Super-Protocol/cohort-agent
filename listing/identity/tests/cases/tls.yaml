@@ -1,0 +1,19 @@
+# TLS terminated at this Ingress, which a Swarm cloud does not do (its gateway terminates) but a
+# plain cluster might: the second excluded pointer.
+hostname: clinic-id.conf-apps.example.test
+boardHostname: clinic-board.conf-apps.example.test
+secretSeed: tls-seed-for-golden-renders-only
+clientSecret: tls-client-secret-golden-only-0000003
+firstOfficer:
+  username: tls-case-officer
+  email: officer@clinic.example.test
+  password: tls-one-time-password
+ingress:
+  tls:
+    enabled: true
+    secretName: cohort-identity-tls
+images:
+  keycloak:
+    digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+  postgresql:
+    digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e

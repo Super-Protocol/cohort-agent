@@ -1,0 +1,19 @@
+# A second organization, with test users: the development shape. Masked hostnames and dropped
+# Secrets make its render byte-identical to `clinic.yaml`'s (`run.sh`).
+hostname: lab-a-id.conf-apps.example.test
+boardHostname: lab-a-board.conf-apps.example.test
+secretSeed: lab-a-seed-for-golden-renders-only
+clientSecret: lab-a-client-secret-golden-only-00002
+firstOfficer:
+  username: officer-lab-a
+  email: officer@lab-a.example.test
+  password: lab-a-one-time-password
+testUsers:
+  officer: lab-a-test-officer-pw
+  operator: lab-a-test-operator-pw
+  viewer: lab-a-test-viewer-pw
+images:
+  keycloak:
+    digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+  postgresql:
+    digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e

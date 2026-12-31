@@ -1,0 +1,15 @@
+# One organization, as the listing renders it. Every value that differs between organizations is
+# a hostname or a Secret value; `lab-a.yaml` differs from this file in exactly those.
+hostname: clinic-id.conf-apps.example.test
+boardHostname: clinic-board.conf-apps.example.test
+secretSeed: clinic-seed-for-golden-renders-only
+clientSecret: clinic-client-secret-golden-only-0001
+firstOfficer:
+  username: Officer.Clinic
+  email: officer@clinic.example.test
+  password: clinic-one-time-password
+images:
+  keycloak:
+    digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+  postgresql:
+    digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e

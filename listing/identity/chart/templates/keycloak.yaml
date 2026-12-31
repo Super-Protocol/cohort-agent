@@ -1,0 +1,254 @@
+{{/*
+Keycloak (ADR-010 §1, §6): the issuer an organization's node trusts, on a hostname of its own,
+with realm `cohort` applied by the bootstrap Job — in a deployment of its own, so its digest is
+the provider's and not the node's, and an organization with another provider deploys none.
+
+Its decisions are the catalog's `conversational-analyst-identity` chart's (0.8.0), copied and
+cited rather than re-measured:
+
+  * the same bitnami Keycloak 26 build, pinned by digest in the listing;
+  * the heap capped at an absolute `-Xmx768m` under a 2Gi limit, delivered as a ConfigMap of
+    this chart's own (SUP-925);
+  * readiness on `GET /realms/master` with 5 s timeouts, 10 s periods and a threshold of 6;
+    liveness on the HTTP port, twice as patient, after 300 s (SUP-917, SUP-925);
+  * `_JAVA_OPTIONS=-XX:-UseBASE64Intrinsics`, the mitigation for CVE-2026-114938, which has no
+    fixed JDK build (SUP-896);
+  * the hostname out of the Pod spec, in a Secret reached through `envFrom`.
+
+Where this differs from that chart:
+
+  * a plain Deployment rather than the vendored bitnami chart, so there is one object to read
+    and no subchart checksum annotation that hashes the namespace (measured on SUP-1378: the
+    vendored chart's `checksum/configmap-env-vars` differed in every deployment);
+  * `kc.sh start` (production mode) against PostgreSQL, not `start-dev`, with `KC_HOSTNAME`
+    fixed — ADR-010 §6 requires both, or `iss` follows the request's Host header;
+  * its own hostname, so no relative path: the issuer is `https://<hostname>/realms/cohort`;
+  * a local cache: one replica, no JGroups discovery, no `JAVA_OPTS_APPEND`.
+
+`replicas: 1` and `Recreate`: a second Keycloak would need a distributed cache this chart does
+not run, and the realm is small enough that one is plenty.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cohort-identity.name" . }}-java-heap
+  labels:
+    {{- include "cohort-identity.labels" . | nindent 4 }}
+data:
+  # `kc.sh` reads this only while `JAVA_OPTS` is unset; nothing here sets it.
+  JAVA_OPTS_KC_HEAP: {{ required "identity.keycloak.heap must set the JVM heap flags" .Values.keycloak.heap | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cohort-identity.name" . }}
+  labels:
+    {{- include "cohort-identity.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cohort-identity.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cohort-identity.labels" . | nindent 8 }}
+        {{- include "cohort-identity.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # Keycloak needs no Kubernetes API access.
+      automountServiceAccountToken: false
+      initContainers:
+        # The vendored chart's `prepare-write-dirs`: the directories Keycloak
+        # writes at boot are copied onto the emptyDir so the root filesystem can
+        # stay read-only.
+        - name: prepare-write-dirs
+          image: {{ include "cohort-identity.image" (dict "image" .Values.images.keycloak "key" "keycloak") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-identity.securityContext" . | nindent 12 }}
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              cp -r --preserve=mode /opt/bitnami/keycloak/lib/quarkus /emptydir/app-quarkus-dir
+              cp -r --preserve=mode /opt/bitnami/keycloak/data /emptydir/app-data-dir
+              cp -r --preserve=mode /opt/bitnami/keycloak/providers /emptydir/app-providers-dir
+          volumeMounts:
+            - name: empty-dir
+              mountPath: /emptydir
+          resources:
+            {{- toYaml .Values.keycloak.initResources | nindent 12 }}
+      containers:
+        - name: keycloak
+          image: {{ include "cohort-identity.image" (dict "image" .Values.images.keycloak "key" "keycloak") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-identity.securityContext" . | nindent 12 }}
+          env:
+            - name: KEYCLOAK_PRODUCTION
+              value: "true"
+            # TLS ends at the cloud gateway; Keycloak serves plain HTTP inside the
+            # namespace and trusts the forwarded headers for the scheme.
+            - name: KEYCLOAK_ENABLE_HTTPS
+              value: "false"
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KEYCLOAK_PROXY_HEADERS
+              value: xforwarded
+            - name: KEYCLOAK_HTTP_PORT
+              value: {{ .Values.ports.keycloak | quote }}
+            - name: KEYCLOAK_HTTP_RELATIVE_PATH
+              value: "/"
+            - name: KEYCLOAK_ENABLE_HEALTH_ENDPOINTS
+              value: "true"
+            - name: KEYCLOAK_CACHE_TYPE
+              value: local
+            - name: KEYCLOAK_DATABASE_VENDOR
+              value: postgresql
+            - name: KEYCLOAK_DATABASE_HOST
+              value: {{ include "cohort-identity.databaseName" . | quote }}
+            - name: KEYCLOAK_DATABASE_PORT
+              value: {{ .Values.ports.postgresql | quote }}
+            - name: KEYCLOAK_DATABASE_NAME
+              value: keycloak
+            - name: KEYCLOAK_DATABASE_USER
+              value: keycloak
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            # CVE-2026-114938: see the header. `_JAVA_OPTIONS` reaches every JVM in
+            # the container, the build step `kc.sh start` runs at boot included.
+            - name: _JAVA_OPTIONS
+              value: -XX:-UseBASE64Intrinsics
+          envFrom:
+            - configMapRef:
+                name: {{ include "cohort-identity.name" . }}-java-heap
+            # KC_HOSTNAME and the two passwords.
+            - secretRef:
+                name: {{ include "cohort-identity.name" . }}-env
+          ports:
+            - name: http
+              containerPort: {{ .Values.ports.keycloak }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /realms/master
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+            successThreshold: 1
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 300
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+            successThreshold: 1
+          volumeMounts:
+            - name: empty-dir
+              mountPath: /tmp
+              subPath: tmp-dir
+            - name: empty-dir
+              mountPath: /bitnami/keycloak
+              subPath: app-volume-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/conf
+              subPath: app-conf-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/lib/quarkus
+              subPath: app-quarkus-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/data
+              subPath: app-data-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/providers
+              subPath: app-providers-dir
+          resources:
+            {{- toYaml .Values.keycloak.resources | nindent 12 }}
+      volumes:
+        - name: empty-dir
+          emptyDir:
+            sizeLimit: 512Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+{{/*
+Inside the namespace, the JWKS and the admin API the bootstrap Job uses. Outside
+it, only through the Ingress below.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cohort-identity.name" . }}
+  labels:
+    {{- include "cohort-identity.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.ports.keycloak }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "cohort-identity.selectorLabels" . | nindent 4 }}
+{{- if .Values.ingress.enabled }}
+---
+{{/*
+The identity hostname; the evidence excludes `/spec/rules/0/host`.
+
+Everything Keycloak serves on its HTTP port is routed: the login pages, the
+realm's OIDC endpoints, and the admin console the officer uses to add people and
+broker the organization's own identity provider (ADR-010 §1). Health and
+metrics are on Keycloak's management port, which has no Service.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "cohort-identity.name" . }}
+  labels:
+    {{- include "cohort-identity.labels" . | nindent 4 }}
+  annotations:
+    # Declared in the listing's `evidence.exclude` as well.
+    {{- $hosts := list "/spec/rules/0/host" }}
+    {{- if .Values.ingress.tls.enabled }}{{ $hosts = append $hosts "/spec/tls/0/hosts/0" }}{{ end }}
+    swarm.io/exclude-evidence-fields: {{ join "," $hosts | quote }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.hostname | quote }}
+      secretName: {{ required "ingress.tls.secretName must be set when ingress.tls.enabled is" .Values.ingress.tls.secretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ required "hostname is required" .Values.hostname | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "cohort-identity.name" . }}
+                port:
+                  number: {{ .Values.ports.keycloak }}
+{{- end }}

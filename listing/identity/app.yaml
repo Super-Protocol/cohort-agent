@@ -1,0 +1,316 @@
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+
+metadata:
+  name: cohort-identity
+  title: Cohort Agent Identity Provider
+  # One paragraph, no blank lines: the card renders no markdown.
+  description: >-
+    The sign-in for one organization's Cohort Agent console, deployed beside its node on the same
+    confidential cloud and with Deployment Evidence of its own. Keycloak 26 in production mode
+    with its own PostgreSQL, one realm named `cohort`, and one confidential client,
+    `cohort-console`, that admits only the Authorization Code flow with PKCE and only the
+    organization's board as a redirect. Three roles — viewer, operator, officer, each including
+    the one before — reach the access token as `realm_access.roles`, and officers sign in with a
+    second factor. The first officer is created with a one-time password and enrols that factor
+    at the first sign-in, then adds the organization's people or connects its own provider in
+    Keycloak's admin console. The issuer, the client id and the client secret this deployment
+    prints are what the organization's privacy officer writes into the node's signed pack, beside
+    this deployment's own evidence digest, so the node refuses tokens from any other issuer and
+    from a provider whose code changed. An organization with an identity provider of its own
+    deploys none of this and names its own.
+  version: "0.1.0"
+  category: security
+  sourceRepo: https://github.com/Super-Protocol/cohort-agent
+  license: Apache-2.0
+  tags:
+    - identity
+    - oidc
+    - keycloak
+    - cohort-agent
+    - confidential-computing
+
+ui:
+  sections:
+    - id: access
+      title: Access
+      description: >-
+        Where the provider answers, and the board it signs people in to. The issuer every token
+        names is https://<identity hostname>/realms/cohort, and the board is the only address it
+        will send a browser back to.
+      fields:
+        - parameterId: hostname
+          widget: hostname
+        - parameterId: boardHostname
+          widget: text
+
+    - id: officer
+      title: First officer
+      description: >-
+        The first person who may change the organization's boundary. Created once, with a password
+        that works for one sign-in: that sign-in replaces it and enrols a second factor.
+      fields:
+        - parameterId: firstOfficerUsername
+          widget: text
+        - parameterId: firstOfficerEmail
+          widget: text
+        - parameterId: firstOfficerPassword
+          widget: password
+
+    - id: development
+      title: Development
+      description: >-
+        Optional. One test user per role, for a development deployment, with passwords shown under
+        the deployment's credentials. Leave off where real people sign in.
+      fields:
+        - parameterId: createTestUsers
+          widget: switch
+
+parameters:
+  - id: hostname
+    type: string
+    title: Identity hostname
+    description: >-
+      Where the provider answers. Every token names an issuer on it and the node's pack pins that
+      issuer, so a rename signs everybody out and the pack has to be re-signed.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: boardHostname
+    type: string
+    title: Board hostname
+    description: >-
+      The board hostname of the Cohort Agent deployment this provider serves. https://<board>/* is
+      the client's only redirect URI, web origin and post-logout redirect.
+    required: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: firstOfficerUsername
+    type: string
+    title: First officer's username
+    description: Lowercased. The officer signs in with it or with the e-mail below.
+    required: true
+    sensitive: true
+    validation:
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._@-]{1,63}$"
+
+  - id: firstOfficerEmail
+    type: string
+    title: First officer's e-mail
+    required: true
+    sensitive: true
+    validation:
+      pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+
+  - id: firstOfficerPassword
+    type: string
+    title: First officer's one-time password
+    description: >-
+      Works for one sign-in, which replaces it. Generated if left blank and shown under the
+      deployment's credentials.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 12
+
+  - id: createTestUsers
+    type: boolean
+    title: Test users
+    description: >-
+      Creates test-officer, test-operator and test-viewer, each holding the role of its name, with
+      the generated passwords shown under the deployment's credentials. test-officer enrols a
+      second factor at its first sign-in like any officer.
+    default: false
+
+  - id: secretSeed
+    type: string
+    title: Internal seed
+    description: >-
+      The administrator's and the database's passwords are derived from it. Generated; never
+      shown, and kept across a reconfigure.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 32
+
+  - id: clientSecret
+    type: string
+    title: Client secret
+    description: >-
+      The cohort-console client's secret. Generated; shown under the deployment's credentials,
+      from where it goes into the node's pack as credentials.oidcClientSecret.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 32
+
+  - id: testOfficerPassword
+    type: string
+    title: "test-officer password"
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 16
+
+  - id: testOperatorPassword
+    type: string
+    title: "test-operator password"
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 16
+
+  - id: testViewerPassword
+    type: string
+    title: "test-viewer password"
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 16
+
+resources:
+  # The cluster space quota covers every container's limit at once: Keycloak 500m/2Gi (its init
+  # container runs before it), PostgreSQL 250m/512Mi and the bootstrap Job 100m/256Mi — 850m and
+  # 2816Mi — with headroom for the sidecars the cloud adds. Storage is at least twice the 1Gi
+  # claim so it binds (ADR-010 §3).
+  min:
+    cpu: "1500m"
+    memory: "4Gi"
+    storage: "2Gi"
+  recommended:
+    cpu: "2"
+    memory: "4Gi"
+    storage: "4Gi"
+
+components:
+  - name: identity
+    source:
+      type: helm
+      repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
+      chart: cohort-identity
+      version: "0.1.0"
+    images:
+      - name: docker.io/bitnamilegacy/keycloak
+        digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+      - name: docker.io/bitnamilegacy/postgresql
+        digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e
+    deployment:
+      values:
+        base:
+          hostname: "{{ params.hostname }}"
+          boardHostname: "{{ params.boardHostname }}"
+          secretSeed: "{{ params.secretSeed }}"
+          clientSecret: "{{ params.clientSecret }}"
+          firstOfficer:
+            username: "{{ params.firstOfficerUsername }}"
+            email: "{{ params.firstOfficerEmail }}"
+            password: "{{ params.firstOfficerPassword }}"
+          testUsers:
+            officer: ""
+            operator: ""
+            viewer: ""
+          images:
+            keycloak:
+              repository: docker.io/bitnamilegacy/keycloak
+              digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+            postgresql:
+              repository: docker.io/bitnamilegacy/postgresql
+              digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e
+        patches:
+          # The test users land in the bootstrap Secret and nowhere else, so a deployment with them
+          # attests to the same digest as one without.
+          - op: replace
+            path: testUsers.officer
+            value: "{{ params.testOfficerPassword }}"
+            when: "params.createTestUsers == true"
+          - op: replace
+            path: testUsers.operator
+            value: "{{ params.testOperatorPassword }}"
+            when: "params.createTestUsers == true"
+          - op: replace
+            path: testUsers.viewer
+            value: "{{ params.testViewerPassword }}"
+            when: "params.createTestUsers == true"
+
+outputs:
+  - id: issuer
+    title: Issuer
+    type: string
+    value: "https://{{ params.hostname }}/realms/cohort"
+
+  - id: clientId
+    title: Client ID
+    type: string
+    value: "cohort-console"
+
+  - id: jwks
+    title: Signing keys (JWKS)
+    type: url
+    value: "https://{{ params.hostname }}/realms/cohort/protocol/openid-connect/certs"
+
+  - id: discovery
+    title: OpenID configuration
+    type: url
+    value: "https://{{ params.hostname }}/realms/cohort/.well-known/openid-configuration"
+
+  - id: evidence
+    title: Deployment Evidence
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/swarm-evidence"
+
+  - id: adminConsole
+    title: Realm administration (first officer)
+    type: url
+    value: "https://{{ params.hostname }}/admin/cohort/console/"
+
+  - id: clientSecretOut
+    title: Client secret (credentials.oidcClientSecret)
+    type: secret
+    value: "{{ params.clientSecret }}"
+
+  - id: firstOfficerCredential
+    title: First officer's one-time password
+    type: secret
+    value: "{{ params.firstOfficerPassword }}"
+
+  - id: testOfficerCredential
+    title: "test-officer password"
+    type: secret
+    value: "{{ params.testOfficerPassword }}"
+    when: "params.createTestUsers == true"
+
+  - id: testOperatorCredential
+    title: "test-operator password"
+    type: secret
+    value: "{{ params.testOperatorPassword }}"
+    when: "params.createTestUsers == true"
+
+  - id: testViewerCredential
+    title: "test-viewer password"
+    type: secret
+    value: "{{ params.testViewerPassword }}"
+    when: "params.createTestUsers == true"
+
+  - id: packEntry
+    title: For the node's pack
+    type: string
+    value: "trust.identityProvider: issuer https://{{ params.hostname }}/realms/cohort, clientId cohort-console, roleClaim /realm_access/roles, roles officer/operator/viewer, evidence: this deployment's Evidence above. credentials.oidcClientSecret: the client secret above."
+
+evidence:
+  # No `expectedDigest` yet: it takes deployments, and is declared under the next version once
+  # the recording-cloud deployments have published one number (SUP-1378).
+  #
+  # The identity hostname is the only field outside a Secret that differs between two
+  # deployments; the chart carries the same pointer as a `swarm.io/exclude-evidence-fields`
+  # annotation on the Ingress. The board hostname, the first officer, the test users and every
+  # password reach the pods through Secrets, and the bootstrap Job is not collected.
+  exclude:
+    - match: { kind: Ingress, name: cohort-identity }
+      fields:
+        - "/spec/rules/0/host"

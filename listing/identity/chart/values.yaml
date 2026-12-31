@@ -1,0 +1,99 @@
+# The two images, by digest in the listing. The bitnami Keycloak 26 build
+# `conversational-analyst-identity` runs (catalog chart 0.8.0) and the bitnami PostgreSQL 17 build
+# `confidential-s3` runs — both already declared by digest in catalog listings. The repository
+# names carry `docker.io/` because the listing's allow-list matches the rendered string.
+images:
+  keycloak:
+    repository: docker.io/bitnamilegacy/keycloak
+    tag: 26.1.2-debian-12-r0
+    digest: ""
+  postgresql:
+    repository: docker.io/bitnamilegacy/postgresql
+    tag: 17.3.0-debian-12-r1
+    digest: ""
+  pullPolicy: IfNotPresent
+
+ports:
+  keycloak: 8080
+  postgresql: 5432
+
+# The host Keycloak answers on. The issuer every token names is
+# `https://<hostname>/realms/cohort`, so the listing makes it immutable. It reaches Keycloak as
+# `KC_HOSTNAME` from a Secret and the cluster through the Ingress's excluded host, so no Pod spec
+# carries it.
+hostname: ""
+
+# The host of the organization's board, the console this realm signs people in to. Its
+# `https://<boardHostname>/*` is the client's only redirect URI, web origin and post-logout
+# redirect.
+boardHostname: ""
+
+# The one per-deployment secret the internal credentials are derived from — the realm
+# administrator's password and PostgreSQL's two passwords. The listing generates it and keeps it
+# across a reconfigure. Derived, not drawn with `randAlphaNum`: PostgreSQL reads its password only
+# when it initialises an empty volume, so a fresh random password on a reconfigure would be one
+# the database on the claim has never heard of.
+secretSeed: ""
+
+# The `cohort-console` client's secret. A value of its own rather than derived from the seed,
+# because it leaves the deployment: the listing hands it out as a secret output, and
+# `tools/make-pack.mjs` writes it into the pack's `credentials.oidcClientSecret` (ADR-010 §7.2).
+clientSecret: ""
+
+# The first officer, created once by the bootstrap Job with a one-time password and both
+# `UPDATE_PASSWORD` and `CONFIGURE_TOTP` required.
+firstOfficer:
+  username: ""
+  email: ""
+  password: ""
+
+# One user per role, for a development deployment: `test-officer`, `test-operator` and
+# `test-viewer`, each holding the role of its name and the password given here, which is not
+# one-time. Empty creates none. `test-officer` is subject to the realm's officer second factor like
+# any officer and enrols it at its first sign-in.
+testUsers:
+  officer: ""
+  operator: ""
+  viewer: ""
+
+keycloak:
+  # `JAVA_OPTS_KC_HEAP`: the analyst chart's measured cap, an absolute `-Xmx` (SUP-925).
+  heap: "-Xms256m -Xmx768m"
+  # 2Gi: the analyst chart's figure against the capped heap; at 1Gi Keycloak was OOMKilled in the
+  # Quarkus build at boot (SUP-711). Requests equal limits: the LimitRange has
+  # `maxLimitRequestRatio: 1`.
+  resources:
+    requests: { cpu: 500m, memory: 2Gi }
+    limits: { cpu: 500m, memory: 2Gi }
+  initResources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 100m, memory: 128Mi }
+
+postgresql:
+  storage: 1Gi
+  # Empty is the cluster's default StorageClass: on a Swarm cloud `local-path` on the node VM's
+  # state disk, which survives a Pod restart and a redeploy and not a VM boot (README,
+  # Durability).
+  storageClassName: ""
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 250m, memory: 512Mi }
+
+bootstrap:
+  # curl, not kcadm: no JVM per call, so 100m is enough.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 100m, memory: 256Mi }
+
+ingress:
+  enabled: true
+  # Without a class the Ingress is created, its hostname registered and its DNS written, and
+  # nothing serves it.
+  className: nginx
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+nodeSelector: {}
+tolerations: []
