@@ -73,8 +73,8 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    organization's boundary is a trust decision of the same class as which cloud roots are pinned
    and which digests are approved. It therefore lives in the pack's signed `trust` section as
    `trust.identityProvider` — `issuer`, `clientId`, `roleClaim` (a JSON pointer, default
-   `/realm_access/roles`), `roles` (the three role names, default `cohort-officer`,
-   `cohort-operator`, `cohort-viewer`), optional `evidence` (see §6) — and can afterwards be
+   `/realm_access/roles`), `roles` (the three realm role names, default `officer`, `operator`,
+   `viewer`, which is what SUP-1378 creates), optional `evidence` (see §6) — and can afterwards be
    changed through the console as an organization setting (§5), under the officer role and
    recorded like every other change. The client secret is a credential, so it goes where the
    Router key went: `credentials.oidcClientSecret`, the unsigned sibling (SUP-1296). **The listing
@@ -229,8 +229,8 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    refused: moving an organization to a new deployment goes through a re-signed pack (§7), not
    through import.
 8. **The ledger is published.** Organization-level receipts — `policy.loaded`,
-   `console.initialised`, `boundary.applied`, `peers.applied`, `settings.applied`, `key.rotated`, `state.restored`,
-   `set.imported` — are filed under the session id `ledger` and served like a session bundle at
+   `console.initialised`, `boundary.applied`, `peers.applied`, `settings.applied`, `key.rotated`,
+   `state.restored`, `set.imported` — are filed under the session id `ledger` and served like a session bundle at
    `/.well-known/cohort-agent/ledger/` (`manifest.json`, `spans/`, `signatures/`, `identity/`),
    unauthenticated, because "every change is a receipt" is a claim a peer must be able to check.
    They carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
