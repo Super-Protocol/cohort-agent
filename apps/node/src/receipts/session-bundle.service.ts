@@ -129,9 +129,17 @@ export class SessionBundleService {
    * path. The directory discipline above now lives in `directoryPolicySet`, which
    * is what a mounted set is read through.
    */
-  async recordPolicySet(set: PolicySet): Promise<void> {
+  async recordPolicySet(set: PolicySet, generation = 0): Promise<void> {
     await this.#attempt('the policy set', async () => {
-      const target = join('policies', set.organization);
+      // Generation 0 is `policies/<org>/`, which is where `verify` has always
+      // looked and where a bundle from a node that applies nothing still is.
+      // Every generation after it is a directory of its own beside it, because the
+      // bundle is append-only and a session that saw an apply names **two**
+      // meaning hashes in its receipts: a bundle that overwrote the set in place
+      // would leave half its Cedar decisions unreplayable, and one that kept only
+      // the first would leave the other half.
+      const target =
+        generation === 0 ? join('policies', set.organization) : join('policies', set.organization, `g${generation}`);
       let copied = 0;
       for (const name of set.files.list()) {
         const bytes = set.files.read(name);

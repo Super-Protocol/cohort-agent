@@ -52,6 +52,9 @@ export class NodeIdentityService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // The signing key has to exist before this document names it, and the state
+    // service has usually already asked for it; `ensure` is idempotent.
+    await this.signing.ensure();
     this.#identityKey = await generateNodeKey();
     this.#document = await buildIdentityDocument({
       hostname: this.config.hostname,

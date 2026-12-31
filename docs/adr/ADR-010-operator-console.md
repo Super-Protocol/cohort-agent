@@ -10,7 +10,28 @@ Amended again the same day (CTO review of SUP-1378): Q16, Q17 and Q18 carry what
 Amended a third time the same day (CTO review of SUP-1397): Q17 is answered from the measured
 dump-and-restore; §3.3 fixes the display name as the username, since the realm maps no name claim;
 Q24 records that `acr` does not yet show whether a second factor was used; Q16 carries the 0.1.2
-digest once catalog #152 merged.
+digest once catalog #152 merged. Amended a fourth time the same day, from what SUP-1380 built: the
+two paragraphs below, which are the only places the implementation does something this record did
+not already say.
+
+**What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
+process's** receipts and the store is emptied at start; what survives a restart is
+`provenance.json`, the chain of generation records signed by the *organization signing key*, which
+is persisted. The reason is ADR-006 item 3: a span is signed by the receipt key, which exists only
+in the process that wrote it and which `identity.json` publishes for that process alone — a journal
+kept across restarts would publish spans signed by keys no document lists, which is a signature
+nobody can check and therefore worse than an absence. Step 5a reads `provenance.json`, so nothing
+the record claims rests on the span store being durable. Publishing retired *receipt* keys, which
+would make the span journal durable too, is a follow-up and not this stage's.
+
+**A session bundle carries every generation its receipts name.** §3.8 says a bundle copies the slice
+of the ledger its policy set depends on; what it did not say is that a session which saw an officer
+apply a change names **two** meaning hashes in its own receipts, and the bundle is append-only. So
+generation 0 stays at `policies/<org>/`, where `verify` has always looked and where a bundle from a
+node that applies nothing still is, and every applied generation is a directory of its own beside it
+(`policies/<org>/g<N>/`). `verify`'s Cedar step picks the set each decision names by its meaning
+hash. Overwriting the set in place would have left half a session's decisions unreplayable; keeping
+only the first would have left the other half.
 
 Numbered 010 because ADR-009 is the dashboard-on-live-node-state decision; the issue that asked
 for this record called it ADR-009 before that was checked.
@@ -241,8 +262,14 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    `resources.min.storage` stays at least twice the claim so it binds. **Growth**: generations
    and the ledger are kilobytes per change and stay append-only; session bundles are the bulk,
    and the node keeps the newest 200 sessions or 90 days, whichever is more, pruning older
-   bundles after the ledger has recorded their manifest hash (`bundle.pruned`); SUP-1380 measures
-   a bundle on the stand and records bytes per session beside this rule.
+   bundles after the ledger has recorded their manifest hash (`bundle.pruned`). **Measured
+   (SUP-1380):** the merged bundle of the five-organization arc the `verify` suite produces — the
+   whole storyboard, one PSI run and a cohort result included — is **1.05 MB over 140 files**, of
+   which 549 kB is `spans/`, 99 kB is `signatures/` and 83 kB is the five archived policy sets. That
+   is the merged bundle of all five; **one node's own part is roughly a fifth of it, about 210 kB
+   per session**. 200 sessions is therefore some 40 MB of a 1 Gi claim, and a generation and its
+   ledger record are kilobytes. Measured over a merged local run rather than on the stand, where the
+   figures are the same code over the same documents; SUP-1384 confirms it from a deployment.
 2. **Everything on the claim is sealed.** The platform delivers a Secret only into the TEE; a
    volume is outside it and a host operator can read and rewrite it. The pack's unsigned
    `credentials` sibling therefore gains `stateKey`, 32 random bytes the officer's tooling

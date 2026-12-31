@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
 import type { Provenance, SignedRecord } from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import type { NodeReceiptSpan } from '../receipts/receipts.port.js';
@@ -43,11 +43,12 @@ import { SigningKeyService } from './signing-key.service.js';
  *   and what `verify` step 5a walks.
  */
 @Injectable()
-export class LedgerService implements OnModuleInit {
+export class LedgerService {
   readonly #log = new Logger(LedgerService.name);
   #recorder: ReceiptRecorder | null = null;
   #receipts: TracerReceipts | null = null;
   #provenance: Provenance | null = null;
+  #opened: Promise<void> | null = null;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -55,7 +56,14 @@ export class LedgerService implements OnModuleInit {
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
   ) {}
 
-  async onModuleInit(): Promise<void> {
+  /** Open the ledger store. Idempotent, for the reason `SigningKeyService.ensure` is. */
+  async ensure(): Promise<void> {
+    this.#opened ??= this.#open();
+    await this.#opened;
+  }
+
+  async #open(): Promise<void> {
+    await this.keys.ensure();
     const { stateDirectory } = this.config;
     if (!this.keys.durable || stateDirectory === null) return;
 

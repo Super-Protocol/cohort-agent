@@ -1,6 +1,6 @@
 import type { webcrypto } from 'node:crypto';
 
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CompactSign, calculateJwkThumbprint, exportJWK, importJWK, type JWK } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -29,15 +29,31 @@ import { SealedState } from './sealed-state.js';
  * officer deliberately kept that out of band (§7.4).
  */
 @Injectable()
-export class SigningKeyService implements OnModuleInit {
+export class SigningKeyService {
   readonly #log = new Logger(SigningKeyService.name);
   #key: SigningKey | null = null;
   #retired: RetiredSigningKey[] = [];
   #rotation = 0;
+  #opened: Promise<void> | null = null;
 
   constructor(@Inject(NODE_CONFIG) private readonly config: NodeConfig) {}
 
-  async onModuleInit(): Promise<void> {
+  /**
+   * Load the signing key, or generate it on a first start. Idempotent.
+   *
+   * A memoised promise rather than an `onModuleInit`, and deliberately so: three
+   * services need the key to exist before they run — this one's own start, the
+   * ledger's and the state's — and Nest's module-init hooks are not ordered by
+   * the dependency graph in a way that is safe to rely on across a `@Global()`
+   * module. Every caller awaits this and the work happens once, whoever got there
+   * first.
+   */
+  async ensure(): Promise<void> {
+    this.#opened ??= this.#open();
+    await this.#opened;
+  }
+
+  async #open(): Promise<void> {
     const sealed = this.sealed;
     if (sealed === null) return;
 

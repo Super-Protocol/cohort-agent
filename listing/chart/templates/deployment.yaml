@@ -126,7 +126,14 @@ spec:
             - name: COHORT_POLICY_DIR
               value: /etc/cohort/policies
             - name: COHORT_RECEIPTS_DIR
-              value: /var/lib/cohort/receipts
+              value: {{ printf "%s/receipts" .Values.state.mountPath | quote }}
+            # Where the applied generations, the sealed signing key and the
+            # published ledger live (ADR-010 §3.1). A mount point the chart
+            # renders and not a trust decision: *whether* this deployment applies
+            # anything at all is the officer-signed trust section's to say, and a
+            # node whose pack authorizes no change writes nothing here.
+            - name: COHORT_STATE_DIR
+              value: {{ .Values.state.mountPath | quote }}
             # Where the records server answers, inside this Pod. The same value in
             # every deployment: which dataset it serves is the pack's `datasetId`,
             # and a deployment with no pointer answers "no dataset" (SUP-1248).
@@ -185,8 +192,8 @@ spec:
               mountPath: /etc/cohort/guardrails
               readOnly: true
             {{- end }}
-            - name: receipts
-              mountPath: /var/lib/cohort/receipts
+            - name: state
+              mountPath: {{ .Values.state.mountPath | quote }}
           resources:
             {{- toYaml .Values.resources.node | nindent 12 }}
         - name: records-mcp
@@ -383,9 +390,9 @@ spec:
           secret:
             secretName: {{ include "cohort-agent.guardrailsSecretName" . }}
         {{- end }}
-        - name: receipts
-          emptyDir:
-            sizeLimit: {{ .Values.receipts.sizeLimit }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ include "cohort-agent.stateClaimName" . }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

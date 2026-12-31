@@ -144,7 +144,7 @@ export async function verifyBundle(bundleDir: string, params: VerifyParams): Pro
     sessionId: bundle.manifest.sessionId,
   });
 
-  await checkCedar({ bundle, step: recorder('cedar'), names: displayNames, receipts, trusts });
+  await checkCedar({ bundle, step: recorder('cedar'), names: displayNames, receipts, trusts, documents, anchor });
   await checkPassports({ bundle, step: recorder('passports'), names: displayNames, receipts, documents, window });
   checkMessages({ bundle, step: recorder('messages'), names: displayNames, receipts });
   checkPsi({ bundle, step: recorder('psi'), names: displayNames, receipts });

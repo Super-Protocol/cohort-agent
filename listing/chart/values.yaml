@@ -163,10 +163,30 @@ resources:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { cpu: 250m, memory: 512Mi }
 
-# The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
-# published, not kept, and a node that restarts starts a new session anyway.
-receipts:
-  sizeLimit: 512Mi
+# The node's applied state and its receipt store, on one PersistentVolumeClaim
+# (ADR-010 §3.1).
+#
+# The receipts moved onto it from an emptyDir, because a change receipt that did
+# not survive the restart after it would be a receipt of nothing. What the claim
+# survives is a Pod restart, a reschedule inside the confidential VM, and
+# `unpublish -> reconfigure -> publish`. What it does **not** survive is a listing
+# version move — a new deployment is a new namespace and a new, empty claim — or a
+# boot of the confidential VM, whose state disk sp-vm wipes and re-encrypts with a
+# random key on every boot. Durability across those two is the officer's export and
+# the published ledger, which peers observed.
+#
+# The size cannot be changed after creation: a PVC whose `requests.storage` moves
+# fails the apply. So this is permanent for the listing version, and the listing's
+# `resources.min.storage` stays at least twice it so the claim binds.
+state:
+  size: 1Gi
+  # Empty means the cluster default, which on both recording clouds is
+  # `local-path` and is the only class the platform ships (ADR-010 Q18). Named
+  # here rather than hard-coded so a cloud with a durable class can be given one
+  # without a chart change.
+  storageClassName: ""
+  # Where the claim is mounted in every container that reads it.
+  mountPath: /var/lib/cohort/state
 
 podAnnotations: {}
 nodeSelector: {}

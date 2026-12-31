@@ -194,24 +194,23 @@ export class SealedState {
   }
 
   /**
-   * Move a directory of the state aside, under `superseded/<timestamp>/`.
+   * Move one sealed document to another path, re-sealing it there.
    *
-   * The out-of-band officer's emergency path and the only thing that takes an
-   * applied chain out of force (§3.4). It is a move and never a delete: a chain
-   * the officer superseded is still what the node ran, and a reader of the volume
-   * should be able to find it.
+   * Re-sealed and not renamed, and that is the price of binding the path into the
+   * additional authenticated data: an envelope carries the slot it belongs to, so
+   * moving it is writing a new one. Paying it here is what keeps a superseded
+   * chain **readable** — a chain the officer re-anchored is still what the node
+   * ran, and a volume that kept it as bytes nobody can open would be keeping
+   * nothing (§3.4).
+   *
+   * The generation does not change, because what moved is where the document is
+   * filed and not which generation it is.
    */
-  async supersede(relativeDirectory: string, stamp: string): Promise<string | undefined> {
-    const from = this.#resolve(relativeDirectory);
-    const to = this.#resolve(join('superseded', stamp, relativeDirectory));
-    try {
-      await mkdir(dirname(to), { recursive: true });
-      await rename(from, to);
-      return join('superseded', stamp, relativeDirectory);
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw cause;
-    }
+  async reseal(from: string, to: string, generation: number): Promise<void> {
+    const value = await this.get<unknown>(from, generation);
+    if (value === undefined) return;
+    await this.put(to, generation, value);
+    await rm(this.#resolve(from), { force: true });
   }
 
   /** Remove a directory of the state. Used by the suites and by nothing on the request path. */

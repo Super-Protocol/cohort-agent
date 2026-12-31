@@ -83,6 +83,13 @@ export class OrganizationStateService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // The signing key and the ledger first, explicitly, rather than through
+    // Nest's hook order: three services need each other's start-up to have
+    // happened and the container does not order `@Global()` providers by their
+    // dependency graph. Both are idempotent.
+    await this.keys.ensure();
+    await this.ledger.ensure();
+
     const { organization, policyDirectory, officer } = this.config;
     // The anchor, loaded exactly as a node has always loaded it: a node refuses
     // to start on a missing or invalid officer signature, on a file manifest that
@@ -244,6 +251,10 @@ export class OrganizationStateService implements OnModuleInit {
     }
 
     this.#records.push(signed);
+    // The sentence this generation is, so the change history can say what moved
+    // between it and the one before it. Kept here as well as on a load, because a
+    // generation applied in this process is never re-read off the volume.
+    this.#slotsByGeneration.set(generation, [...args.slots]);
     if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
     this.#inForce = {
       generation,
@@ -351,7 +362,7 @@ export class OrganizationStateService implements OnModuleInit {
       this.#log.warn(
         `the pack this deployment was mounted with is not the one generation 0 on the state volume was built from; archiving the applied chain and re-anchoring`,
       );
-      await sealed.supersede(`${STATE_VERSION}/applied`, new Date().toISOString().replace(/[:.]/g, '-'));
+      await this.#archive(sealed, generations);
       await this.#bootstrap(sealed, anchor, 'pack.superseded');
       return;
     }
@@ -381,6 +392,23 @@ export class OrganizationStateService implements OnModuleInit {
     this.#log.log(
       `loaded generation ${inForce.generation} of ${this.config.organization} from the state volume (${inForce.set.hash}, signed by ${inForce.set.signerKid})`,
     );
+  }
+
+  /**
+   * Move a chain the officer superseded under `superseded/<timestamp>/`.
+   *
+   * A move and never a delete: it is still what the node ran, and the one path
+   * that takes applied state out of force should leave it where somebody can
+   * read it. Each generation is re-sealed under its new path, because the
+   * envelope's additional authenticated data binds the path — see
+   * `SealedState.reseal`.
+   */
+  async #archive(sealed: SealedState, generations: readonly number[]): Promise<void> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    for (const generation of generations) {
+      await sealed.reseal(appliedPath(generation), `superseded/${stamp}/${generation}.json`, generation);
+    }
+    this.#log.warn(`the applied chain of ${this.config.organization} was archived under superseded/${stamp}`);
   }
 
   /** Whether this start found applied state. `console.initialised` reports it. */

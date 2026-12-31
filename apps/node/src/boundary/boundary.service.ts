@@ -104,7 +104,7 @@ export class BoundaryService implements OnModuleInit {
    * set that may never have been a directory at all.
    */
   async #record(set: PolicySet, generation: number): Promise<void> {
-    await this.bundle.recordPolicySet(set);
+    await this.bundle.recordPolicySet(set, generation);
     await this.bundle.recordProvenance(this.state.records);
 
     this.receipts.emit({
