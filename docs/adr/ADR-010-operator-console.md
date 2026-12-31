@@ -18,7 +18,9 @@ implementation does not do, or did not say something it does. Amended a fifth ti
 (SUP-1384, stage 3): §8a's two open items are closed where they were opened — the sidecar reports
 its own library version and the node refuses to start when the pack names another, and §8.4's
 "in every Pod" becomes true with the `0.2.0` listing, the first that can declare a `guardrails`
-image digest.
+image digest. Amended a sixth time the same day, from the migration itself (SUP-1384): §7a records
+what executing §7 decided and found, including the sign-in scope that made §1.5's door unopenable on
+all five deployments.
 
 **What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
 process's** receipts and the store is emptied at start; what survives a restart is
@@ -786,6 +788,51 @@ that choice.
    officer to sign out of band, omits `trust.identityProvider`: the console then shows its
    current read-only behaviour with proposals, exactly as today, and `verify` sees only
    officer-signed sets. Nothing in this record removes a path the recording depends on.
+
+#### 7a. As executed (SUP-1384, 2026-12-31)
+
+The migration above was carried out, and four things in it were decided or found
+rather than planned.
+
+1. **A reconfigure cannot pass the version, so §7 item 3's "delete and create" is
+   literal.** `POST …/deployments` takes `cloudId`, `appName` and `parameters` and
+   no version: a deployment is always created from the listing's **current**
+   version. So the order of the five is forced by which version is current, which
+   is also §7's own order — the honest `0.2.0` was current, Pharma, the Clinic and
+   Laboratories A and B moved; `0.2.0-labc.1` was then made current with
+   `POST …/versions/<id>/publish`, Laboratory C moved, and the honest version was
+   published back. `0.2.0-labc.1` had already been published by the measurement,
+   so **seeding it again left the version alone and rewrote the card anyway**,
+   which is SUP-1328's trap exactly: the current version was read back after the
+   last seed and restored by id, and the card reads `Cohort Agent` at `0.2.0`.
+2. **The sealed chain survives a re-key, if the state key travels with it.** The
+   second re-signing — the one that drops the 0.1.8 digest — went through
+   `unpublish → reconfigure → publish`, which keeps the claim and replaces the pack
+   Secret. Each spec named the organization's existing `credentials.stateKey`; a
+   generated one would have been an envelope the node cannot open and therefore a
+   node that refuses to start. After it, every chain still begins at the
+   generation-0 record written at the first start. §3.1's durability claim is
+   witnessed by that, and by nothing weaker.
+3. **`PersistentVolumeClaim` is not collected into the evidence snapshot.** The
+   platform collects ten kinds here and the claim is not among them, as `Job` is
+   not. What is attested is the Deployment's volume and mount; the claim's size and
+   StorageClass are not. §3.1 said "the claim, its name and its mount are in the Pod
+   spec and therefore in the digest" — the name and the mount are, the object is
+   not, and the difference matters to nothing the record claims, because the sealed
+   state is defended by the envelope and by the published chain and never by the
+   claim's manifest (§3.2, §6).
+4. **§1.5's door was a door nobody could open.** `/auth/login` asked for
+   `scope=openid profile`; `organization-identity` 0.1.2 removes `profile` from the
+   client's scopes so that §3.3 holds, and a scope a client may neither default to
+   nor request is an `invalid_scope` refusal of the whole authorization request —
+   not a sign-in without a name, a console nobody can sign in to. All five answered
+   it. The console asks for `openid` alone now, which costs nothing: the one claim
+   it reads about a person is `preferred_username`, mapped at the client level for
+   this reason. The committed e2e realm was a 0.1.1 export and still carried
+   `profile`, which is why the suite passed while the product could not sign in; it
+   now carries 0.1.2's two changes and fails on the old scope. The fix is a
+   dashboard image and therefore listing `0.2.1`, re-measured, with a second pass
+   of the five redeploys — the acceptance of "sign in as each role" belongs to it.
 
 ### 8. NeMo Guardrails inside the perimeter
 
