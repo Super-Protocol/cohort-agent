@@ -11,7 +11,6 @@ import {
 import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
-import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
@@ -71,7 +70,6 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
-    @Inject(BoundaryService) private readonly boundary: BoundaryService,
   ) {}
 
   /**
@@ -221,6 +219,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       return { organization: peerOrganization, stage: 'handshake', decision };
     }
 
+    const ownPolicyHash = this.#requesterPolicyHash(decision, peerOrganization);
+    if (ownPolicyHash === undefined) {
+      return { organization: peerOrganization, stage: 'handshake', decision };
+    }
+
     const session = admittedSessionOf({
       decision,
       proposal,
@@ -235,7 +238,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // apply can land between the evaluation and here, and a session carrying the
       // new hash for a decision taken under the old one would let the gateway pass
       // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
-      policyHash: this.#requesterPolicyHash(decision),
+      policyHash: ownPolicyHash,
     });
 
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
@@ -483,6 +486,8 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization}: the chain presented for this exchange is no longer held`);
       return null;
     }
+    const ownPolicyHash = this.#requesterPolicyHash(decision, organization);
+    if (ownPolicyHash === undefined) return null;
 
     const admitted = admittedSessionOf({
       decision,
@@ -494,7 +499,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // apply can land between the evaluation and here, and a session carrying the
       // new hash for a decision taken under the old one would let the gateway pass
       // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
-      policyHash: this.#requesterPolicyHash(decision),
+      policyHash: ownPolicyHash,
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
@@ -591,6 +596,8 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
       return;
     }
+    const ownPolicyHash = this.#requesterPolicyHash(decision, organization);
+    if (ownPolicyHash === undefined) return;
 
     const outbound = admittedSessionOf({
       decision,
@@ -602,7 +609,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // apply can land between the evaluation and here, and a session carrying the
       // new hash for a decision taken under the old one would let the gateway pass
       // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
-      policyHash: this.#requesterPolicyHash(decision),
+      policyHash: ownPolicyHash,
     });
     const draft: DraftCohortResult = {
       messageType: 'CohortResult',
@@ -741,17 +748,28 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
   /**
    * The meaning hash this node's own engine evaluated an exchange under
-   * (ADR-010 §4.2).
+   * (ADR-010 §4.2), or `undefined`.
    *
-   * Falls back to the hash in force for an exchange the handshake service does not
-   * hold — one this node did not initiate. Every session this driver builds is
-   * built in the lines after the handshake that produced it, so the entry is the
-   * one just written; the fallback is the value a session built a moment after the
-   * evaluation would carry anyway, and the chain and this hash now live in one
-   * entry so they cannot go missing separately.
+   * **No fallback**, and that is the decision. The key is `decision.exchangeHash`,
+   * which is a value the *responder* echoed back and which nothing compares with
+   * the digest this node computed; falling back to the hash in force would mean a
+   * peer that echoed any other well-formed digest got a session whose boundary can
+   * never have changed, and the egress rule this exists for could never refuse a
+   * thing. A miss is therefore a session this node will not build — the same
+   * direction `presentedChain` already fails in, which is keyed on the same entry.
+   *
+   * Reachable in normal running only for an exchange this node did not initiate,
+   * and every session this driver builds is built in the lines after the handshake
+   * that produced it.
    */
-  #requesterPolicyHash(decision: HandshakeDecision): string {
-    return this.handshake.requesterPolicyHash(decision.exchangeHash) ?? this.boundary.policyHash;
+  #requesterPolicyHash(decision: HandshakeDecision, organization: string): string | undefined {
+    const own = this.handshake.requesterPolicyHash(decision.exchangeHash);
+    if (own === undefined) {
+      this.#logger.warn(
+        `${organization}: no boundary of this node's own is held for the exchange its answer names, so no session is opened on it`,
+      );
+    }
+    return own;
   }
 
   /**
