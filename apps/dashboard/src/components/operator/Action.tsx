@@ -106,6 +106,7 @@ export function RoleNote({ note, role, className }: { note: string; role: Role; 
  */
 export function Confirm({
   title,
+  impact,
   note,
   confirm,
   confirmNote,
@@ -115,6 +116,14 @@ export function Confirm({
   className,
 }: {
   title: string;
+  /**
+   * What the action closes, counted by the node, and the first thing read.
+   *
+   * Optional because not every confirmation closes something; where it does —
+   * a revoke drops that peer's agreements and stops the runs under them — the
+   * number belongs above the explanation rather than inside it.
+   */
+  impact?: string;
   note: string;
   confirm: string;
   /** Who signs what the button does. See {@link SigningNote}. */
@@ -128,6 +137,7 @@ export function Confirm({
   return (
     <section aria-label={title} className={cn('rounded-xl border border-primary-border bg-surface-1 p-5', className)}>
       <h2 className="text-base font-semibold">{title}</h2>
+      {impact === undefined ? null : <p className="mt-2 max-w-[84ch] text-base leading-relaxed">{impact}</p>}
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{note}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Action tone="signing" disabled={busy} aria-busy={busy || undefined}>

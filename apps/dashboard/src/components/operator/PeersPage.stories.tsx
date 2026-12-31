@@ -10,6 +10,8 @@ import {
   unpinnedPeer,
   viewer,
 } from '../../fixtures/operator';
+import { closesLine } from '../../lib/operator';
+import { fill } from '../../lib/product/compose';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { PeersPage } from './PeersPage';
@@ -172,7 +174,30 @@ export const Revoking: Story = {
     </Stage>
   ),
   play: async ({ canvas }) => {
+    /* What it closes, counted, above what it means. */
+    await expect(
+      canvas.getByText(
+        closesLine(approvedPeers[1]?.open, operator.peers.revokeCloses, operator.peers.revokeClosesNothing, {
+          name: approvedPeers[1]?.name ?? '',
+        }),
+      ),
+    ).toBeInTheDocument();
     await expect(canvas.getByText(operator.peers.revokeNote)).toBeInTheDocument();
+  },
+};
+
+/** Revoking a peer with nothing open: the count of none is a sentence. */
+export const RevokingQuiet: Story = {
+  args: { stage: 'revoking', revoking: approvedPeers[2] },
+  render: (args) => (
+    <Stage>
+      <PeersPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(fill(operator.peers.revokeClosesNothing, { name: approvedPeers[2]?.name ?? '' })),
+    ).toBeInTheDocument();
   },
 };
 

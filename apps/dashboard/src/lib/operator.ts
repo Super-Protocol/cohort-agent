@@ -19,6 +19,8 @@
  * control SUP-1344 removed, re-introduced with a role on it.
  */
 
+import { operator } from '@/copy/operator';
+import { fill } from '@/lib/product/compose';
 import { CHECK_ORDER, type CheckState } from '@/lib/room';
 
 export type Role = 'officer' | 'operator' | 'viewer';
@@ -162,6 +164,48 @@ export interface CedarLine {
  * draw one. `hashNext` is therefore optional and absent exactly when
  * `validation` failed.
  */
+/**
+ * What a change would close, counted by the node.
+ *
+ * Applying a boundary is not "a sentence changes": every agreement made under
+ * the set running now is closed and every run under one stops (ADR-010 §4.2).
+ * The node counts both — `wouldClose` on the preview, `open` on an approved peer
+ * (ADR-010 appendix, #88) — so the screen can say the number before the officer
+ * acts rather than the shape of the consequence afterwards.
+ */
+export interface Closes {
+  agreements: number;
+  sessions: number;
+}
+
+/**
+ * The consequence of applying or revoking, as one sentence with the counts in it.
+ *
+ * In `lib` with a test rather than inline in a component, because the sentence
+ * has three forms — none, one, many — in two places, and a count that reads as
+ * `0 open agreements` is a reader doing arithmetic on a confirmation screen.
+ */
+export function closesLine(
+  closes: Closes | undefined,
+  template: string,
+  none: string,
+  values: Record<string, string> = {},
+): string {
+  if (closes === undefined || (closes.agreements === 0 && closes.sessions === 0)) return fill(none, values);
+  return fill(template, {
+    ...values,
+    agreements: countOf(closes.agreements, operator.counts.agreements),
+    sessions: countOf(closes.sessions, operator.counts.sessions),
+  });
+}
+
+/** `2 open agreements`, `1 open agreement`, `no open agreement`. */
+export function countOf(count: number, forms: { none: string; one: string; many: string }): string {
+  if (count === 0) return forms.none;
+  if (count === 1) return forms.one;
+  return forms.many.replace('{n}', String(count));
+}
+
 export interface BoundaryPreview {
   lines: readonly CedarLine[];
   /** The hash this node is running now. */
@@ -172,6 +216,8 @@ export interface BoundaryPreview {
   validation: 'ok' | 'failed';
   /** The validator's own message, rendered verbatim where it failed. */
   validationMessage?: string;
+  /** What applying this set would close, counted by the node (ADR-010 appendix). */
+  wouldClose?: Closes;
 }
 
 /**
@@ -267,6 +313,8 @@ export interface ApprovedPeer {
   approvedWhen: string;
   /** The `peers.applied` span id this approval was written by. */
   receiptSpanId?: string;
+  /** What is open with this peer right now — what a revoke would close. */
+  open?: Closes;
 }
 
 /**
@@ -336,4 +384,28 @@ export interface OrganizationState {
   retiredKeys: readonly { kid: string; retired: string }[];
   /** The newest generation on the state claim. */
   generation: number;
+}
+
+/**
+ * One row of the standards table: what this node is running of that standard.
+ *
+ * `GET /internal/console/facts` (ADR-010 §9) serves one entry per standard id
+ * with the library version, the identifier and the hash it is present as here,
+ * and `null` where there is none — a deployment whose pack names no model has no
+ * guardrails. The screen draws `null` as "not in this deployment" rather than
+ * filling in a default: a standards table listing a library this Pod does not
+ * contain would be marketing on an evidence screen.
+ *
+ * Nothing in this type is a sentence. The words are `operator.standards` — the
+ * same ones the chip carries, so a standard cannot be in the table and missing
+ * from the chips — and the values are the node's.
+ */
+export interface StandardFact {
+  id: keyof typeof operator.standards;
+  /** Version, identifier, hash — in the order the row reads them out. */
+  facts: readonly string[] | null;
+  /** Where that standard acts, when this deployment serves the page. */
+  href?: string;
+  /** That page's nav key, so the link is named after the screen, not the standard. */
+  where?: keyof typeof operator.nav;
 }

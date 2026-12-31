@@ -283,6 +283,16 @@ export const operator = {
       peersNote:
         'Every peer compares this hash against its own set at its next handshake, and no earlier. Nothing is pushed to anybody.',
       closes: 'What this closes',
+      /**
+       * The consequence with the node's own numbers, and the first line of the
+       * block (CEO review of the concept, 2026-12-31).
+       *
+       * `wouldClose` comes back from the preview the officer is looking at
+       * (ADR-010 appendix), so this is countable before anything is applied —
+       * and the version with nothing open is a sentence rather than two zeroes.
+       */
+      closesCounted: 'Applying closes {agreements} and stops {sessions}. Each gets a receipt saying why.',
+      closesNothing: 'Nothing is open with any peer right now, so applying closes nothing.',
       closesNote:
         'Anything already agreed under the set running now is closed when this is applied, and the peer re-handshakes under the new one. A run in flight stops and says why in its own receipt.',
       recordedAs: 'Recorded as',
@@ -459,6 +469,8 @@ export const operator = {
     revokeTitle: 'Revoke {name}',
     revokeNote:
       'The next handshake stops at the third check. Anything already agreed with this peer is closed when the revocation is applied, and it learns why by re-handshaking.',
+    revokeCloses: 'Revoking closes {agreements} with {name} and stops {sessions}. Each gets a receipt saying why.',
+    revokeClosesNothing: 'Nothing is open with {name} right now.',
     revokeConfirm: 'Revoke',
     revokeConfirmNote: 'Your node signs and records it.',
     revokeCancel: 'Keep the approval',
@@ -673,6 +685,63 @@ export const operator = {
     a2a: { label: 'A2A', what: 'A2A — the agent-to-agent protocol every envelope crosses on' },
     spiffe: { label: 'SPIFFE', what: 'SPIFFE — the workload identity each agent acts under' },
     guardrails: { label: 'NeMo Guardrails', what: 'NeMo Guardrails — the rails around the local agent’s model calls' },
+  },
+
+  /**
+   * The page a person lands on, and the one canonical place the standards live.
+   *
+   * Denis asked (2026-12-31) that the standards this product is built on be
+   * visible; the CTO fixed the shape — one table, plus the chip where each
+   * standard acts, and nothing else. The chips are the sightings and this table
+   * is the explanation: a reader who meets `Cedar` beside the rule and wants to
+   * know what that means has one place to go, one click away in the nav.
+   */
+  overview: {
+    title: 'This deployment',
+    lede: 'What this node is running, under which rule, and who may ask it anything.',
+    generation: 'Boundary in force',
+    peers: 'Peers approved',
+    sessions: 'Sessions recorded',
+    evidence: 'Evidence digest',
+    standardsTitle: 'Standards in this node',
+    standardsLede:
+      'Every row is a fact this node serves about itself, not a claim of this screen. Each links to where that standard does its work.',
+    columns: {
+      standard: 'Standard',
+      what: 'What it does here',
+      fact: 'In this node',
+      where: 'Where it acts',
+    },
+    /** Where the node serves no fact. Never a default, never a dash alone. */
+    unavailable: 'Not in this deployment',
+    unavailableNote: 'The node serves no fact for it, so this screen shows none.',
+  },
+
+  /**
+   * Counted words for the consequence sentences.
+   *
+   * `2 open agreements` and `no open agreement` are both written out, because a
+   * `0` on a confirmation screen is a reader doing arithmetic at the moment they
+   * are deciding something (`closesLine`).
+   */
+  counts: {
+    agreements: { none: 'no open agreement', one: '1 open agreement', many: '{n} open agreements' },
+    sessions: { none: 'no run in flight', one: '1 running session', many: '{n} running sessions' },
+  },
+
+  /**
+   * While the node is answering.
+   *
+   * Never a spinner on its own: a spinner is a screen that could equally be
+   * broken, and the whole claim of this product is that every value on it came
+   * from somewhere. The pane says what it is waiting for and reserves the shape
+   * of what is coming, so the page does not jump when the answer arrives.
+   */
+  loading: {
+    boundary: 'Reading the boundary this node is running',
+    facts: 'Asking the node what it is running',
+    peers: 'Reading the approvals this node is running',
+    note: 'The console holds no copy of any of this. Every value on these screens comes from the node.',
   },
 
   /** Where something happens that is deliberately not on this screen. */

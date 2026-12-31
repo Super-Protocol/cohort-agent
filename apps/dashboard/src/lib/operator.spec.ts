@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type Capability,
   checksOfEvidence,
+  closesLine,
   type Identity,
   may,
   type PeerEvidence,
@@ -135,5 +136,56 @@ describe('stepping up before the node will sign (ADR-010 §6)', () => {
     const viewer: Identity = { ...officer, role: 'viewer', authenticatedMinutesAgo: 90 };
     expect(stepUpNeeded(viewer, 'boundary.apply')).toBe(false);
     expect(may(viewer.role, 'boundary.apply')).toBe(false);
+  });
+});
+
+/**
+ * The consequence sentence, which is the first thing on every confirmation.
+ *
+ * ADR-010 §4.2 is what makes it worth counting: applying closes the agreements
+ * made under the set running now and stops the runs under them. The node counts
+ * both (`wouldClose`, `open`); this is the sentence those numbers become, and
+ * the none-form is a sentence too — a `0` on a confirmation screen is a reader
+ * doing arithmetic at the moment they are deciding something.
+ */
+describe('what a change would close, as a sentence', () => {
+  const template = 'Applying closes {agreements} and stops {sessions}.';
+  const none = 'Nothing is open with any peer right now.';
+
+  it('counts both, in the plural', () => {
+    expect(closesLine({ agreements: 2, sessions: 1 }, template, none)).toBe(
+      'Applying closes 2 open agreements and stops 1 running session.',
+    );
+  });
+
+  it('writes one of each in the singular', () => {
+    expect(closesLine({ agreements: 1, sessions: 1 }, template, none)).toBe(
+      'Applying closes 1 open agreement and stops 1 running session.',
+    );
+  });
+
+  it('keeps the sentence when one half is empty', () => {
+    expect(closesLine({ agreements: 3, sessions: 0 }, template, none)).toBe(
+      'Applying closes 3 open agreements and stops no run in flight.',
+    );
+  });
+
+  it('says the none-sentence when nothing is open, and when the node did not say', () => {
+    expect(closesLine({ agreements: 0, sessions: 0 }, template, none)).toBe(none);
+    expect(closesLine(undefined, template, none)).toBe(none);
+  });
+
+  it('fills the values the caller passes, in both forms', () => {
+    expect(
+      closesLine(
+        { agreements: 1, sessions: 0 },
+        'Revoking closes {agreements} with {name}.',
+        'Nothing is open with {name}.',
+        { name: 'Lab A' },
+      ),
+    ).toBe('Revoking closes 1 open agreement with Lab A.');
+    expect(closesLine(undefined, 'x {name}', 'Nothing is open with {name}.', { name: 'Lab A' })).toBe(
+      'Nothing is open with Lab A.',
+    );
   });
 });

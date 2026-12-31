@@ -567,8 +567,8 @@ The logic, and it is tested rather than reviewed:
   untouched and the filmed screens are the filmed screens. SUP-1391 does the OIDC half.
 - **It does not compile Cedar or compute a hash in the browser.** Both are the node's (§2.2). The
   screen marks the difference between two texts the node served, which is presentation.
-- **It does not redraw the Overview.** The standards table and the contextual chips are SUP-1387's,
-  and a second design of the same page would make that review about the wrong thing.
+- **It does not redraw the Overview.** The standards table came in afterwards, from SUP-1377 — see
+  *The three SUP-1377 added* below — and the endpoint behind it is SUP-1387's.
 - **It does not design four-eyes approval.** ADR-010 Q20 defers it past stage 2.
 - **No new tokens.** Every surface here is composed from the set `globals.css` already has; the
   contrast gate still reports 130 pairs passing, and there was no colour to add that would not have
@@ -615,3 +615,69 @@ view, which ship today and are filmed; the Overview table is SUP-1387's. `Standa
 eight names so that issue reuses the one definition rather than drawing a second. The chip asserts
 nothing the node did: it names the protocol the element beside it is *implemented with*, which is
 why it never sits on an outcome, a verdict or a receipt's seal.
+
+
+## The three SUP-1377 added
+
+SUP-1377 and SUP-1389 turned out to be one deliverable designed twice, in parallel, on two
+branches. The CTO merged #87 and made it the design of record; these three were in SUP-1377's own
+statement of work, were deferred there to "stage 2", and are drawn here on top of #87's components
+rather than beside them.
+
+### 1. Overview → "Standards in this node"
+
+Denis asked (2026-12-31) that the standards this product is built on be visible, "but reasonably",
+and the CTO fixed what reasonably means: one canonical place and a chip where each standard acts.
+The chips landed in #87; this is the canonical place, and the two share one definition — the row
+and the chip both read `operator.standards[id]`, so a standard cannot be in the table and missing
+from the chips.
+
+A row says what the standard does **here**, what this node is running of it, and where it acts:
+
+| Column | Where it comes from |
+|---|---|
+| Standard | `operator.standards[id].label` — the same word the chip shows |
+| What it does here | `operator.standards[id].what` — the same sentence the chip carries for a screen reader |
+| In this node | the node: library version, identifier, hash (`GET /internal/console/facts`, ADR-010 §9) |
+| Where it acts | a link **named after the screen**, because the standard's name is already the row's first column |
+
+**`null` is drawn as `null`.** A deployment whose pack names no model has no guardrails, and that
+row says "not in this deployment" and shows no version. A standards table that listed a library
+this Pod does not contain would be marketing on an evidence screen, which is the one kind of screen
+this product cannot afford to put one on. The `NoModel` story is that case, and it is the row that
+makes the other seven worth reading.
+
+SUP-1387 builds the endpoint against `StandardFact` and reuses this page.
+
+### 2. The consequence, counted, first
+
+Applying a boundary is not "a sentence changes": every agreement made under the set running now is
+closed and every run under one stops (ADR-010 §4.2). On the frames that fact sat third, in grey,
+and uncounted. It is now the first line of the review panel, in the reading colour, with the node's
+own numbers:
+
+> Applying closes 2 open agreements and stops 1 running session. Each gets a receipt saying why.
+
+The counts are the node's — `wouldClose` on the preview, `open` on an approved peer (ADR-010
+appendix, #88) — so they are knowable before anything is applied. The same sentence is the first
+line of the revoke confirmation, with the peer's name in it.
+
+**A count of none is a sentence too**: *nothing is open with any peer right now, so applying closes
+nothing*. Two zeroes on a confirmation screen are a reader doing arithmetic at the moment they are
+deciding something. `closesLine` is in `lib/operator.ts` with its own test, because the sentence
+has three forms in two places and that is exactly the kind of thing that drifts apart in two
+components.
+
+### 3. Loading
+
+A pane waiting for the node says **what it is waiting for** — *Reading the boundary this node is
+running* — because a spinner on its own is a screen that could equally be broken, and the whole
+claim of this product is that every value on it came from somewhere.
+
+The bars do not fill. Nothing here knows how long the node will take, and a progress bar that is
+not progress is a small lie told every time the screen is opened; they breathe at `--motion-breath`,
+the rate the agent thinks at, and `prefers-reduced-motion` stops them dead. What they do carry is
+the shape of what is coming, so the page does not jump when it arrives.
+
+One new motion utility in `globals.css`, no new colour token: the contrast gate still reports 130
+pairs passing.
