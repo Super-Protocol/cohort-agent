@@ -157,6 +157,12 @@ on the network.
 
 ## The identity component
 
+Designed against the SUP-1375 draft of ADR-010 (#83, closed). The record merged
+as `docs/adr/ADR-010-operator-console.md` (`ab13be3`) runs Keycloak as a separate
+deployment and configures the provider in the signed pack instead; the
+"ADR-010 item N" citations in this chart are the draft's numbering. Which design
+holds is open on SUP-1390.
+
 Every deployment ships its own identity provider, **fixed on** for the reason
 the board is: a component some deployments of a version run and others do not
 gives the version two evidence digests (ADR-007 item 6). An organization with an
@@ -213,7 +219,7 @@ one the database on the claim has never heard of.
 | Discovery | `<issuer>/.well-known/openid-configuration`; also answers over the Service, with every URL in it on the public issuer |
 | Signing | RS256, Keycloak's realm key; select by `kid` |
 | Roles | `realm_access.roles` ⊆ `["viewer", "operator", "officer"]`, composites **already expanded**: an officer's token lists all three, an operator's two, a viewer's one. Nothing else is ever in it — the client is not full-scope and maps exactly these three |
-| Access-token claims | `iss aud azp sub sid jti iat exp auth_time typ acr scope preferred_username realm_access` — and **no** `email`, `name` or `resource_access`. The token is archived in the published receipt bundle (ADR-010 item 4), so it carries nothing personal beyond the username |
+| Access-token claims | `iss aud azp sub sid jti iat exp auth_time typ acr scope preferred_username realm_access` — and **no** `email`, `name` or `resource_access`. Keycloak's admin roles stay out of a bearer token the node never needs them in; e-mail and name stay out by data minimisation, which is open against `docs/adr/ADR-010-operator-console.md` §3.3 (raised on SUP-1390) |
 | ID token | adds `email` and `name`, for the dashboard to show; never sent to the node |
 | Client | `cohort-console`, confidential, Authorization Code with **PKCE S256 required** (a request without `code_challenge` is refused), no implicit, no password grant, no service account |
 | Client credentials in the dashboard | Secret `…-oidc` mounted whole at `/etc/cohort/oidc` (`COHORT_OIDC_DIR`): files `client-id`, `client-secret`, `session-key` (64 hex characters, for the encrypted session cookie) |

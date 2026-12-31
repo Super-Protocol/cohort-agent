@@ -190,6 +190,28 @@ for name in clinic lab-a tls dashboard tag-render; do
   fi
 done
 
+note "the access token carries the username and the three roles"
+# The bearer token the node is handed carries no Keycloak admin roles and
+# nothing personal beyond the username (see `realm.py`). Read from the rendered
+# realm document: not full-scope, exactly viewer / operator / officer,
+# no profile or e-mail scope, no mapper writing anything else into the access
+# token. Without these the first officer's token carried their e-mail and
+# nineteen realm-management roles. See `realm.py`.
+if output=$(python3 "$here/realm.py" < "$out/clinic.yaml" 2>&1); then
+  pass "$output"
+else
+  fail "the realm document lets more than the username and the roles into the access token"
+  printf '%s\n' "$output" | sed 's/^/        /'
+fi
+# And the check catches the thing it exists for: the same render with the client
+# made full-scope again is refused.
+if sed 's/\\"fullScopeAllowed\\": false/\\"fullScopeAllowed\\": true/' "$out/clinic.yaml" \
+    | python3 "$here/realm.py" > /dev/null 2>&1; then
+  fail "realm.py accepted a full-scope cohort-console"
+else
+  pass "a full-scope cohort-console is refused"
+fi
+
 note "the realm and the bootstrap script are the same in every deployment"
 # The analyst chart's 0.5.3 lesson (ADR-010 item 1): the realm document and the
 # script the bootstrap Job runs are a ConfigMap attested in full, so they may not

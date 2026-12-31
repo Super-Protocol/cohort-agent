@@ -36,9 +36,7 @@
         "description": "Everything a viewer may do, and runs sessions, binds data sources and edits the agent settings that are not trust.",
         "composite": true,
         "composites": {
-          "realm": [
-            "viewer"
-          ]
+          "realm": ["viewer"]
         }
       },
       {
@@ -46,9 +44,7 @@
         "description": "Everything an operator may do, and changes the boundary, the peers and their approved versions, the model endpoint's trust, the organization's settings and its key. Signs in with a second factor.",
         "composite": true,
         "composites": {
-          "realm": [
-            "operator"
-          ]
+          "realm": ["operator"]
         }
       }
     ]
@@ -76,11 +72,7 @@
         "use.refresh.tokens": "true",
         "backchannel.logout.session.required": "true"
       },
-      "defaultClientScopes": [
-        "acr",
-        "basic",
-        "roles"
-      ],
+      "defaultClientScopes": ["acr", "basic", "roles"],
       "optionalClientScopes": [],
       "protocolMappers": [
         {
@@ -143,11 +135,7 @@
   "scopeMappings": [
     {
       "client": "cohort-console",
-      "roles": [
-        "viewer",
-        "operator",
-        "officer"
-      ]
+      "roles": ["viewer", "operator", "officer"]
     }
   ]
 }

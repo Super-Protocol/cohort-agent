@@ -40,6 +40,10 @@ render without an identity hostname, a seed or a first officer is refused.
 `identity.py` checks that every credential the chart derives or is given is in a
 Secret and nowhere else, and that every Secret reaches its container whole —
 `envFrom` or a volume, never `secretKeyRef` or `items`.
+`realm.py` reads the realm document out of the rendered bootstrap ConfigMap and
+checks that the access token can carry only the audience, the username and the
+roles `viewer`, `operator` and `officer` — never the officer's `realm-management`
+roles, which a full-scope client would copy into every officer's token.
 
 `documents.py` filters a multi-document render by `kind`. It parses no YAML on
 purpose: this job installs Helm and nothing else, and splitting on the document
