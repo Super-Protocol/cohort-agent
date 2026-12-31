@@ -27,7 +27,6 @@ export function clinicConfig(overrides: Partial<NodeConfig> = {}): NodeConfig {
   return {
     trust: null as unknown as TrustStore,
     boundary: pack.trust.boundary,
-    peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
     packDocument: pack,

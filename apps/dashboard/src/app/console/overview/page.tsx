@@ -92,9 +92,17 @@ export default async function ConsoleOverviewPage() {
           organizationName={organizationName ?? identity.provider}
           {...(evidenceDigest === undefined ? {} : { evidenceDigest })}
           active="overview"
+          signOutHref="/auth/logout"
           /* Only the screens this release serves. A nav item with nowhere to go
-             is not drawn, which is the rule SUP-1344 left behind. */
-          hrefs={{ home: '/', boundary: '/console', sessions: '/sessions', receipts: '/receipts' }}
+             is not drawn, which is the rule SUP-1344 left behind. The change
+             history joined them in SUP-1400. */
+          hrefs={{
+            home: '/',
+            boundary: '/console',
+            history: '/console/history',
+            sessions: '/sessions',
+            receipts: '/receipts',
+          }}
         >
           {/* A node that answered and serves nothing for a standard is a table of
               absences, which is a table; a node that did not answer has no table

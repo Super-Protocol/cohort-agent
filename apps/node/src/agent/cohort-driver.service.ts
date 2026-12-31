@@ -190,7 +190,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
   /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
   async open(peerOrganization: string): Promise<OpeningOutcome> {
-    const hostname = this.config.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
+    const hostname = this.config.trust.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
     if (hostname === undefined) {
       return { organization: peerOrganization, stage: 'error', detail: 'not a peer in this organization’s pack' };
     }
@@ -372,7 +372,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // the handshake itself, with this peer's hostname and this exchange's hash on it, which is what
     // the session reports it by.
     const admitted: { peer: PackPeer; decision: HandshakeDecision }[] = [];
-    for (const peer of this.config.peers) {
+    for (const peer of this.config.trust.peers) {
       if (this.#stopped) break;
       // The laboratories are the peers that are not the organization that asked. True of every
       // pack in this demonstration; a deployment whose peers are of more than two kinds wants the
@@ -586,7 +586,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     assessment: CohortAssessment,
     cohort: { count: number; psiResultHash?: string; citing: readonly string[] },
   ): Promise<void> {
-    const organization = this.config.peers.find(
+    const organization = this.config.trust.peers.find(
       (peer) => peer.hostname === trustDomainOf(inbound.peerSpiffeId),
     )?.organization;
     const hostname = trustDomainOf(inbound.peerSpiffeId);

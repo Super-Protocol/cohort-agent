@@ -254,6 +254,39 @@ export interface AttestationRefused {
 
 export type AttestationVerdict = AttestationVerified | AttestationRefused;
 
+/**
+ * What one inspection of a host observed, with nothing applied (ADR-010 §4.4).
+ *
+ * Deliberately **not** an `AttestationVerdict`. A verdict is what a handshake
+ * acts on, and this is what an officer reads before deciding: it can carry a
+ * verified endpoint *and* a digest nobody has approved at the same time, which no
+ * verdict can. Nothing in the handshake path accepts this type, so an inspection
+ * cannot stand in for a verification anywhere.
+ *
+ * `endpoint` is present where the platform's half verified — the pinned leaf, the
+ * evidence bundle, its freshness, its root and its signer binding — whatever the
+ * digest verdict was. `identity` is present where the document served on that same
+ * channel verified too. `refusal` is the step that stopped the inspection, and
+ * `endpoint` beside it says how far it got.
+ */
+export interface InspectedPeer {
+  hostname: string;
+  /** The cloud and build the evidence was checked against: the peer entry's, or the caller's. */
+  cloud: string;
+  cloudBuild: string;
+  /** Whether the trust in force lists this host as a peer at all. */
+  approved: boolean;
+  /** The versions approved for it right now — what `digestApproved` was decided against. */
+  approvedDigests: readonly string[];
+  /** Whether the version it is running is one of them. `false` where nothing verified. */
+  digestApproved: boolean;
+  endpoint?: VerifiedEndpoint;
+  identity?: IdentityDocument;
+  /** `sha256/<base64url>` over the canonical form of the identity document body. */
+  identityHash?: string;
+  refusal?: AttestationRefused;
+}
+
 export function blocked(
   hostname: string,
   stage: AttestationStage,

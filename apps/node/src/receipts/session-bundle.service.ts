@@ -101,6 +101,32 @@ export class SessionBundleService {
   }
 
   /**
+   * The applied trust generation in force, for the digest decisions this session
+   * recorded (ADR-010 §4.4).
+   *
+   * Beside the officer-signed section and never instead of it: generation 0 is
+   * the officer's own document and is what anchors the chain this one carries, so
+   * `verify` reads both and holds the applied section to an unbroken chain back to
+   * the officer's — the same rule step 5a applies to an applied policy set.
+   *
+   * One file per generation, because the bundle is append-only and a session that
+   * saw an apply names two trust generations: a file overwritten in place would
+   * leave half the session's digest decisions uncheckable, and one that kept only
+   * the first would leave the other half.
+   *
+   * Nothing is written on a deployment that applies nothing — such a node has no
+   * generation of its own and the officer's section is the whole of its trust.
+   */
+  async recordAppliedTrust(document: { generation: number; organization: string }): Promise<void> {
+    await this.#attempt('the applied trust', async () => {
+      await this.#putJson(
+        join('trust', `${this.config.organization}.applied-trust-g${document.generation}.json`),
+        document,
+      );
+    });
+  }
+
+  /**
    * This node's own `identity.json`, as the gate publishes it.
    *
    * Written **replaceably**, which is the second exception to the append-only
@@ -371,7 +397,7 @@ export class SessionBundleService {
 
   /** The bundle names a peer by the organization the signed pack gives it, never by a guess. */
   #nameOf(hostname: string): string {
-    return this.config.peers.find((peer) => peer.hostname === hostname)?.organization ?? hostname;
+    return this.config.trust.peers.find((peer) => peer.hostname === hostname)?.organization ?? hostname;
   }
 
   /**

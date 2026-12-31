@@ -72,9 +72,15 @@ const peers = {
       cloud: 'recording-cloud-2',
       cloudBuild: 'api-6d36444',
       approvedDigests: ['a'.repeat(64)],
+      // What a revoke of this peer would close, and which document it came in on
+      // (ADR-010 §4.4).
+      open: { agreements: 0, sessions: 0 },
+      source: 'pack',
     },
   ],
   proposals: [],
+  generation: 0,
+  editable: false,
 };
 
 const sessions = {

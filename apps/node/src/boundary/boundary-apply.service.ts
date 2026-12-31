@@ -27,6 +27,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConsoleActor } from '../auth/console-actor.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
+import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { diffOf, OrganizationStateService, StaleBoundary } from '../state/organization-state.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
@@ -108,6 +109,7 @@ export class BoundaryApplyService {
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
+    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
   ) {}
 
   /**
@@ -239,7 +241,13 @@ export class BoundaryApplyService {
     // hash coexists with the new engine.
     const closed = this.admitted.closeOtherThan(set.hash);
     for (const agreement of closed) {
-      this.ledger.emit({
+      /* Into the **session** stream and not the ledger, which is where §4.2 puts
+         it: "a reader of the rail sees why a run stopped half-way", and the rail
+         is the Session Room's receipt stream. The ledger carries the
+         organization-level records §3.8 enumerates, and `session.closed` is not
+         one of them — it is about one agreement of one session (corrected while
+         the revoke path was written, SUP-1381). */
+      this.receipts.emit({
         name: SPAN.sessionClosed,
         attributes: {
           reason: 'boundary.changed',
