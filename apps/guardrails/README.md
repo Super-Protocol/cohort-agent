@@ -45,7 +45,9 @@ configuration is `guardrails/config.yml` at the repository root.
 A pack that signs no rails leaves the mount empty and this container comes up
 **inert**: it serves `GET /v1/rails/configs` as an empty list, so one readiness
 probe works for an organization with a model and a laboratory without, and it
-registers nothing and can reach nothing.
+registers nothing and can reach nothing. `GET /internal/version` is served in both
+modes, because the library version is a fact about this image rather than about
+the configuration — a laboratory's Pod runs the same container and says so.
 
 ## Two defaults of the library this image changes
 
@@ -86,13 +88,14 @@ version and by hash, and the build installs it with `--require-hashes`. To move
 it: re-resolve, replace the file wholesale, rebuild, re-run the measurements in
 ADR-010 Q22, and bump `trust.model.guardrails.version` in every pack.
 
-That last step is not enforced, and the gap is worth knowing: the node checks the
-**configuration hash** against what the officer signed and refuses to start when
-it differs, but the **version** it puts in every `agent.model.call` receipt is the
-one the pack declares, not one it read from this container. A pack left naming an
-older release would therefore record a version this image does not run. Closing it
-means the sidecar reporting its own version and the node holding the pack to it;
-until then the version in a receipt is a claim the pack makes.
+That last step **is** enforced, and it is the one that stops a deployment rather
+than reporting on it (SUP-1384): this container answers `GET /internal/version`
+with the release `importlib.metadata` reports for the installed distribution, the
+node asks for it at start-up, and a node whose pack names another version does not
+start. A requirements bump without the matching `trust.model.guardrails.version`
+is therefore a Pod that will not come up, not a receipt that quietly names the
+wrong library. Until SUP-1384 the version in a receipt was a claim the pack made;
+it is now something the node read from this image.
 
 ```sh
 pip install --dry-run --ignore-installed --report report.json 'nemoguardrails[server]==<version>'

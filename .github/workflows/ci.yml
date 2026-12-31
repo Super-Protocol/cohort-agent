@@ -208,6 +208,52 @@ jobs:
           print('rails configuration loads:', config.rails.input.flows, config.rails.output.flows)
           "
 
+      # The one route in this container the library does not serve: the version it
+      # is running. The node asks for it at start-up and refuses to start when the
+      # pack names another, which is what makes the version in every
+      # `agent.model.call` receipt an observation rather than a claim the officer
+      # signed (ADR-010 §8a, closed by SUP-1384).
+      #
+      # Started in both modes, because the route is added in two places that have
+      # nothing in common: to the library's own FastAPI app where a rails
+      # configuration is mounted, and to a Starlette app of ours where none is (a
+      # laboratory's Pod). Only running the container says whether either took.
+      #
+      # `--network host` because the process binds 127.0.0.1 inside its namespace
+      # on purpose: a published port would DNAT to the container address and reach
+      # nothing, which is the whole point of that bind.
+      - name: The sidecar reports its own library version
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          pinned=$(docker run --rm --entrypoint python cohort-agent/guardrails:ci \
+            -c "import nemoguardrails; print(nemoguardrails.__version__)")
+          echo "requirements.txt pins nemoguardrails ${pinned}"
+          mkdir -p /tmp/no-rails
+          for mode in rails inert; do
+            case "${mode}" in
+              rails) mount="${PWD}/guardrails" ;;
+              inert) mount=/tmp/no-rails ;;
+            esac
+            id=$(docker run -d --rm --network host \
+              -e COHORT_GUARDRAILS_DIR=/etc/cohort/guardrails \
+              -v "${mount}:/etc/cohort/guardrails:ro" \
+              cohort-agent/guardrails:ci)
+            reported=""
+            for _ in $(seq 1 60); do
+              reported=$(curl -fsS -m 2 http://127.0.0.1:8083/internal/version 2>/dev/null || true)
+              [ -n "${reported}" ] && break
+              sleep 2
+            done
+            docker stop "${id}" > /dev/null
+            echo "${mode}: ${reported}"
+            # Parsed rather than string-compared: what has to be true is the two
+            # fields, not the separators a JSON encoder chose.
+            said=$(printf '%s' "${reported}" |
+              python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["library"], d["version"])')
+            [ "${said}" = "nemoguardrails ${pinned}" ]
+          done
+
       # The node image is the only one that carries the PSI WebAssembly module, and SUP-1275
       # prunes four packages out of that dependency's subtree. The module is instantiated on
       # the first session, so the import smoke above never touches it and a prune that went

@@ -370,7 +370,13 @@ export class Cohort {
         sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
         modelApiKey: endpoint?.apiKey ?? null,
-        guardrails: guardrails === null ? null : { directory: guardrails.directory, url: guardrails.url },
+        guardrails:
+          guardrails === null
+            ? null
+            : // Seconds rather than the Pod's two minutes: a stand-in sidecar is
+              // listening before the node starts, so a suite that waits at all is a
+              // suite whose stand-in does not answer, and it should say so quickly.
+              { directory: guardrails.directory, url: guardrails.url, startTimeoutMs: 15_000 },
         identityProvider,
         oidcClientSecret,
         autostartDriver: options.autostartDriver === true,

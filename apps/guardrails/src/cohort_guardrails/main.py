@@ -20,6 +20,14 @@ property this deployment has to have rather than a preference (ADR-010 §8.1):
      be as quiet as one the chart starts.
   4. **No chat UI and no Prometheus exporter.** Both would open a second surface
      in a container whose whole interface is one POST from the node.
+  5. **It says which library version it is running**, on `GET /internal/version`,
+     in both modes. The pack declares a version and every `agent.model.call`
+     receipt records it; until this route existed that version was a claim the
+     officer signed rather than something anybody read from the container, so a
+     pack left naming an older release recorded a version the image does not run
+     (ADR-010 §8a). The node reads it at start-up and refuses to start when the
+     two differ. It is read from the installed distribution's own metadata, not
+     from a constant here: a constant is a second place to forget.
 
 The configuration directory is mounted read-only from the organization pack's
 Secret and the node refuses to start unless it hashes to the value the officer
@@ -40,6 +48,21 @@ os.environ.setdefault("DO_NOT_TRACK", "1")
 os.environ.setdefault("NEMO_GUARDRAILS_DISABLE_CHAT_UI", "true")
 
 DEFAULT_PORT = 8083
+
+#: The one route this container serves that is not the library's, and the only
+#: thing the node asks it before the first completion.
+VERSION_PATH = "/internal/version"
+
+
+def library_version() -> str:
+    """The NeMo Guardrails release this image installed, from its own metadata.
+
+    `importlib.metadata` reads the installed distribution, so this is the version
+    of the code in this container and not a string anybody wrote down beside it.
+    """
+    from importlib.metadata import version
+
+    return version("nemoguardrails")
 
 
 def _config_path() -> str:
@@ -80,6 +103,10 @@ def _serve_inert(port: int, log: logging.Logger) -> None:
     It answers the one path the readiness probe asks for, so one probe works in
     both modes, and 404 for everything else. It registers no provider, loads no
     configuration and can reach nothing: there is no relay call it could make.
+
+    The version route is here as well as in the rails mode, because it is a fact
+    about the image rather than about the configuration: a laboratory's Pod runs
+    the same container and should be able to say so.
     """
     import uvicorn
     from starlette.applications import Starlette
@@ -89,9 +116,12 @@ def _serve_inert(port: int, log: logging.Logger) -> None:
     async def configs(_request: object) -> JSONResponse:
         return JSONResponse([])
 
+    async def version(_request: object) -> JSONResponse:
+        return JSONResponse({"library": "nemoguardrails", "version": library_version()})
+
     log.info("guardrails sidecar: this pack carries no rails configuration; serving none on 127.0.0.1:%d", port)
     uvicorn.run(
-        Starlette(routes=[Route("/v1/rails/configs", configs)]),
+        Starlette(routes=[Route("/v1/rails/configs", configs), Route(VERSION_PATH, version)]),
         host="127.0.0.1",
         port=port,
         log_level="info",
@@ -140,6 +170,15 @@ def main() -> None:
     api.app.rails_config_path = directory
     api.app.disable_chat_ui = True
     api.set_default_config_id(os.path.basename(directory))
+
+    # Added to the library's own app rather than served from a second process: the
+    # node has one address for this container, and a version answered by anything
+    # but the process that holds the rails engine would be a version of something
+    # else.
+    async def version() -> dict[str, str]:
+        return {"library": "nemoguardrails", "version": library_version()}
+
+    api.app.add_api_route(VERSION_PATH, version, methods=["GET"], include_in_schema=False)
 
     log.info("guardrails sidecar: rails %s on 127.0.0.1:%d, model through the node relay", directory, port)
     uvicorn.run(api.app, host="127.0.0.1", port=port, log_level="info")

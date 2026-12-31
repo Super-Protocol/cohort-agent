@@ -15,8 +15,9 @@
 # this file wholesale, rebuild, and re-measure the resource floor. The version
 # also travels in the signed pack (`trust.model.guardrails.version`) and is what
 # every `agent.model.call` receipt records, so a bump here has to be matched there
-# — the node checks the configuration hash and not the version, so nothing else
-# will catch it (`apps/guardrails/README.md`).
+# — the node asks this container for its version at start-up and refuses to start
+# when the pack names another, so a bump in one place and not the other is a Pod
+# that does not come up (`apps/guardrails/README.md`, ADR-010 §8a).
 
 aiofiles==25.1.0 \
     --hash=sha256:abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695
