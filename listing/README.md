@@ -56,14 +56,29 @@ Measured on 2026-12-31, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.2.0 | `1cca0e0501fc1d50260316e6d635de54bcd4d1c354cfd8542a559eea53301c7a` |
-| `cohort-agent` 0.2.0-labc.1 | `fcda11dbdcf3fee243f9e438292722fd801f390805af57e4ecb9b3caee05c6b3` |
+| `cohort-agent` 0.2.1 | `6bb70cdfa027212b03fffda4103a8ece639ea98a644445bac0758561e14f4e47` |
+| `cohort-agent` 0.2.1-labc.2 | `367075385d65a8a43cfd26c55e4135555c0811f54c7daa88ee2d12fa35bd4b86` |
 
-Pinned to `main` at `4c91e4c` (Images run 53039624349) and, for the Lab C
-version, to `demo/lab-c-patch` at `903b398` (run 53039783374) — the same trunk
-plus the one line. Each of the ten image digests is also what the
-build-provenance attestation pushed beside it names, resolving to the commit its
-own run built (SUP-1305), checked before the pin was written.
+Pinned to `main` at `670ef3d` (Images run 53048041268) and, for the Lab C
+version, to `demo/lab-c-patch` at `469e573` (run 53048167381) — the same trunk
+plus the one line. Each digest is also what the build-provenance attestation
+pushed beside it names, resolving to the commit its own run built (SUP-1305),
+checked before the pin was written.
+
+**`0.2.1` exists for one line**, and the two numbers above are four image
+references apart from `0.2.0`'s and `0.2.0-labc.1`'s respectively. `0.2.0` was
+measured and deployed to all five recording organizations and then could not be
+signed in to at all — the console asked the realm for `scope=openid profile` and
+`organization-identity` 0.1.2 refuses it (below, and ADR-010 §7a item 4). The
+chart, the values and the Pod spec are `0.2.0`'s, untouched, which is why this is
+the one digest move in this listing's history that can be accounted for reference
+by reference: `dashboard` carries the fix, `node` and `gate` moved with SUP-1414,
+SUP-1415 and `packages/schemas`, `records-mcp` is a rebuild, and **`guardrails` is
+the same digest** — that image's content is a function of `apps/guardrails/` and a
+base image pinned by digest and of nothing else, so the registry holds one manifest
+for it with eight build-provenance attestations, one per branch tip that rebuilt
+it. It is also the same digest on `demo/lab-c-patch`, so the honest and the
+demonstration renders differ in four references rather than five.
 
 **What 0.2.0 is, and why the number could not be diffed against 0.1.8's.** This is
 the operator console (ADR-010): the Pod gains the `guardrails` container and the
@@ -159,13 +174,13 @@ sponsor — never runs an arc at all; what settles the version's own verdict the
 is `verify --from` over the recording set once it is redeployed, which is where
 0.1.8's VERIFIED below comes from.
 
-**0.2.0 has no session verdict of its own yet.** The five recording organizations
+**0.2.1 has no session verdict of its own yet.** The five recording organizations
 were migrated to it on 2026-12-31 (below) and each bootstrapped generation 0, but
-no arc has run on the migrated set: a session is SUP-1385's to record, and until
-the sign-in defect that migration found is fixed (below) an officer cannot reach
-the console to run one on camera. What 0.2.0 has is four measurement deployments
-and five migrated ones, every one of them reporting `matchesExpected: true`
-against the number its own listing version declares.
+no arc has run on the migrated set: a session is SUP-1385's to record. What 0.2.1
+has is four measurement deployments and five migrated ones, every one of them
+reporting `matchesExpected: true` against the number its own listing version
+declares, and **fifteen sign-ins** — officer, operator and viewer on each of the
+five — which is the acceptance 0.2.0 could not pass.
 
 **The session reaches VERIFIED on this version too.** The five recording
 organizations redeployed from 0.1.8 ran one arc on 2026-12-30, and
@@ -311,23 +326,26 @@ honestly. That combination is worse than either failure alone: the card says
 the current version back after the last seed**, and restore it with the call
 above when the seed left it where it was.
 
-## The migration of the five recording organizations to 0.2.0
+## The migration of the five recording organizations
 
-Done on 2026-12-31 (SUP-1384), in the order ADR-010 §7 item 3 sets. A reconfigure
-re-renders the version a deployment was created from, so moving listing version is
-delete and create — on the **same two hostnames**, which are immutable and pinned
-by the other four packs — and that is two Pod bring-ups of downtime for that
-organization and none for the rest.
+Done twice on 2026-12-31 (SUP-1384) — to `0.2.0` and then to `0.2.1` — in the order
+ADR-010 §7 item 3 sets. A reconfigure re-renders the version a deployment was
+created from and `POST …/deployments` takes no version at all, so moving listing
+version is delete and create, from whichever version is **current** at that moment,
+on the **same two hostnames**, which are immutable and pinned by the other four
+packs. Two Pod bring-ups of downtime for that organization and none for the rest.
 
-| | cloud | was | is | published evidence |
-|---|---|---|---|---|
-| Pharma | `cohort-rec-a` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
-| Clinic | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
-| Laboratory A | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
-| Laboratory B | `cohort-rec-b` | 0.1.8 | **0.2.0** | `1cca0e05…`, `matchesExpected: true` |
-| Laboratory C | `cohort-rec-b` | 0.1.8-labc.1 | **0.2.0-labc.1** | `fcda11db…`, `matchesExpected: true` |
+Where they are now:
 
-Five facts worth keeping from it.
+| | cloud | listing | published evidence |
+|---|---|---|---|
+| Pharma | `cohort-rec-a` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
+| Clinic | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
+| Laboratory A | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
+| Laboratory B | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
+| Laboratory C | `cohort-rec-b` | **0.2.1-labc.2** | `3670753…`, `matchesExpected: true` |
+
+Six facts worth keeping.
 
 - **Generation 0 is the recorded set.** Each pack was re-signed with the
   demonstration officer key the recorded pack publishes and the policy set is the
@@ -337,37 +355,60 @@ Five facts worth keeping from it.
   `within-passport-ceiling`. Every node published `console.initialised` at
   generation 0 with `reason: state.absent`, signed by the organization signing key
   it had just generated inside its own perimeter.
-- **The chain survives `unpublish → reconfigure → publish`.** The packs were
-  re-signed a second time after the last organization had moved, to drop the 0.1.8
-  digest from everybody's approved list, and that pass reused each organization's
-  existing `credentials.stateKey` — a fresh key is a claim the node cannot open and
-  therefore a node that will not start (`tools/make-pack.mjs` says so, and it is the
-  one reason a spec may name a state key). After it, every chain still begins at the
-  generation-0 record written at the **first** start, minutes before the re-key.
-- **Both digests, then one.** The first re-signing approved the 0.1.8 *and* the
-  0.2.0 digest for every peer, so a migrated node was never BLOCKED at
-  `attestation.digest` by a peer still on 0.1.8; the second dropped 0.1.8. Lab C's
-  own digest was never approved by anybody, in either pass — that is the scene.
+- **The sealed chain survives a re-key but not a version move, and both are by
+  design.** The second re-signing of each round — the one that drops the previous
+  digest from everybody's approved list — goes through
+  `unpublish → reconfigure → publish`, which keeps the claim, and it reuses each
+  organization's existing `credentials.stateKey`: a fresh key is an envelope the
+  node cannot open and therefore a node that will not start. Measured on the 0.2.0
+  round, where the generation-0 record's own timestamp predates the re-key by
+  minutes. A **listing version** move is delete and create, so the namespace and the
+  claim are new and generation 0 is bootstrapped again — which is what §3.1 says it
+  does not survive, and why the officer's export and the published ledger exist.
+- **Both digests, then one.** The first re-signing of each round approves the
+  previous *and* the new digest for every peer, so a migrated node is never BLOCKED
+  at `attestation.digest` by a peer that has not moved yet; the second drops the
+  old one. Lab C's own digest was never approved by anybody, in any pass — that is
+  the scene.
 - **`allowLocalhost` is off on all five identity deployments**, as the hand-off on
-  SUP-1378 asked. It is **digest-neutral**: the chart renders `CLIENT_ORIGINS` into a
-  Secret, which the marketplace lifts out of the manifests, so all five still
+  SUP-1378 asked, and it is **digest-neutral**: the chart renders `CLIENT_ORIGINS`
+  into a Secret, which the marketplace lifts out of the manifests, so all five still
   publish `8d3b33b3…` with `matchesExpected: true`. A `http://localhost:*` redirect
-  is now refused by the realm and the board's own redirect URI is accepted — checked
-  on the authorization endpoint of two realms rather than inferred.
-- **The acceptance check found a defect, and that is what it is for.** "Sign in as
-  each role" could not be done at all: `/auth/login` asked the realm for
+  is refused by the realm and the board's own redirect URI accepted — checked on the
+  authorization endpoint rather than inferred.
+- **The acceptance check found a defect on 0.2.0, and that is what it is for.**
+  "Sign in as each role" could not be done at all: `/auth/login` asked the realm for
   `scope=openid profile`, and `organization-identity` 0.1.2 removes `profile` from
   the client's scopes so that no name or e-mail reaches an access token (ADR-010
   §3.3). A scope a client may neither default to nor request is an `invalid_scope`
   refusal of the **whole** authorization request, so every one of the five consoles
   answered `error=invalid_scope&error_description=Invalid scopes: openid profile`
-  and bounced back to `/sign-in`. The console now asks for `openid` alone — nothing
+  and bounced back to `/sign-in`. The console asks for `openid` alone now — nothing
   is lost, because the one claim it reads about a person is `preferred_username`,
   which that realm maps at the client level for exactly this reason. The committed
   e2e realm was an export of 0.1.1 and still had `profile`, which is why the suite
-  passed while the product could not sign in; it now carries 0.1.2's two changes and
-  fails on `openid profile`. **The fix is a dashboard image, so it is listing
-  `0.2.1`**: a new digest, re-measured, and a second pass of the five redeploys.
+  passed while the product could not sign in; it carries 0.1.2's two changes now and
+  fails on the old scope.
+- **Fifteen sign-ins on 0.2.1.** Officer, operator and viewer on each of the five,
+  in a real browser against each organization's own realm, with the role read back
+  from the node's `/api/whoami` rather than off the screen — the node's answer to the
+  token is the only thing that says the token was accepted rather than merely
+  issued. Every officer enrolled a second factor at the first sign-in, which is the
+  conditional OTP of §1 arriving as a required action.
+
+### The trap this round paid for
+
+`listing/versions/labc/app.yaml` is regenerated from `listing/app.yaml`, so the
+`expectedDigest` it inherits is whatever the honest definition held at that moment.
+On the first attempt the edit that should have replaced it matched a string that
+was no longer there, and `0.2.1-labc.1` was seeded declaring the **honest 0.2.0**
+number. `listing/tests/app.sh` cannot catch that: it checks that the two versions
+declare *different* numbers, and a stale honest number is different. The stand
+caught it in minutes — `matchesExpected: false` on both Lab C measurement
+deployments — which is exactly why the runbook reads the number back from the cloud
+after declaring it instead of trusting the file. The number is declared on
+`0.2.1-labc.2`; `labc.1` stays published on the stand, nothing deploys from it, and
+this repository names `labc.2`.
 
 ## The Lab C version
 

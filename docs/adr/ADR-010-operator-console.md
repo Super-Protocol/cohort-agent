@@ -830,9 +830,26 @@ rather than planned.
    it reads about a person is `preferred_username`, mapped at the client level for
    this reason. The committed e2e realm was a 0.1.1 export and still carried
    `profile`, which is why the suite passed while the product could not sign in; it
-   now carries 0.1.2's two changes and fails on the old scope. The fix is a
-   dashboard image and therefore listing `0.2.1`, re-measured, with a second pass
-   of the five redeploys — the acceptance of "sign in as each role" belongs to it.
+   now carries 0.1.2's two changes and fails on the old scope.
+5. **Listing `0.2.1` carries that fix, and the door opens.** A dashboard image is a
+   new digest and `0.2.0` is published, so the fix is a version: `0.2.1` pinned to
+   `670ef3d`, re-measured on both clouds at `6bb70cdf…` over the same 10 resources
+   and 12,069 bytes, the five organizations moved again, and **fifteen sign-ins** —
+   officer, operator and viewer on each of the five, in a real browser against each
+   organization's own realm, with the role read back from the node's `/api/whoami`
+   rather than off the screen. Every officer enrolled a second factor at the first
+   sign-in, which is §1's conditional OTP arriving as a required action and the
+   first time that path has been walked outside a container. `0.2.1` is the first
+   version of this product on which §1.4's roles are an observed fact.
+6. **`guardrails` is byte-reproducible and `0.2.1` is where that became visible.**
+   Its image content is a function of `apps/guardrails/` and a base image pinned by
+   digest and of nothing else, so the same manifest comes back from every branch tip
+   that rebuilds it — one registry manifest with eight build-provenance
+   attestations, the trunk's and the Lab C branch's among them. So `0.2.1` moved four
+   of five references rather than five, and its honest and demonstration renders
+   differ in four rather than five. Nothing in §8 claimed this; it is worth recording
+   because it is the one image here for which "the same software built again" produces
+   the same number, and the four Node images are not.
 
 ### 8. NeMo Guardrails inside the perimeter
 
