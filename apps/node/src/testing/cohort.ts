@@ -686,7 +686,15 @@ async function startNode(args: {
 async function startRecords(datasetDirectory: string): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [RecordsMcpModule] })
     .overrideProvider(RECORDS_CONFIG)
-    .useValue({ datasetDirectory, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
+    // The corpus root is the dataset's own parent, which is what a deployment is
+    // given: the suites point at `data/synthetic/<dataset>` inside the very corpus
+    // the image carries, so `list_datasets` lists what a deployment would list.
+    .useValue({
+      datasetDirectory,
+      dataRoot: dirname(datasetDirectory),
+      host: '127.0.0.1',
+      port: 0,
+    } satisfies RecordsConfig)
     .compile();
 
   const app = moduleRef.createNestApplication<NestExpressApplication>();

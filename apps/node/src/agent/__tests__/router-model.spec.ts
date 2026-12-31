@@ -7,6 +7,7 @@ import type { PackModel } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { NodeConfig } from '../../config/node-config.js';
+import { packSettings } from '../../testing/pack-settings.js';
 import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { GuardrailsService } from '../model/guardrails.service.js';
@@ -117,12 +118,14 @@ async function stand(
     endpoint,
     receipts,
     requests,
-    client: new RouterModelClient(
-      clinicConfig({ trust, model: MODEL, modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey }),
-      verifier,
-      new RecordingBundle().asService,
-      noRails(),
-    ),
+    client: (() => {
+      const config = clinicConfig({
+        trust,
+        model: MODEL,
+        modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey,
+      });
+      return new RouterModelClient(config, verifier, new RecordingBundle().asService, noRails(), packSettings(config));
+    })(),
   };
 }
 
@@ -234,23 +237,27 @@ describe('the Router is not called when it cannot be verified', () => {
     const { pack, officer } = await buildPack({ organization: 'clinic', roots: [], peers: [], approvedDigests: [] });
     const trust = await TrustStore.load(pack, { expectedOfficerKid: officer.kid });
     const receipts = new RecordingReceipts();
+    const config = clinicConfig({ trust, model: MODEL });
     const client = new RouterModelClient(
-      clinicConfig({ trust, model: MODEL }),
+      config,
       new PeerVerifier({ trust, receipts }),
       new RecordingBundle().asService,
       noRails(),
+      packSettings(config),
     );
     await expect(client.endpoint()).rejects.toThrow(/declares no model endpoint/);
   });
 
   it('refuses in a deployment whose pack carries no model at all', async () => {
     const { client } = await stand();
+    const withoutModelConfig = clinicConfig({ model: null });
     const withoutModel = new RouterModelClient(
-      clinicConfig({ model: null }),
+      withoutModelConfig,
       // The verifier is irrelevant here: the refusal happens before it is asked.
       new PeerVerifier({ trust: clinicConfig().trust }),
       new RecordingBundle().asService,
       noRails(),
+      packSettings(withoutModelConfig),
     );
     await expect(withoutModel.endpoint()).rejects.toThrow(/declares no model dependency/);
     expect(await client.endpoint()).toBeDefined();

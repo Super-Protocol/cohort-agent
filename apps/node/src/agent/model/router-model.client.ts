@@ -1,9 +1,10 @@
 import { type EndpointVerdict, PeerVerifier, sha256OfJson, sha256OfText } from '@cohort-agent/peer-attestation';
-import type { PackModel } from '@cohort-agent/schemas';
+import type { ModelEndpointSettings, ModelSamplingSettings } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
 import { SessionBundleService } from '../../receipts/session-bundle.service.js';
+import { SettingsService } from '../../settings/settings.service.js';
 import { GuardrailsService } from './guardrails.service.js';
 import {
   ModelBlockedError,
@@ -49,13 +50,24 @@ export class RouterModelClient implements ModelPort {
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
     @Inject(GuardrailsService) private readonly guardrails: GuardrailsService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
 
   async endpoint(): Promise<ModelEndpointFacts> {
-    if (this.#facts !== null) return this.#facts;
-
     const model = this.#model();
-    const verdict: EndpointVerdict = await this.verifier.verifyModelEndpoint();
+    // The cached facts are only this endpoint's. An officer who moved the endpoint
+    // through the console moved what has to be verified, and answering with the
+    // previous host's digest would be reporting an attestation of somewhere else
+    // in every `agent.model.call` receipt that followed (ADR-010 §5.2).
+    if (this.#facts !== null && this.#facts.host === model.hostname && this.#facts.model === model.name) {
+      return this.#facts;
+    }
+
+    const verdict: EndpointVerdict = await this.verifier.verifyModelEndpoint({
+      hostname: model.hostname,
+      cloud: model.cloud,
+      cloudBuild: model.cloudBuild,
+    });
     if (verdict.outcome !== 'VERIFIED') {
       throw new ModelUnavailableError(`${verdict.outcome} at ${verdict.stage} (${verdict.reason}): ${verdict.detail}`);
     }
@@ -214,15 +226,18 @@ export class RouterModelClient implements ModelPort {
    */
   #body(messages: readonly { role: string; content: string }[]): Record<string, unknown> {
     const model = this.#model();
+    const sampling = this.#sampling();
     return {
       model: model.name,
-      // Sampling comes from the pack and is recorded in docs/local-agent.md, because
-      // "the same criteria lead to the same decision across runs" is a claim about
-      // these four numbers as much as about the prompts.
-      temperature: model.sampling.temperature,
-      top_p: model.sampling.topP,
-      seed: model.sampling.seed,
-      max_tokens: model.sampling.maxOutputTokens,
+      // Sampling comes from the settings in force — the pack's at generation 0 —
+      // and is recorded in docs/local-agent.md, because "the same criteria lead to
+      // the same decision across runs" is a claim about these four numbers as much
+      // as about the prompts. The session bundle archives the document they came
+      // from, so a reader can check the claim against the run (§5.2).
+      temperature: sampling.temperature,
+      top_p: sampling.topP,
+      seed: sampling.seed,
+      max_tokens: sampling.maxOutputTokens,
       messages: messages.map((message) => ({ role: message.role, content: message.content })),
     };
   }
@@ -231,12 +246,46 @@ export class RouterModelClient implements ModelPort {
     return sha256OfJson(this.#body(messages) as never);
   }
 
-  #model(): PackModel {
-    const model = this.config.model;
-    if (model === null) {
-      throw new ModelUnavailableError('this organization pack declares no model dependency');
+  /**
+   * The endpoint and the model name **in force**, not the pack's own.
+   *
+   * An officer may move either through the console, and the change is a signed
+   * generation with a `settings.applied` receipt behind it (ADR-010 §5.2). Read
+   * on every call rather than held, for the reason the boundary is: a client that
+   * cached would be a client calling an endpoint this organization has stopped
+   * approving.
+   *
+   * It is still the pack that decides whether this deployment reaches a model at
+   * all — generation 0's settings are derived from it and a pack with no
+   * `trust.model` yields a document with no `model` section, which no settings
+   * change can add.
+   */
+  #model(): ModelEndpointSettings {
+    const model = this.settings.model;
+    if (model === undefined) {
+      /* Two different configurations and two different diagnoses. A pack with no
+         `trust.model` is a deployment that reaches no model and must not be given
+         one — the laboratories. A pack that declares a model and no
+         `trust.modelEndpoint` is a deployment that was meant to reach one and
+         cannot say where it is, which is a misconfiguration somebody has to fix:
+         rounding the second into the first would send whoever reads the log
+         looking for a dependency that is right there in the pack. */
+      throw new ModelUnavailableError(
+        this.config.model === null
+          ? 'this organization pack declares no model dependency'
+          : 'this organization pack declares no model endpoint for the model dependency it carries',
+      );
     }
     return model;
+  }
+
+  /** The four numbers in force, which an operator may move (ADR-010 §5.2). */
+  #sampling(): ModelSamplingSettings {
+    const sampling = this.settings.sampling;
+    if (sampling === undefined) {
+      throw new ModelUnavailableError('this organization pack declares no model dependency');
+    }
+    return sampling;
   }
 
   /**

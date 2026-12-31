@@ -204,8 +204,11 @@ Everything else is unchanged: a root the pack did not pin is still untrusted, a
 digest it did not approve is still refused, and a stale bundle is still stale. A
 refusal happens **before a byte of a prompt leaves** (`router-model.spec.ts`).
 
-The endpoint, the model name and the sampling settings live in the organization
-pack's signed `trust.model` section. The **API key** is in the same pack and
+The endpoint, the model name and the sampling settings start in the organization
+pack's signed `trust.model` section, which is generation 0 of this organization's
+settings; an officer may move the endpoint and an operator the sampling through
+the operator console, and each change is a document this node signed and a receipt
+it published (ADR-010 §5.2). The **API key** is in the same pack and
 nowhere else — there is no listing parameter for it — but under
 `credentials.modelApiKey`, an unsigned sibling of `trust` rather than a field
 inside it: the signed section is archived verbatim into the session bundle and
@@ -233,8 +236,14 @@ Six things make that true, in descending order of how much work they do:
    add a source of non-determinism to a step with no ambiguity in it. The
    reasoning in this application is where the input is genuinely unstructured —
    the Clinic's notes — and nowhere else.
-4. **The sampling settings are pinned and sent on every call.** From the pack's
-   `trust.model.sampling`, recorded here so the number is in one place:
+4. **The sampling settings are pinned and sent on every call.** From the settings
+   in force — the pack's `trust.model.sampling` at generation 0, and since
+   ADR-010 §5.2 whatever an operator has applied through the console on top of it,
+   which is a signed generation with a `settings.applied` receipt behind it. The
+   document in force is archived into the session bundle as
+   `settings/<organization>.json`, so this claim is checkable against the run it is
+   made about rather than against the pack the deployment started with. The
+   committed values, recorded here so the number is in one place:
 
    | Setting | Value | Why |
    |---|---|---|

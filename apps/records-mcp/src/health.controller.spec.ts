@@ -44,7 +44,7 @@ describe('records-mcp health', () => {
     // organizations (SUP-1248).
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RECORDS_CONFIG)
-      .useValue({ datasetDirectory: LAB_A_DATASET, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
+      .useValue({ datasetDirectory: LAB_A_DATASET, dataRoot: null, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
       .compile();
     const lab = moduleRef.createNestApplication();
     await lab.init();
@@ -59,7 +59,12 @@ describe('records-mcp health', () => {
   it('names the dataset it serves where the pack points at one', async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(RECORDS_CONFIG)
-      .useValue({ datasetDirectory: CLINIC_DATASET, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
+      .useValue({
+        datasetDirectory: CLINIC_DATASET,
+        dataRoot: null,
+        host: '127.0.0.1',
+        port: 0,
+      } satisfies RecordsConfig)
       .compile();
     const withDataset = moduleRef.createNestApplication();
     await withDataset.init();

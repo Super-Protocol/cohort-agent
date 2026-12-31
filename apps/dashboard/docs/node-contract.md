@@ -13,6 +13,8 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/console/sessions` | `sessionListSchema` | the sessions list |
 | `GET /internal/console/boundary` | `consoleBoundarySchema` | the boundary sentence and the Cedar beside it |
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
+| `GET /internal/console/settings` | `consoleSettingsSchema` | the settings screen, with `editableBy` deciding which control is drawn |
+| `GET /internal/console/data-sources` | `consoleDataSourcesSchema` | the datasets an operator may bind (`operator`, not `viewer`) |
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
 
 ## Every one of these needs the person's own token

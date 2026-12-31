@@ -651,8 +651,10 @@ sponsor's one-verdict expectation both assume.
 
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
-`records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
-the Pod network only. Raw notes flow `records-mcp → node → Confidential Router` and back; nothing
+`records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` and — since
+ADR-010 §5.3 — `list_datasets` over MCP to `node` on the Pod network only. The first three read
+notes and refuse on a deployment with no dataset bound; the fourth lists the descriptors of the
+image's corpus so the operator console can bind one, and answers on a deployment with none. Raw notes flow `records-mcp → node → Confidential Router` and back; nothing
 from that path is addressable by the egress gateway except through `CohortResult`.
 
 The Confidential Router (`https://api.router.superprotocol.com/v1`, model `qwen/qwen3-coder-next`)

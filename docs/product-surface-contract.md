@@ -121,6 +121,10 @@ rendering both.
 | `GET /internal/console/peers` | viewer | `consolePeersSchema` | the officer-signed pack, plus this session |
 | `GET /internal/console/facts` | viewer | `nodeFactsSchema` | the installed packages, the pack, the receipts, the records server |
 | `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
+| `GET /internal/console/settings` | viewer | `consoleSettingsSchema` | the settings in force, with which role may change each section |
+| `POST /internal/console/settings/apply` | operator on the route, the **section** decides | `settingsAppliedSchema` | signs `settings/<g>.json`, emits `settings.applied` |
+| `GET /internal/console/data-sources` | operator | `consoleDataSourcesSchema` | `list_datasets` over MCP, joined to the signed entity set |
+| `POST /internal/console/keys/rotate` | officer, fresh | `keyRotatedSchema` | retires the signing key, records the succession |
 
 Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
 way in: a document this node cannot compose is a 500 here rather than a field the screen renders
@@ -267,6 +271,51 @@ cedar-wasm in strict mode through the loader the node refuses to start without, 
 write the generation to the sealed state, emit `boundary.applied`, close the agreements admitted
 under the old hash, and swap the engine. A failure anywhere before the swap leaves the previous set in
 force and nothing half-written, and the receipt is written only for a set that is in force.
+
+### `GET /internal/console/settings` and `POST /internal/console/settings/apply`
+
+The document in force — the organization's display name and officers list, the model endpoint, the
+sampling numbers, the bound dataset, the identity provider, the approvals — plus `generation`,
+`editable` and `editableBy`. Generation 0 **is the pack**: every value there is read out of the
+signed `trust` section, and nothing is sealed for it. Every later generation is a document the node
+signed on an authorized request, on the same generation counter the boundary and the peers move.
+
+`editableBy` is served rather than written into the UI, for the reason the standards facts are: the
+node is the enforcement point, and a screen deciding from its own table which control to draw is a
+screen that can disagree with the 403. Two sections are an operator's — `model.sampling` and
+`data.source` — and three are an officer's.
+
+The apply route is **`operator`, and the section decides the rest**. Which role a change needs depends
+on the body, which a route decorator cannot see, so the guard admits the lower of the two and
+`SettingsApplyService` refuses the rest with the role it needs — in the same 403 shape the guard
+produces, including the officer step-up, so a caller cannot tell which half of the node refused.
+
+`baseGeneration` is the compare-and-swap and 409 carries `currentGeneration`. 422 names the field: a
+dataset the signed entity set declares no `Cohort::Dataset` for cannot be bound, and an endpoint on a
+cloud this organization pins no root for cannot be reached. Both are refusals of something an officer
+has not approved, not of something this node does not support.
+
+`approvals.fourEyes` is served and not settable (ADR-010 Q20). A console with no approvals row would
+leave a reader to conclude that one officer is all this organization ever required.
+
+### `GET /internal/console/data-sources`
+
+What `list_datasets` answered over MCP, joined to what the entity set **in force** declares, with
+`declaredInBoundary` served per row rather than used as a filter: an operator who cannot find the
+dataset they were told to bind is owed "this exists and your boundary does not declare it" and not an
+empty list. `available: false` on a deployment with no records server — Pharma and the laboratories —
+which is a configuration state and not a fault.
+
+### `POST /internal/console/keys/rotate`
+
+A new signing key, the old one retired into `identity.json` as `keys.retiredSigning[]`, and a
+generation of its own carrying the succession. Nothing is re-signed: `verify` resolves a signer by
+`kid` across current and retired keys, so a bundle written under the old key stays checkable.
+
+The record carries **two** signatures — the new key proves possession, the retiring key proves that
+whoever held it authorized being succeeded — which is why its receipt span id is in the record before
+either signature is made: the retiring key's private half is dropped the moment it is retired, so the
+record cannot be re-signed afterwards the way a boundary generation's is.
 
 ### `GET /internal/console/ledger` and `/.well-known/cohort-agent/ledger/`
 

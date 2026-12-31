@@ -9,8 +9,13 @@ import {
   boundaryChangeRequestSchema,
   boundaryPreviewSchema,
   type ConsoleBoundary,
+  type ConsoleDataSources,
   type ConsolePeers,
+  type ConsoleSettings,
   type IdentityProvider,
+  type KeyRotated,
+  type KeyRotationRequest,
+  keyRotationRequestSchema,
   type Ledger,
   type NodeFacts,
   type PeerApprovalChangeRequest,
@@ -18,7 +23,10 @@ import {
   peerApprovalChangeRequestSchema,
   type SessionList,
   type SessionStart,
+  type SettingsApplied,
+  type SettingsApply,
   sessionStartRequestSchema,
+  settingsApplySchema,
   type WhoAmI,
 } from '@cohort-agent/schemas';
 import {
@@ -46,6 +54,14 @@ import {
 } from '../boundary/boundary-apply.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionViewService } from '../session/session-view.service.js';
+import {
+  SectionForbidden,
+  SettingsApplyService,
+  SettingsUnavailable,
+  StaleGeneration,
+  UncheckableSetting,
+} from '../settings/settings-apply.service.js';
+import { SettingsViewService } from '../settings/settings-view.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
 import { NodeFactsService } from './node-facts.service.js';
 
@@ -80,6 +96,8 @@ export class ConsoleController {
     @Inject(BoundaryApplyService) private readonly applyService: BoundaryApplyService,
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(NodeFactsService) private readonly nodeFacts: NodeFactsService,
+    @Inject(SettingsViewService) private readonly settings: SettingsViewService,
+    @Inject(SettingsApplyService) private readonly settingsApply: SettingsApplyService,
   ) {}
 
   /**
@@ -102,7 +120,12 @@ export class ConsoleController {
   @PublicOnLoopback()
   @Header('cache-control', 'no-store')
   identityProvider(): IdentityProvider {
-    const provider = this.config.identityProvider;
+    /* The provider **in force**, which is the pack's until an officer changes it
+       (ADR-010 §1.3, §5.4). The sign-in page is drawn from this answer, so a node
+       serving the pack's issuer after its officer moved the organization to
+       another realm would be sending everybody to a door its own validator no
+       longer accepts a token from. */
+    const provider = this.settings.identityProvider ?? this.config.identityProvider;
     if (provider === null) {
       throw new HttpException(
         {
@@ -133,7 +156,7 @@ export class ConsoleController {
   @Header('cache-control', 'no-store')
   whoami(@Req() request: unknown): WhoAmI {
     const actor = actorOf(request);
-    const provider = this.config.identityProvider;
+    const provider = this.settings.identityProvider ?? this.config.identityProvider;
     if (actor === undefined || provider === null) {
       // Unreachable through the guard, which refuses the route before the handler
       // on a node with a provider and never routes here without one. Stated as a
@@ -285,6 +308,100 @@ export class ConsoleController {
     }
   }
 
+  /**
+   * What this organization runs under, and who may change each part of it
+   * (ADR-010 §5.2-5.4).
+   *
+   * `viewer`, like every read here. The document is the one in force — the pack's
+   * at generation 0, a signed generation after any change — and `editableBy` is
+   * served with it so the console's controls are drawn from the enforcement
+   * point's own table rather than from a copy that can disagree with the 403.
+   */
+  @Get('settings')
+  @RequiresRole('viewer')
+  @Header('cache-control', 'no-store')
+  settingsPage(): ConsoleSettings {
+    return this.settings.page();
+  }
+
+  /**
+   * Apply one section of the settings (ADR-010 §5.2-5.4).
+   *
+   * **`operator` on the route, and the section decides the rest.** Two of the five
+   * sections are an operator's — the sampling numbers and which declared dataset
+   * is bound — and three are an officer's, including the step-up an officer write
+   * needs. Which role is required therefore depends on the body, which a route
+   * decorator cannot see, so the guard admits the lower of the two and
+   * {@link SettingsApplyService} refuses the rest with the role it needs. The
+   * answer is the same 403 shape either way, because a caller must not be able to
+   * tell where in the node the refusal came from.
+   *
+   * 200 and not 202: by the time this answers the settings **are** the new ones —
+   * the generation is on the state volume, the receipt is in the published ledger
+   * and the next model call reads the new document.
+   */
+  @Post('settings/apply')
+  @RequiresRole('operator')
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async applySettings(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<SettingsApplied> {
+    const change = parse(settingsApplySchema, body) as SettingsApply;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      // Unreachable through the guard, which refuses an unauthenticated request
+      // before the handler and never routes here on a node with no provider.
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() =>
+      this.settingsApply.apply({ request: change, actor, ...optionalToken(authorization) }),
+    );
+  }
+
+  /**
+   * The datasets an operator may bind, and the one bound now (ADR-010 §5.3).
+   *
+   * `operator` and not `viewer`, which is the appendix's own split: this is the
+   * list behind a control, it is answered by asking the records server over MCP,
+   * and a screen a viewer reads has the bound dataset on the settings document
+   * already.
+   */
+  @Get('data-sources')
+  @RequiresRole('operator')
+  @Header('cache-control', 'no-store')
+  async dataSources(): Promise<ConsoleDataSources> {
+    return await withPolicy(() => this.settings.dataSources());
+  }
+
+  /**
+   * Retire this organization's signing key for a new one (ADR-010 §5.5).
+   *
+   * `fresh`, like every officer write. Nothing is re-signed and nothing stops
+   * verifying: the retired public half stays in `identity.json` and in the sealed
+   * state, and `verify` resolves a signer by `kid` across current and retired
+   * keys. What the succession needs is to be *in* the chain, which is why it takes
+   * a generation of its own and carries both keys' signatures.
+   */
+  @Post('keys/rotate')
+  @RequiresRole('officer', { fresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async rotateKey(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<KeyRotated> {
+    const { reason } = parse(keyRotationRequestSchema, body) as KeyRotationRequest;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.settingsApply.rotate({ reason, actor, ...optionalToken(authorization) }));
+  }
+
   @Get('sessions')
   @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
@@ -334,11 +451,39 @@ function asHttp(cause: unknown): unknown {
       HttpStatus.CONFLICT,
     );
   }
-  if (cause instanceof UncheckableChange) {
+  if (cause instanceof UncheckableChange || cause instanceof UncheckableSetting) {
     return new HttpException(
       { status: 'uncheckable', field: cause.field, reason: cause.message },
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
+  }
+  if (cause instanceof StaleGeneration) {
+    /* The settings counterpart of a stale boundary: the screen was drawn against
+       a generation that has since moved — by a settings change, a peers change or
+       a boundary apply, which share one counter (ADR-010 §3.3) — and the
+       generation in force is what it has to re-read. */
+    return new HttpException(
+      { status: 'stale-generation', currentGeneration: cause.currentGeneration, reason: cause.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  if (cause instanceof SectionForbidden) {
+    /* The same shape the guard produces, deliberately: a caller must not be able
+       to tell from the answer whether the role was checked on the route or on the
+       section, and the dashboard draws one screen for "you need an officer" and
+       one for "sign in again" whichever produced it. */
+    return new HttpException(
+      {
+        status: 'forbidden',
+        reason: cause.reason,
+        requiredRole: cause.requiredRole,
+        role: cause.role,
+      },
+      HttpStatus.FORBIDDEN,
+    );
+  }
+  if (cause instanceof SettingsUnavailable) {
+    return new HttpException({ status: cause.reason, reason: cause.message }, HttpStatus.NOT_FOUND);
   }
   if (cause instanceof ApplyUnavailable) {
     /* 404 and not 403: nobody holds a role that would open it. This deployment

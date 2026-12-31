@@ -140,10 +140,76 @@ export class SigningKeyService {
    * reader needs one verification routine for a set the officer signed and a set
    * the node signed on an officer's authorized request (§2.2).
    */
-  async sign(canonical: string): Promise<string> {
+  async sign(canonical: string, key: SigningKey = this.key): Promise<string> {
     return await new CompactSign(new TextEncoder().encode(canonical))
-      .setProtectedHeader({ alg: 'ES256', kid: this.key.kid, typ: 'JOSE' })
-      .sign(this.key.privateKey);
+      .setProtectedHeader({ alg: 'ES256', kid: key.kid, typ: 'JOSE' })
+      .sign(key.privateKey);
+  }
+
+  /**
+   * Generate the successor, counter-sign the succession with both keys, retire
+   * the old one (ADR-010 §5.5).
+   *
+   * The two signatures are made **here** and handed back, because this is the
+   * only moment both private halves exist in one process: the retiring key is
+   * still the key in force when `sign` is called with it, and it is a public half
+   * and a retirement timestamp a line later. A caller that signed afterwards
+   * would have nothing to sign the old half with.
+   *
+   * Nothing is re-signed and nothing is invalidated. Documents the retired key
+   * signed keep verifying — `verifierFor` resolves a `kid` across current and
+   * retired keys, `identity.json` publishes the retired public halves, and
+   * `verify` reads both lists — so a session bundle written under the old key is
+   * as checkable after a rotation as before it. What changes is which key the
+   * next document is signed by.
+   *
+   * The order is the same order the apply path uses and for the same reason: the
+   * sealed `keys.json` is written **before** this returns, so a process that dies
+   * between the write and the caller's record leaves a node whose key in force is
+   * the new one and whose chain has no succession in it — which the next start
+   * refuses with "a record signed by a key this node neither holds nor has
+   * retired", loudly, rather than silently signing on with a key no document
+   * publishes.
+   */
+  async rotate(sign: (key: SigningKey) => Promise<string>): Promise<{
+    kid: string;
+    previousKid: string;
+    signature: string;
+    previousSignature: string;
+  }> {
+    const sealed = this.sealed;
+    if (sealed === null) {
+      throw new Error('this deployment has no organization signing key to rotate: its pack names no identity provider');
+    }
+    const retiring = this.key;
+    const generated = await generateSigningKey();
+    if (generated.key.kid === retiring.kid) {
+      // Two P-256 keys with one thumbprint is not a thing that happens; said out
+      // loud because the whole record is the *difference* between the two ids.
+      throw new Error('the generated signing key has the thumbprint of the key it would retire');
+    }
+
+    const previousSignature = await sign(retiring);
+    const signature = await sign(generated.key);
+
+    // The public half and the verify handle only. A retired key verifies what it
+    // signed and signs nothing ever again, so the private handle is dropped here
+    // rather than carried in a list that outlives every use of it.
+    this.#retired = [
+      ...this.#retired,
+      {
+        kid: retiring.kid,
+        publicJwk: retiring.publicJwk,
+        publicKey: retiring.publicKey,
+        retiredAt: new Date().toISOString(),
+      },
+    ];
+    this.#key = generated.key;
+    this.#rotation += 1;
+    await this.#persist(sealed, generated.privateJwk);
+    this.#log.log(`the organization signing key ${retiring.kid} was retired and ${generated.key.kid} is in force`);
+
+    return { kid: generated.key.kid, previousKid: retiring.kid, signature, previousSignature };
   }
 
   /** A key by its id, current or retired, for verifying a document it signed. */

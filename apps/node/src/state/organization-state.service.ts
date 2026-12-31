@@ -15,8 +15,22 @@ import {
   verifyPolicySet,
 } from '@cohort-agent/boundary';
 import { SPAN } from '@cohort-agent/receipts';
-import type { AppliedRecord, BoundaryChange, BoundarySlot, SignedRecord } from '@cohort-agent/schemas';
-import { appliedRecordSchema, signedRecordSchema } from '@cohort-agent/schemas';
+import type {
+  AppliedRecord,
+  BoundaryChange,
+  BoundarySlot,
+  SettingsChange,
+  SettingsDocument,
+  SettingsSection,
+  SignedRecord,
+  SignedSettings,
+} from '@cohort-agent/schemas';
+import {
+  appliedRecordSchema,
+  settingsDocumentSchema,
+  signedRecordSchema,
+  signedSettingsSchema,
+} from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { compactVerify } from 'jose';
 
@@ -88,6 +102,26 @@ export class OrganizationStateService implements OnModuleInit {
     number,
     { files: ReadonlyMap<string, Buffer>; summaries: Readonly<Record<string, string>>; reason?: string }
   >();
+  /**
+   * The settings document in force, carried forward across generations that did
+   * not move it (ADR-010 §3.3).
+   *
+   * `null` until {@link adoptSettings} hands over generation 0's, which is
+   * derived from the pack by `SettingsService`: the pack is the anchor for the
+   * settings exactly as it is for the boundary, and this service does not know
+   * how to read a pack.
+   */
+  #settings: SettingsDocument | null = null;
+  /**
+   * The policy set files of the generation in force.
+   *
+   * Kept because a settings generation carries no set of its own: the boundary
+   * did not move, so `applied/<g>.json` stores no files and the one before it is
+   * what a reload materialises. Without this the re-seal in
+   * {@link attachReceipt} would have to go back to the volume for bytes it just
+   * wrote.
+   */
+  #filesInForce: ReadonlyMap<string, Buffer> = new Map();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -260,6 +294,12 @@ export class OrganizationStateService implements OnModuleInit {
       slots: [...args.slots],
       summaries: { ...args.summaries },
       reason: args.reason,
+      // Carried forward verbatim: a boundary apply moves the set and leaves the
+      // settings exactly as they were, and a generation that stored none would
+      // make "what was in force here?" a fold backwards over the chain. The
+      // document keeps its own `generation` — the one it was applied at — because
+      // that is what the settings history is read by.
+      ...(this.#settings === null ? {} : { settings: this.#settings }),
     } satisfies StoredGeneration);
 
     if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
@@ -275,6 +315,7 @@ export class OrganizationStateService implements OnModuleInit {
       summaries: { ...args.summaries },
       reason: args.reason,
     });
+    this.#filesInForce = new Map(args.files);
     // The sentence this generation is, so the change history can say what moved
     // between it and the one before it. Kept here as well as on a load, because a
     // generation applied in this process is never re-read off the volume.
@@ -290,6 +331,242 @@ export class OrganizationStateService implements OnModuleInit {
     };
     await this.ledger.publish(this.#records);
     return { generation, signed };
+  }
+
+  /**
+   * The settings document in force, or `null` before one was adopted.
+   *
+   * `null` is a deployment with no state volume, where there is no settings
+   * document at all — the pack's own values are what every reader uses and
+   * nothing is signed.
+   */
+  get settings(): SettingsDocument | null {
+    return this.#settings;
+  }
+
+  /**
+   * Hand over generation 0's settings, derived from the pack.
+   *
+   * Called once at start by `SettingsService`, which is the only thing that knows
+   * how to read a pack into a settings document. It is a hand-over and not a
+   * write: generation 0's settings **are** the pack, so there is nothing to seal
+   * — the pack is mounted beside the claim and is re-read at every start. Only a
+   * generation the console applied is sealed.
+   *
+   * A document the claim already carries wins and this does nothing, which is the
+   * reload path: the chain is the authority on everything after the pack.
+   */
+  adoptSettings(settings: SettingsDocument): void {
+    this.#settings ??= settingsDocumentSchema.parse(settings);
+  }
+
+  /**
+   * Append a generation that moved the settings and not the boundary
+   * (ADR-010 §5.2-5.4).
+   *
+   * The generation counter is one counter for the whole organization (§3.3), so
+   * a settings change takes a generation of its own and links to the one before
+   * it by the same `previousHash` the boundary applies link by — which for this
+   * record equals its own `policyHash`, because the set did not move. That is the
+   * chain saying "at this generation the boundary stood still and something else
+   * changed", and it is what keeps `verify` step 5a walking a contiguous chain
+   * over an organization that configures more than its Cedar.
+   *
+   * Two slots are written: the chain record under `applied/<g>.json`, with **no**
+   * policy-set files because the set is the previous generation's, and the signed
+   * settings document under `settings/<g>.json`, which is what a session bundle
+   * archives and a reader checks one signature over.
+   */
+  async appendSettings(args: {
+    settings: SettingsDocument;
+    section: SettingsSection;
+    record: Omit<
+      AppliedRecord,
+      'version' | 'organization' | 'generation' | 'previousHash' | 'policyHash' | 'policyVersion' | 'signerKid'
+    >;
+    reason?: string;
+    displayName?: string;
+    token?: string;
+  }): Promise<{ generation: number; signed: SignedRecord; document: SignedSettings }> {
+    const sealed = this.#sealed();
+    const previous = this.inForce;
+    const generation = previous.generation + 1;
+
+    const settings = settingsDocumentSchema.parse({ ...args.settings, generation } satisfies SettingsDocument);
+    const document = signedSettingsSchema.parse({
+      settings,
+      signature: await this.keys.sign(jcs(settings as unknown as JsonValue)),
+    } satisfies SignedSettings);
+
+    const record = appliedRecordSchema.parse({
+      version: '1',
+      organization: this.config.organization,
+      generation,
+      // The set did not move, so the two hashes are the same hash. Written out
+      // rather than left absent: `previousHash` is what the chain is walked by,
+      // and a record missing it would read as a second generation 0.
+      policyHash: previous.set.hash,
+      previousHash: previous.set.hash,
+      policyVersion: previous.set.manifest.version,
+      signerKid: previous.set.signerKid,
+      settingsSection: args.section,
+      ...args.record,
+    } satisfies AppliedRecord);
+    const signed = signedRecordSchema.parse({
+      record,
+      signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+    });
+
+    // The settings document first: a chain record naming a generation whose
+    // settings slot is missing would be a record of a change nobody can read,
+    // where the reverse order leaves a document no record points at — which the
+    // next start ignores, because the chain is what it walks.
+    await sealed.put(settingsPath(generation), generation, document);
+    await sealed.put(appliedPath(generation), generation, {
+      generation,
+      signed,
+      slots: [...previous.slots],
+      summaries: { ...previous.summaries },
+      reason: args.reason,
+      settings,
+    } satisfies StoredGeneration);
+
+    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
+      await this.#putToken(sealed, record.actor.tokenJti, generation, args.token);
+    }
+    if (args.displayName !== undefined && record.actor !== undefined) {
+      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
+    }
+
+    this.#records.push(signed);
+    this.#generations.set(generation, {
+      files: this.#filesInForce,
+      summaries: { ...previous.summaries },
+      reason: args.reason,
+    });
+    this.#slotsByGeneration.set(generation, [...previous.slots]);
+    if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
+    this.#settings = settings;
+    this.#inForce = { ...previous, generation };
+    await this.ledger.publish(this.#records);
+    return { generation, signed, document };
+  }
+
+  /**
+   * Append a generation that retired the signing key (ADR-010 §5.5).
+   *
+   * A rotation moves neither the boundary nor the settings, and it is still a
+   * generation: the succession has to be *in* the chain, between the records the
+   * old key signed and the records the new one will, or a reader resolving a
+   * signer across retired keys would have nothing saying when the list changed.
+   *
+   * The record carries two signatures — see {@link signedRecordSchema} — and the
+   * caller supplies them, because this service holds no key: `SigningKeyService`
+   * is what generates the successor and signs with both halves while it still
+   * has them.
+   */
+  async appendRotation(args: {
+    record: Omit<
+      AppliedRecord,
+      | 'version'
+      | 'organization'
+      | 'generation'
+      | 'previousHash'
+      | 'policyHash'
+      | 'policyVersion'
+      | 'signerKid'
+      | 'receiptSpanId'
+    >;
+    /**
+     * Emit the receipt and answer the span id, before the record is signed.
+     *
+     * The reverse of the order every other append uses, and the reason is the
+     * counter-signature: the retiring key's private half is gone the moment it is
+     * retired, so a rotation record cannot be re-signed to name its span
+     * afterwards the way {@link attachReceipt} re-signs a boundary generation.
+     * The span id is therefore in the record before either signature is made, and
+     * the record is signed exactly once.
+     */
+    receipt: (generation: number) => string;
+    sign: (canonical: string) => Promise<{ signature: string; previousSignature: string }>;
+    reason?: string;
+    displayName?: string;
+    token?: string;
+  }): Promise<{ generation: number; signed: SignedRecord }> {
+    const sealed = this.#sealed();
+    const previous = this.inForce;
+    const generation = previous.generation + 1;
+
+    const record = appliedRecordSchema.parse({
+      version: '1',
+      organization: this.config.organization,
+      generation,
+      policyHash: previous.set.hash,
+      previousHash: previous.set.hash,
+      policyVersion: previous.set.manifest.version,
+      signerKid: previous.set.signerKid,
+      receiptSpanId: args.receipt(generation),
+      ...args.record,
+    } satisfies AppliedRecord);
+    const signed = signedRecordSchema.parse({
+      record,
+      ...(await args.sign(jcs(record as unknown as JsonValue))),
+    });
+
+    await sealed.put(appliedPath(generation), generation, {
+      generation,
+      signed,
+      slots: [...previous.slots],
+      summaries: { ...previous.summaries },
+      reason: args.reason,
+      ...(this.#settings === null ? {} : { settings: this.#settings }),
+    } satisfies StoredGeneration);
+
+    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
+      await this.#putToken(sealed, record.actor.tokenJti, generation, args.token);
+    }
+    if (args.displayName !== undefined && record.actor !== undefined) {
+      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
+    }
+
+    this.#records.push(signed);
+    this.#generations.set(generation, {
+      files: this.#filesInForce,
+      summaries: { ...previous.summaries },
+      reason: args.reason,
+    });
+    this.#slotsByGeneration.set(generation, [...previous.slots]);
+    if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
+    this.#inForce = { ...previous, generation };
+    await this.ledger.publish(this.#records);
+    return { generation, signed };
+  }
+
+  /**
+   * The settings change history the console draws, newest first.
+   *
+   * Only the generations that moved the settings: a boundary apply is on the
+   * boundary screen's history and a reader of the settings screen is owed the
+   * changes to the thing they are looking at. The section comes off the record
+   * rather than off the span, because the span's key dies with its process.
+   */
+  settingsHistory(): SettingsChange[] {
+    const entries: SettingsChange[] = [];
+    for (const signed of this.#records) {
+      const { record } = signed;
+      if (record.name !== SPAN.settingsApplied || record.settingsSection === undefined) continue;
+      entries.push({
+        generation: record.generation,
+        section: record.settingsSection as SettingsSection,
+        at: record.at,
+        ...(record.actor === undefined ? {} : { actor: record.actor }),
+        ...optional('appliedBy', this.#actors.get(record.actor?.subjectHash ?? '')?.displayName),
+        ...(record.reasonHash === undefined ? {} : { reasonHash: record.reasonHash }),
+        ...optional('reason', this.#reasons.get(record.generation)),
+        ...(record.receiptSpanId === undefined ? {} : { receiptSpanId: record.receiptSpanId }),
+      });
+    }
+    return entries.reverse();
   }
 
   /**
@@ -314,14 +591,24 @@ export class OrganizationStateService implements OnModuleInit {
     const signed = signedRecordSchema.parse({
       record,
       signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      // Re-signed by the key in force and not by the retired one, so a rotation
+      // whose receipt span is attached afterwards keeps both halves of its
+      // succession rather than losing the proof that the old key authorized it.
+      ...(existing.previousSignature === undefined ? {} : { previousSignature: existing.previousSignature }),
     });
     await this.#sealed().put(appliedPath(generation), generation, {
       generation,
-      files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
+      // Absent on a generation that moved no boundary: the files of its set are
+      // the previous generation's, and writing this one's copy of them back would
+      // turn a settings change into a second archived set on every re-seal.
+      ...(this.#movedTheBoundary(generation)
+        ? { files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])) }
+        : {}),
       signed,
       slots: [...(this.#slotsByGeneration.get(generation) ?? [])],
       summaries: { ...stored.summaries },
       reason: stored.reason,
+      ...(this.#settings === null ? {} : { settings: this.#settings }),
     } satisfies StoredGeneration);
 
     this.#records[index] = signed;
@@ -461,15 +748,27 @@ export class OrganizationStateService implements OnModuleInit {
         );
       }
       await this.#verifyRecord(entry.signed);
-      inForce = await this.#materialise(entry, anchor);
+      // A generation with no files of its own did not move the boundary: the set
+      // in force stays the one the previous generation materialised, and the
+      // record's own `policyHash` is checked against it rather than taken on
+      // trust — a settings generation whose record named another set would be a
+      // chain whose link says the boundary moved and whose state says it did not.
+      inForce =
+        entry.files === undefined
+          ? carriedForward(inForce, record.generation, record.policyHash)
+          : await this.#materialise(entry, anchor);
       previousHash = record.policyHash;
       this.#records.push(entry.signed);
       this.#slotsByGeneration.set(record.generation, entry.slots);
       if (entry.reason !== undefined) this.#reasons.set(record.generation, entry.reason);
+      if (entry.settings !== undefined) {
+        this.#settings = await this.#verifiedSettings(sealed, entry);
+      }
     }
 
     if (inForce === null) throw new Error('the state volume holds no generation this node could put in force');
     this.#inForce = inForce;
+    this.#filesInForce = filesOf(inForce.set);
     this.#found = true;
     this.#actors = new Map(Object.entries((await sealed.get<Record<string, PrivateActor>>(ACTORS_PATH, 0)) ?? {}));
     await this.ledger.publish(this.#records);
@@ -544,6 +843,7 @@ export class OrganizationStateService implements OnModuleInit {
 
     this.#records = [signed];
     this.#slotsByGeneration.set(0, slots);
+    this.#filesInForce = files;
     this.#inForce = {
       generation: 0,
       durable: true,
@@ -577,7 +877,9 @@ export class OrganizationStateService implements OnModuleInit {
   /** Re-load a stored generation's policy set through the loader and verify it. */
   async #materialise(entry: StoredGeneration, anchor: PolicySet): Promise<GenerationInForce> {
     const generation = entry.signed.record.generation;
-    const files = new Map(Object.entries(entry.files).map(([name, encoded]) => [name, Buffer.from(encoded, 'base64')]));
+    const files = new Map(
+      Object.entries(entry.files ?? {}).map(([name, encoded]) => [name, Buffer.from(encoded, 'base64')]),
+    );
     const label = `generation ${generation} of ${this.config.organization}`;
     const unverified = await loadPolicySetFiles({
       organization: this.config.organization,
@@ -603,6 +905,57 @@ export class OrganizationStateService implements OnModuleInit {
   }
 
   /**
+   * Whether a generation moved the boundary, as the chain records it.
+   *
+   * The record and not the stored files: a boundary apply names a new meaning
+   * hash, a settings change and a rotation name the one already in force. Used by
+   * the re-seal, which must not turn the second kind into the first.
+   */
+  #movedTheBoundary(generation: number): boolean {
+    const record = this.#records.find((entry) => entry.record.generation === generation)?.record;
+    if (record === undefined) return false;
+    return record.generation === 0 || record.policyHash !== record.previousHash;
+  }
+
+  /**
+   * The settings document of a generation, with its own signature re-checked.
+   *
+   * The envelope proves only that whoever wrote it held the state key, which a
+   * host operator with the Secret would too; what makes a settings document this
+   * node's is the organization signing key over its canonical form. A generation
+   * whose `settings/<g>.json` is missing or does not verify is a refusal to start,
+   * the same no-degraded-mode rule as a broken chain — the alternative would be a
+   * node running on a model endpoint or a dataset nobody signed.
+   */
+  async #verifiedSettings(sealed: SealedState, entry: StoredGeneration): Promise<SettingsDocument> {
+    const generation = entry.signed.record.generation;
+    const settings = settingsDocumentSchema.parse(entry.settings);
+    // Generation 0's settings are the pack's own and are signed by nothing: the
+    // pack carries the officer's signature over the values they came from and is
+    // re-read at every start, so there is no second document to check.
+    if (settings.generation === 0) return settings;
+
+    const document = await sealed.get<SignedSettings>(settingsPath(settings.generation), settings.generation);
+    if (document === undefined) {
+      throw new Error(
+        `generation ${generation} carries settings applied at generation ${settings.generation} and settings/${settings.generation}.json is not on the state volume`,
+      );
+    }
+    const parsed = signedSettingsSchema.parse(document);
+    if (jcs(parsed.settings as unknown as JsonValue) !== jcs(settings as unknown as JsonValue)) {
+      throw new Error(
+        `the settings of generation ${generation} are not the ones settings/${settings.generation}.json holds`,
+      );
+    }
+    await this.#verifySignature(
+      `the settings document of generation ${settings.generation}`,
+      parsed.signature,
+      jcs(parsed.settings as unknown as JsonValue),
+    );
+    return parsed.settings;
+  }
+
+  /**
    * A record's own signature, against the signing key its JWS header names.
    *
    * Two different keys are in play and conflating them is the mistake worth
@@ -613,28 +966,64 @@ export class OrganizationStateService implements OnModuleInit {
    */
   async #verifyRecord(signed: SignedRecord): Promise<void> {
     const label = `the record of generation ${signed.record.generation}`;
+    const canonical = jcs(signed.record as unknown as JsonValue);
+    await this.#verifySignature(label, signed.signature, canonical);
+
+    // A rotation carries the retiring key's signature as well, and both halves
+    // have to hold: the new key proves possession and the old one proves that
+    // whoever held it authorized being succeeded (§5.5). A `key.rotated` record
+    // with one signature is a succession nobody authorized, which is exactly what
+    // a host operator who reached the volume would write.
+    if (signed.record.name === SPAN.keyRotated) {
+      if (signed.previousSignature === undefined) {
+        throw new Error(`${label} retires a signing key and carries no signature from the key it retires`);
+      }
+      const retiring = await this.#verifySignature(
+        `${label}, by the key it retires`,
+        signed.previousSignature,
+        canonical,
+      );
+      if (retiring !== signed.record.previousKid) {
+        throw new Error(
+          `${label} names ${String(signed.record.previousKid)} as the key it retires and is counter-signed by ${retiring}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * One detached signature by a signing key this node holds or has retired, and
+   * the key id it was made with.
+   *
+   * `record.signerKid` is the key that signed the **policy set** of a generation —
+   * the officer's at generation 0 — while a record and a settings document are
+   * always signed by this node's organization signing key, current or retired.
+   * The JWS header is what says which, and `verifierFor` resolves it across both.
+   */
+  async #verifySignature(label: string, signature: string, canonical: string): Promise<string> {
     let header: { kid?: string };
     try {
-      header = JSON.parse(Buffer.from(signed.signature.split('.')[0] ?? '', 'base64url').toString('utf8')) as {
+      header = JSON.parse(Buffer.from(signature.split('.')[0] ?? '', 'base64url').toString('utf8')) as {
         kid?: string;
       };
     } catch {
       throw new Error(`${label} does not carry a readable JWS header`);
     }
     const verifier = header.kid === undefined ? undefined : this.keys.verifierFor(header.kid);
-    if (verifier === undefined) {
+    if (verifier === undefined || header.kid === undefined) {
       throw new Error(
         `${label} is signed by ${String(header.kid)}, a signing key this node neither holds nor has retired`,
       );
     }
     try {
-      const verified = await compactVerify(signed.signature, verifier, { algorithms: ['ES256'] });
-      if (new TextDecoder().decode(verified.payload) !== jcs(signed.record as unknown as JsonValue)) {
-        throw new Error('the signature covers another record');
+      const verified = await compactVerify(signature, verifier, { algorithms: ['ES256'] });
+      if (new TextDecoder().decode(verified.payload) !== canonical) {
+        throw new Error('the signature covers another document');
       }
     } catch (cause) {
       throw new Error(`${label} does not verify: ${messageOf(cause)}`);
     }
+    return header.kid;
   }
 }
 
@@ -651,13 +1040,29 @@ export interface GenerationInForce {
 
 interface StoredGeneration {
   generation: number;
-  /** The policy set's files, base64 inside the sealed envelope. */
-  files: Record<string, string>;
+  /**
+   * The policy set's files, base64 inside the sealed envelope.
+   *
+   * **Absent on a generation that did not move the boundary** — a settings change
+   * or a key rotation (ADR-010 §5). The set in force there is the previous
+   * generation's, which a reload materialises once and carries forward, so a copy
+   * here would be the same kilobytes under a second hash to keep in step.
+   */
+  files?: Record<string, string>;
   signed: SignedRecord;
   slots: BoundarySlot[];
   summaries: Record<string, string>;
   /** The officer's own words. Published as a hash and never as text. */
   reason?: string;
+  /**
+   * The settings in force at this generation (ADR-010 §3.3).
+   *
+   * Stored at every generation, moved or not, so "what was this run under?" is
+   * one read and not a fold backwards over the chain. The signed copy a bundle
+   * archives is `settings/<g>.json`; this is the node's own, which the same
+   * envelope already covers.
+   */
+  settings?: SettingsDocument;
 }
 
 interface PrivateActor {
@@ -670,8 +1075,46 @@ function appliedPath(generation: number): string {
   return `${STATE_VERSION}/applied/${generation}.json`;
 }
 
+function settingsPath(generation: number): string {
+  return `${STATE_VERSION}/settings/${generation}.json`;
+}
+
 function tokenPath(jti: string): string {
   return `${STATE_VERSION}/private/tokens/${jti}.json`;
+}
+
+/**
+ * The set in force at a generation that carries none of its own.
+ *
+ * A settings change or a rotation leaves the boundary exactly where it was, so
+ * the generation moves and nothing else does. The record's own `policyHash` is
+ * checked against the set being carried: a record that named a different set
+ * would be a link claiming a boundary change the state does not hold, and
+ * starting on it would put the console one generation out of step with the
+ * engine.
+ */
+function carriedForward(previous: GenerationInForce | null, generation: number, policyHash: string): GenerationInForce {
+  if (previous === null) {
+    throw new Error(
+      `generation ${generation} on the state volume carries no policy set and nothing before it does either: generation 0 is always the pack's own set`,
+    );
+  }
+  if (previous.set.hash !== policyHash) {
+    throw new Error(
+      `generation ${generation} carries no policy set of its own and records ${policyHash} where the generation before it means ${previous.set.hash}`,
+    );
+  }
+  return { ...previous, generation };
+}
+
+/** A loaded set's own bytes, as the sealed state stores them. */
+function filesOf(set: PolicySet): ReadonlyMap<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  for (const name of set.files.list()) {
+    const bytes = set.files.read(name);
+    if (bytes !== undefined) files.set(name, bytes);
+  }
+  return files;
 }
 
 export function summariesOf(set: PolicySet): Record<string, string> {

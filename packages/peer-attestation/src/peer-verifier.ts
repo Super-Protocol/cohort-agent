@@ -118,8 +118,17 @@ export class PeerVerifier {
    * application, so the answer is a `VerifiedEndpoint`, which is not a peer and cannot be read as
    * one.
    */
-  async verifyModelEndpoint(): Promise<EndpointVerdict> {
-    const endpoint: ModelEndpointTrust | null = this.#trust.modelEndpoint;
+  async verifyModelEndpoint(declared?: ModelEndpointTrust): Promise<EndpointVerdict> {
+    /* The caller's endpoint where it has one, and the pack's otherwise. An officer
+       may move the endpoint through the operator console (ADR-010 §5.2), and the
+       settings in force are the node's answer to where it is; the pack's value is
+       generation 0 of those settings and stays the default for every caller that
+       has no settings to read — the handshake suites, and any node built before
+       there was a console. Whichever it is, the pass is the same pass: the roots
+       are the officer's pinned ones and the digest has to be one the pack
+       approves, so a hostname nobody approved is refused here exactly as a peer
+       would be. */
+    const endpoint: ModelEndpointTrust | null = declared ?? this.#trust.modelEndpoint;
     if (!endpoint) {
       return errored('', 'pre-check', 'pack.peer-not-in-pack', 'the organization pack declares no model endpoint');
     }

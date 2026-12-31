@@ -42,9 +42,35 @@ export const noteResultSchema = z
   .object({ noteId: z.string(), found: z.boolean(), text: z.string().optional() })
   .strict();
 
+/**
+ * What `list_datasets` answers with (ADR-010 §5.3).
+ *
+ * Descriptors and a pointer at the bound one. `skipped` carries the descriptors
+ * the server found and could not read, so the console can say why a list is short
+ * instead of showing a short list.
+ */
+export const datasetListSchema = z
+  .object({
+    bound: z.string().nullable(),
+    datasets: z.array(
+      z
+        .object({
+          datasetId: z.string(),
+          organization: z.string(),
+          synthetic: z.boolean(),
+          noteCount: z.int().min(0),
+          corpusVersion: z.int().min(0),
+        })
+        .strict(),
+    ),
+    skipped: z.array(z.string()).optional(),
+  })
+  .strict();
+
 export type SearchResult = z.infer<typeof searchResultSchema>;
 export type CandidateResult = z.infer<typeof candidateResultSchema>;
 export type NoteResult = z.infer<typeof noteResultSchema>;
+export type DatasetList = z.infer<typeof datasetListSchema>;
 
 export class RecordsUnavailableError extends Error {
   constructor(message: string) {
@@ -69,6 +95,17 @@ export interface RecordsPort {
    * with no records server at all.
    */
   serverFacts?(): Promise<McpFacts>;
+  /**
+   * The datasets this image carries, for the console's data-source screen
+   * (ADR-010 §5.3).
+   *
+   * Optional on the port for the reason {@link RecordsPort.serverFacts} is: it is
+   * answered by whatever actually speaks MCP, and the local corpus a unit spec
+   * drives is not a server. The console then reports `available: false` and lists
+   * whatever the signed entity set declares, which is the honest answer on a
+   * deployment with no records server at all.
+   */
+  listDatasets?(): Promise<DatasetList>;
 }
 
 export const RECORDS = Symbol('RECORDS');
@@ -98,6 +135,18 @@ export class McpRecordsClient implements RecordsPort, OnModuleDestroy {
 
   async readNote(noteId: string): Promise<NoteResult> {
     return await this.#call('read_note', { noteId }, noteResultSchema);
+  }
+
+  /**
+   * The datasets the server in this Pod carries, and which of them it serves.
+   *
+   * Read over the same connection every note is read over, because the answer has
+   * to be about the server this deployment actually runs: a list composed from
+   * this repository's own knowledge of `records-mcp` would be a list that stayed
+   * right after somebody wired a different records implementation in.
+   */
+  async listDatasets(): Promise<DatasetList> {
+    return await this.#call('list_datasets', {}, datasetListSchema);
   }
 
   /**
