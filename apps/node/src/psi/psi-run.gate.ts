@@ -107,9 +107,15 @@ export class PsiRunGate {
    * the caller and the gate session are the ones the agreement is bound to — so a run is decided
    * over a document this node holds for *this* peer on *this* session, never over one a message
    * described.
+   *
+   * Both sides are asked for the peer by trust domain, which is the evidence hostname the other
+   * side was attested under: one exchange is put to every laboratory of a pass, so the hash alone
+   * names a question and not a counterparty (SUP-1399).
    */
   #basisOf(args: PsiRunRequest): ExchangeRequest | undefined {
-    if (args.side === 'requester') return this.outbound.presentedRequest(args.session.exchangeHash);
+    if (args.side === 'requester') {
+      return this.outbound.presentedRequest(args.session.exchangeHash, trustDomainOf(args.session.peerSpiffeId));
+    }
     const admitted = this.admitted.find(
       args.session.exchangeHash,
       trustDomainOf(args.session.peerSpiffeId),

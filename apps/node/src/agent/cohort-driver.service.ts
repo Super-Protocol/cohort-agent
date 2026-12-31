@@ -219,7 +219,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       return { organization: peerOrganization, stage: 'handshake', decision };
     }
 
-    const ownPolicyHash = this.#requesterPolicyHash(decision, peerOrganization);
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization: peerOrganization });
     if (ownPolicyHash === undefined) {
       return { organization: peerOrganization, stage: 'handshake', decision };
     }
@@ -398,8 +398,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     }
 
     // Two: the data leg, to the first of them that answers. The chain each handshake presented is
-    // still held — `presentedChain` keeps 64 and these are three — so the `LabRequest` carries the
-    // one its responder admitted.
+    // still held — `presentedChain` keeps 64 entries, one per exchange *and peer*, and a pass of
+    // this pack spends at most one per laboratory asked — and it is read back by peer as well as
+    // by exchange, so the `LabRequest` carries the chain its own responder admitted. The proposal
+    // is one document for all of them, so the hash is one value for all of them too: asked by hash
+    // alone, every laboratory of this pass was answered with the last one's chain (SUP-1399).
     //
     // No window of its own: nothing here is a handshake, so there is no refusal of the kind
     // `#handshakeWithin` asks again about. A `LabRequest` or a `PsiRound` that does not get through
@@ -479,17 +482,17 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const { assessment, decision, identifiers, proposal } = args;
     const { hostname, organization } = args.peer;
 
-    const chain = this.handshake.presentedChain(decision.exchangeHash);
+    const chain = this.handshake.presentedChain(decision.exchangeHash, hostname);
     if (chain === undefined) {
       // Unreachable for a handshake this node just completed; a `LabRequest` without the chain the
       // responder admitted is refused by the gateway, so it is not sent at all.
-      this.#logger.warn(`${organization}: the chain presented for this exchange is no longer held`);
+      this.#logger.warn(`${organization}: the chain presented to it for this exchange is no longer held`);
       return null;
     }
     // The same entry the chain came out of, so this cannot be absent while the
     // chain is present: it is here because the value is needed and TypeScript
     // narrows one lookup at a time, not because it is a second condition.
-    const ownPolicyHash = this.#requesterPolicyHash(decision, organization);
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
     if (ownPolicyHash === undefined) return null;
 
     const admitted = admittedSessionOf({
@@ -599,7 +602,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
       return;
     }
-    const ownPolicyHash = this.#requesterPolicyHash(decision, organization);
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
     if (ownPolicyHash === undefined) return;
 
     const outbound = admittedSessionOf({
@@ -761,15 +764,24 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * thing. A miss is therefore a session this node will not build — the same
    * direction `presentedChain` already fails in, which is keyed on the same entry.
    *
-   * Reachable in normal running only for an exchange this node did not initiate,
-   * and every session this driver builds is built in the lines after the handshake
-   * that produced it.
+   * **The peer is part of the key** (SUP-1399): one pass puts the same exchange to
+   * every laboratory the pack names, so the hash alone identifies the exchange and
+   * not the leg. Asking with the hostname is what makes this the hash *this* leg
+   * was evaluated under, and it is the same lookup `presentedChain` makes a line
+   * or two above wherever both are used.
+   *
+   * Reachable in normal running only for an exchange this node did not put to this
+   * peer, and every session this driver builds is built in the lines after the
+   * handshake that produced it.
    */
-  #requesterPolicyHash(decision: HandshakeDecision, organization: string): string | undefined {
-    const own = this.handshake.requesterPolicyHash(decision.exchangeHash);
+  #requesterPolicyHash(
+    decision: HandshakeDecision,
+    peer: { readonly hostname: string; readonly organization: string },
+  ): string | undefined {
+    const own = this.handshake.requesterPolicyHash(decision.exchangeHash, peer.hostname);
     if (own === undefined) {
       this.#logger.warn(
-        `${organization}: no boundary of this node's own is held for the exchange its answer names, so no session is opened on it`,
+        `${peer.organization}: no boundary of this node's own is held for the exchange its answer names on ${peer.hostname}, so no session is opened on it`,
       );
     }
     return own;

@@ -64,14 +64,21 @@ describe("a requester whose boundary is not its peer's", () => {
     // evaluated this exchange under — read back from the handshake service, which
     // is what closes the window an apply between the evaluation and the session
     // would otherwise leave open (ADR-010 §4.2).
-    const own = pharma.handshake.requesterPolicyHash(outcome?.decision?.exchangeHash ?? '');
+    const exchangeHash = outcome?.decision?.exchangeHash ?? '';
+    const own = pharma.handshake.requesterPolicyHash(exchangeHash, clinic.hostname);
     expect(own).toBe(pharma.node.get(BoundaryService).policyHash);
     expect(own).not.toBe(outcome?.decision?.policyHash);
+
+    // Asked per **peer**, not per exchange (SUP-1399): one pass puts the same
+    // exchange to every laboratory the pack names, so the hash alone names the
+    // exchange and not the leg. The same hash against a host this node did not put
+    // it to has no answer.
+    expect(pharma.handshake.requesterPolicyHash(exchangeHash, pharma.hostname)).toBeUndefined();
 
     // And nothing at all for an exchange this node did not initiate, which is the
     // premise the three fail-closed guards rest on: the key is a digest the
     // *responder* echoed back, so a peer echoing another one gets no session
     // rather than one whose boundary can never have changed (ADR-010 §4.2).
-    expect(pharma.handshake.requesterPolicyHash(`sha256/${'A'.repeat(43)}`)).toBeUndefined();
+    expect(pharma.handshake.requesterPolicyHash(`sha256/${'A'.repeat(43)}`, clinic.hostname)).toBeUndefined();
   }, 120_000);
 });
