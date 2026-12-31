@@ -86,11 +86,11 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
       new RouterModelClient(
         config,
         verifier,
-        new RecordingBundle().asService,
+        new RecordingBundle().asRecorders,
         // The live Router behind no sidecar: this suite is about the endpoint, and
         // a service that was never started reports no rails (`guardrails.spec.ts`
         // is what covers the hash check and `guardrails.e2e.spec.ts` the loop).
-        new GuardrailsService(config, new RecordingBundle().asService),
+        new GuardrailsService(config, new RecordingBundle().asRecorders),
         packSettings(config),
       ),
       new LocalRecords(),

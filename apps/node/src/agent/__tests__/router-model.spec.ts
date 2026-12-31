@@ -47,7 +47,7 @@ interface Stand {
  * directly, exactly as every deployment did before ADR-010 §8.
  */
 function noRails(config: NodeConfig = clinicConfig()): GuardrailsService {
-  return new GuardrailsService(config, new RecordingBundle().asService);
+  return new GuardrailsService(config, new RecordingBundle().asRecorders);
 }
 
 const open: Array<() => Promise<void>> = [];
@@ -124,7 +124,7 @@ async function stand(
         model: MODEL,
         modelApiKey: options.apiKey === undefined ? API_KEY : options.apiKey,
       });
-      return new RouterModelClient(config, verifier, new RecordingBundle().asService, noRails(), packSettings(config));
+      return new RouterModelClient(config, verifier, new RecordingBundle().asRecorders, noRails(), packSettings(config));
     })(),
   };
 }
@@ -241,7 +241,7 @@ describe('the Router is not called when it cannot be verified', () => {
     const client = new RouterModelClient(
       config,
       new PeerVerifier({ trust, receipts }),
-      new RecordingBundle().asService,
+      new RecordingBundle().asRecorders,
       noRails(),
       packSettings(config),
     );
@@ -255,7 +255,7 @@ describe('the Router is not called when it cannot be verified', () => {
       withoutModelConfig,
       // The verifier is irrelevant here: the refusal happens before it is asked.
       new PeerVerifier({ trust: clinicConfig().trust }),
-      new RecordingBundle().asService,
+      new RecordingBundle().asRecorders,
       noRails(),
       packSettings(withoutModelConfig),
     );
