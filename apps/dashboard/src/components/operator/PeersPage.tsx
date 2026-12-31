@@ -3,7 +3,7 @@ import { FourChecks } from '@/components/room/FourChecks';
 import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import { type ApprovedPeer, checksOfEvidence, type Identity, may, type PeerEvidence } from '@/lib/operator';
+import { type ApprovedPeer, checksOfEvidence, closesLine, type Identity, may, type PeerEvidence } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action, Confirm, RoleNote } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
@@ -115,6 +115,10 @@ export function PeersPage({
       {stage === 'revoking' && revoking !== undefined ? (
         <Confirm
           title={fill(copy.revokeTitle, { name: revoking.name })}
+          /* What it closes, counted, before what it means (ADR-010 §4.2: a
+             revoke drops that peer's agreements and the gate sessions behind
+             them). `open` is the node's count, carried on the approval. */
+          impact={closesLine(revoking.open, copy.revokeCloses, copy.revokeClosesNothing, { name: revoking.name })}
           note={copy.revokeNote}
           confirm={copy.revokeConfirm}
           confirmNote={copy.revokeConfirmNote}

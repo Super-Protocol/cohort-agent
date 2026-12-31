@@ -23,6 +23,7 @@ import type {
   OrganizationState,
   PeerEvidence,
   SessionTemplate,
+  StandardFact,
 } from '@/lib/operator';
 import { boundarySlots, cedarSource } from './product';
 
@@ -110,7 +111,12 @@ export const preview: BoundaryPreview = {
   hashNow: HASH_NOW,
   hashNext: HASH_NEXT,
   validation: 'ok',
+  /* What the node says applying this would close (ADR-010 appendix). */
+  wouldClose: { agreements: 2, sessions: 1 },
 };
+
+/** The same preview on a node where nothing is agreed and nothing is running. */
+export const previewQuiet: BoundaryPreview = { ...preview, wouldClose: { agreements: 0, sessions: 0 } };
 
 /**
  * The preview of a draft that has moved nothing.
@@ -249,6 +255,8 @@ export const approvedPeers: ApprovedPeer[] = [
     approvedBy: 'M. Halvorsen',
     approvedWhen: '19 Dec 2026',
     receiptSpanId: '0c8714b2',
+    /* What is open with this peer right now — what a revoke would close. */
+    open: { agreements: 2, sessions: 1 },
   },
   {
     name: 'Lab A',
@@ -267,6 +275,8 @@ export const approvedPeers: ApprovedPeer[] = [
     approvedBy: 'K. Devi',
     approvedWhen: '11 Dec 2026',
     receiptSpanId: '0a4432e8',
+    /* Approved, and nothing open with it at the moment. */
+    open: { agreements: 0, sessions: 0 },
   },
 ];
 
@@ -354,3 +364,66 @@ export const organizationUnpinned: OrganizationState = {
   ...organization,
   provider: { ...organization.provider, evidenceDigest: undefined },
 };
+
+/* ----------------------------------------------------------------- standards */
+
+/**
+ * What `GET /internal/console/facts` serves for the clinic (ADR-010 §9).
+ *
+ * The library versions are the ones this repository actually pins — a made-up
+ * version number in a table about honesty would be a poor joke — and every
+ * identifier, hash and count is invented, as every fixture value here is.
+ */
+export const standardFacts: StandardFact[] = [
+  {
+    id: 'mcp',
+    facts: ['records-mcp', '@modelcontextprotocol/sdk 1.32.3', '4 tools'],
+    href: '/console/sources',
+    where: 'sources',
+  },
+  {
+    id: 'a2a',
+    facts: ['@a2a-js/sdk 1.3.0', '4 message schemas on the Agent Card'],
+    href: '/sessions',
+    where: 'sessions',
+  },
+  {
+    id: 'spiffe',
+    facts: ['spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01'],
+    href: '/console/passports',
+    where: 'passports',
+  },
+  {
+    id: 'oauth',
+    facts: ['Task-bound JWT, holder-of-key', 'id.clinic.conf-apps.superprotocol.dev/realms/clinic'],
+    href: '/console/settings',
+    where: 'settings',
+  },
+  {
+    id: 'cedar',
+    facts: ['@cedar-policy/cedar-wasm 4.16.0', `meaning hash ${HASH_NOW.slice(0, 8)}`, 'generation 4'],
+    href: '/console',
+    where: 'boundary',
+  },
+  { id: 'guardrails', facts: ['NeMo Guardrails 0.19.1', 'config 5c1ab83f'], href: '/sessions', where: 'sessions' },
+  {
+    id: 'rats',
+    facts: ['tdx-azure', 'evidence 7f3a0b1c2d3e', 'last observed by pharma.conf-apps.superprotocol.dev, 2 h ago'],
+    href: '/console/peers',
+    where: 'peers',
+  },
+  {
+    id: 'otel',
+    facts: ['@opentelemetry/sdk-trace-base 2.0.0', 'receipt key 0d7e2a91', '412 receipts'],
+    href: '/receipts',
+    where: 'receipts',
+  },
+];
+
+/** A laboratory: its pack names no model, so the node serves no guardrails fact. */
+export const standardFactsNoModel: StandardFact[] = standardFacts.map((fact) =>
+  fact.id === 'guardrails' ? { id: fact.id, facts: null } : fact,
+);
+
+/** The three figures the Overview opens with, as the node serves them. */
+export const deploymentFigures = { generation: '4', peers: '3', sessions: '12' };

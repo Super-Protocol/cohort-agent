@@ -13,14 +13,18 @@ import {
   policyFiles,
   preview,
   previewInvalid,
+  previewQuiet,
   previewUnchanged,
   staleAuthOfficer,
   viewer,
 } from '../../fixtures/operator';
 import { boundarySlots } from '../../fixtures/product';
+import { closesLine } from '../../lib/operator';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { BoundaryPage } from './BoundaryPage';
+import { ConsoleMain, PageHead } from './ConsoleShell';
+import { Pending } from './Pending';
 
 /**
  * The flow this release exists for, stage by stage.
@@ -193,12 +197,62 @@ export const Review: Story = {
     </Stage>
   ),
   play: async (context) => {
+    /* The consequence, counted by the node, is the first thing in the panel. */
+    await expect(
+      context.canvas.getByText(
+        closesLine(preview.wouldClose, operator.boundary.review.closesCounted, operator.boundary.review.closesNothing),
+      ),
+    ).toBeInTheDocument();
     await expect(context.canvas.getByText(operator.boundary.review.peersNote)).toBeInTheDocument();
     await expect(context.canvas.getByText(operator.boundary.review.closesNote)).toBeInTheDocument();
     /* The officer applies; the node signs. The button may only say the first. */
     await expect(context.canvas.getByRole('button', { name: operator.boundary.review.apply })).toBeInTheDocument();
     await expect(context.canvas.getByText(operator.boundary.review.applyNote)).toBeInTheDocument();
     await expect(context.canvas.queryByText(operator.boundary.applied)).toBeNull();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+};
+
+/**
+ * The same review on a node where nothing is agreed and nothing is running.
+ *
+ * The count of none is a sentence — *nothing is open with any peer right now, so
+ * applying closes nothing* — because two zeroes on a confirmation screen are a
+ * reader doing arithmetic at the moment they are deciding something.
+ */
+export const ReviewQuiet: Story = {
+  args: { stage: 'review', draft: draftChanged, preview: previewQuiet },
+  render: (args) => (
+    <Stage>
+      <BoundaryPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.getByText(operator.boundary.review.closesNothing)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+};
+
+/**
+ * The console while the node is answering.
+ *
+ * The shell is already there — a person who clicked `Boundary` is on the
+ * boundary page — and what is missing says what it is waiting for. The bars do
+ * not creep towards an end nobody knows; they breathe, and a reader who asked
+ * for reduced motion gets none of it.
+ */
+export const Loading: Story = {
+  render: () => (
+    <Stage>
+      <ConsoleMain>
+        <PageHead title={operator.boundary.title} lede={operator.boundary.lede} />
+        <Pending label={operator.loading.boundary} lines={4} />
+        <p className="text-sm text-muted-foreground">{operator.loading.note}</p>
+      </ConsoleMain>
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.getByText(operator.loading.boundary)).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
 };

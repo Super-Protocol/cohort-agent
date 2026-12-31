@@ -786,6 +786,32 @@
     animation: agent-breath var(--motion-breath) var(--ease-inout) infinite;
   }
 
+  /* A pane waiting for the node, breathing at the rate the agent thinks at: the
+     console is doing nothing of its own while it waits, and a bar that crept
+     towards an end it does not know would say otherwise (`Pending`). */
+  @keyframes waiting-breath {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  .animate-breathe {
+    animation: waiting-breath var(--motion-breath) var(--ease-inout) infinite;
+  }
+
+  /* A reader who asked for less motion gets none: the bar rests at the opacity
+     it would have passed through. */
+  @media (prefers-reduced-motion: reduce) {
+    .animate-breathe {
+      animation: none;
+      opacity: 0.75;
+    }
+  }
+
   @keyframes agent-pulse {
     from {
       opacity: 0.75;

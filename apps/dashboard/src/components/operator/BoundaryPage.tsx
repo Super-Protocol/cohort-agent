@@ -5,7 +5,7 @@ import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { isChanged } from '@/lib/boundary-draft';
 import { cn } from '@/lib/cn';
-import { type BoundaryPreview, type DraftSlot, type Identity, may, stepUpNeeded } from '@/lib/operator';
+import { type BoundaryPreview, closesLine, type DraftSlot, type Identity, may, stepUpNeeded } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import type { BoundarySlot } from '@/lib/room';
 import { Action, ActionLink, RoleNote, SigningNote } from './Action';
@@ -325,6 +325,13 @@ function ReviewAndSign({
   return (
     <section className="rounded-xl border border-primary-border bg-surface-1 p-6" aria-label={review.title}>
       <h2 className="text-xl leading-tight font-semibold">{signing ? copy.signing.title : review.title}</h2>
+      {/* The consequence first, in the reading colour, with the node's own
+          counts (`wouldClose`, ADR-010 appendix). Applying is not "a sentence
+          changes": it closes what was agreed under the set running now and stops
+          the runs under it, and that fact used to sit third and grey. */}
+      <p className="mt-3 max-w-[84ch] text-base leading-relaxed">
+        {closesLine(preview?.wouldClose, review.closesCounted, review.closesNothing)}
+      </p>
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
         {signing ? copy.signing.note : review.note}
       </p>
@@ -336,6 +343,8 @@ function ReviewAndSign({
         </div>
         <div>
           <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{review.closes}</dt>
+          {/* The rule behind the count above: what "closed" means for a peer and
+              for a run, which the numbers alone do not say. */}
           <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">{review.closesNote}</dd>
         </div>
         <div className="col-span-2 border-t border-border pt-4">
