@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { expect } from 'storybook/test';
+import { expect, within } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import { product } from '../../copy/product';
 import {
@@ -13,6 +13,7 @@ import {
   viewer,
 } from '../../fixtures/operator';
 import { clinic } from '../../fixtures/session';
+import { fill } from '../../lib/product/compose';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { ConsoleShell } from './ConsoleShell';
@@ -159,7 +160,12 @@ export const Revoking: Story = {
   args: { stage: 'revoking', revoking: approvedPeers[0], impact },
   play: async (context) => {
     const { canvas } = context;
-    await expect(canvas.getByRole('button', { name: operator.peers.revokeAction })).toBeEnabled();
+    /* The table keeps its own `Revoke` per row, so the one that matters is
+       named by the panel it is in. */
+    const panel = within(
+      canvas.getByRole('region', { name: fill(operator.peers.revokeTitle, { name: approvedPeers[0]?.name ?? '' }) }),
+    );
+    await expect(panel.getByRole('button', { name: operator.peers.revokeAction })).toBeEnabled();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
   render: (args) => (

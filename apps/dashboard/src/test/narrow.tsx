@@ -121,7 +121,12 @@ export async function expectNothingCropped({
       }
     }
     const text = (element.textContent ?? '').trim();
-    if (element.childElementCount === 0 && text !== '' && !element.classList.contains('sr-only')) {
+    /* Content inside a closed `<details>` is not on the screen, and Chromium
+       keeps reporting the box it had before the disclosure closed — which makes
+       a summary's hidden body overlap whatever follows it (SUP-1377). A frame
+       shows the summary; the body is one click away and measured when it is. */
+    const closed = element.closest('details:not([open])') !== null && element.closest('summary') === null;
+    if (!closed && element.childElementCount === 0 && text !== '' && !element.classList.contains('sr-only')) {
       /* A line of a policy file that has been scrolled past is not on the
          screen at all; what is on the screen is the part of it the pane shows. */
       const visible = pane === null || pane === undefined ? box : clip(box, pane.getBoundingClientRect());
