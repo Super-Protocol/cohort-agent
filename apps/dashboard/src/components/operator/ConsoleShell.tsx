@@ -24,7 +24,10 @@ import { SignedInAs } from './SignedInAs';
 export type NavKey = keyof typeof operator.nav;
 
 const GROUPS: { label: string; items: NavKey[] }[] = [
-  { label: operator.nav.organization, items: ['overview', 'boundary', 'history', 'peers', 'sources', 'settings'] },
+  {
+    label: operator.nav.organization,
+    items: ['overview', 'boundary', 'history', 'peers', 'sources', 'agent', 'settings'],
+  },
   { label: operator.nav.activity, items: ['sessions', 'receipts', 'passports'] },
 ];
 

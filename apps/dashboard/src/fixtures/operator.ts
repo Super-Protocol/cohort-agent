@@ -12,7 +12,7 @@
  */
 
 import type { NodeFacts } from '@cohort-agent/schemas';
-
+import type { SectionRefusal } from '@/components/operator/SettingsControl';
 import { cedarDiffOf, draftOf, type SlotEdit } from '@/lib/boundary-draft';
 import type {
   AgentSettings,
@@ -21,6 +21,7 @@ import type {
   BoundaryPreview,
   Dataset,
   DraftSlot,
+  EditableBy,
   Identity,
   OrganizationState,
   PeerEvidence,
@@ -336,13 +337,74 @@ export const sessionTemplate: SessionTemplate = {
 };
 
 export const agentSettings: AgentSettings = {
-  endpoint: 'https://model.clinic.svc.cluster.local/v1',
-  endpointDigest: 'sha256:8b1c4e70a2d96f35b0c8a7e1d49f2603c5b6a7d8e9f0c1b2a3948576e8d9f0a1',
-  model: 'llama-3.1-8b-instruct',
-  temperature: '0',
-  topP: '1',
-  seed: '7',
-  apiKeySet: true,
+  endpoint: {
+    hostname: 'model.clinic.conf-apps.superprotocol.dev',
+    cloud: 'eu-west',
+    cloudBuild: 'router',
+    basePath: '/v1',
+    model: 'llama-3.1-8b-instruct',
+  },
+  sampling: { temperature: '0', topP: '1', seed: '7', maxOutputTokens: '2048' },
+};
+
+/** A laboratory's pack: no model dependency, so neither half exists. */
+export const noModelSettings: AgentSettings = {};
+
+/** `editableBy`, as the node serves it for a deployment that applies changes. */
+export const editableBy: EditableBy = {
+  organization: 'officer',
+  'model.endpoint': 'officer',
+  'model.sampling': 'operator',
+  'data.source': 'operator',
+  'identity.provider': 'officer',
+};
+
+/**
+ * A section the node stopped describing — the "uncheckable field" state.
+ *
+ * `editableBy` is a partial record on purpose: a section missing from it is one
+ * nothing on this surface may change, and the screen draws no control at any
+ * role. Not a theoretical state — it is exactly what a future appendix taking a
+ * section back would look like, and the screen has to be the page without the
+ * control on it rather than a button the node answers 403 to.
+ */
+export const editableByWithoutSampling: EditableBy = {
+  organization: 'officer',
+  'model.endpoint': 'officer',
+  'data.source': 'operator',
+  'identity.provider': 'officer',
+};
+
+/** What a 422 on the model endpoint looks like, with the node's own sentence. */
+export const uncheckableCloud: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'model.cloud',
+  reason: 'this organization pins no cloud root for us-central, so an endpoint there could not be verified',
+};
+
+/**
+ * What a 422 on the identity provider looks like.
+ *
+ * The one apply that can take the organization's own console away from it: the
+ * node fetches the discovery document and its key set before anything is in force
+ * precisely so this is a refusal at apply time and not a locked-out deployment
+ * (ADR-010 §1.2, §3.4).
+ */
+export const uncheckableIssuer: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'identityProvider.issuer',
+  reason:
+    'https://id.clinic.conf-apps.superprotocol.dev/realms/clnic/.well-known/openid-configuration could not be read, so this issuer cannot be applied: fetch failed',
+};
+
+/** What a 403 `stale-auth` looks like: the node answered, and nothing landed. */
+export const staleAuthRefusal: SectionRefusal = { kind: 'stale-auth' };
+
+/** What a 422 on the data source looks like. */
+export const uncheckableDataset: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'datasetId',
+  reason: 'the signed entity set declares no Cohort::Dataset "clinic-records-2025"; widening it is a boundary change',
 };
 
 /* --------------------------------------------------------------- the records */
@@ -355,6 +417,7 @@ export const datasets: Dataset[] = [
     declaredInBoundary: true,
     attributeClasses: ['age.band', 'biomarker.x.presence', 'dx.c50'],
     synthetic: true,
+    noteCount: 120,
     bound: true,
   },
   {
@@ -362,8 +425,16 @@ export const datasets: Dataset[] = [
     declaredInBoundary: false,
     attributeClasses: ['age.band', 'dx.c50', 'medication.class'],
     synthetic: true,
+    noteCount: 86,
   },
 ];
+
+/** What this Pod's records server says it is (`GET …/facts`, the `mcp` row). */
+export const recordsServer = {
+  name: 'cohort-agent-records',
+  version: '0.1.0',
+  tools: ['records.listDatasets', 'records.count', 'records.range'],
+};
 
 /** The same source, bound to a dataset the records server reports as real. */
 export const realDatasets: Dataset[] = datasets.map((dataset) =>
@@ -382,22 +453,49 @@ export const organization: OrganizationState = {
     evidenceDigest: 'sha256:2d7f1a90c4b63e85a0d7c1b94e82f3605a6b7c8d9e0f1a2b3c4d5e6f70819a2b',
     adminHref: 'https://id.clinic.conf-apps.superprotocol.dev/admin/clinic/console/',
   },
-  people: [
-    { name: 'M. Halvorsen', role: 'officer' },
-    { name: 'K. Devi', role: 'officer' },
-    { name: 'J. Okonkwo', role: 'operator' },
-    { name: 'A. Ferreira', role: 'viewer' },
+  officers: [
+    { subjectHash: '9f2b7c10a4d6e835b1c70f94d62a8e53', name: 'M. Halvorsen' },
+    { subjectHash: '3a1f6d08b2c54e97a0b6d1c84f29e357', name: 'K. Devi' },
+    // The honest third row: a hash the private store has no name for, which is a
+    // restore, or a state volume this process did not write.
+    { subjectHash: 'c84f29e3573a1f6d08b2c54e97a0b6d1' },
   ],
+  fourEyes: false,
+  export: { schedule: 'weekly', includePrivate: false },
   key: { kid: '0d7e2a91c3b85f46a0c7e1b9d24f8350', since: '02 Dec 2026' },
-  retiredKeys: [{ kid: 'a91c3b85f460d7e20c7e1b9d24f83506', retired: 'retired 19 Dec 2026' }],
+  retiredKeys: [{ kid: 'a91c3b85f460d7e20c7e1b9d24f83506', retired: '19 Dec 2026' }],
   generation: 4,
 };
 
-/** The same organization with the identity provider's own version not pinned. */
+/** The organization this node started with: one key, no succession behind it. */
+export const organizationAnchored: OrganizationState = {
+  ...organization,
+  officers: [],
+  key: { kid: '0d7e2a91c3b85f46a0c7e1b9d24f8350' },
+  retiredKeys: [],
+  export: { schedule: 'off', includePrivate: false },
+  generation: 0,
+};
+
+/**
+ * The same organization with the identity provider's own version not pinned.
+ *
+ * `evidenceDigest` is *dropped* rather than set to `undefined`: the screen reads
+ * the absence of the key, and `exactOptionalPropertyTypes` is what keeps "absent"
+ * and "present and undefined" from being the same thing on this surface.
+ */
 export const organizationUnpinned: OrganizationState = {
   ...organization,
-  provider: { ...organization.provider, evidenceDigest: undefined },
+  provider: {
+    name: PROVIDER,
+    issuer: organization.provider?.issuer ?? '',
+    clientId: organization.provider?.clientId ?? '',
+    roleClaim: organization.provider?.roleClaim ?? '',
+  },
 };
+
+/** A deployment whose pack names no identity provider: no door, no applied state. */
+export const organizationNoProvider: OrganizationState = (({ provider: _dropped, ...rest }) => rest)(organization);
 
 /* ----------------------------------------------------------------- standards */
 

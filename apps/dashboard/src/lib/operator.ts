@@ -19,7 +19,7 @@
  * control SUP-1344 removed, re-introduced with a role on it.
  */
 
-import type { WhoAmI } from '@cohort-agent/schemas';
+import type { SettingsSection, WhoAmI } from '@cohort-agent/schemas';
 
 import { operator } from '@/copy/operator';
 import { fill } from '@/lib/product/compose';
@@ -42,6 +42,16 @@ const RANK: Record<Role, number> = { viewer: 0, operator: 1, officer: 2 };
  *
  * Read is missing from this table on purpose: every role reads every screen, so
  * there is no capability for it and no screen has to ask.
+ *
+ * **The five settings sections are not in it, and that is the point** (SUP-1405).
+ * `GET /internal/console/settings` serves `editableBy` — the enforcement point's
+ * own answer to "who may change this section" — so a settings control is drawn
+ * from the document and never from a copy here that can disagree with the 403.
+ * {@link mayChange} is what the three settings screens ask. What is left in this
+ * table is the writes the node does **not** describe in a served document: the
+ * two applies whose role is on the route, the sessions it starts, the key
+ * rotation, and the exports and the import, which this release serves no
+ * endpoint for at all.
  */
 export const REQUIRED = {
   /** `POST /internal/console/boundary/apply`. */
@@ -50,15 +60,14 @@ export const REQUIRED = {
   'peers.apply': 'officer',
   /** `POST /internal/console/sessions` and `…/<id>/stop`. */
   'sessions.run': 'operator',
-  /** `settings.section: data.source`. */
-  'data.source': 'operator',
-  /** `settings.section: model.sampling`. */
-  'model.sampling': 'operator',
-  /** `settings.section: model.endpoint` — a trust decision, so an officer's. */
-  'model.endpoint': 'officer',
-  /** `settings.section: organization`, the officers list and the identity provider. */
-  organization: 'officer',
-  /** `POST /internal/console/keys/rotate`. */
+  /**
+   * `POST /internal/console/keys/rotate`.
+   *
+   * Here and not in {@link EditableBy}, because a rotation is **not a section of
+   * the settings document**: nothing about it is settable, the route carries its
+   * own `@RequiresRole('officer', { fresh: true })`, and `editableBy` therefore
+   * has no row for it to be drawn from.
+   */
   'keys.rotate': 'officer',
   /** `GET /internal/console/export` of the receipts alone. */
   'export.receipts': 'operator',
@@ -155,6 +164,52 @@ const STEP_UP_AFTER_MINUTES = 10;
 export function stepUpNeeded(identity: Identity, capability: Capability): boolean {
   if (REQUIRED[capability] !== 'officer') return false;
   if (!may(identity.role, capability)) return false;
+  return identity.authenticatedMinutesAgo > STEP_UP_AFTER_MINUTES;
+}
+
+/**
+ * Which role may change each section, as the node serves it (ADR-010 appendix).
+ *
+ * `editableBy` off `GET /internal/console/settings`, kept as the partial record
+ * it is: a section the node does not name is a section nothing on this surface
+ * may change, which is a different claim from "an officer may" and draws a
+ * different screen. The three settings screens read it and never a table of
+ * their own, so a control is drawn exactly where the enforcement point would
+ * admit the write — the whole reason the node serves it rather than publishing a
+ * contract for the UI to copy (SUP-1382, SUP-1405).
+ */
+export type EditableBy = Partial<Record<SettingsSection, Role>>;
+
+/** Whether this person may change this section, by the node's own answer. */
+export function mayChange(role: Role, section: SettingsSection, editableBy: EditableBy): boolean {
+  const required = editableBy[section];
+  if (required === undefined) return false;
+  return RANK[role] >= RANK[required];
+}
+
+/**
+ * The role this section needs, or `undefined` where the node named none.
+ *
+ * `undefined` is what a sentence about whose control it is has to be written
+ * from: a screen that said *"an officer changes this"* about a section the node
+ * did not describe would be naming a role no 403 will ever mention.
+ */
+export function roleForSection(section: SettingsSection, editableBy: EditableBy): Role | undefined {
+  return editableBy[section];
+}
+
+/**
+ * Whether the node will want a fresh authentication before it signs this section.
+ *
+ * The same ten minutes {@link stepUpNeeded} is about and the same reason — the
+ * node re-checks `auth_time` on the apply and refuses an officer section with
+ * `reason: 'stale-auth'` (`SettingsApplyService.#authorize`) — read off the
+ * served role rather than a capability, because which sections are an officer's
+ * is the document's answer and not this file's.
+ */
+export function stepUpForSection(identity: Identity, section: SettingsSection, editableBy: EditableBy): boolean {
+  if (editableBy[section] !== 'officer') return false;
+  if (!mayChange(identity.role, section, editableBy)) return false;
   return identity.authenticatedMinutesAgo > STEP_UP_AFTER_MINUTES;
 }
 
@@ -387,34 +442,102 @@ export interface SessionTemplate {
   peers: readonly { name: string; hostname: string; selected: boolean; approved: boolean }[];
 }
 
-/** One dataset the records server lists over MCP (`records.listDatasets`). */
+/**
+ * One dataset, as `GET /internal/console/data-sources` serves it.
+ *
+ * Every field is the node's: the id and the note count are the records server's
+ * answer over MCP, and `declaredInBoundary`, `attributeClasses` and `synthetic`
+ * are the join onto the signed entity set. The join is a field and not a filter —
+ * an operator who cannot find the dataset they were told to bind is owed *this
+ * one exists and your boundary does not declare it* rather than an empty list.
+ */
 export interface Dataset {
   datasetId: string;
   /** Whether the signed entity set declares a `Cohort::Dataset` for it. */
   declaredInBoundary: boolean;
   attributeClasses: readonly string[];
   synthetic: boolean;
+  /** What the records server holds, where it holds this dataset at all. */
+  noteCount?: number;
   bound?: boolean;
 }
 
-/** The agent's own settings, split by who may change which half. */
-export interface AgentSettings {
-  /** Officer: the endpoint, its pinned root and its approved digest. */
-  endpoint: string;
-  endpointDigest: string;
+/**
+ * Where the Confidential Router is, and which proof it is held to — an officer's
+ * half of the agent settings (`settings.section: model.endpoint`).
+ *
+ * `cloud` and `hostname` are the two fields the node's 422 names: an endpoint on
+ * a cloud this organization pins no root for, or a hostname with no approved
+ * digest on that cloud build, is refused at apply time with the field rather than
+ * discovered as a model outage at the next `agent.model.call`.
+ */
+export interface EndpointSettings {
+  hostname: string;
+  cloud: string;
+  cloudBuild: string;
+  /** The OpenAI-compatible base path on that host, e.g. `/v1`. */
+  basePath: string;
+  /** The model to ask for, as the Router names it. */
   model: string;
-  /** Operator: sampling. */
+}
+
+/**
+ * The four numbers a completion is sampled with — an operator's half
+ * (`settings.section: model.sampling`).
+ *
+ * **Strings**, because they are what is in the fields: a draft on the way to
+ * `0.7` is `0.` for a keystroke, and a screen holding a number would have nothing
+ * to put on screen in between. What converts them back is
+ * `lib/settings-draft.ts`; what *refuses* one out of range is the node, which is
+ * the only place a bound for them is written down.
+ */
+export interface SamplingSettings {
   temperature: string;
   topP: string;
   seed: string;
-  /** The Router key: set or not set. Never shown, at any role. */
-  apiKeySet: boolean;
+  maxOutputTokens: string;
 }
 
-/** The organization itself, as the signed settings and the token carry it. */
+/**
+ * The agent's own settings: two sections with two owners, each absent where this
+ * deployment has none.
+ *
+ * A laboratory's pack declares no model dependency, so both halves are
+ * `undefined` there and the screen says so rather than drawing empty fields — the
+ * node answers a change to either with 422 `model` / `sampling` for exactly that
+ * reason.
+ *
+ * The API key is in neither half and cannot be: it is a credential, it lives in
+ * the pack's unsigned `credentials` sibling, and the node serves no field for it
+ * at any role (SUP-1296). The screen says that in words rather than drawing a
+ * badge nothing answers.
+ */
+export interface AgentSettings {
+  endpoint?: EndpointSettings;
+  sampling?: SamplingSettings;
+}
+
+/**
+ * The organization itself, as the signed settings and the published chain carry
+ * it.
+ *
+ * Three documents and no fourth: `GET /internal/console/settings` for the name,
+ * the officers, the export schedule, the provider and the approvals row, and
+ * `GET /internal/console/ledger` for the signing key in force and the ones it
+ * succeeded. Nothing here is composed in the browser that the node would have had
+ * to sign.
+ */
 export interface OrganizationState {
   displayName: string;
-  provider: {
+  /**
+   * The provider in force, absent where the document names none.
+   *
+   * `settingsDocumentSchema` makes it optional and the absence is a deployment
+   * rather than a gap: a pack that names no provider has no door and no applied
+   * state at all. Absent here means the card is not drawn, which is what every
+   * other absent document on this surface does.
+   */
+  provider?: {
     /** The display name the signed pack gives the issuer. */
     name: string;
     issuer: string;
@@ -426,12 +549,30 @@ export interface OrganizationState {
     /** Where the provider's own admin console is, for brokering and role grants. */
     adminHref?: string;
   };
-  /** Informational: authority comes from the role claim, never from this list. */
-  people: readonly { name: string; role: Role }[];
-  /** The organization signing key: `kid` and when it came into use. */
-  key: { kid: string; since: string };
+  /**
+   * Informational: authority comes from the role claim, never from this list.
+   *
+   * A subject hash and, where this deployment's private store has a name for it,
+   * the name beside it. No role: the settings document records *who appears in the
+   * ledger as an officer of this organization*, and the role on any one request is
+   * the claim on that request's own token (ADR-010 §1.4). A role badge here would
+   * be this screen claiming to report something it only guesses at.
+   */
+  officers: readonly { subjectHash: string; name?: string }[];
+  /** Four-eyes approval, served and not settable until Q20 is answered. */
+  fourEyes: boolean;
+  /** The scheduled export of §3.7, which is part of the `organization` section. */
+  export: { schedule: 'off' | 'daily' | 'weekly'; includePrivate: boolean };
+  /**
+   * The organization signing key: `kid` and when it came into use.
+   *
+   * Out of `GET /internal/console/ledger` and absent where that read failed — a
+   * key card drawn with a blank in it would be this screen claiming an
+   * organization whose chain it could not read.
+   */
+  key?: { kid: string; since?: string };
   /** Retired signing keys, which old documents still verify under. */
-  retiredKeys: readonly { kid: string; retired: string }[];
+  retiredKeys: readonly { kid: string; retired?: string }[];
   /** The newest generation on the state claim. */
   generation: number;
 }

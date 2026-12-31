@@ -113,6 +113,9 @@ export function Confirm({
   cancel,
   busy,
   busyLabel,
+  confirmDisabled,
+  onConfirm,
+  onCancel,
   className,
 }: {
   title: string;
@@ -132,6 +135,22 @@ export function Confirm({
   busy?: boolean;
   /** What the filled button says while the node is signing. */
   busyLabel?: string;
+  /**
+   * The second step, refused before it is taken.
+   *
+   * The node records a reason with every change it signs and refuses one without
+   * it, so a confirmation whose reason is still empty is a confirmation the node
+   * would answer 400 to. Disabled here rather than absent, because the button is
+   * the thing the sentence above it is about: taking it away would leave a
+   * confirmation with nothing to confirm (SUP-1405).
+   */
+  confirmDisabled?: boolean;
+  /**
+   * What the two steps do. Absent in a story, where this is a frame — the rule
+   * every control on this surface follows.
+   */
+  onConfirm?: () => void;
+  onCancel?: () => void;
   className?: string;
 }) {
   return (
@@ -140,10 +159,19 @@ export function Confirm({
       {impact === undefined ? null : <p className="mt-2 max-w-[84ch] text-base leading-relaxed">{impact}</p>}
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{note}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Action tone="signing" disabled={busy} aria-busy={busy || undefined}>
+        <Action
+          tone="signing"
+          disabled={busy === true || confirmDisabled === true}
+          aria-busy={busy || undefined}
+          {...(onConfirm === undefined ? {} : { onClick: onConfirm })}
+        >
           {busy ? (busyLabel ?? confirm) : confirm}
         </Action>
-        {busy ? null : <Action tone="quiet">{cancel}</Action>}
+        {busy ? null : (
+          <Action tone="quiet" {...(onCancel === undefined ? {} : { onClick: onCancel })}>
+            {cancel}
+          </Action>
+        )}
       </div>
       {confirmNote === undefined ? null : <SigningNote className="mt-2.5">{confirmNote}</SigningNote>}
     </section>

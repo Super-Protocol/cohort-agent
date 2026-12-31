@@ -12,13 +12,14 @@ import {
   LAB_A_DATASET,
   PHARMA_BRIEF,
 } from '@cohort-agent/node/testing';
-import { type Browser, chromium, type Page } from 'playwright';
+import { type Browser, chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
 import { ACTS, type ActId, actIdOf } from '../src/lib/room';
 import type { BoardAct } from '../src/lib/session';
 import { type Stand, startStand } from './stand';
+import { FRAMES, measure, expectWhole as measureWhole } from './whole';
 
 /**
  * Every screen whole, at both sizes the product is used at (SUP-1337).
@@ -51,13 +52,6 @@ import { type Stand, startStand } from './stand';
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results/screens-whole');
 
-interface Measurement {
-  documentOverflowPx: number;
-  croppedPanels: string[];
-  outsideTheFrame: string[];
-  overprinted: string[];
-}
-
 /** The part of a streamed product state this suite reads. */
 interface StreamedState {
   board?: { act?: BoardAct };
@@ -73,12 +67,6 @@ interface Recording {
   /** Every receipt span name the session had written, latest state. */
   receipts: string[];
 }
-
-/** The two frames the product is used at: the recording's, and a laptop's. */
-const FRAMES = [
-  { width: 1920, height: 1080 },
-  { width: 1440, height: 900 },
-] as const;
 
 describe('every screen whole, at 1920 and at 1440', () => {
   let stand: Stand;
@@ -337,7 +325,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
           for (const schema of ['LabRequest', 'PsiRound', 'CohortResult']) {
             await expect.poll(() => page.getByText(schema, { exact: true }).count()).toBeGreaterThan(0);
           }
-          await expectWhole(page, name('room'));
+          await measureWhole(page, results, name('room'));
 
           // Receipts and verify: all ten steps of the run, inside their panel.
           await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
@@ -357,7 +345,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
           });
           expect(steps.length).toBe(10);
           expect(steps.filter((step) => !step.whole)).toEqual([]);
-          await expectWhole(page, name('receipts'), [
+          await measureWhole(page, results, name('receipts'), [
             product.receipts.spansTitle,
             product.receipts.selected,
             product.receipts.checksTitle,
@@ -367,13 +355,13 @@ describe('every screen whole, at 1920 and at 1440', () => {
           // and says so with a track rather than ending mid-policy.
           await page.goto(`${stand.url}/console`, { waitUntil: 'domcontentloaded' });
           await page.getByText(product.console.boundaryTitle).waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('console'), ['main', product.console.sourceTitle]);
+          await measureWhole(page, results, name('console'), ['main', product.console.sourceTitle]);
 
           await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
           await page
             .getByRole('heading', { name: product.console.sessionsTitle, exact: true })
             .waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('sessions'), ['main']);
+          await measureWhole(page, results, name('sessions'), ['main']);
         } finally {
           await context.close();
         }
@@ -487,107 +475,5 @@ describe('every screen whole, at 1920 and at 1440', () => {
     const counted = new Map<string, number>();
     for (const name of names) counted.set(name, (counted.get(name) ?? 0) + 1);
     return [...counted].map(([name, count]) => `${name} ×${count}`).join(', ');
-  }
-
-  /**
-   * Nothing cut off, nothing outside the frame, nothing over anything else —
-   * and a screenshot of it.
-   *
-   * `scrolls` names the panes on this screen whose length is the session's and
-   * not the design's; every one of them still has to draw something a still
-   * frame shows. A perimeter is never one of them (CTO, 2026-12-30).
-   */
-  async function expectWhole(page: Page, file: string, scrolls: string[] = []): Promise<void> {
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: join(results, `${file}.png`) });
-    const measured = await measure(page, scrolls);
-    expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.overprinted)}`).toBe(`${file}: []`);
-    expect(measured.documentOverflowPx).toBe(0);
-  }
-
-  /** The same four numbers, without asserting on them. */
-  async function measure(page: Page, scrolls: string[] = []): Promise<Measurement> {
-    return await page.evaluate((allowed) => {
-      const root = document.documentElement;
-      const cropped: string[] = [];
-      const outside: string[] = [];
-      const words: { name: string; top: number; bottom: number; left: number; right: number }[] = [];
-      for (const element of Array.from(document.querySelectorAll('*'))) {
-        const node = element as HTMLElement;
-        const box = node.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) continue;
-        /* A visually hidden label is a 1×1 box with a sentence in it, which is
-           what it is for. */
-        if (node.classList.contains('sr-only')) continue;
-        const style = getComputedStyle(node);
-        const label = node.getAttribute('aria-label') ?? node.tagName.toLowerCase();
-        /* `auto` and `scroll` only. A box that clips with an ellipsis has said
-           so — `truncate` is a visible mark that the string continues, and the
-           rail's span names carry one on purpose — while a scroll region with
-           more inside it than it shows is the panel this frame is missing. */
-        if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
-          if (node.scrollWidth > node.clientWidth + 1) {
-            cropped.push(`${label} is ${node.scrollWidth}px wide in ${node.clientWidth}px`);
-          }
-          if (node.scrollHeight > node.clientHeight + 1) {
-            const hidden = node.scrollHeight - node.clientHeight;
-            /* What a still frame shows: a `.scroll-shade` paints gradients into
-               the pane's own background, a classic scrollbar takes width out of
-               it, and Chromium's overlay scrollbar does neither. */
-            const saysSo =
-              style.backgroundImage.includes('gradient') ||
-              node.offsetWidth - node.clientWidth >= 1 ||
-              node.offsetHeight - node.clientHeight >= 1;
-            if (!allowed.includes(label)) {
-              cropped.push(`${label} hides ${hidden}px and is not one of the panes allowed to`);
-            } else if (!saysSo) {
-              cropped.push(`${label} hides ${hidden}px and draws nothing a still frame shows`);
-            }
-          }
-        }
-        const text = (node.textContent ?? '').trim();
-        if (node.childElementCount !== 0 || text === '') continue;
-        const pane = node.parentElement?.closest('.scroll-pane') as HTMLElement | null | undefined;
-        if (pane === null || pane === undefined) {
-          if (box.bottom > root.clientHeight + 1 || box.right > root.clientWidth + 1) {
-            outside.push(`${label}: ${text.slice(0, 50)}`);
-          }
-          words.push({ name: text.slice(0, 30), top: box.top, bottom: box.bottom, left: box.left, right: box.right });
-          continue;
-        }
-        /* A line of a policy file that has been scrolled past is not on the
-           screen at all; what is on the screen is the part the pane shows. */
-        const edge = pane.getBoundingClientRect();
-        const top = Math.max(box.top, edge.top);
-        const bottom = Math.min(box.bottom, edge.bottom);
-        const left = Math.max(box.left, edge.left);
-        const right = Math.min(box.right, edge.right);
-        if (bottom - top < 1 || right - left < 1) continue;
-        words.push({ name: text.slice(0, 30), top, bottom, left, right });
-      }
-
-      /* Nothing is drawn on top of anything else that carries words: a channel
-         label over a peer's own name is as unreadable as a cropped one. */
-      const overprinted: string[] = [];
-      for (let i = 0; i < words.length; i += 1) {
-        for (let j = i + 1; j < words.length; j += 1) {
-          const a = words[i];
-          const b = words[j];
-          if (a === undefined || b === undefined) continue;
-          const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-          const down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-          if (across > 2 && down > 2) overprinted.push(`"${a.name}" over "${b.name}"`);
-        }
-      }
-
-      return {
-        documentOverflowPx: root.scrollWidth - root.clientWidth,
-        croppedPanels: [...new Set(cropped)],
-        outsideTheFrame: [...new Set(outside)],
-        overprinted: [...new Set(overprinted)],
-      };
-    }, scrolls);
   }
 });
