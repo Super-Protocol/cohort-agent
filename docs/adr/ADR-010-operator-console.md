@@ -419,7 +419,7 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 
 #### 4a. Amendments from the implementation (SUP-1381, 2026-12-31)
 
-Seven things §4.4 and the appendix decided needed changing or pinning down. They are recorded
+Eight things §4.4 and the appendix decided needed changing or pinning down. They are recorded
 here rather than edited into §4, so that a reader can see which of them were design and which were
 found by building it.
 
@@ -457,16 +457,23 @@ found by building it.
    and they decide which pinned root the evidence is checked against. For an approved peer the
    entry's own cloud wins over anything the body asks for. The four check ids are the Session
    Room's (`evidence`, `chain`, `digest`, `boundary`) and `boundary` is always `pending`.
-5. **A revoke closes every agreement with that peer, whichever version each was admitted under.**
+5. **Only a revoke publishes a closure to the gate.** §4.2's sentence about listing the closed
+   sessions in the document the gate pulls is the `peers.applied` clause, and the clause before it
+   is the boundary's: a boundary change drops the node's agreements and leaves the gate's session
+   standing, because a message that then arrives meets the path that already exists for "no
+   agreement matching the message" and the peer re-handshakes. A revoked peer must not reach the
+   node at all, which is why that one cause is told to the gate. `closedAgreementSchema` keeps all
+   three `session.closed` reasons in its enum because the two lists are one vocabulary.
+6. **A revoke closes every agreement with that peer, whichever version each was admitted under.**
    An agreement records the caller's evidence digest so the `session.closed` receipt can name the
    version, but the closure is not decided by it: sparing an agreement admitted under a version the
    revoke did not name would leave a live agreement resting on an approval the organization has
    withdrawn. A re-handshake costs one round trip.
-6. **`session.closed` is a session receipt, not a ledger record.** §4.2 says "a reader of the rail
+7. **`session.closed` is a session receipt, not a ledger record.** §4.2 says "a reader of the rail
    sees why a run stopped half-way", and the rail is the Session Room's receipt stream; §3.8
    enumerates the organization-level records the ledger carries and `session.closed` is not among
    them. SUP-1380 emitted it into the ledger; both paths now emit it into the session stream.
-7. **`verify` holds an applied trust section to the rule of step 5a.** A session bundle archives
+8. **`verify` holds an applied trust section to the rule of step 5a.** A session bundle archives
    `trust/<org>.applied-trust-g<N>.json` beside the officer-signed section — one file per
    generation, because the bundle is append-only and a session that saw an apply names two. The
    loader takes the highest generation, checks that the section canonicalises to the hash its chain

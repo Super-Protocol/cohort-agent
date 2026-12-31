@@ -984,6 +984,19 @@ export const closedAgreementSchema = z
     hostname: hostnameSchema,
     /** 64 lower-case hex, as an A2A message and an admitted agreement write it. */
     exchangeHash: evidenceDigestSchema.optional(),
+    /**
+     * Why it closed — the same three `session.closed` carries.
+     *
+     * Only `approval.revoked` is ever published **here**, and that is §4.2's
+     * decision rather than an omission: a boundary change drops the node's
+     * agreements and deliberately leaves the gate's session standing, because a
+     * message that then arrives meets the path that already exists for "no
+     * agreement matching the message" and the peer re-handshakes. A revoke cannot
+     * work that way — a revoked peer must not reach the node at all — so it is
+     * the one cause whose closures the gate has to be told about. The other two
+     * stay in the enum because this list and `session.closed` are one
+     * vocabulary, and a reason invented at a call site is how they stop being one.
+     */
     reason: z.enum(['boundary.changed', 'approval.revoked', 'operator.stopped']),
     /** The generation that closed it, so the gate can tell new closures from ones it has seen. */
     sinceGeneration: z.int().min(1),
@@ -1093,8 +1106,17 @@ export const peerInspectionSchema = z
     version: z.literal('1'),
     observedAt: z.iso.datetime(),
     hostname: hostnameSchema,
-    cloud: tokenSchema,
-    cloudBuild: tokenSchema,
+    /**
+     * The cloud and build the evidence was checked against: the peer entry's, or
+     * the officer's where the trust in force names no entry.
+     *
+     * Absent where the inspection could establish neither — a host that is not a
+     * peer and whose body named no cloud. That is an answer rather than a fault:
+     * nothing pins a root for a cloud nobody named, so there was nothing to check
+     * the evidence against, and the `chain` check says so.
+     */
+    cloud: tokenSchema.optional(),
+    cloudBuild: tokenSchema.optional(),
     /** Whether this host is a peer of the trust in force at all. */
     approved: z.boolean(),
     /** The digests approved for it right now, which `version` is decided against. */
@@ -1113,6 +1135,22 @@ export const peerInspectionSchema = z
     identity: z.looseObject({}).optional(),
     /** The listing version the observed digest is approved as, where one is. */
     listingVersion: tokenSchema.optional(),
+    /**
+     * The step that stopped the inspection, where the platform's half verified
+     * and the application's did not.
+     *
+     * The four checks are the Session Room's four and none of them is about
+     * `identity.json` — it is this application's own document rather than
+     * anything the platform vouches for. So an endpoint that verified and a
+     * document that did not is reported here, beside three checks that say
+     * truthfully what was observed and an `identity` that is absent. A screen
+     * that had only the four would have had to colour one of them for a step it
+     * is not about.
+     */
+    refusal: z
+      .object({ reason: z.string().min(1).max(64), detail: z.string().min(1).max(500) })
+      .strict()
+      .optional(),
   })
   .strict();
 

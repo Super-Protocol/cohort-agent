@@ -182,6 +182,26 @@ describe('a version an officer approved on the console', () => {
       expect(inspection.observedDigest).toBeUndefined();
     });
 
+    it('answers for a host that is no peer and names no cloud, rather than failing on it', async () => {
+      // `{hostname}` alone is the body the appendix gives, and a host the trust in
+      // force does not name has no cloud to read: the inspection says so on the
+      // `chain` check and leaves the cloud out rather than serving `''` as one.
+      const response = await post(
+        '/internal/console/peers/inspect',
+        { hostname: 'lab-e.conf-apps.superprotocol.dev' },
+        await officer(),
+      );
+
+      expect(response.status).toBe(200);
+      const inspection = (await response.json()) as PeerInspection;
+      expect(inspection.approved).toBe(false);
+      expect(inspection.cloud).toBeUndefined();
+      expect(inspection.checks.find((entry) => entry.id === 'chain')).toMatchObject({
+        outcome: 'fail',
+        reason: 'pack.peer-not-in-pack',
+      });
+    });
+
     it('refuses an operator, because it opens a channel to a host the body names', async () => {
       const token = await idp.token({ roles: ['operator'], preferredUsername: 'c.operator' });
       const response = await post('/internal/console/peers/inspect', { hostname: labC.hostname }, token);
@@ -324,7 +344,9 @@ describe('a version an officer approved on the console', () => {
       expect(page.generation).toBe(1);
       const entry = page.peers.find((peer) => peer.organization === 'lab-c');
       expect(entry?.approvedDigests).toContain(patched);
-      expect(entry?.source).toBe('applied');
+      // Still a peer the **pack** carried: approving a version for it does not
+      // change which document it came in on, which is what `source` is about.
+      expect(entry?.source).toBe('pack');
       // The display name comes from this node's private store and from no receipt.
       expect(entry?.approvedBy).toBe('c.officer');
       expect(entry?.receiptSpanId).toBe(applied.receiptSpanId);
@@ -491,6 +513,43 @@ describe('a version an officer approved on the console', () => {
       expect(entry?.approvedBy).toBeUndefined();
       expect(entry?.approvedAt).toBeUndefined();
       expect(entry?.receiptSpanId).toBeUndefined();
+      // And it is still a peer the **pack** carried: which document a peer came in
+      // on does not change because a version of it was approved or withdrawn.
+      expect(entry?.source).toBe('pack');
+    });
+
+    it('stops naming a digest-specific approval a later generation withdrew', async () => {
+      const token = await officer();
+      const extra = 'e'.repeat(64);
+      const approve = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: clinic.node.get(AppliedTrustService).generation,
+          approve: { hostname: pharma.hostname, cloudBuild: 'api-6d36444', listingVersion: 'v0.3.0', digest: extra },
+          reason: 'a second build, approved alongside',
+        },
+        token,
+      );
+      expect(approve.status).toBe(200);
+      expect((await peersPage()).peers.find((peer) => peer.organization === 'pharma')?.approvedBy).toBe('c.officer');
+
+      // The revoke names that one digest, a generation later. The approval it
+      // withdraws is in a record of its own, which is the case a walk that looked
+      // only inside one record would have missed.
+      const revoke = await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration: clinic.node.get(AppliedTrustService).generation,
+          revoke: { hostname: pharma.hostname, digest: extra },
+          reason: 'the second build was withdrawn',
+        },
+        await officer(),
+      );
+      expect(revoke.status).toBe(200);
+
+      const entry = (await peersPage()).peers.find((peer) => peer.organization === 'pharma');
+      expect(entry?.approvedDigests).toEqual([]);
+      expect(entry?.approvedBy).toBeUndefined();
     });
 
     it('stops naming a closure once no gate session it could be about is still alive', () => {

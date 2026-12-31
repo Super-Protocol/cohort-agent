@@ -123,21 +123,28 @@ export class PeersApplyService {
        not bound to measured hardware never produces one. */
     const failed = refusal === undefined ? undefined : checkOf(refusal.reason);
 
+    /* An endpoint beside a refusal is the identity step having failed, which is
+       not one of the four: `identity.json` is this application's own document
+       rather than anything the platform vouches for. The three platform checks
+       then say truthfully what *was* observed and the refusal travels beside
+       them, which is what lets a screen explain a missing document without
+       colouring a check it is not about. */
+    const stopped = endpoint === undefined ? failed : undefined;
     const checks: PeerCheck[] = [
-      ...[{ id: 'evidence' as const }, { id: 'chain' as const }, { id: 'digest' as const }].map((entry) => {
-        if (failed === entry.id) {
-          return check(entry.id, 'fail', { reason: refusal?.reason ?? '', detail: refusal?.detail ?? '' });
+      ...(['evidence', 'chain', 'digest'] as const).map((id) => {
+        if (stopped === id) {
+          return check(id, 'fail', { reason: refusal?.reason ?? '', detail: refusal?.detail ?? '' });
         }
-        if (refusal !== undefined) return check(entry.id, 'pending');
-        // Everything verified, so the two platform checks did: a VERIFIED endpoint
-        // is one whose evidence was fresh and chained to a pinned root, and whose
-        // signer this path required to be bound to measured hardware.
-        if (entry.id !== 'digest') return check(entry.id, 'pass');
+        if (endpoint === undefined) return check(id, 'pending');
+        // The endpoint verified, so the two platform checks did: its evidence was
+        // fresh and chained to a pinned root, and its signer was required by this
+        // path to be bound to measured hardware.
+        if (id !== 'digest') return check(id, 'pass');
         return observed.digestApproved
           ? check('digest', 'pass')
           : check('digest', 'fail', {
               reason: 'digest.not-approved',
-              detail: `${observed.hostname} attests to ${endpoint?.evidenceDigest ?? 'nothing this node could read'}, which this organization has not approved for cloud build ${observed.cloudBuild}`,
+              detail: `${observed.hostname} attests to ${endpoint.evidenceDigest}, which this organization has not approved for cloud build ${observed.cloudBuild}`,
             });
       }),
       // Never answered by a fetch, and never shown as green because of it.
@@ -151,8 +158,11 @@ export class PeersApplyService {
       version: '1',
       observedAt: now.toISOString(),
       hostname: observed.hostname,
-      cloud: observed.cloud,
-      cloudBuild: observed.cloudBuild,
+      // Absent rather than empty where nothing named a cloud: a host that is not a
+      // peer and whose body named none has no cloud this organization could have
+      // checked it against, and `''` is not a cloud.
+      ...(observed.cloud === '' ? {} : { cloud: observed.cloud }),
+      ...(observed.cloudBuild === '' ? {} : { cloudBuild: observed.cloudBuild }),
       approved: observed.approved,
       approvedDigests: [...observed.approvedDigests],
       checks,
@@ -168,6 +178,11 @@ export class PeersApplyService {
           }),
       ...(observed.identity === undefined ? {} : { identity: observed.identity }),
       ...(approval === undefined ? {} : { listingVersion: approval.listingVersion }),
+      // Only where the platform's half verified: below that the refusal is already
+      // on the check it stopped at, and saying it twice would read as two failures.
+      ...(endpoint !== undefined && refusal !== undefined
+        ? { refusal: { reason: refusal.reason, detail: refusal.detail.slice(0, 500) } }
+        : {}),
       /* No `satisfies` here, and not for want of a type: `identity` is an
          `IdentityDocument` and the schema's field is a loose object, which infers
          an index signature an interface does not satisfy. The structural check is
@@ -240,7 +255,6 @@ export class PeersApplyService {
       reason: request.reason,
       ...(args.token === undefined ? {} : { token: args.token }),
     });
-    await this.state.rememberActor(actor.subjectHash, actor.displayName);
 
     /* The section this node verifies against, put in force **before** anything is
        published about it and with no `await` between it and the append.
@@ -273,9 +287,17 @@ export class PeersApplyService {
       },
     });
     await this.applied.attachReceipt(generation, spanId);
+    // The display name, for this organization's own history screen and for
+    // nothing else. After the section is in force, because it is a convenience and
+    // the trust is not.
+    await this.state.rememberActor(actor.subjectHash, actor.displayName);
 
     const closed = await this.#close(request, generation, inForce.trustHash);
     await this.ledger.flush();
+    // The `session.closed` spans of the closures above are session receipts and
+    // not ledger records (§4.2), and a change that answers 200 should answer with
+    // its receipts written rather than enqueued.
+    await this.receipts.flush();
     this.#log.log(
       `trust generation ${generation} of ${this.config.organization} applied: ${inForce.trustHash} -> ${this.applied.inForce.trustHash}, closing ${closed.agreements} agreement(s)`,
     );
@@ -487,6 +509,9 @@ function check(
 function checkOf(reason: string): PeerCheck['id'] {
   const chain: readonly string[] = [
     'pack.no-root-for-cloud',
+    // A host nobody pinned a root for and a host nobody named a cloud for are the
+    // same fact from two directions, and both are "nothing here chains anywhere".
+    'pack.peer-not-in-pack',
     'evidence.untrusted-root',
     'evidence.cert-chain',
     'evidence.signer-not-hardware-bound',

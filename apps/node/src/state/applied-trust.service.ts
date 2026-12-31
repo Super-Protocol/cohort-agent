@@ -172,15 +172,34 @@ export class AppliedTrustService implements OnModuleInit {
    * the chain already answers.
    */
   approvalOf(hostname: string): SignedTrustRecord | undefined {
+    // The digests a **later** generation withdrew, collected on the way back: a
+    // revoke and the approval it withdraws are two generations, so a walk that
+    // only looked for the two inside one record would keep reporting the officer
+    // who approved a version their colleague has since taken away.
+    const withdrawn = new Set<string>();
     for (const signed of [...this.#records].reverse()) {
       const { approved, added, revoked } = signed.record;
-      if (revoked?.hostname === hostname && revoked.digest === undefined) return undefined;
-      if (approved?.hostname === hostname) {
-        return revoked?.hostname === hostname && revoked.digest === approved.digest ? undefined : signed;
+      if (revoked?.hostname === hostname) {
+        if (revoked.digest === undefined) return undefined;
+        withdrawn.add(revoked.digest.toLowerCase());
       }
+      if (approved?.hostname === hostname && !withdrawn.has(approved.digest.toLowerCase())) return signed;
       if (added?.hostname === hostname) return signed;
     }
     return undefined;
+  }
+
+  /**
+   * The generation that added this peer, where a generation of this console's own
+   * did rather than the pack it was mounted with.
+   *
+   * Separate from {@link approvalOf} because the two answer different questions:
+   * which document a peer **came in on** does not change when a version of it is
+   * approved, and a page that read the approval for both would relabel a
+   * pack-carried peer as applied the first time anybody approved a build for it.
+   */
+  additionOf(hostname: string): SignedTrustRecord | undefined {
+    return this.#records.find((signed) => signed.record.added?.hostname === hostname);
   }
 
   /**

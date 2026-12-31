@@ -256,10 +256,14 @@ export class ConsoleService {
         cloudBuild: peer.cloudBuild,
         approvedDigests: this.config.trust.approvedDigests(peer.hostname, peer.cloudBuild),
         open: this.admitted.openFor(peer.hostname),
-        // Which document this peer came in on. `applied` only where a generation
-        // of this console's own put it there — a peer the pack carried is the
-        // officer's out-of-band decision and the screen says so differently.
-        source: approval === undefined ? ('pack' as const) : ('applied' as const),
+        // Which document this peer came in on, which is not the same question as
+        // which generation approved a version for it: `applied` only where a
+        // generation of this console's own **added** the peer. A peer the pack
+        // carried stays `pack` however many of its builds have been approved
+        // since, because the officer's out-of-band decision is what put it there
+        // and the screen says so differently.
+        source:
+          durable && this.applied.additionOf(peer.hostname) !== undefined ? ('applied' as const) : ('pack' as const),
         ...optional('approvedAt', approval?.record.at),
         ...optional('approvedBy', this.state.displayNameOf(approval?.record.actor?.subjectHash ?? '')),
         ...optional('receiptSpanId', approval?.record.receiptSpanId),
