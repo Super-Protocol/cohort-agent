@@ -154,13 +154,20 @@ export function LiveBoundary({
         }
         if (answer.kind === 'stale') {
           /* The base this screen was drawn against is not the boundary in force.
-             Read what is, and say the screen moved — never retry, because the
-             sentence the officer is looking at is not the one running and
-             retrying would compile a change against somebody else's set. */
-          await reload();
-          if (asked.current !== mine) return;
+             Say the screen moved, then read what is running — never retry, because
+             the sentence the officer is looking at is not the one running and
+             retrying would compile a change against somebody else's set.
+
+             The stage is set **before** the re-read, and that order is the whole
+             of it: leaving the drafting stages is what stops this effect, so by
+             the time `reload` replaces the boundary there is no later tick of this
+             preview to race (CTO review of PR #104). Re-reading first would have
+             worked only for as long as the two landed in one React batch — and a
+             render slipping between them would have moved `asked.current` and
+             returned here before anything said the screen had moved. */
           setRefusal('stale');
           setStage('refused');
+          await reload();
           return;
         }
         if (answer.kind === 'role') {

@@ -84,7 +84,11 @@ export default async function ConsolePage({
 
     const identity = identityOf(who);
     const evidenceDigest = facts?.standards.rats?.evidenceDigest;
-    const rollback = Number((await searchParams).rollback);
+    /* `Number('')` is `0`, so an empty `?rollback=` would open a draft of
+       generation 0 for anybody whose role may apply one. A parameter with no
+       value asks for nothing. */
+    const requested = (await searchParams).rollback;
+    const rollback = typeof requested === 'string' && requested !== '' ? Number(requested) : Number.NaN;
     return (
       <div className="h-dvh min-h-dvh">
         <ConsoleShell

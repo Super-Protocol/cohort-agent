@@ -226,6 +226,17 @@ describe('the boundary editor on the node', () => {
       // Nothing is applied by opening it.
       expect((await onTheNode()).generation).toBe(1);
     });
+
+    it('opens no draft for a rollback parameter with no value in it', async () => {
+      /* `Number('')` is `0`, and `?rollback=` would otherwise have opened a draft
+         of generation 0 for anybody whose role may apply one (CTO review of
+         PR #104). A parameter with no value asks for nothing. */
+      await page.goto(`${stand.url}/console?rollback=`, { waitUntil: 'domcontentloaded' });
+      await page.getByText(operator.boundary.title, { exact: true }).waitFor({ timeout: 30_000 });
+
+      await expect(page.getByText(operator.boundary.draftTitle, { exact: true }).count()).resolves.toBe(0);
+      await page.getByRole('button', { name: operator.boundary.edit }).waitFor({ timeout: 15_000 });
+    });
   });
 
   describe('a screen drawn against a boundary that has since moved', () => {

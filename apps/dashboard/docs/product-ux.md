@@ -545,7 +545,7 @@ ADR-010 appendix row the screen reads or writes.
 | `LiveBoundary` | `components/operator/LiveBoundary.tsx` | `identity`, `initial: ConsoleBoundary`, `rollbackTo?`, `historyHref?` | the flow: the debounced preview on every edit of a slot or a reading, the apply, and the re-read a 409 or a lost answer calls for (SUP-1400) |
 | `DraftSentence` | `components/operator/DraftSentence.tsx` | `slots: DraftSlot[]`, `openSlot?`, `onOpenSlot?`, `onChoose?` | — (the draft never leaves the browser until the node compiles it; a list slot's choice adds or drops a member, and the floor is a field) |
 | `CedarPreview`, `HashChange`, `ValidationFailure` | `components/operator/CedarPreview.tsx` | `lines: CedarLine[]`; `now`, `next?`; `message?` | `POST /internal/console/boundary/preview` — the node compiles, validates and hashes the whole slot set and returns `lines`, `hashNow`, `hashNext?`, `validation` (ADR-010 appendix, #88); the browser marks the difference |
-| `HistoryPage` | `components/operator/HistoryPage.tsx` | `identity`, `generations`, `receiptHrefs?` | `GET /internal/console/ledger`, filtered to `boundary.applied` |
+| `HistoryPage` | `components/operator/HistoryPage.tsx` | `identity`, `generations`, `receiptHrefs?`; since SUP-1400 `rollbackHrefs?`, `signInHref?` | `GET /internal/console/boundary` — `history[]`, which is the chain **with** the display name from the node's private store on it (§2.6). Not `GET /internal/console/ledger`: that serves the same records without the name, and a second read of one chain would be a second answer to one question |
 | `PeersPage` | `components/operator/PeersPage.tsx` | `identity`, `approved`, `evidence?`, `revoking?`, `stage`, `hostname?`, `boundaryHref?` | `GET /internal/console/peers` (each approved peer carries `open: {agreements, sessions}`, which the revoke confirmation should state as what it closes — #88); `POST …/peers/inspect`; `POST …/peers/apply` |
 | `SessionsPage` | `components/operator/SessionsPage.tsx` | `identity`, `sessions`, `template?`, `stage`, `running?`, `sessionHrefs?`, `roomHref?`, `boundaryHref?` | `GET /internal/console/sessions`; `POST …/sessions`; `POST …/sessions/<id>/stop` |
 | `AgentSettingsPage` | `components/operator/AgentSettings.tsx` | `identity`, `settings` | `GET /internal/console/settings`; `POST …/settings/apply` (`model.endpoint`, `model.sampling`) |
@@ -750,8 +750,11 @@ Two things the screen says that it could not have said honestly any other way:
 - **A rollback is an apply.** The control on the history is a link into the editor with that
   generation's sentence in the draft; the officer reviews the diff and the hash against the set
   running now and applies it under a new signature and a new receipt. Nothing is rolled back from
-  the table, and generation 0 is offered too — re-applying the sentence the pack carried is exactly
-  what a rollback is for.
+  the table, and generation 0 is offered whenever its sentence has the shape the one in force has —
+  re-applying the sentence the pack carried is exactly what a rollback is for, and `rollbackSlotsOf`
+  refuses it as soon as a later generation added a slot, because a draft cannot say *this slot is
+  not in that set at all*. The control is drawn for the officer alone and the editor it leads to
+  checks the role again, because a URL is not a role.
 - **A receipt id and a change record have different lifetimes.** A receipt is signed by a key that
   exists only in the node process that wrote it and the ledger's span store is emptied at start, so
   the published ledger carries a `boundary.applied` span until the next restart; the signed record
