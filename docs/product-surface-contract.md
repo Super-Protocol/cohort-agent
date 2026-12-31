@@ -50,6 +50,13 @@ Three consequences a reader of the code will meet:
 
 ## Rule 2 — a console write cannot change a signed document
 
+> **Scope since 2026-12-31.** This rule describes a node whose pack names no identity provider,
+> which is every deployment of listing `0.1.8`. For a node whose pack carries
+> `trust.identityProvider`, [ADR-010](adr/ADR-010-operator-console.md) supersedes it: an
+> authenticated officer's request makes the node sign and apply the new set with the organization
+> signing key and record a `boundary.applied` receipt. The proposal endpoints below stay for the
+> first kind of node.
+
 The three things the Organization Console is about are two documents a privacy officer signs: the
 Cedar **policy set** (the boundary) and the `trust` section of the **organization pack** (the peers
 and the versions approved for them). A node verifies both before it serves anything, archives them
