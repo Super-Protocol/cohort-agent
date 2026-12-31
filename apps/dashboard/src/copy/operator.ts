@@ -172,6 +172,8 @@ export const operator = {
     history: 'Change history',
     peers: 'Peers',
     sources: 'Data sources',
+    /** The agent's own endpoint and sampling — its own page since SUP-1405. */
+    agent: 'Agent settings',
     settings: 'Settings',
     activity: 'Activity',
     sessions: 'Sessions',
@@ -619,26 +621,114 @@ export const operator = {
     /** The agent itself, which is two settings with two different owners. */
     agentTitle: 'Agent settings',
     agentNote:
-      'The endpoint the agent calls is a trust decision and an officer’s. What it samples with is the operator’s. Both are signed state, changed the same way the boundary is: compile, review, apply, receipt.',
+      'The endpoint the agent calls is a trust decision and an officer’s. What it samples with is the operator’s. Both are signed state, changed the same way the boundary is: apply, sign, receipt.',
     endpoint: 'Model endpoint',
-    endpointNote: 'Verified against its pinned root and approved digest before the first call of every session.',
+    endpointNote:
+      'Verified over a pinned channel against the roots this organization pinned and the digests its pack approves, before the first call of every session.',
     endpointRole: 'Changing the endpoint is an officer’s. You are signed in as {role}.',
-    endpointVersion: 'Approved version',
+    hostname: 'Hostname',
+    cloud: 'Cloud',
+    cloudNote:
+      'Which cloud collects this endpoint’s evidence. A cloud this organization pins no root for is refused when you apply it, because an endpoint there could not be verified at all.',
+    cloudBuild: 'Cloud API build',
+    basePath: 'Base path',
+    basePathNote: 'The OpenAI-compatible path on that host.',
     samplingRole: 'Changing the sampling is an operator’s. You are signed in as {role}.',
     model: 'Model',
     sampling: 'Sampling',
     temperature: 'Temperature',
     topP: 'Top-p',
     seed: 'Seed',
+    maxOutputTokens: 'Maximum output tokens',
     samplingNote:
-      'Archived into every session’s own bundle, because the determinism this application claims is a claim about these three numbers.',
+      'Archived into every session’s own bundle, because the determinism this application claims is a claim about these four numbers as much as about the prompts.',
     apiKey: 'Model credential',
-    apiKeySet: 'Set',
-    apiKeyUnset: 'Not set',
     apiKeyNote:
-      'Held with the organization’s other credentials, inside the perimeter. It is never shown here, at any role, and it is in no receipt.',
+      'Held with the organization’s other credentials, inside the perimeter. The node serves no field for it at any role and it is in no receipt — so this console cannot tell you whether one is set, and does not pretend to.',
     saveSampling: 'Apply the sampling',
     saveEndpoint: 'Apply the endpoint',
+    /**
+     * A pack that declares no model dependency — every laboratory of the cohort.
+     *
+     * Not a fault and not an empty form: the settings document carries no `model`
+     * and no `sampling` at all there, and the node answers a change to either with
+     * 422 naming the section. The screen says which deployment this is.
+     */
+    noModel: 'This deployment calls no model',
+    noModelNote:
+      'Its organization pack declares no model dependency, so there is no endpoint to point anywhere and nothing to sample with. The laboratories of a cohort answer from their own records and never reason over them.',
+  },
+
+  /**
+   * The words every settings apply shares, whichever of the three screens it is
+   * on (ADR-010 §5.2–5.5, SUP-1405).
+   *
+   * One group and not three copies, because the five sections have one apply, one
+   * compare-and-swap and one set of refusals behind them: a 409 on the shared
+   * generation counter, a 422 with the field the signed set makes uncheckable, and
+   * a 403 that is either the role or the step-up. A reader who learns what each
+   * of those means on the agent settings should meet the same sentence on the
+   * organization screen rather than a paraphrase of it.
+   */
+  settings: {
+    /** Above the control, where the node records a reason for every generation. */
+    reason: 'Why this is changing',
+    reasonNote:
+      'Recorded with the change, as a hash in the published receipt and in full in this deployment’s own records. The node refuses a change without one.',
+    reasonMissing: 'The node records a reason with every change, so it will not apply one without it.',
+    apply: 'Apply',
+    applyNote: 'Your node signs and records it.',
+    discard: 'Discard the changes',
+    /** While the node is signing the new generation. */
+    signingTitle: 'The node is signing',
+    signingNote:
+      'The organization signing key is generated and held inside the perimeter and never leaves it. The node is signing the new settings in there, on your authorization, and writing the receipt.',
+    /** 200: the generation is on the state volume and the receipt is written. */
+    doneTitle: 'Applied and signed',
+    doneNote: 'Generation {generation} is what this node now runs under.',
+    /**
+     * The receipt, and what a receipt id resolves to — said where the id is.
+     *
+     * The same two sentences the boundary's apply ends on, deliberately. A
+     * receipt is signed by a key that exists only in the node process that wrote
+     * it and the ledger's span store is emptied at start, while the signed record
+     * of the change is on the state volume; the console cannot know from here
+     * which side of a restart a reader is on, and the honest line is the one that
+     * is true on both (ADR-010 §5, amended on SUP-1380).
+     */
+    receipt: 'This change is receipt {span}',
+    receiptNote:
+      'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart.',
+    /** 409 on the counter the whole organization shares (§3.3). */
+    staleTitle: 'This screen was drawn against an earlier generation',
+    staleNote:
+      'Somebody else applied a change while this one was open — a setting, a peer approval or the boundary, which all move the same counter. Nothing of yours was applied. Read what is in force and make the change again on top of it.',
+    staleAction: 'Read what is in force',
+    /** 422: the signed set or the pinned roots make the value uncheckable. */
+    uncheckableTitle: 'Your officer has not declared this',
+    uncheckableNote:
+      'The node checks a setting against something that is signed — the entity set in force, the cloud roots this organization pinned — and refuses what it cannot check rather than applying a value whose first use would fail. Nothing was applied, and this is the node’s own answer:',
+    uncheckableField: 'The field',
+    /** 403 `reason: role`: the node accepted the token and refused the act. */
+    forbiddenTitle: 'This section is not yours to change',
+    forbiddenNote:
+      'The node accepted your sign-in and will not let this role change this section. It needs {required}, and you are signed in as {role}. Nothing was applied.',
+    /** The node did not answer, or the answer was lost on the way back. */
+    failedTitle: 'The node did not sign it',
+    failedNote:
+      'Nothing has been read back yet. The node writes the generation, the signature and the receipt before it answers, so a failure half-way leaves the previous settings in force rather than a partial one — and an answer that was lost may have landed. Reading what is in force is what says which.',
+    /** `editable: false`: a pack that names no provider applies nothing (§7.4). */
+    readOnlyTitle: 'These settings are not changed from here',
+    readOnlyNote:
+      'This deployment keeps no applied state, so there is nothing for a change to be recorded in. The values below are the ones its signed pack carries, and changing them is a re-signed pack deployed the way this one was.',
+    /** A section the served `editableBy` does not name at all. */
+    notEditable: 'Nothing on this deployment changes this section.',
+    /** The sentence that stands where a control would have been, by section. */
+    role: 'Changing this is {required}. You are signed in as {role}.',
+    generation: 'Generation {generation}',
+    changed: 'changed',
+    /** What is in force, beside a field somebody has typed over. */
+    wasApplied: 'applied: {value}',
   },
 
   /** Where the records come from. */
@@ -650,10 +740,10 @@ export const operator = {
       'A container of this deployment’s own Pod, reachable from inside the perimeter only. Its address is part of the measured spec and is not a setting.',
     datasets: 'Datasets it serves',
     datasetsNote: 'Listed by the records server over MCP. Binding one is what decides which records a session reads.',
+    /** On a row: this is the one the apply below would bind. */
+    choose: 'Choose this dataset',
     bind: 'Bind this dataset',
-    bindNote: 'Binding a dataset is an operator’s. You are signed in as {role}.',
     bound: 'Bound',
-    binding: 'The node is signing the binding',
     undeclared: 'Not in the signed boundary',
     undeclaredNote:
       'The signed entity set declares no dataset of this name, so the engine has nothing to evaluate a request against and the node will not bind it. Declaring it is a boundary change, which is an officer’s.',
@@ -668,11 +758,27 @@ export const operator = {
       'Every screen of a session over synthetic records carries the synthetic marker, and so does every frame of a recording of it. A dataset the source reports as real carries no marker, and the first session after that is a session about people.',
     realWarning:
       'The boundary is the same rule it was. What changes is who a refusal matters to, and that the marker this product shows on every screen stops being shown.',
-    empty: 'No dataset bound',
     emptyNote: 'The agent can answer nothing until a dataset is bound. Nothing is filled in here in the meantime.',
     unreachable: 'The records server did not answer',
     unreachableNote:
       'No dataset list came back, so there is nothing to bind. The dataset that is bound stays bound — this screen not being able to list them changes nothing about what the node is running.',
+    /** `available: false`: this Pod runs no records server at all. */
+    noServer: 'This deployment runs no records server',
+    noServerNote:
+      'Its Pod has no records container to ask, so there is no dataset list and nothing to bind. That is a configuration of this deployment and not a fault — the sponsor and the laboratories of a cohort are each one of these.',
+    /** The list is an operator's read (ADR-010 appendix), so a viewer has none. */
+    listRole:
+      'The dataset list is read by asking the records server, which is an operator’s. You are signed in as {role}, and what is bound is below.',
+    boundTitle: 'Bound now',
+    boundNone: 'No dataset is bound',
+    /** The one dataset fact the records server answers and the entity set does not. */
+    notes: 'Notes held',
+    declaredNotServed: 'Declared, not served',
+    declaredNotServedNote:
+      'The signed entity set declares this dataset and the records server does not hold it. Binding it would give the engine something to evaluate against and the agent nothing to count, so it is listed and not offered.',
+    unbind: 'Bind no dataset',
+    unbindNote:
+      'The agent then answers nothing until a dataset is bound again. Every receipt already written stays exactly as it is.',
   },
 
   /** The organization itself. */
@@ -709,12 +815,60 @@ export const operator = {
     retired: 'Retired keys',
     retiredNote: 'Kept so that everything they signed still verifies. Nothing already signed is re-signed.',
     rotate: 'Rotate the key',
+    rotateRole: 'Rotating the signing key is an officer’s. You are signed in as {role}.',
     rotateTitle: 'Rotate the signing key',
     rotateNote:
       'A new key is generated inside the perimeter, the succession is signed with both the old key and the new one, and everything from then on is signed with the new one. Nothing already signed stops verifying.',
     rotateConfirm: 'Rotate the key',
     rotateConfirmNote: 'Your node signs the succession with both keys and records it.',
     rotateCancel: 'Keep the key',
+    /**
+     * What a rotation does and does not invalidate, which is the question
+     * somebody asks before they press it (SUP-1405 acceptance).
+     *
+     * Two lists rather than one paragraph, because the honest answer has a
+     * surprising half: *nothing* is invalidated. A reader who expects a rotation
+     * to lock something out is owed the sentence that says it does not, and the
+     * one thing it does change — which key a peer reads out of `identity.json`
+     * from now on — is the half they will actually notice.
+     */
+    rotateKeepsTitle: 'What it does not invalidate',
+    rotateKeeps:
+      'Every document the retired key signed keeps verifying, and nothing is re-signed: the retired public half stays in this node’s identity document and in its sealed state, and a verify run resolves a signer by key id across the current key and every retired one. No session, no agreement and no receipt is affected.',
+    rotateChangesTitle: 'What it changes',
+    rotateChanges:
+      'Everything signed from then on carries the new key id, and the identity document a peer reads is rebuilt so that a peer observing this node binds the key that signs now. The succession is itself a generation of the chain, carrying both keys’ signatures — the new one proving possession, the old one proving that whoever held it authorized being succeeded.',
+    rotateDone: 'The key was rotated',
+    rotateDoneNote: 'Generation {generation}: {previous} is retired and {kid} signs from now on.',
+    /** The succession that was recorded by this node, and the one that was not. */
+    keyAnchored: 'From the pack',
+    keyAnchoredNote:
+      'No rotation put this key in use: it is the one this organization started with, and the chain begins at it.',
+    /** Four-eyes approval (ADR-010 Q20) — served, and `false` until it is answered. */
+    approvals: 'Approvals',
+    approvalsOff: 'One officer',
+    approvalsNote:
+      'A change takes one officer’s authorization. A second officer per apply is designed and deliberately not built in this release, and the node serves this row saying so rather than leaving the question off the screen — a console with no approvals row at all would let a reader conclude that one officer is all this organization ever required, which is a claim nobody made.',
+    approvalsFixed: 'Not changeable from here, at any role, in this release.',
+    /** The scheduled export of §3.7, which is part of the `organization` section. */
+    schedule: 'Scheduled export',
+    scheduleNote:
+      'A claim survives a Pod restart on the state volume. It does not survive a listing version move or a boot of the confidential VM, whose state disk the platform wipes — and a scheduled export is the only durability across those two.',
+    scheduleOff: 'Off',
+    scheduleDaily: 'Daily',
+    scheduleWeekly: 'Weekly',
+    schedulePrivate: 'Include the private store',
+    schedulePrivateNote:
+      'The private store holds the access tokens the receipts carry hashes of, and the names behind the subject hashes. An export that carries it is a decision an organization makes once, not per download.',
+    saveSchedule: 'Apply the schedule',
+    /** The officers list, which is informational and says so. */
+    officers: 'Officers of this organization',
+    officersNote:
+      'Whose subject hashes appear in the ledger as having authorized a change. It grants nothing and removing one takes nothing away: authority comes from the role claim on a verified token, at the pointer the signed pack names, and from nothing on this screen.',
+    officersEmpty: 'This organization lists no officers',
+    officersEmptyNote:
+      'A subject hash is something a token produced, and this organization’s pack was written before anybody had signed in — so the list starts empty and stays empty until the signed settings name somebody. This console reports the list; it does not write it, because a console that added people to it would be claiming to decide who may authorize a change.',
+    officerUnnamed: 'No name in this deployment’s records',
     exports: 'Exports',
     exportsNote:
       'Each is served by the node with the signatures that cover it. None of them is produced by this screen.',

@@ -173,7 +173,18 @@ export async function readDocument<T>(
      * to the door with it (CTO review of the delta on PR #97).
      */
     if (accessToken !== undefined && (response.status === 401 || response.status === 403)) {
-      throw new NodeRefused(response.status, await reasonOf(response));
+      const reason = await reasonOf(response);
+      /* A 403 the node gave because of the **role** is not the door: it accepted
+       * this token and will not let this person read this one document. One read
+       * on this surface is above a role — `GET /internal/console/data-sources` is
+       * an operator's (ADR-010 appendix) — and a viewer meeting it is a viewer
+       * whose sign-in is working, so the document is **absent** and the screen
+       * renders the absence, which is the rule every other failed read follows.
+       * `no-role` is the other 403 and stays the door: that account holds no role
+       * at all, and an officer grants one in the identity provider (SUP-1405).
+       */
+      if (!(response.status === 403 && reason === 'role')) throw new NodeRefused(response.status, reason);
+      return null;
     }
     // 503 is the node saying it has no session yet, which is not an error and not
     // a state to retry out of: there is nothing to render until it has one.

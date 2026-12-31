@@ -13,21 +13,37 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/console/sessions` | `sessionListSchema` | the sessions list |
 | `GET /internal/console/boundary` | `consoleBoundarySchema` | the boundary sentence and the Cedar beside it |
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
+| `GET /internal/console/settings` | `consoleSettingsSchema` | all three settings screens: the document in force, `editableBy`, and what has been changed |
+| `GET /internal/console/data-sources` | `consoleDataSourcesSchema` | the datasets screen's list, joined to the signed entity set — **operator** |
+| `GET /internal/console/ledger` | `ledgerSchema` | the organization screen's signing key, and the ones it succeeded |
 | `GET /internal/console/settings` | `consoleSettingsSchema` | the settings screen, with `editableBy` deciding which control is drawn |
 | `GET /internal/console/data-sources` | `consoleDataSourcesSchema` | the datasets an operator may bind (`operator`, not `viewer`) |
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
 
-## The two writes, and what the screen does with each answer
+## The writes, and what the screen does with each answer
 
-The boundary editor (SUP-1400) is the first screen on this surface that **changes** something, and
-it is the only one: `src/components/operator/LiveBoundary.tsx` drives two node routes through two
-relays of this container, and `src/components/operator/BoundaryPage.tsx` holds no state at all.
+Four screens behind the sign-in **change** something — the boundary editor (SUP-1400) and the three
+settings screens (SUP-1405) — and all four are built the same way: a `Live*` client component drives
+the node's routes through relays of this container, and the page component it renders holds no state
+at all.
 
 | Route | Relay | Body / answer |
 |---|---|---|
 | `POST /internal/console/boundary/preview` | `POST /api/console/boundary/preview` | `boundaryPreviewSchema` → `boundaryPreviewedSchema`: the compiled Cedar, the hash the set would have, what applying it would close. Nothing is signed and nothing is written |
 | `POST /internal/console/boundary/apply` | `POST /api/console/boundary/apply` | `boundaryApplySchema` → `boundaryAppliedSchema`: 200 means the generation is on the state volume, the receipt is in the ledger and both engines evaluate the new set |
+| `POST /internal/console/settings/apply` | `POST /api/console/settings/apply` | `settingsApplySchema` → `settingsAppliedSchema`: one **section**, with `baseGeneration`. 200 means the signed document is on the state volume, the receipt is in the ledger and the next model call reads it |
+| `POST /internal/console/keys/rotate` | `POST /api/console/keys/rotate` | `keyRotationRequestSchema` → `keyRotatedSchema`: a generation of its own, carrying both keys' signatures. Nothing is re-signed |
 | `GET /internal/console/boundary` | `GET /api/console/boundary` | the same document the page rendered on the server, re-read in the browser after a 409, after an apply, and after a write whose answer was lost |
+| `GET /internal/console/settings` | `GET /api/console/settings` | the same, for the three settings screens |
+| `GET /internal/console/data-sources` | `GET /api/console/data-sources` | the dataset list, re-read with the settings after a bind — `bound` is on it too, so a stale list would mark the previous dataset beside a receipt saying otherwise |
+| `GET /internal/console/ledger` | `GET /api/console/ledger` | re-read after a rotation, because the key the next document is signed with has just moved |
+
+**Which role may change which section is served, not written here.** `editableBy` comes with the
+settings document precisely so this container keeps no second table of it (ADR-010 appendix): the
+node is the enforcement point, and a screen that decided from its own copy would draw a button the
+node answers 403 to. `src/lib/operator.ts`'s `REQUIRED` therefore has **no row for a settings
+section** — what is left in it is the writes the node does not describe in a served document.
+`mayChange` is what the three settings screens ask.
 
 A read that fails is absent; a **write** that fails is not, and this is the one place on the surface
 where the difference is the product. Each answer has a screen of its own:
@@ -35,8 +51,9 @@ where the difference is the product. Each answer has a screen of its own:
 | The node answers | The screen |
 |---|---|
 | 409 `stale-boundary` with `currentHash` | re-reads the boundary and says the screen moved. It never retries: the sentence the officer was looking at is not the one running, and retrying would apply a change they were never shown |
+| 409 `stale-generation` with `currentGeneration` | the settings counterpart, and the counter is **one counter for the whole organization**: a boundary apply, a peers apply and a settings apply all move it (§3.3), so a settings screen drawn before somebody else's *boundary* change is stale too. Re-reads, says so, and never retries |
 | 422 `uncheckable` with `field` | the validator's own message, verbatim, with the field beside it, and nothing applied |
-| 403 with `requiredRole` | relayed as itself. The screen for a role that may not apply a boundary is the page without the control on it, which it is already showing |
+| 403 with `requiredRole` | relayed as itself, with `reason` — `role` or `stale-auth` — kept apart. `role` is the node accepting the token and refusing the act, and the screen for it is the page without the control on it; `stale-auth` is the officer's step-up, which the settings screens ask for *before* the draft rather than after it, because the node re-checks `auth_time` on the apply (§6) |
 | 401, or 403 with no role | the door: `NodeRefused`, and the browser goes back to the sign-in page |
 | 404 `no-identity-provider` / `not-editable` | the read-only screen with *edit the files and re-sign* (ADR-010 Q19). The `editable` flag on the boundary document says so before any write is attempted |
 | nothing at all | the boundary is re-read, because an apply whose answer was lost may have landed. A retried apply is answered by the node with the generation it already applied (§6, replay) |
@@ -44,11 +61,18 @@ where the difference is the product. Each answer has a screen of its own:
 Two things this container deliberately does not do on a write: it does not parse the body (the node
 is the only parser that matters, and a second one would answer 400 where the enforcement point would
 have answered 422 with a field in it), and it does not check the role, the freshness of the
-authentication or the base hash. All three are the node's, and a copy of any of them here would be a
-second enforcement point that can drift from the first.
+authentication, the base hash or the base generation. All four are the node's, and a copy of any of
+them here would be a second enforcement point that can drift from the first.
 
-The write timeout is its own number — 30 s in `src/server/console-boundary.ts`, not the 2 s that
-bounds a board poll. An apply compiles a Cedar set, validates it in cedar-wasm's strict mode, signs
+The one exception, and it is about JSON rather than about policy: a sampling field holds **text**,
+and `samplingBody` sends a number where the text is one and the text itself where it is not. `NaN`
+is `null` over JSON, so sending it would have the node refuse a field nobody typed into instead of
+the one somebody did; the text travels, and `modelSamplingSettingsSchema` names the field in its own
+sentence. The *bounds* on those numbers are the node's, and a value out of range comes back as the
+node's own message (`src/lib/settings-draft.spec.ts`).
+
+The write timeout is its own number — 30 s in `src/server/console-write.ts`, which is the one relay
+every console write goes through, not the 2 s that bounds a board poll. An apply compiles a Cedar set, validates it in cedar-wasm's strict mode, signs
 the manifest, writes the sealed generation and emits the receipt before it answers.
 
 ## Every one of these needs the person's own token
@@ -60,6 +84,13 @@ the session on each request and each stream tick, refreshes the access token whi
 token lasts, and hands `src/server/node-source.ts` the bearer to send. A 401 or a 403 from the node
 is read as an absent document, like any other failed read, and whether the person belongs at a
 sign-in page instead is decided once — by the session — rather than by each of six reads.
+
+One read is above a role rather than behind the door, and `readDocument` tells the two apart by the
+node's own `reason`: `GET /internal/console/data-sources` is an **operator's** (ADR-010 appendix), so
+a viewer meets a 403 with `reason: 'role'` on a sign-in that is working. That is an **absent
+document** and the screen draws the absence — what is bound is still on the settings document, which
+every role reads. `reason: 'no-role'` stays the door: that account holds no role at all, and an
+officer grants one in the identity provider.
 
 `GET /internal/console/identity-provider` is the exception and needs no token: a sign-in page has to
 be drawable before anybody is signed in. It answers 404 on a deployment whose pack names no

@@ -13,6 +13,7 @@ import { isNodeRefused } from '@/server/node-source';
 import { readOrganizationName } from '@/server/organization';
 import { SESSION_COOKIE, sessionContext } from '@/server/session';
 import { readWhoAmI } from '@/server/whoami';
+import { CONSOLE_HREFS, SIGN_IN_STATE } from './hrefs';
 
 /**
  * The boundary: the sentence this organization is running, and — for an officer
@@ -45,9 +46,6 @@ import { readWhoAmI } from '@/server/whoami';
  */
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-
-/** Which `?state=` the sign-in page draws, per refusal (the Overview's table). */
-const SIGN_IN_STATE = { 'no-role': 'noRole', rejected: 'rejected' } as const;
 
 export default async function ConsolePage({
   searchParams,
@@ -97,13 +95,7 @@ export default async function ConsolePage({
           {...(evidenceDigest === undefined ? {} : { evidenceDigest })}
           active="boundary"
           signOutHref="/auth/logout"
-          hrefs={{
-            home: '/',
-            overview: '/console/overview',
-            history: '/console/history',
-            sessions: '/sessions',
-            receipts: '/receipts',
-          }}
+          hrefs={CONSOLE_HREFS}
         >
           <LiveBoundary
             identity={identity}

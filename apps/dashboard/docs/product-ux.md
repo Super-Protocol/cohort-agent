@@ -484,20 +484,39 @@ is ever rewound.
   silently. The list is the read-only console's own `SessionsList`, unchanged; what this release
   changes is that there are many rows, which is a story and not a design.
 - **Agent settings** — one page, two owners (§5.2): the endpoint is a trust decision and an
-  officer's, the sampling is an operator's. The model credential is **set or not set**, never its
-  value, at any role, in any state.
-- **Data sources** — the records server is a container of this Pod and is not a setting; what an
-  operator binds is the dataset. Its attribute classes and its synthetic flag are attributes of the
+  officer's, the sampling is an operator's. The model credential is never its value, at any role, in
+  any state — and since SUP-1405 not even *whether one is set*: `modelEndpointSettingsSchema`
+  deliberately carries no field for it, because a settings document is signed and kept and a
+  credential lives in the pack's unsigned `credentials` sibling. The approved frame drew a
+  `Set` / `Not set` badge; the node serves nothing behind it, and a badge with nothing behind it on a
+  screen about honesty is the one thing this surface may not do. The card says what is true instead.
+- **Data sources** — the records server is a container of this Pod and is not a setting; what the
+  card names is what that server says it is and which tools it advertises, because the node serves no
+  URL for it and a console that printed one would be printing something it made up. What an operator
+  binds is the dataset, and the list is an **operator's** read (the node answers it over MCP), so a
+  viewer reads what is bound off the settings document and is told in one sentence whose the list is. Its attribute classes and its synthetic flag are attributes of the
   signed entity set, so they are read-only here with a link to the editor, and a dataset the set
   does not declare cannot be bound at all. The synthetic flag says its consequence in words: a
   dataset reported as real carries no marker, and the first session after that is a session about
   people.
-- **Organization** — name, identity provider, the people list (**informational**, and it says so:
+- **Organization** — name, identity provider, the officers list (**informational**, and it says so:
   authority is the role claim, and granting the officer role happens in the provider's admin
-  console, which is a link out), the signing key with its retired predecessors, three exports, the
-  import, and **the recovery story as one paragraph on the screen**. That last one is on the page
-  rather than in a runbook because it is the first question an operator asks about an application
-  holding signed state, and an answer they have to go and find is an answer they will assume.
+  console), the approvals row that says four-eyes is off (Q20), the export schedule, the signing key
+  with its retired predecessors, and **the recovery story as one paragraph on the screen**. That last
+  one is on the page rather than in a runbook because it is the first question an operator asks about
+  an application holding signed state, and an answer they have to go and find is an answer they will
+  assume.
+
+  Three things on it are *reported* and not decided here, and each says so in words rather than by
+  being a disabled control: the officers (a role is a property of a request's token, so there is no
+  role badge on a row and the list grants nothing), the approvals row (designed, deliberately not
+  built — a console with no row at all would let a reader conclude that one officer is all this
+  organization ever required), and what a key rotation does and does not invalidate (two lists,
+  because the honest answer has a surprising half: nothing already signed is invalidated).
+
+  The name and the export schedule share **one Apply**, because they share one signed section:
+  `settings/<g>.json` is whole at every generation, and an Apply per field would be promising a
+  generation per field (SUP-1405).
 
 ### Destructive actions are two steps, not red
 
@@ -548,14 +567,20 @@ ADR-010 appendix row the screen reads or writes.
 | `HistoryPage` | `components/operator/HistoryPage.tsx` | `identity`, `generations`, `receiptHrefs?`; since SUP-1400 `rollbackHrefs?`, `signInHref?` | `GET /internal/console/boundary` — `history[]`, which is the chain **with** the display name from the node's private store on it (§2.6). Not `GET /internal/console/ledger`: that serves the same records without the name, and a second read of one chain would be a second answer to one question |
 | `PeersPage` | `components/operator/PeersPage.tsx` | `identity`, `approved`, `evidence?`, `revoking?`, `stage`, `hostname?`, `boundaryHref?` | `GET /internal/console/peers` (each approved peer carries `open: {agreements, sessions}`, which the revoke confirmation should state as what it closes — #88); `POST …/peers/inspect`; `POST …/peers/apply` |
 | `SessionsPage` | `components/operator/SessionsPage.tsx` | `identity`, `sessions`, `template?`, `stage`, `running?`, `sessionHrefs?`, `roomHref?`, `boundaryHref?` | `GET /internal/console/sessions`; `POST …/sessions`; `POST …/sessions/<id>/stop` |
-| `AgentSettingsPage` | `components/operator/AgentSettings.tsx` | `identity`, `settings` | `GET /internal/console/settings`; `POST …/settings/apply` (`model.endpoint`, `model.sampling`) |
-| `SourcesPage` | `components/operator/SourcesPage.tsx` | `identity`, `server`, `datasets`, `stage`, `boundaryHref?` | `GET /internal/console/data-sources`; `POST …/settings/apply` (`data.source`) |
-| `OrganizationPage` | `components/operator/OrganizationPage.tsx` | `identity`, `organization`, `stage` | `GET /internal/console/settings`; `POST …/settings/apply` (`organization`, `identityProvider`); `POST …/keys/rotate`; `GET …/export`; `POST …/import` |
+| `AgentSettingsPage` | `components/operator/AgentSettings.tsx` | `identity`, `settings`, `editableBy`, `editable?`, `endpointDraft?`, `samplingDraft?`, `endpointState?`, `samplingState?`, `signInHref?` and one handler per control — all optional, because a handler that is absent is a frame rather than a control | `GET /internal/console/settings`; `POST …/settings/apply` (`model.endpoint`, `model.sampling`) — both through `LiveAgentSettings`, which holds the state this component does not |
+| `SourcesPage` | `components/operator/SourcesPage.tsx` | `identity`, `editableBy`, `bound`, `datasets`, `available?`, `listed?`, `selected?`, `state?`, `server?`, `boundaryHref?`, `signInHref?` and one handler per control | `GET /internal/console/settings` (what is **bound**, every role); `GET /internal/console/data-sources` (the list, an **operator's**); `POST …/settings/apply` (`data.source`) — through `LiveSources` |
+| `LiveSources` | `components/operator/LiveSources.tsx` | `identity`, `initial: ConsoleSettings`, `initialSources: ConsoleDataSources \| null`, `server?`, `boundaryHref?`, `signInHref` | the flow: the bind, and the re-read of **both** documents a 409 or an apply calls for |
+| `OrganizationPage` | `components/operator/OrganizationPage.tsx` | `identity`, `organization`, `editableBy`, `editable?`, `nameDraft?`, `scheduleDraft?`, `providerDraft?`, `organizationState?`, `providerState?`, `stage?`, `rotated?`, `rotateReason?`, `rotateRefusal?`, `exports?`, `signInHref?` and one handler per control | `GET /internal/console/settings`; `GET …/ledger` (the signing key and the ones it succeeded); `POST …/settings/apply` (`organization`, `identity.provider`); `POST …/keys/rotate`. `exports` is absent on a mounted screen: this release serves no `GET …/export` and no `POST …/import`, and a control with nowhere to go is not drawn (SUP-1344) |
+| `LiveAgentSettings`, `LiveOrganization` | `components/operator/*.tsx` | `identity`, `initial: ConsoleSettings`, `initialLedger?`, `signInHref` | the flow: a stage, a reason and a refusal **per section**, the compare-and-swap on the shared generation counter, and the re-read a 409, an apply or a lost answer calls for |
+| `SettingsControl` | `components/operator/SettingsControl.tsx` | `identity`, `section`, `editableBy`, `editable?`, `changed`, `applyLabel`, `stage?`, `refusal?`, `reason?`, `generation?`, `receiptSpanId?`, `signInHref?`, handlers | the control under all eleven settings sections and every answer the node can give it: whose it is (from `editableBy`), the reason the node records, the apply, the step-up, and the five answers — signing, applied with the receipt, 409, 422 with the field, 403 with the role |
 
 The logic, and it is tested rather than reviewed:
 
 | Function | File | What it decides |
 |---|---|---|
+| `mayChange`, `roleForSection`, `stepUpForSection` | `lib/operator.ts` | **who may change a settings section — from the document and never from a table here.** `editableBy` is served with `GET /internal/console/settings` (SUP-1382), so `REQUIRED` has no row for a section and `operator.spec.ts` asserts that it has none: a convenience that drifts from the enforcement point draws a button the node answers 403 to. A section the document does not name gets no control at any role, and the sentence about whose it is names no role either, because there is none to name. |
+| `agentSettingsOf`, `endpointBody`, `samplingBody`, `numberOrText` | `lib/settings-draft.ts` | the document projected onto the fields and back. A sampling field holds **text**; a number travels where the text is one and the text itself where it is not, and never `NaN` — which over JSON is `null`, and would have the node refuse a field nobody typed into. |
+| `datasetsOf`, `organizationStateOf`, `keySuccessionOf` | `lib/settings-draft.ts` | the bound dataset off the document rather than off a memory of the last apply; the signing key and its predecessors off the **chain**, which is the only place they are served, each retired key dated by the `key.rotated` record that retired it — and the key at generation 0 given no date at all, because nobody rotated into it. |
 | `may`, `requiredRole` | `lib/operator.ts` | ADR-010 §1.4's table as **one** ladder. The node is the only enforcement point; this is the convenience derived from `whoami`, and a convenience that drifts from the enforcement point draws a button the node answers 403 to. `operator.spec.ts` asserts the ladder, the officer/operator split on the agent settings, that a viewer may nothing whatever is added to the table, and that `requiredRole` names the floor. |
 | `sessionStateOf`, `stepUpNeeded` | `lib/operator.ts` | five minutes to the warning, zero to expired; ten minutes of `auth_time` for an officer write, and **never** a step-up offered to somebody who may not do the thing at all. |
 | `checksOfEvidence` | `lib/operator.ts` | which of the four checks a public fetch can answer: two, ever. |

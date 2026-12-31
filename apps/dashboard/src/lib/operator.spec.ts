@@ -4,13 +4,17 @@ import {
   type Capability,
   checksOfEvidence,
   closesLine,
+  type EditableBy,
   type Identity,
   may,
+  mayChange,
   type PeerEvidence,
   REQUIRED,
   type Role,
   requiredRole,
+  roleForSection,
   sessionStateOf,
+  stepUpForSection,
   stepUpNeeded,
 } from './operator';
 import { CHECK_ORDER } from './room';
@@ -54,24 +58,32 @@ describe('a fetch answers two of the four checks', () => {
 });
 
 describe('what each role may do (ADR-010 §1.4)', () => {
-  it('gives the boundary, the peers and the organization to the officer alone', () => {
-    for (const capability of ['boundary.apply', 'peers.apply', 'organization', 'keys.rotate'] as const) {
+  it('gives the boundary, the peers and the key to the officer alone', () => {
+    for (const capability of ['boundary.apply', 'peers.apply', 'keys.rotate'] as const) {
       expect(may('officer', capability)).toBe(true);
       expect(may('operator', capability)).toBe(false);
       expect(may('viewer', capability)).toBe(false);
     }
   });
 
-  it('splits the agent settings the way the record does: endpoint officer, sampling operator', () => {
-    expect(may('officer', 'model.endpoint')).toBe(true);
-    expect(may('operator', 'model.endpoint')).toBe(false);
-    expect(may('operator', 'model.sampling')).toBe(true);
-    expect(may('viewer', 'model.sampling')).toBe(false);
+  it('gives sessions to the operator', () => {
+    expect(may('operator', 'sessions.run')).toBe(true);
+    expect(may('viewer', 'sessions.run')).toBe(false);
   });
 
-  it('gives sessions and the data source to the operator', () => {
-    expect(may('operator', 'sessions.run')).toBe(true);
-    expect(may('operator', 'data.source')).toBe(true);
+  /**
+   * The five settings sections are **not** in this table, and that is what
+   * SUP-1405 changed.
+   *
+   * `GET /internal/console/settings` serves `editableBy`, so there is one answer
+   * to "who may change this section" and the enforcement point owns it. A
+   * capability here for one of them would be a second answer that can disagree
+   * with the 403 — which is the dead control SUP-1344 removed, with a role on it.
+   */
+  it('keeps no capability for a settings section, because the node serves that table', () => {
+    for (const section of ['organization', 'model.endpoint', 'model.sampling', 'data.source', 'identity.provider']) {
+      expect(CAPABILITIES).not.toContain(section);
+    }
   });
 
   it('gives the viewer nothing at all, whatever is added to the table', () => {
@@ -97,6 +109,99 @@ describe('what each role may do (ADR-010 §1.4)', () => {
       const lower = below[role];
       if (lower !== undefined) expect(may(lower, capability)).toBe(false);
     }
+  });
+});
+
+/**
+ * `editableBy` as the node serves it for the Clinic (`SECTION_ROLE`).
+ *
+ * A copy of the node's own table is fine *in a test*: what the test is for is
+ * that nothing in `lib/operator.ts` has one.
+ */
+const SERVED: EditableBy = {
+  organization: 'officer',
+  'model.endpoint': 'officer',
+  'model.sampling': 'operator',
+  'data.source': 'operator',
+  'identity.provider': 'officer',
+};
+
+describe('which settings section a role may change (ADR-010 appendix, served)', () => {
+  it('splits the agent settings the way the record does: endpoint officer, sampling operator', () => {
+    expect(mayChange('officer', 'model.endpoint', SERVED)).toBe(true);
+    expect(mayChange('operator', 'model.endpoint', SERVED)).toBe(false);
+    expect(mayChange('operator', 'model.sampling', SERVED)).toBe(true);
+    expect(mayChange('viewer', 'model.sampling', SERVED)).toBe(false);
+  });
+
+  it('gives the data source to the operator and the organization to the officer', () => {
+    expect(mayChange('operator', 'data.source', SERVED)).toBe(true);
+    expect(mayChange('operator', 'organization', SERVED)).toBe(false);
+    expect(mayChange('officer', 'organization', SERVED)).toBe(true);
+  });
+
+  it('gives the viewer nothing, whatever the node serves', () => {
+    for (const section of Object.keys(SERVED) as (keyof typeof SERVED)[]) {
+      expect(mayChange('viewer', section, SERVED)).toBe(false);
+    }
+  });
+
+  it('is the same ladder: an officer may every section an operator may', () => {
+    for (const section of Object.keys(SERVED) as (keyof typeof SERVED)[]) {
+      if (mayChange('operator', section, SERVED)) expect(mayChange('officer', section, SERVED)).toBe(true);
+    }
+  });
+
+  /**
+   * The state a console with its own table could not reach, and the reason the
+   * table is the node's: a section the document stops naming is a section nothing
+   * on this surface may change, and there is then no role to put in a sentence.
+   */
+  it('draws no control, and names no role, for a section the node does not describe', () => {
+    const { 'model.sampling': _withdrawn, ...withoutSampling } = SERVED;
+    for (const role of ['officer', 'operator', 'viewer'] as const) {
+      expect(mayChange(role, 'model.sampling', withoutSampling)).toBe(false);
+    }
+    expect(roleForSection('model.sampling', withoutSampling)).toBeUndefined();
+    // And the sections it still names are untouched by the one it dropped.
+    expect(mayChange('officer', 'model.endpoint', withoutSampling)).toBe(true);
+  });
+
+  it('names the role the node would answer 403 with', () => {
+    expect(roleForSection('model.endpoint', SERVED)).toBe('officer');
+    expect(roleForSection('data.source', SERVED)).toBe('operator');
+  });
+});
+
+describe('the step-up an officer section needs (ADR-010 §6)', () => {
+  const fresh: Identity = {
+    name: 'M. Halvorsen',
+    role: 'officer',
+    provider: 'Clinic ID',
+    subjectHash: '9f2b7c10a4d6',
+    authenticatedMinutesAgo: 2,
+    expiresInMinutes: 28,
+  };
+
+  it('asks an officer who authenticated more than ten minutes ago', () => {
+    expect(stepUpForSection(fresh, 'model.endpoint', SERVED)).toBe(false);
+    expect(stepUpForSection({ ...fresh, authenticatedMinutesAgo: 11 }, 'model.endpoint', SERVED)).toBe(true);
+  });
+
+  it('never asks it of an operator section, however old the authentication is', () => {
+    /* The node only re-checks `auth_time` where the section needs an officer
+       (`SettingsApplyService.#authorize`), so a console asking for it on the
+       sampling numbers would be asking for something no refusal follows from. */
+    expect(
+      stepUpForSection({ ...fresh, role: 'operator', authenticatedMinutesAgo: 600 }, 'model.sampling', SERVED),
+    ).toBe(false);
+  });
+
+  it('never offers it to somebody who may not change the section at all', () => {
+    // That is the wrong person and not a stale authentication; `mayChange` says so.
+    expect(stepUpForSection({ ...fresh, role: 'operator', authenticatedMinutesAgo: 600 }, 'organization', SERVED)).toBe(
+      false,
+    );
   });
 });
 

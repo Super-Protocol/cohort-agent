@@ -12,6 +12,7 @@ import { isNodeRefused } from '@/server/node-source';
 import { readOrganizationName } from '@/server/organization';
 import { SESSION_COOKIE, sessionContext } from '@/server/session';
 import { readWhoAmI } from '@/server/whoami';
+import { CONSOLE_HREFS, SIGN_IN_STATE } from '../hrefs';
 
 /**
  * The console's Overview — the one canonical place the standards live
@@ -52,8 +53,6 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 /** Which `?state=` the sign-in page draws, per refusal (`useProduct` has the same table). */
-const SIGN_IN_STATE = { 'no-role': 'noRole', rejected: 'rejected' } as const;
-
 export default async function ConsoleOverviewPage() {
   const config = loadDashboardConfig();
   const context = await sessionContext((await cookies()).get(SESSION_COOKIE)?.value, config);
@@ -93,16 +92,7 @@ export default async function ConsoleOverviewPage() {
           {...(evidenceDigest === undefined ? {} : { evidenceDigest })}
           active="overview"
           signOutHref="/auth/logout"
-          /* Only the screens this release serves. A nav item with nowhere to go
-             is not drawn, which is the rule SUP-1344 left behind. The change
-             history joined them in SUP-1400. */
-          hrefs={{
-            home: '/',
-            boundary: '/console',
-            history: '/console/history',
-            sessions: '/sessions',
-            receipts: '/receipts',
-          }}
+          hrefs={CONSOLE_HREFS}
         >
           {/* A node that answered and serves nothing for a standard is a table of
               absences, which is a table; a node that did not answer has no table

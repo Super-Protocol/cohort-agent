@@ -14,6 +14,7 @@ import { isNodeRefused } from '@/server/node-source';
 import { readOrganizationName } from '@/server/organization';
 import { SESSION_COOKIE, sessionContext } from '@/server/session';
 import { readWhoAmI } from '@/server/whoami';
+import { CONSOLE_HREFS, SIGN_IN_STATE } from '../hrefs';
 
 /**
  * Every generation of the boundary this node has served (ADR-010 §2.6, §3.8).
@@ -48,8 +49,6 @@ import { readWhoAmI } from '@/server/whoami';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const SIGN_IN_STATE = { 'no-role': 'noRole', rejected: 'rejected' } as const;
-
 export default async function ConsoleHistoryPage() {
   const config = loadDashboardConfig();
   const context = await sessionContext((await cookies()).get(SESSION_COOKIE)?.value, config);
@@ -81,13 +80,7 @@ export default async function ConsoleHistoryPage() {
           {...(evidenceDigest === undefined ? {} : { evidenceDigest })}
           active="history"
           signOutHref="/auth/logout"
-          hrefs={{
-            home: '/',
-            overview: '/console/overview',
-            boundary: '/console',
-            sessions: '/sessions',
-            receipts: '/receipts',
-          }}
+          hrefs={CONSOLE_HREFS}
         >
           <HistoryPage
             identity={identity}

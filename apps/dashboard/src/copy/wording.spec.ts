@@ -189,3 +189,97 @@ describe('the standards table does not promise a link it does not draw', () => {
     expect(operator.overview.standardsLede).not.toMatch(/each links|every row links|all of them link/i);
   });
 });
+
+/**
+ * The settings screens' own refusals, which have to read as **states** and not as
+ * errors (ADR-010 appendix, SUP-1405).
+ *
+ * Four typed refusals come back from one apply and each has a next step on it.
+ * The failure this guards against is the one a reviewer catches once: a screen
+ * that turns a 422 into "something went wrong", which costs an operator the one
+ * sentence that tells them to go and ask their officer.
+ */
+describe('the four refusals a settings apply can come back as', () => {
+  const settings = operator.settings;
+
+  it('reads a 422 as a declaration the officer has not made, not as a fault', () => {
+    expect(settings.uncheckableTitle).toBe('Your officer has not declared this');
+    expect(settings.uncheckableNote).toContain('Nothing was applied');
+    // The field has a label, because "which part of this" is the whole difference
+    // between a message somebody can act on and a parser error on a screen.
+    expect(settings.uncheckableField).toBe('The field');
+  });
+
+  it('reads a 409 as the shared counter having moved, and offers the re-read', () => {
+    expect(settings.staleTitle).toContain('earlier generation');
+    expect(settings.staleNote).toContain('Nothing of yours was applied');
+    // The counter is the whole organization's: the boundary moves it too (§3.3).
+    expect(settings.staleNote).toContain('boundary');
+    expect(settings.staleAction).toBe('Read what is in force');
+  });
+
+  it('reads a 403 as the node accepting the person and refusing the act', () => {
+    expect(settings.forbiddenNote).toContain('accepted your sign-in');
+    expect(settings.forbiddenNote).toContain('{required}');
+    expect(settings.forbiddenNote).toContain('{role}');
+  });
+
+  it('reads a lost answer as something to read back rather than as nothing happening', () => {
+    expect(settings.failedNote).toContain('may have landed');
+    expect(settings.failedNote).toContain('before it answers');
+  });
+
+  it('says which role a section needs without naming one the node did not', () => {
+    expect(settings.role).toContain('{required}');
+    expect(settings.role).toContain('{role}');
+    // A section nobody may change has no role in its sentence at all.
+    expect(settings.notEditable).not.toMatch(/officer|operator|viewer/i);
+  });
+
+  it('names an applied change by its receipt, in the words the boundary uses', () => {
+    expect(settings.receipt).toBe(operator.boundary.done.receipt);
+    expect(settings.receiptNote).toContain('until the next restart');
+    expect(settings.receiptNote).toContain('outlives every restart');
+  });
+
+  it('says the node signs the change and never that the officer did', () => {
+    expect(settings.applyNote).toBe('Your node signs and records it.');
+    expect(settings.signingNote).toContain('never leaves it');
+  });
+});
+
+/**
+ * The three things the organization screen **reports** and does not decide, each
+ * of which has to say so (ADR-010 §5.4, §5.5, Q20).
+ */
+describe('what the organization screen reports rather than decides', () => {
+  it('calls the officers list what it is, and grants nothing by it', () => {
+    expect(operator.organization.officersNote).toContain('grants nothing');
+    expect(operator.organization.officersNote).toContain('role claim');
+  });
+
+  it('keeps the approvals row rather than leaving four-eyes off the screen (Q20)', () => {
+    expect(operator.organization.approvalsOff).toBe('One officer');
+    expect(operator.organization.approvalsNote).toContain('not built in this release');
+    expect(operator.organization.approvalsFixed).toContain('at any role');
+  });
+
+  it('says what a key rotation does and does not invalidate, in two sentences', () => {
+    expect(operator.organization.rotateKeeps).toContain('keeps verifying');
+    expect(operator.organization.rotateKeeps).toContain('nothing is re-signed');
+    expect(operator.organization.rotateChanges).toContain('new key id');
+  });
+
+  /**
+   * The badge the node serves nothing behind.
+   *
+   * The approved frame drew `Set` / `Not set` for the model credential;
+   * `modelEndpointSettingsSchema` deliberately carries no field for it, so the
+   * copy says the console cannot tell rather than implying it can.
+   */
+  it('does not claim to know whether a model credential is set', () => {
+    expect(operator.sessions.apiKeyNote).toContain('cannot tell you whether one is set');
+    expect(operator.sessions).not.toHaveProperty('apiKeySet');
+    expect(operator.sessions).not.toHaveProperty('apiKeyUnset');
+  });
+});
