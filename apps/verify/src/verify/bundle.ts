@@ -209,6 +209,15 @@ export const BUNDLE = {
   policySet: (organization: string) => `policies/${organization}`,
   /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
   guardrails: (organization: string) => `settings/${organization}.guardrails.json`,
+  /**
+   * The settings a session ran under (ADR-010 §5.2).
+   *
+   * The model name and the four sampling numbers `docs/local-agent.md` makes its
+   * determinism claim about, with the generation they were applied at. Beside the
+   * rails configuration and under the same signature discipline: a reader checking
+   * "the same criteria lead to the same decision" needs these as much as the Cedar.
+   */
+  settings: (organization: string) => `settings/${organization}.json`,
   /** One applied generation of a set, beside generation 0 (ADR-010 §2.2). */
   policyGeneration: (organization: string, generation: number) =>
     generation === 0 ? `policies/${organization}` : `policies/${organization}/g${generation}`,

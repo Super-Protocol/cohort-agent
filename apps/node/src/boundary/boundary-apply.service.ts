@@ -1,3 +1,4 @@
+import type { EntityStore, PolicySet } from '@cohort-agent/boundary';
 import {
   assemblePolicySet,
   BoundaryError,
@@ -27,17 +28,18 @@ import type { ConsoleActor } from '../auth/console-actor.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { LedgerService } from '../state/ledger.service.js';
-import { diffOf, OrganizationStateService } from '../state/organization-state.service.js';
+import { diffOf, OrganizationStateService, StaleBoundary } from '../state/organization-state.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
 import { BoundaryService } from './boundary.service.js';
 
-/** The screen the officer was looking at is not the boundary in force (409). */
-export class StaleBoundary extends Error {
-  constructor(readonly currentHash: string) {
-    super(`the boundary has moved since this screen was drawn; it is now ${currentHash}`);
-    this.name = 'StaleBoundary';
-  }
-}
+/**
+ * The screen the officer was looking at is not the boundary in force (409).
+ *
+ * Declared by `OrganizationStateService`, which owns the counter and the hash and
+ * is the only place that can check them without a window, and re-exported here
+ * because this is the service that answers the officer with it.
+ */
+export { StaleBoundary } from '../state/organization-state.service.js';
 
 /** A body the signed set makes uncheckable (422), with the field that is wrong. */
 export class UncheckableChange extends Error {
@@ -98,16 +100,6 @@ export class ApplyUnavailable extends Error {
 @Injectable()
 export class BoundaryApplyService {
   readonly #log = new Logger(BoundaryApplyService.name);
-  /**
-   * One apply at a time.
-   *
-   * The compare-and-swap is over the hash in force, and two concurrent applies
-   * that both read the same base would both pass it: the second would be writing
-   * generation N+1 over a state the first had already moved. A promise chain is
-   * enough — an apply is milliseconds of compilation and one signature, there is
-   * one officer, and a queue of two is a correct outcome for both.
-   */
-  #applying: Promise<unknown> = Promise.resolve();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -141,7 +133,13 @@ export class BoundaryApplyService {
    * applies another.
    */
   async preview(request: BoundaryPreview): Promise<BoundaryPreviewed> {
-    const compiled = await this.#compile(request.slots, request.summaries, request.basePolicyHash);
+    /* A preview drawn against a base that has moved would show the officer a diff
+       against a boundary that is not the organization's, and they would then apply
+       it against the same stale base and get a 409 one screen later. Nothing is
+       written either way, so this is the courtesy and not the guard. */
+    const inForce = this.state.inForce;
+    if (request.basePolicyHash !== inForce.set.hash) throw new StaleBoundary(inForce.set.hash);
+    const compiled = await this.#compile(request.slots, request.summaries, inForce.generation + 1);
     const wouldClose = this.admitted.closeOtherThan(compiled.set.hash, { dryRun: true });
     return boundaryPreviewedSchema.parse({
       version: '1',
@@ -153,78 +151,37 @@ export class BoundaryApplyService {
     } satisfies BoundaryPreviewed);
   }
 
-  /** The officer's authorized change, applied. */
+  /**
+   * The officer's authorized change, applied.
+   *
+   * There is no lock here and deliberately so: the one that matters is
+   * `OrganizationStateService.#serialise`, which holds the compare-and-swap, the
+   * compilation of this generation and the two sealed writes inside it. A lock in
+   * this service made two boundary applies safe and a boundary apply racing a
+   * settings apply not — they move one counter, and only its owner can guard it.
+   */
   async apply(args: { request: BoundaryApply; actor: ConsoleActor; token?: string }): Promise<BoundaryApplied> {
-    const run = this.#applying.then(
-      () => this.#apply(args),
-      () => this.#apply(args),
-    );
-    this.#applying = run.catch(() => undefined);
-    return await run;
-  }
-
-  async #apply(args: { request: BoundaryApply; actor: ConsoleActor; token?: string }): Promise<BoundaryApplied> {
     const { request, actor } = args;
-    // Compiled before the compare-and-swap, because the answer to "has this very
-    // request already been applied?" needs the hash it compiles to and nothing
-    // else: the shape is the anchor's, so compilation does not depend on which
-    // generation is in force.
-    const probe = await this.#compile(request.slots, request.summaries, request.basePolicyHash, {
-      compareAndSwap: false,
-    });
-
-    // A retried request, not a second change. A client whose first attempt timed
-    // out after the generation landed sends the same body with the same token, and
-    // the base it names has moved because that attempt succeeded — so this is
-    // answered with what it did rather than with the 409 a genuinely stale screen
-    // gets (ADR-010 §6, replay).
-    const duplicate = this.state.alreadyApplied({ tokenJti: actor.jti, policyHash: probe.set.hash });
-    if (duplicate !== undefined) {
-      const { previousHash, receiptSpanId } = duplicate.record;
-      if (previousHash === undefined || receiptSpanId === undefined) {
-        // Unreachable: only generation 0 has no previous hash and no receipt, and
-        // generation 0 is never produced by an apply. Stated rather than cast
-        // away, because the alternative is serving `undefined` as a hash to a
-        // console that renders it.
-        throw new Error(`generation ${duplicate.record.generation} was recorded without a link to the set before it`);
-      }
-      return boundaryAppliedSchema.parse({
-        generation: duplicate.record.generation,
-        policyHash: duplicate.record.policyHash,
-        previousHash,
-        receiptSpanId,
-        closed: { agreements: 0, sessions: 0 },
-      } satisfies BoundaryApplied);
-    }
-
-    // Not a retry, so the base has to be the boundary in force.
-    const compiled = await this.#compile(request.slots, request.summaries, request.basePolicyHash);
-
-    const signed = await signPolicySet({
-      assembled: compiled.assembled,
-      signer: { kid: this.keys.key.kid, privateKey: this.keys.key.privateKey },
-      label: compiled.label,
-    });
-    // Verified with the signing key before anything is written: the node holds its
-    // own signature to the same check it holds the officer's to, so a set it
-    // cannot verify never reaches the state volume.
-    const set = await verifyPolicySet(signed.set, {
-      kid: this.keys.key.kid,
-      jwk: this.keys.key.publicJwk as Record<string, unknown>,
-    });
-    const entities = await buildStore(
-      JSON.parse((signed.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as never,
-    );
-
-    const previousHash = this.state.inForce.set.hash;
+    // Compiled once outside the lock, for the one thing that needs it there: the
+    // meaning hash a retry would produce. It does not depend on the generation —
+    // the generation enters the manifest's `version`, which is not in the meaning
+    // hash — so the set `build` compiles inside the lock means the same thing.
+    const probe = await this.#compile(request.slots, request.summaries, this.state.inForce.generation + 1);
     const reasonHash = await sha256OfText(request.reason);
+    const previousHash = this.state.inForce.set.hash;
 
-    const { generation } = await this.state.append({
-      files: signed.files,
-      set,
-      entities,
-      slots: compiled.slots,
-      summaries: request.summaries,
+    /* What `build` produced, kept where the code after the append can read it.
+       A local the closure writes rather than a field: two applies are serialised
+       by the state service and not by this object, so a field here would be a
+       field the next one could overwrite between this append and this receipt. */
+    let built: BuiltGeneration | null = null;
+    const appended = await this.state.append({
+      basePolicyHash: request.basePolicyHash,
+      replay: { ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }), policyHash: probe.set.hash },
+      build: async (generation) => {
+        built = await this.#build(request, generation);
+        return built;
+      },
       record: {
         name: SPAN.boundaryApplied,
         at: new Date().toISOString(),
@@ -235,6 +192,30 @@ export class BoundaryApplyService {
       ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }),
       ...(args.token === undefined ? {} : { token: args.token }),
     });
+
+    if (appended.duplicate) {
+      // A retried request, not a second change: nothing was written and this is
+      // answered with what the first attempt did (ADR-010 §6, replay).
+      const { generation, policyHash, previousHash: linkedTo, receiptSpanId } = appended.signed.record;
+      if (linkedTo === undefined || receiptSpanId === undefined) {
+        // Unreachable: only generation 0 has no previous hash and no receipt, and
+        // generation 0 is never produced by an apply. Stated rather than cast
+        // away, because the alternative is serving `undefined` as a hash to a
+        // console that renders it.
+        throw new Error(`generation ${generation} was recorded without a link to the set before it`);
+      }
+      return boundaryAppliedSchema.parse({
+        generation,
+        policyHash,
+        previousHash: linkedTo,
+        receiptSpanId,
+        closed: { agreements: 0, sessions: 0 },
+      } satisfies BoundaryApplied);
+    }
+
+    const { generation } = appended;
+    if (built === null) throw new Error(`generation ${generation} was appended without a set being built for it`);
+    const { set, entities } = built as BuiltGeneration;
 
     // Only now: the generation is on the claim, so this receipt is a receipt of a
     // set that **is** in force (§2.2). The record is then re-sealed naming the
@@ -287,35 +268,57 @@ export class BoundaryApplyService {
   }
 
   /**
-   * Compile, load and compare-and-swap — everything both `preview` and `apply`
-   * do before they differ.
+   * Compile, sign and verify the set for the generation the append has taken.
    *
-   * The compare-and-swap is here and not only in `apply` on purpose: a preview
-   * drawn against a base that has moved would show the officer a diff against a
-   * boundary that is not the organization's, and they would then apply it against
-   * the same stale base and get a 409 one screen later.
+   * Called from inside `OrganizationStateService`'s lock, which is why every step
+   * that can fail is in it: a sentence the compiler refuses, a signature that does
+   * not verify against the key that made it, an entity set that will not build —
+   * each leaves the previous generation in force and nothing on the claim.
+   */
+  async #build(request: BoundaryApply, generation: number): Promise<BuiltGeneration> {
+    const compiled = await this.#compile(request.slots, request.summaries, generation);
+    const signed = await signPolicySet({
+      assembled: compiled.assembled,
+      signer: { kid: this.keys.key.kid, privateKey: this.keys.key.privateKey },
+      label: compiled.label,
+    });
+    // Verified with the signing key before anything is written: the node holds its
+    // own signature to the same check it holds the officer's to, so a set it
+    // cannot verify never reaches the state volume.
+    const set = await verifyPolicySet(signed.set, {
+      kid: this.keys.key.kid,
+      jwk: this.keys.key.publicJwk as Record<string, unknown>,
+    });
+    const entities = await buildStore(
+      JSON.parse((signed.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as never,
+    );
+    return { files: signed.files, set, entities, slots: compiled.slots, summaries: request.summaries };
+  }
+
+  /**
+   * Compile this sentence into the set generation `generation` would be.
+   *
+   * The generation is a parameter and not read off the state here, because the
+   * only two callers want it from different places: `preview` wants the next one
+   * as a question, and `apply` is handed the one its append actually took, under
+   * the lock. The number is in the manifest's `version`, so a set compiled against
+   * one generation and written at another would carry a version naming a
+   * generation it is not.
+   *
+   * No compare-and-swap: it belongs to whoever owns the counter.
+   * `OrganizationStateService.append` holds it for an apply, and `preview` checks
+   * it itself — a preview writes nothing, so its check is a courtesy to the
+   * officer rather than a safety property.
    */
   async #compile(
     slots: readonly BoundarySlot[],
     summaries: Readonly<Record<string, string>>,
-    basePolicyHash: string,
-    options: { compareAndSwap?: boolean } = {},
+    generation: number,
   ): Promise<CompiledGeneration> {
     if (!this.state.durable) throw new ApplyUnavailable('no-identity-provider');
     const shape = this.state.shape;
     if (shape === undefined) throw new ApplyUnavailable('not-editable');
 
-    const inForce = this.state.inForce;
-    /* The compare-and-swap, which `apply` defers by one step. A retried request
-       carries the base its first attempt did, and that base has moved precisely
-       *because* the first attempt succeeded; refusing it with a 409 would tell a
-       client its change did not happen when it did. So the duplicate is answered
-       first, and this is what every other stale screen meets. */
-    if (options.compareAndSwap !== false && basePolicyHash !== inForce.set.hash) {
-      throw new StaleBoundary(inForce.set.hash);
-    }
-
-    const generation = inForce.generation + 1;
     const label = `generation ${generation} of ${this.config.organization}`;
 
     let assembled: Awaited<ReturnType<typeof assemblePolicySet>>;
@@ -367,6 +370,15 @@ interface CompiledGeneration {
   readonly set: Awaited<ReturnType<typeof loadPolicySetFiles>>;
   readonly files: ReadonlyMap<string, Buffer>;
   readonly slots: BoundarySlot[];
+}
+
+/** A compiled generation after it has been signed and verified, ready to be sealed. */
+interface BuiltGeneration {
+  readonly files: ReadonlyMap<string, Buffer>;
+  readonly set: PolicySet;
+  readonly entities: EntityStore;
+  readonly slots: readonly BoundarySlot[];
+  readonly summaries: Readonly<Record<string, string>>;
 }
 
 /**

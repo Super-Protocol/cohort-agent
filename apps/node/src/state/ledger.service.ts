@@ -148,7 +148,10 @@ export class LedgerService {
     const recorder = this.#recorder;
     if (recorder === null) return;
     try {
-      await recorder.store.putArtifact(
+      // Replaceable for the reason the session bundle's copy is: the document
+      // moves on a signing-key rotation, and a later copy strictly contains an
+      // earlier one (ADR-010 §5.5).
+      await recorder.store.writeDerived(
         join('identity', `${this.config.organization}.json`),
         `${jcs(document as never)}\n`,
       );

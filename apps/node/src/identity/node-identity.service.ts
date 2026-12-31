@@ -56,13 +56,39 @@ export class NodeIdentityService implements OnModuleInit {
     // service has usually already asked for it; `ensure` is idempotent.
     await this.signing.ensure();
     this.#identityKey = await generateNodeKey();
+    await this.#build();
+  }
+
+  /**
+   * Re-publish this document after the organization signing key moved
+   * (ADR-010 §5.5).
+   *
+   * The identity key and the receipt key are generated per process and never
+   * move, so this is the signing key's own path and nothing else's: a rotation
+   * retires one key for another, and a peer that observed the old `kid` over a
+   * pinned channel would be recording a binding for a key that signs nothing.
+   * `keys.retiredSigning[]` grows with it, so a document the previous key signed
+   * keeps verifying against what this publishes.
+   *
+   * The bundle and the ledger copies are re-filed with it, which is why
+   * `recordIdentity` is a replaceable write on both: a session that saw a
+   * rotation has records signed under both keys, and a bundle carrying only the
+   * document from before it would leave half of them uncheckable.
+   */
+  async rebuild(): Promise<void> {
+    await this.#build();
+  }
+
+  async #build(): Promise<void> {
+    const identity = this.#identityKey;
+    if (identity === null) throw new Error('the identity document was built before the identity key was generated');
     this.#document = await buildIdentityDocument({
       hostname: this.config.hostname,
       evidenceDigest: this.config.boundary.evidenceDigest,
       spiffeId: this.spiffeId,
       instance: this.config.instance,
       keys: {
-        identity: this.#identityKey,
+        identity,
         // The receipt key the signing processor already holds, so the key this
         // document publishes is the key that signs this node's spans.
         receipt: this.recorder.receiptKey,

@@ -122,11 +122,58 @@ export function policyVocabulary(attributeClasses: readonly string[]): PolicyVoc
 export function attributeClassesOf(entities: readonly unknown[]): string[] {
   const classes = new Set<string>();
   for (const entity of entities) {
-    if (entity === null || typeof entity !== 'object') continue;
-    // Cedar writes a uid either plainly or wrapped in `__entity`; both are a uid.
-    const raw = (entity as { uid?: Record<string, unknown> }).uid;
-    const uid = (raw && '__entity' in raw ? raw.__entity : raw) as { type?: unknown; id?: unknown } | undefined;
+    const uid = uidOf(entity);
     if (uid?.type === 'Cohort::AttributeClass' && typeof uid.id === 'string') classes.add(uid.id);
   }
   return [...classes].sort();
+}
+
+/**
+ * The datasets an organization's signed entity set declares, with the attributes
+ * Cedar decides on.
+ *
+ * What the console's data-source screen joins the records server's answer to
+ * (ADR-010 §5.3): an operator may bind a dataset only where the set declares a
+ * `Cohort::Dataset` for it, because the attribute classes and the `synthetic`
+ * flag are attributes of that entity and a boundary written against a dataset it
+ * does not declare decides nothing about it. Widening the set is a boundary
+ * change, which is an officer's.
+ *
+ * Read off the entities in force rather than off the pack, for the reason
+ * {@link attributeClassesOf} is: an officer who narrowed the classes slot moved
+ * these, and a screen reading the start-up copy would offer a dataset against a
+ * boundary this node stopped evaluating.
+ */
+export function declaredDatasetsOf(entities: readonly unknown[]): DeclaredDataset[] {
+  const datasets: DeclaredDataset[] = [];
+  for (const entity of entities) {
+    const uid = uidOf(entity);
+    if (uid?.type !== 'Cohort::Dataset' || typeof uid.id !== 'string') continue;
+    const attrs = (entity as { attrs?: Record<string, unknown> }).attrs ?? {};
+    datasets.push({
+      datasetId: uid.id,
+      attributeClasses: Array.isArray(attrs.attributeClasses)
+        ? attrs.attributeClasses.filter((value): value is string => typeof value === 'string')
+        : [],
+      // Absent is `false` and not "unknown": the schema types the attribute as
+      // required, so an entity that loaded has it, and a dataset a reader was
+      // told nothing about must not be rendered as synthetic.
+      synthetic: attrs.synthetic === true,
+    });
+  }
+  return datasets.sort((left, right) => left.datasetId.localeCompare(right.datasetId));
+}
+
+/** One `Cohort::Dataset` of the entity set, as the console reads it. */
+export interface DeclaredDataset {
+  readonly datasetId: string;
+  readonly attributeClasses: readonly string[];
+  readonly synthetic: boolean;
+}
+
+/** Cedar writes a uid either plainly or wrapped in `__entity`; both are a uid. */
+function uidOf(entity: unknown): { type?: unknown; id?: unknown } | undefined {
+  if (entity === null || typeof entity !== 'object') return undefined;
+  const raw = (entity as { uid?: Record<string, unknown> }).uid;
+  return (raw && '__entity' in raw ? raw.__entity : raw) as { type?: unknown; id?: unknown } | undefined;
 }

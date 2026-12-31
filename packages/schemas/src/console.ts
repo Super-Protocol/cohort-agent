@@ -370,6 +370,32 @@ export const changeActorSchema = z
   .strict();
 
 /**
+ * The parts of this organization's settings a change names, one at a time
+ * (ADR-010 §5.2–5.4).
+ *
+ * A section rather than a whole document, because the two halves of "what the
+ * agent runs as" are authorized by different roles: where the model endpoint is
+ * and which digest it is approved at is a trust decision an officer makes, while
+ * the sampling numbers it is asked with are an operator's. One body carrying both
+ * would be a body whose required role depends on which fields happen to differ
+ * from what is in force — and the node would then be deciding authority from a
+ * diff rather than from the request.
+ *
+ * The spelling is the receipt's: `settings.section` carries exactly these values
+ * (ADR-010 §5.3 fixes `data.source`), so the dotted family reads the same in the
+ * ledger, in the console and here.
+ */
+export const SETTINGS_SECTIONS = [
+  'organization',
+  'model.endpoint',
+  'model.sampling',
+  'data.source',
+  'identity.provider',
+] as const;
+export const settingsSectionSchema = z.enum(SETTINGS_SECTIONS);
+export type SettingsSection = z.infer<typeof settingsSectionSchema>;
+
+/**
  * One generation's durable record — the signed half of a `*.applied` receipt.
  *
  * Signed by the organization signing key and kept in the node's sealed state, so
@@ -412,11 +438,53 @@ export const appliedRecordSchema = z
      * node rebuilt generation 0 from the pack it was mounted with (§3.6).
      */
     reason: z.enum(['pack.superseded', 'state.absent']).optional(),
+    /**
+     * Which part of the settings a `settings.applied` generation moved
+     * (ADR-010 §5.2-5.4).
+     *
+     * On the record and not only on the span, because the span is signed by a
+     * receipt key that dies with its process: a reader of the chain years later
+     * has to be able to tell a generation that moved the sampling numbers from
+     * one that moved the identity provider, and the policy hash is unchanged
+     * across both.
+     *
+     * The enum itself, so the one value a reader of the chain reads it as is the
+     * one the console and the receipt use. It was a regex while
+     * {@link settingsSectionSchema} was declared below this record, which left a
+     * cast in `settingsHistory()` and a settings page that could 500 on a value
+     * the pattern admitted and the enum did not.
+     */
+    settingsSection: settingsSectionSchema.optional(),
+    /**
+     * The signing key this generation retired, on a `key.rotated` record
+     * (ADR-010 §5.5).
+     *
+     * The succession is the record: `signerKid` of the policy set does not move
+     * on a rotation — nothing is re-signed — so without this nothing in the chain
+     * would say which key was retired when, and `verify` resolving a signer
+     * across retired keys would be resolving it against a list with no history.
+     */
+    previousKid: keyIdSchema.optional(),
   })
   .strict();
 
-/** A durable record with the signing key's signature over its canonical form. */
-export const signedRecordSchema = z.object({ record: appliedRecordSchema, signature: z.string().min(1) }).strict();
+/**
+ * A durable record with the signing key's signature over its canonical form.
+ *
+ * `previousSignature` is the second signature a `key.rotated` record carries: the
+ * **retiring** key's own JWS over the same canonical record (ADR-010 §5.5). Two
+ * signatures and not one because a succession has two things to prove — the new
+ * key proves possession, the old key proves that whoever held it authorized being
+ * succeeded — and a rotation signed only by the key that appeared is a rotation
+ * an attacker who reached the state volume could have written.
+ */
+export const signedRecordSchema = z
+  .object({
+    record: appliedRecordSchema,
+    signature: z.string().min(1),
+    previousSignature: z.string().min(1).optional(),
+  })
+  .strict();
 
 /**
  * `policies/<org>/provenance.json` — the chain a session bundle carries so it
@@ -1084,3 +1152,346 @@ export type McpFacts = z.infer<typeof mcpFactsSchema>;
 export type A2aFacts = z.infer<typeof a2aFactsSchema>;
 export type SpiffeFacts = z.infer<typeof spiffeFactsSchema>;
 export type NodeFacts = z.infer<typeof nodeFactsSchema>;
+
+/* --------------------------------------------------------- console: settings */
+
+/**
+ * One officer of this organization, as the organization settings list them.
+ *
+ * **Informational, and the field names say so.** Authority comes from the role
+ * claim of a verified token and from nothing else (ADR-010 §1.4); this list is
+ * what the console puts on the organization screen so a reader can tell whose
+ * subject hashes appear in the ledger. An entry here grants nothing, and removing
+ * one takes nothing away — that is the identity provider's realm, which is the
+ * organization's own identity governance and outside this application (§6).
+ */
+export const organizationOfficerSchema = z
+  .object({
+    /** `sha256(iss + "|" + sub)`, the identity a published record names. */
+    subjectHash: sha256Schema,
+    /** What to call them on the organization screen. Never published. */
+    displayName: z.string().min(1).max(200).optional(),
+  })
+  .strict();
+
+/**
+ * The scheduled export of §3.7, as a setting.
+ *
+ * A claim survives a Pod restart on the state volume and does **not** survive a
+ * listing version move or a boot of the confidential VM, whose state disk the
+ * platform wipes (§3.1). The export is the only durability across those two, so
+ * when it happens is a setting and not a constant — and `includePrivate` is
+ * beside it because an export that carries the private store carries access
+ * tokens, which is a decision an organization makes once and not per download.
+ */
+export const exportScheduleSchema = z
+  .object({
+    schedule: z.enum(['off', 'daily', 'weekly']),
+    includePrivate: z.boolean(),
+  })
+  .strict();
+
+/** `settings.section: organization` — officer (ADR-010 §5.4). */
+export const organizationSettingsSchema = z
+  .object({
+    displayName: z.string().min(1).max(40),
+    officers: z.array(organizationOfficerSchema).max(32),
+    export: exportScheduleSchema,
+  })
+  .strict();
+
+/**
+ * `settings.section: model.endpoint` — officer (ADR-010 §5.2).
+ *
+ * Where the Confidential Router is, which cloud collects its evidence, and what
+ * to ask it for. A trust decision: the endpoint is verified over a pinned channel
+ * against the roots the officer pinned and the digests the pack approves
+ * (ADR-004 item 6), so moving it to a cloud with no pinned root or a hostname
+ * with no approved digest is refused with the field rather than applied into a
+ * deployment whose next model call would fail at `pin.root`.
+ *
+ * The API key is not here and cannot be: it is a credential, it lives in the
+ * pack's unsigned `credentials` sibling, and a settings document is signed and
+ * kept (SUP-1296).
+ */
+export const modelEndpointSettingsSchema = z
+  .object({
+    hostname: hostnameSchema,
+    cloud: tokenSchema,
+    cloudBuild: tokenSchema,
+    /** The OpenAI-compatible base path on that host, e.g. `/v1`. */
+    basePath: z.string().regex(/^\/[a-z0-9/_-]*$/, 'must be an absolute path'),
+    /** The model to ask for, as the Router names it. */
+    name: z.string().min(1).max(200),
+  })
+  .strict();
+
+/**
+ * `settings.section: model.sampling` — operator (ADR-010 §5.2).
+ *
+ * The four numbers `docs/local-agent.md` makes the determinism claim about, which
+ * is why they are archived into the session bundle beside the policy set: "the
+ * same criteria lead to the same decision across runs" is a claim about these as
+ * much as about the prompts, and a bundle that did not carry them would be a
+ * bundle the claim cannot be checked against.
+ */
+export const modelSamplingSettingsSchema = z
+  .object({
+    temperature: z.number().min(0).max(2),
+    topP: z.number().min(0).max(1),
+    seed: z.int(),
+    maxOutputTokens: z.int().min(1),
+  })
+  .strict();
+
+/**
+ * `settings.section: data.source` — operator (ADR-010 §5.3).
+ *
+ * The **dataset**, never the server: `records-mcp` is a container of this Pod and
+ * its URL is in the spec. What an operator binds is one of the datasets that
+ * server lists, and only one the signed entity set declares as a
+ * `Cohort::Dataset` — a dataset whose entity the set lacks cannot be bound, for
+ * the same reason a proposal cannot name an attribute class the entity set lacks.
+ * Widening the set to declare it is a boundary change, which is an officer's.
+ *
+ * `null` is a deployment that exchanges over no dataset, which is every
+ * organization but the Clinic and the laboratories.
+ */
+export const dataSourceSettingsSchema = z.object({ datasetId: tokenSchema.nullable() }).strict();
+
+/**
+ * Four-eyes approval, as the settings document reports it (ADR-010 Q20).
+ *
+ * Served and not settable. A second officer per apply is designed as a setting
+ * and deliberately not built in stage 2, and the honest shape of that is a field
+ * that says `false` rather than a section missing from the document: a console
+ * that showed no approvals row at all would leave a reader to conclude that one
+ * officer is all this organization ever required, which is a claim nobody made.
+ */
+export const approvalsSettingsSchema = z
+  .object({
+    /** Always `false` until Q20 is answered; a change naming it is refused. */
+    fourEyes: z.literal(false),
+  })
+  .strict();
+
+/**
+ * `settings/<generation>.json` — the settings in force at a generation, signed by
+ * the organization signing key (ADR-010 §3.3).
+ *
+ * Whole at every generation and never a patch. A document that carried only the
+ * section that moved would make "what was this session run under?" a fold over
+ * the chain, and the settings archived into a session bundle have to be one
+ * document a reader can check one signature over.
+ *
+ * `identityProvider` is absent on a deployment whose pack names none, which is
+ * the whole of ADR-009's product: no token is required, nothing is applied and
+ * there is no settings document at all.
+ */
+export const settingsDocumentSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    /** The generation this document was applied at; 0 is the pack's own values. */
+    generation: z.int().min(0),
+    organizationSettings: organizationSettingsSchema,
+    /** Absent in a deployment with no model dependency; the laboratories have none. */
+    model: modelEndpointSettingsSchema.optional(),
+    sampling: modelSamplingSettingsSchema.optional(),
+    dataSource: dataSourceSettingsSchema,
+    identityProvider: identityProviderSchema.optional(),
+    approvals: approvalsSettingsSchema,
+  })
+  .strict();
+
+/** A settings document with the signing key's signature over its canonical form. */
+export const signedSettingsSchema = z
+  .object({ settings: settingsDocumentSchema, signature: z.string().min(1) })
+  .strict();
+
+/**
+ * One entry of the settings change history the console draws, newest first.
+ *
+ * The same split as the boundary's history: the published half comes from the
+ * chain and the display name and the reason come from this node's private store,
+ * which is served to the console and to nothing else.
+ */
+export const settingsChangeSchema = z
+  .object({
+    generation: z.int().min(1),
+    section: settingsSectionSchema,
+    at: z.iso.datetime(),
+    actor: changeActorSchema.optional(),
+    appliedBy: z.string().min(1).max(200).optional(),
+    reasonHash: sha256Schema.optional(),
+    reason: z.string().min(1).max(500).optional(),
+    receiptSpanId: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+/**
+ * `GET /internal/console/settings` — viewer (ADR-010 appendix).
+ *
+ * The document in force plus what the console needs to draw it: which role may
+ * change each section, and what has been changed. `editableBy` is served rather
+ * than written into the UI for the reason the standards table's facts are
+ * (§9): the node is the enforcement point, and a screen that decided from its own
+ * table which control to show would be a screen that can disagree with the 403.
+ *
+ * `editable` is `false` on a deployment whose pack names no identity provider.
+ * Nothing there is settable by anybody — the console records proposals a human
+ * applies out of band — and the screen says so rather than drawing controls that
+ * answer 404.
+ */
+export const consoleSettingsSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    generation: z.int().min(0),
+    editable: z.boolean(),
+    editableBy: z.record(settingsSectionSchema, consoleRoleSchema),
+    settings: settingsDocumentSchema,
+    history: z.array(settingsChangeSchema),
+  })
+  .strict();
+
+/**
+ * `POST /internal/console/settings/apply` — one section, with the generation the
+ * screen was drawn against.
+ *
+ * A discriminated union, so the body a section carries is parsed by that
+ * section's own schema and a value from one section cannot be applied into
+ * another. `baseGeneration` is the compare-and-swap: the generation counter is
+ * one counter for the whole organization — a boundary apply, a peers apply and a
+ * settings apply all move it (§3.3) — so a settings screen drawn before somebody
+ * else's boundary change is refused with the generation in force, exactly as a
+ * stale boundary screen is refused with the hash in force.
+ */
+export const settingsApplySchema = z.discriminatedUnion('section', [
+  z
+    .object({
+      section: z.literal('organization'),
+      value: organizationSettingsSchema,
+      baseGeneration: z.int().min(0),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      section: z.literal('model.endpoint'),
+      value: modelEndpointSettingsSchema,
+      baseGeneration: z.int().min(0),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      section: z.literal('model.sampling'),
+      value: modelSamplingSettingsSchema,
+      baseGeneration: z.int().min(0),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      section: z.literal('data.source'),
+      value: dataSourceSettingsSchema,
+      baseGeneration: z.int().min(0),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      section: z.literal('identity.provider'),
+      value: identityProviderSchema,
+      baseGeneration: z.int().min(0),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+]);
+
+/** What an applied settings change answers with. */
+export const settingsAppliedSchema = z
+  .object({
+    generation: z.int().min(1),
+    previousGeneration: z.int().min(0),
+    section: settingsSectionSchema,
+    receiptSpanId: z.string().min(1).max(64),
+  })
+  .strict();
+
+/**
+ * `GET /internal/console/data-sources` — operator (ADR-010 §5.3).
+ *
+ * What `records.listDatasets` answered over MCP, joined to what the signed entity
+ * set declares. `declaredInBoundary` is the join and it is served per row rather
+ * than filtered out: an operator who cannot find the dataset they were told to
+ * bind is owed "this one exists and your boundary does not declare it, ask your
+ * officer" and not an empty list.
+ *
+ * `attributeClasses` and `synthetic` come from the **signed entity set** where
+ * the dataset is declared there, because those are the attributes Cedar decides
+ * on; the server's own view of the same dataset is what `noteCount` is. A node
+ * with no records server serves no datasets and says so with `available: false`,
+ * which is the Pharma and laboratory deployments and not a fault.
+ */
+export const consoleDataSourcesSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    /** `false` where this deployment runs no records server to ask. */
+    available: z.boolean(),
+    /** The dataset bound right now, from the settings in force. */
+    bound: tokenSchema.nullable(),
+    datasets: z.array(
+      z
+        .object({
+          datasetId: tokenSchema,
+          declaredInBoundary: z.boolean(),
+          /** The classes the signed `Cohort::Dataset` entity declares, where it is declared. */
+          attributeClasses: z.array(z.string().min(1)),
+          /** The signed entity's own `synthetic` attribute, else the server's. */
+          synthetic: z.boolean(),
+          noteCount: z.int().min(0).optional(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+/** `POST /internal/console/keys/rotate` — officer (ADR-010 §5.5). */
+export const keyRotationRequestSchema = z.object({ reason: z.string().min(1).max(500) }).strict();
+
+/**
+ * What a rotation answers with.
+ *
+ * Both key ids, because the point of the record is the succession: documents the
+ * previous key signed keep verifying, `identity.json` lists it under
+ * `keys.retiredSigning[]`, and `verify` resolves a signer by `kid` across current
+ * and retired keys. Nothing is re-signed.
+ */
+export const keyRotatedSchema = z
+  .object({
+    kid: keyIdSchema,
+    previousKid: keyIdSchema,
+    generation: z.int().min(1),
+    receiptSpanId: z.string().min(1).max(64),
+  })
+  .strict();
+
+export type OrganizationOfficer = z.infer<typeof organizationOfficerSchema>;
+export type ExportSchedule = z.infer<typeof exportScheduleSchema>;
+export type OrganizationSettings = z.infer<typeof organizationSettingsSchema>;
+export type ModelEndpointSettings = z.infer<typeof modelEndpointSettingsSchema>;
+export type ModelSamplingSettings = z.infer<typeof modelSamplingSettingsSchema>;
+export type DataSourceSettings = z.infer<typeof dataSourceSettingsSchema>;
+export type ApprovalsSettings = z.infer<typeof approvalsSettingsSchema>;
+export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
+export type SignedSettings = z.infer<typeof signedSettingsSchema>;
+export type SettingsChange = z.infer<typeof settingsChangeSchema>;
+export type ConsoleSettings = z.infer<typeof consoleSettingsSchema>;
+export type SettingsApply = z.infer<typeof settingsApplySchema>;
+export type SettingsApplied = z.infer<typeof settingsAppliedSchema>;
+export type ConsoleDataSources = z.infer<typeof consoleDataSourcesSchema>;
+export type KeyRotationRequest = z.infer<typeof keyRotationRequestSchema>;
+export type KeyRotated = z.infer<typeof keyRotatedSchema>;

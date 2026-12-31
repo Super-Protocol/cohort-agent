@@ -18,7 +18,7 @@ import {
   MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
-import type { ArchivedGuardrails, Provenance, SignedRecord } from '@cohort-agent/schemas';
+import type { ArchivedGuardrails, Provenance, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
@@ -100,11 +100,26 @@ export class SessionBundleService {
     });
   }
 
-  /** This node's own `identity.json`, as the gate publishes it. */
+  /**
+   * This node's own `identity.json`, as the gate publishes it.
+   *
+   * Written **replaceably**, which is the second exception to the append-only
+   * discipline beside `provenance.json` and for the same reason: the document is
+   * derived from this process's own key state, and that state moves in exactly
+   * one documented way — a signing-key rotation, which retires a key into
+   * `keys.retiredSigning[]` and adds a new one (ADR-010 §5.5). A later copy
+   * therefore strictly contains an earlier one, so re-writing it cannot lose a
+   * key a span was signed with. Leaving it append-only was the bug this replaced:
+   * a session that saw a rotation kept the pre-rotation document and every span
+   * signed afterwards was uncheckable against it.
+   */
   async recordIdentity(document: IdentityDocument): Promise<void> {
-    await this.#attempt('the identity document', () =>
-      this.#putJson(join('identity', `${this.config.organization}.json`), document),
-    );
+    await this.#attempt('the identity document', async () => {
+      await this.recorder.store.writeDerived(
+        join('identity', `${this.config.organization}.json`),
+        `${jcs(document as never)}\n`,
+      );
+    });
   }
 
   /**
@@ -199,6 +214,35 @@ export class SessionBundleService {
       await this.recorder.store.writeDerived(
         join('policies', this.config.organization, 'provenance.json'),
         `${jcs(provenance as never)}\n`,
+      );
+    });
+  }
+
+  /**
+   * The settings this session ran under (ADR-010 §5.2).
+   *
+   * `settings/<org>.json`, beside the rails configuration and the policy set. It
+   * is here because `docs/local-agent.md` makes a determinism claim — "the same
+   * criteria lead to the same decision across runs" — and that claim is about the
+   * four sampling numbers and the model name as much as about the prompts. A
+   * bundle that carried the Cedar and not these would be a bundle the claim
+   * cannot be checked against.
+   *
+   * The document is the signed one's payload and carries no credential: the
+   * Router key is in the pack's unsigned `credentials` sibling and has never been
+   * in a settings document (SUP-1296).
+   *
+   * Written **replaceably**, unlike everything else here: a session that saw a
+   * settings change ran the first half of its model calls under one document and
+   * the second under another, and a reader is owed the one in force at the end
+   * beside the chain that says when it moved. The chain is `provenance.json`,
+   * which every generation is in.
+   */
+  async recordSettings(settings: SettingsDocument): Promise<void> {
+    await this.#attempt('the settings in force', async () => {
+      await this.recorder.store.writeDerived(
+        join('settings', `${this.config.organization}.json`),
+        `${jcs(settings as never)}\n`,
       );
     });
   }

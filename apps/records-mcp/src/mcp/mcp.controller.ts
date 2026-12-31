@@ -2,6 +2,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { All, Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { RECORDS_CONFIG, type RecordsConfig } from '../config.js';
 import { DatasetProvider } from '../records/dataset.provider.js';
 import { createRecordsServer } from './records-server.js';
 
@@ -15,12 +16,15 @@ import { createRecordsServer } from './records-server.js';
  */
 @Controller('mcp')
 export class McpController {
-  constructor(@Inject(DatasetProvider) private readonly datasets: DatasetProvider) {}
+  constructor(
+    @Inject(DatasetProvider) private readonly datasets: DatasetProvider,
+    @Inject(RECORDS_CONFIG) private readonly config: RecordsConfig,
+  ) {}
 
   @All()
   async handle(@Req() request: Request, @Res() response: Response): Promise<void> {
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const server = createRecordsServer(this.datasets.dataset);
+    const server = createRecordsServer(this.datasets.dataset, undefined, this.config.dataRoot);
     response.on('close', () => {
       void transport.close();
       void server.close();

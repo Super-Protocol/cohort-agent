@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /**
  * Where the notes are and where to listen.
@@ -14,6 +14,23 @@ import { join } from 'node:path';
  */
 export interface RecordsConfig {
   readonly datasetDirectory: string | null;
+  /**
+   * The corpus root of this image — every dataset an operator could bind
+   * (ADR-010 §5.3).
+   *
+   * Separate from {@link RecordsConfig.datasetDirectory}, which is the one
+   * dataset this deployment serves notes from. The console's data-source screen
+   * asks what *could* be bound, and that is a property of the attested image: the
+   * same corpus is in every role's container, and only the pack's pointer differs
+   * (ADR-007 item 6).
+   *
+   * `null` where the chart gives no `COHORT_DATA_ROOT` and the dataset was named
+   * directly with `COHORT_DATASET_DIR` — development and the suites, where the
+   * directory of the bound dataset is its own parent's child and the list is that
+   * parent's. The tool then lists what it can see from there and `null` lists
+   * nothing, which is an answer rather than an error.
+   */
+  readonly dataRoot: string | null;
   readonly host: string;
   readonly port: number;
 }
@@ -30,6 +47,7 @@ export const RECORDS_CONFIG = Symbol('RECORDS_CONFIG');
 export function loadRecordsConfig(env: NodeJS.ProcessEnv = process.env): RecordsConfig {
   return {
     datasetDirectory: datasetDirectoryOf(env),
+    dataRoot: dataRootOf(env),
     // The Pod network, not the Ingress: `node` reaches this over localhost inside
     // the same Pod and nothing else may reach it at all (ADR-004 item 5).
     host: env.RECORDS_MCP_HOST ?? '127.0.0.1',
@@ -75,6 +93,23 @@ function datasetDirectoryOf(env: NodeJS.ProcessEnv): string | null {
   // `join` and not interpolation: a dataset id is a boundary token, which cannot contain a path
   // separator or a dot segment, and `join` keeps that true rather than relying on it.
   return join(dataRoot, datasetId);
+}
+
+/**
+ * The corpus root: the chart's `COHORT_DATA_ROOT`, else the parent of an
+ * explicitly named dataset directory.
+ *
+ * The fallback is what keeps the suites honest rather than a convenience: a spec
+ * that points `COHORT_DATASET_DIR` at `data/synthetic/clinic-records` is pointing
+ * at a child of the very corpus a deployment would be given, so listing its
+ * siblings is listing the same thing the deployment would list.
+ */
+function dataRootOf(env: NodeJS.ProcessEnv): string | null {
+  const dataRoot = env.COHORT_DATA_ROOT;
+  if (dataRoot !== undefined && dataRoot !== '') return dataRoot;
+  const explicit = env.COHORT_DATASET_DIR;
+  if (explicit === undefined || explicit === '') return null;
+  return dirname(explicit);
 }
 
 function integer(raw: string | undefined, fallback: number, name: string): number {

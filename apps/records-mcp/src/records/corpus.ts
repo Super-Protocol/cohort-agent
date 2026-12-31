@@ -62,6 +62,52 @@ export function holdsNotes(directory: string): boolean {
  * in CI: a note without the header is a note whose provenance this deployment
  * cannot vouch for, and the server refuses to start rather than serve it.
  */
+/**
+ * Every dataset of notes in this image's corpus, descriptor only
+ * (ADR-010 §5.3, the `list_datasets` tool).
+ *
+ * The **image's** corpus and not the organization's one bound dataset: what the
+ * console's data-source screen asks for is which datasets an operator could bind,
+ * and the answer is a property of the attested image rather than of the pack.
+ * Every directory under the corpus root that holds a `dataset.json` is one;
+ * anything else is skipped, which is how a laboratory's pseudonymous identifier
+ * set stays out of a list of datasets this server serves (SUP-1246).
+ *
+ * Descriptors and never notes. Listing is not reading: the note count and the
+ * corpus version are what a screen needs, and a tool that returned a note here
+ * would be a second path out of the perimeter beside `read_note`.
+ *
+ * A descriptor that is present and malformed is **skipped with a reason** rather
+ * than failing the list, which is the one place this file is lenient and is
+ * deliberate: `loadDataset` refuses to start on the dataset this deployment
+ * actually serves, and a sibling directory nobody bound must not be able to take
+ * the console's screen down with it.
+ */
+export function listDatasets(corpusRoot: string): { datasets: DatasetDescriptor[]; skipped: string[] } {
+  let entries: string[];
+  try {
+    entries = readdirSync(corpusRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  } catch (cause) {
+    throw new DatasetError(`${corpusRoot} cannot be read: ${(cause as Error).message}`);
+  }
+
+  const datasets: DatasetDescriptor[] = [];
+  const skipped: string[] = [];
+  for (const entry of entries) {
+    const directory = join(corpusRoot, entry);
+    if (!holdsNotes(directory)) continue;
+    try {
+      datasets.push(readDescriptor(directory));
+    } catch (cause) {
+      skipped.push(`${entry}: ${(cause as Error).message}`);
+    }
+  }
+  return { datasets, skipped };
+}
+
 export function loadDataset(directory: string): Dataset {
   const descriptor = readDescriptor(directory);
   const notesRoot = join(directory, descriptor.notesDirectory);

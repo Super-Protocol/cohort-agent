@@ -26,6 +26,9 @@ import { PsiRunGate } from './psi/psi-run.gate.js';
 import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { SessionViewService } from './session/session-view.service.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { SettingsApplyService } from './settings/settings-apply.service.js';
+import { SettingsViewService } from './settings/settings-view.service.js';
 import { StateModule } from './state/state.module.js';
 import { TrustModule } from './trust/trust.module.js';
 
@@ -48,6 +51,11 @@ import { TrustModule } from './trust/trust.module.js';
  * `/internal/session` (ADR-010 §1.2), and a guard registered after the routes it
  * guards would be a guard somebody could reorder away.
  *
+ * `SettingsModule` comes after the boundary, because generation 0's settings are
+ * derived from the pack and every later one is read off the chain the state
+ * service loaded; the local agent then reads the endpoint and the sampling
+ * numbers in force out of it rather than out of the mounted pack (ADR-010 §5.2).
+ *
  * `StateModule` comes after the receipts and before the trust it bounds: it opens
  * the sealed state, loads the generation in force and publishes the ledger
  * (ADR-010 §3), and `BoundaryModule` builds its engine on what it found. Both are
@@ -55,7 +63,16 @@ import { TrustModule } from './trust/trust.module.js';
  * runtime.
  */
 @Module({
-  imports: [ConfigModule, AuthModule, ReceiptsModule, StateModule, BoundaryModule, TrustModule, AgentModule],
+  imports: [
+    ConfigModule,
+    AuthModule,
+    ReceiptsModule,
+    StateModule,
+    BoundaryModule,
+    SettingsModule,
+    TrustModule,
+    AgentModule,
+  ],
   controllers: [
     HealthController,
     InternalController,
@@ -66,6 +83,8 @@ import { TrustModule } from './trust/trust.module.js';
   ],
   providers: [
     BoundaryApplyService,
+    SettingsApplyService,
+    SettingsViewService,
     NodeIdentityService,
     PassportStore,
     PassportService,
@@ -84,6 +103,9 @@ import { TrustModule } from './trust/trust.module.js';
   exports: [
     BoundaryModule,
     BoundaryApplyService,
+    SettingsModule,
+    SettingsApplyService,
+    SettingsViewService,
     NodeIdentityService,
     PassportService,
     PassportStore,

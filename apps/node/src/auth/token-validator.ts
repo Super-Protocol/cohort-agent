@@ -85,7 +85,7 @@ const DISCOVERY_TIMEOUT_MS = 5_000;
  * seen, refused until the refresh finds it (ADR-010 §6, Q17).
  */
 export class TokenValidator {
-  readonly #provider: PackIdentityProvider;
+  #provider: PackIdentityProvider;
   readonly #fetch: typeof fetch;
   readonly #cooldownMs: number;
   #keys?: KeySet;
@@ -106,6 +106,38 @@ export class TokenValidator {
 
   get provider(): PackIdentityProvider {
     return this.#provider;
+  }
+
+  /**
+   * Point this validator at the provider an officer applied (ADR-010 §1.3, §5.4).
+   *
+   * The identity provider starts in the signed pack and may afterwards be changed
+   * through the console under the officer role, recorded like every other change.
+   * This is the other half of that: a node that applied a new issuer and kept
+   * verifying against the old one would be a node whose officer moved the door
+   * and whose lock did not follow — and the change would look applied, because
+   * the ledger and the settings document would both say so.
+   *
+   * The discovery document and the key set are **dropped**, not merged: they are
+   * the previous issuer's, and a cached JWKS that still verified a token after
+   * the issuer moved would be the one thing this class exists to prevent. The
+   * next request re-discovers, which is one extra round trip on the first call
+   * after a change.
+   *
+   * A reconfiguration to the same issuer and client is a no-op, so an officer who
+   * applied a display-name change does not cost the node its key set.
+   */
+  reconfigure(provider: PackIdentityProvider): void {
+    const unchanged =
+      this.#provider.issuer === provider.issuer &&
+      this.#provider.clientId === provider.clientId &&
+      this.#provider.audienceClaim === provider.audienceClaim &&
+      this.#provider.roleClaim === provider.roleClaim &&
+      JSON.stringify(this.#provider.roles) === JSON.stringify(provider.roles);
+    this.#provider = provider;
+    if (unchanged) return;
+    this.#keys = undefined;
+    this.#discovery = undefined;
   }
 
   /**

@@ -350,6 +350,12 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // long way apart (ADR-010 §1.3).
       '/internal/console/identity-provider',
       '/internal/console/whoami',
+      // The settings surface SUP-1382 added. The endpoint, the bound dataset and
+      // the provider this organization authorizes through are inside the
+      // perimeter: what a peer may read of this node is its public status page
+      // (ADR-010 §5).
+      '/internal/console/settings',
+      '/internal/console/data-sources',
       // The rails sidecar's one address. Open to the sidecar only while the node is
       // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
       '/internal/model/complete',

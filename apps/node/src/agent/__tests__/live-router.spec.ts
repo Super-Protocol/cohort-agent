@@ -5,6 +5,7 @@ import { buildPack } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
+import { packSettings } from '../../testing/pack-settings.js';
 import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
@@ -90,6 +91,7 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
         // a service that was never started reports no rails (`guardrails.spec.ts`
         // is what covers the hash check and `guardrails.e2e.spec.ts` the loop).
         new GuardrailsService(config, new RecordingBundle().asService),
+        packSettings(config),
       ),
       new LocalRecords(),
       clinicBoundary(),
