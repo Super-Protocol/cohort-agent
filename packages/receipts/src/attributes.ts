@@ -10,6 +10,27 @@
  */
 export const SPAN = {
   policyLoaded: 'policy.loaded',
+  /* The organization-level receipts of the operator console (ADR-010 §2.3).
+     Each one records a change that was *applied* — compiled, signed, written to
+     the sealed state and switched in — together with the role, the opaque
+     subject hash and the issuer that authorized it. They carry no name, no
+     e-mail and no free text, because they are published: the ledger is served at
+     `/.well-known/cohort-agent/ledger/` so that "every change is a receipt" is a
+     claim a peer can check.
+
+     Only the four SUP-1380 writes are emitted today; the rest are named here
+     because the table is one table, and a span name invented at a call site is
+     how `verify` ends up reading a receipt nobody declared. */
+  boundaryApplied: 'boundary.applied',
+  consoleInitialised: 'console.initialised',
+  stateRestored: 'state.restored',
+  sessionClosed: 'session.closed',
+  peersApplied: 'peers.applied',
+  settingsApplied: 'settings.applied',
+  sessionStarted: 'session.started',
+  sessionStopped: 'session.stopped',
+  keyRotated: 'key.rotated',
+  setImported: 'set.imported',
   handshakePeerTls: 'handshake.peer.tls',
   handshakePeerEvidence: 'handshake.peer.evidence',
   handshakePeerDigest: 'handshake.peer.digest',

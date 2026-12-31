@@ -1,6 +1,7 @@
 import { Controller, Get, Header, HttpException, HttpStatus, Inject, Param } from '@nestjs/common';
 
 import { NodeClient } from '../node/node-client.service.js';
+import { relayPath } from './relay-path.js';
 
 /**
  * The session's receipt bundle, served unauthenticated (CTO decision on SUP-1269).
@@ -33,8 +34,11 @@ export class ReceiptBundleController {
   @Header('cache-control', 'no-store')
   @Header('content-type', 'application/octet-stream')
   file(@Param('sessionId') sessionId: string, @Param('path') path: string | string[]): Promise<unknown> {
-    const key = (Array.isArray(path) ? path : [path]).join('/');
-    return this.#relay(`${encodeURIComponent(sessionId)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+    // The session id is a path segment of the relayed URL exactly like the rest of
+    // the key, so it is held to the same rule: percent-encoding a `..` leaves a
+    // `..`, and `new URL()` normalises it out of the path — which would reach
+    // `/internal/*` routes that are not a bundle at all (`relayPath`, SUP-1380).
+    return this.#relay(relayPath([sessionId, ...(Array.isArray(path) ? path : [path])]));
   }
 
   /**
@@ -44,7 +48,8 @@ export class ReceiptBundleController {
    * and a gate that re-serialised a file would be a gate that could change one. A 404 from the
    * node — a path its own manifest does not name — is a 404 here.
    */
-  async #relay(path: string): Promise<unknown> {
+  async #relay(path: string | null): Promise<unknown> {
+    if (path === null) throw new HttpException({ status: 'not-found' }, HttpStatus.NOT_FOUND);
     const answer = await this.node.receiptBundle(path);
     if (answer === null) throw new HttpException({ status: 'not-found' }, HttpStatus.NOT_FOUND);
     return answer;

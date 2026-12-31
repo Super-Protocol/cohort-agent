@@ -158,7 +158,16 @@ export class InboundHandshakeService {
         // to its own contents (SUP-1248). The gate issues the session id after this answer, so the
         // id is not here; the caller, the exchange and the proposal are, and those are what an
         // inbound message is bound against.
-        const agreement = this.admitted.record({ caller, request: exchangeRequest, decision });
+        const agreement = this.admitted.record({
+          caller,
+          request: exchangeRequest,
+          decision,
+          // The set this very evaluation ran against, not the one in force when a
+          // later message arrives: an apply closes the agreements admitted under
+          // the hash it replaced (ADR-010 §4.2), so the agreement has to carry
+          // the hash it was reached under.
+          policyHash: evaluation.policyHash,
+        });
         // And kept for as long as the session, where the console reads it. The store above expires
         // an agreement with the gate's session lifetime, because an expired agreement is no longer
         // something a message may be held to; what this node admitted does not expire, and the

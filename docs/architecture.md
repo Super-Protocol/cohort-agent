@@ -945,8 +945,17 @@ SUP-1269):
   names, regenerated from the append-only journal on each read;
 - `verify --from <hostnames>` fetches each part, checks every file against the hash in the manifest
   it travelled with, and merges them, so the QR-code promise is "point at the five hostnames";
-- there is no declared storage. A dependency and a credential for no claim the video makes; the
-  store stays an `emptyDir`.
+- there is no declared storage **for the bundle's sake**. A dependency and a credential for no claim
+  the video makes.
+
+Since ADR-010 §3.1 the store is nonetheless on a `PersistentVolumeClaim` — at
+`/var/lib/cohort/state/receipts`, beside the applied generations and the published ledger — and for
+a different reason than durability of the bundle: a node that can apply a boundary change writes a
+`boundary.applied` receipt, and a change receipt that did not survive the restart after it would be
+a receipt of nothing. What the claim survives is a Pod restart, a reschedule inside the confidential
+VM and `unpublish → reconfigure → publish`; what it does not survive is a listing version move or a
+boot of the VM, whose state disk the platform wipes. The transport above is unchanged, and so is the
+reason it is not load-bearing.
 
 Nothing about that transport is load-bearing. Every file is covered by a manifest, every span by a
 signature, and `verify` re-checks both — a host that serves a tampered part produces a bundle that

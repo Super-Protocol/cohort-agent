@@ -255,6 +255,28 @@ for parameter in issuer clientId roleClaim identityProvider oidcClientSecret; do
   assert_absent "$out/dashboard.yaml" "$parameter" "the render names no \`$parameter\` of its own"
 done
 
+# The applied state's claim (ADR-010 §3.1). One object per deployment, the same
+# object in both renders, and the receipts on it: a change receipt that did not
+# survive the restart after it would be a receipt of nothing.
+assert_contains "$out/clinic.yaml" 'kind: PersistentVolumeClaim' "the state claim is rendered"
+assert_contains "$out/clinic.yaml" 'name: cohort-cohort-agent-state' "the claim is named from the release"
+assert_contains "$out/clinic.yaml" 'claimName: cohort-cohort-agent-state' "the Pod mounts the claim"
+assert_contains "$out/clinic.yaml" 'value: "/var/lib/cohort/state/receipts"' "the receipt store moved onto the claim"
+assert_contains "$out/clinic.yaml" 'value: "/var/lib/cohort/state"' "the node is told where its applied state is"
+assert_absent "$out/clinic.yaml" 'name: receipts' "the receipts are no longer an emptyDir of their own"
+# The claim is the same object in both golden renders, which is what keeps it out
+# of the per-organization difference: the claim, its name and its mount are in the
+# spec and so in the digest; what is written inside it is not. The
+# "two organizations render the same manifests" check above covers the Pod spec;
+# this one covers the claim itself, which is a document of its own.
+if diff <(python3 "$here/documents.py" --keep-kind PersistentVolumeClaim < "$out/clinic.yaml") \
+        <(python3 "$here/documents.py" --keep-kind PersistentVolumeClaim < "$out/lab-a.yaml") > "$out/claim.diff"; then
+  pass "the state claim is the same object in both golden renders"
+else
+  fail "the state claim is the same object in both golden renders"
+  sed 's/^/        /' "$out/claim.diff"
+fi
+
 # The pull secret is a deploy-time credential, not part of the listing.
 assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"
 assert_absent "$out/existing-pull-secret.yaml" 'type: kubernetes.io/dockerconfigjson' "no pull secret is rendered when one already exists"

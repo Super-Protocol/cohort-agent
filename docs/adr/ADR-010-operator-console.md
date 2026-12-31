@@ -10,7 +10,41 @@ Amended again the same day (CTO review of SUP-1378): Q16, Q17 and Q18 carry what
 Amended a third time the same day (CTO review of SUP-1397): Q17 is answered from the measured
 dump-and-restore; §3.3 fixes the display name as the username, since the realm maps no name claim;
 Q24 records that `acr` does not yet show whether a second factor was used; Q16 carries the 0.1.2
-digest once catalog #152 merged.
+digest once catalog #152 merged. Amended a fourth time the same day, from what SUP-1380 built and
+from the CTO's review of it: the three paragraphs below plus the two in-line corrections the review
+asked for — §2.1 on how the signing key reaches the sealed state, and §2.5 step 5a on what a chain
+record actually is — which together are the only places this record said something the
+implementation does not do, or did not say something it does.
+
+**What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
+process's** receipts and the store is emptied at start; what survives a restart is
+`provenance.json`, the chain of generation records signed by the *organization signing key*, which
+is persisted. The reason is ADR-006 item 3: a span is signed by the receipt key, which exists only
+in the process that wrote it and which `identity.json` publishes for that process alone — a journal
+kept across restarts would publish spans signed by keys no document lists, which is a signature
+nobody can check and therefore worse than an absence. Step 5a reads `provenance.json`, so nothing
+the record claims rests on the span store being durable. Publishing retired *receipt* keys, which
+would make the span journal durable too, is a follow-up and not this stage's.
+
+**A session bundle carries every generation its receipts name.** §3.8 says a bundle copies the slice
+of the ledger its policy set depends on; what it did not say is that a session which saw an officer
+apply a change names **two** meaning hashes in its own receipts, and the bundle is append-only. So
+generation 0 stays at `policies/<org>/`, where `verify` has always looked and where a bundle from a
+node that applies nothing still is, and every applied generation is a directory of its own beside it
+(`policies/<org>/g<N>/`). `verify`'s Cedar step picks the set each decision names by its meaning
+hash. Overwriting the set in place would have left half a session's decisions unreplayable; keeping
+only the first would have left the other half.
+
+**The sealed envelope defends the slot, not the head of the chain.** §3.2 and §6 said the AAD binds
+"path and generation" and read as a replay defence; the generation binds one thing — a token to the
+generation it authorized, the one slot with no generation in its name — and nothing else, because
+every other slot already carries it in the path or carries a constant 0. What the envelope does
+not stop is **truncation** — removing the newest `applied/<N>.json`, or restoring an older copy of
+the volume, leaves a chain that opens and verifies all the way through and starts the node on the
+earlier, wider boundary. §3.2 and §6's residual now say so, and detection is named where it
+actually is: outside the volume, in the published ledger, in the `policy.hash` peers recorded at
+their last handshake, and in the officer's export. ADR-008's rule about sentences that may not be
+spoken applies to this record's own prose and to the code's comments (CTO review of SUP-1380).
 
 Numbered 010 because ADR-009 is the dashboard-on-live-node-state decision; the issue that asked
 for this record called it ADR-009 before that was checked.
@@ -144,13 +178,18 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 ### 2. Signing on an authorized request
 
 1. **A fourth key: the organization signing key.** Generated inside the `node` process on first
-   start with WebCrypto (ES256, non-extractable in memory), published in `identity.json` as
+   start with WebCrypto (ES256) — **extractable exactly once**, because unlike the other two it has
+   to reach the sealed state: it is exported, sealed, and re-imported non-extractable immediately,
+   and the exported JWK is a local that does not outlive the write, so the only private half this
+   process holds afterwards is a non-extractable handle (corrected from "non-extractable in memory",
+   CTO review of SUP-1380). Published in `identity.json` as
    `keys.signing {kid, jwk}` beside the identity and receipt keys, and so bound to Deployment
    Evidence in exactly the way those two are: served by the attested deployment on the hostname
    whose TLS leaf is in its evidence, observed by a peer over a pinned channel, recorded in that
    peer's signed `handshake.peer.identity` span (`peer.signing_key_kid` is added to the three
    attributes of ADR-006 item 3). It is persisted only wrapped (§3); the private key never
-   leaves the process in clear and no endpoint returns it.
+   leaves the process in clear and no endpoint returns it. On a later start it is imported from the
+   envelope and not retained in that form either.
 2. **Apply = compile, evaluate, sign, record, switch — atomically, in that order.** An officer's
    authorized `POST /internal/console/boundary/apply` carries the **whole slot set** of the
    sentence (`BoundarySlots`, every slot the console shows, not the partial delta
@@ -198,9 +237,15 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
      officer key, it is the origin set and the line reads as today. Otherwise it must verify with a
      signing key that `identity/<org>.json` lists (current or retired), and
      `policies/<org>/provenance.json` must contain an unbroken chain of `boundary.applied` records
-     from a set the officer key signed to this one — each record a span in `spans/` with a
-     signature in `signatures/`, whose `policy.previous_hash` is the preceding record's
-     `policy.hash` — and each record's `actor.*` attributes present. The line is
+     from a set the officer key signed to this one. **Each record is a document signed by the
+     organization signing key** — not a span — whose `previousHash` is the preceding record's
+     `policyHash`, and each record's `actor.*` attributes are present. `verify` reads
+     `provenance.json` and nothing else for this: a span is signed by the receipt key, which exists
+     only in the process that wrote it, so the chain a reader years later checks has to rest on the
+     key that is persisted (the fourth amendment above). A record names the receipt it was emitted
+     as in `receiptSpanId`, and that id resolves in the published ledger **only until the next
+     restart** — the console's "This change is receipt `<span id>`" has to render that honestly
+     rather than as a permanent link. The line is
      `boundary <hash>: applied through the console by an officer, authorized by <issuer>
      (identity attested by the identity provider, not by hardware); signed inside deployment
      <digest>`. A set signed by the signing key with no chain is FAILED; a chain whose origin the
@@ -241,16 +286,29 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    `resources.min.storage` stays at least twice the claim so it binds. **Growth**: generations
    and the ledger are kilobytes per change and stay append-only; session bundles are the bulk,
    and the node keeps the newest 200 sessions or 90 days, whichever is more, pruning older
-   bundles after the ledger has recorded their manifest hash (`bundle.pruned`); SUP-1380 measures
-   a bundle on the stand and records bytes per session beside this rule.
+   bundles after the ledger has recorded their manifest hash (`bundle.pruned`). **Measured
+   (SUP-1380):** the merged bundle of the five-organization arc the `verify` suite produces — the
+   whole storyboard, one PSI run and a cohort result included — is **1.05 MB over 140 files**, of
+   which 549 kB is `spans/`, 99 kB is `signatures/` and 83 kB is the five archived policy sets. That
+   is the merged bundle of all five; **one node's own part is roughly a fifth of it, about 210 kB
+   per session**. 200 sessions is therefore some 40 MB of a 1 Gi claim, and a generation and its
+   ledger record are kilobytes. Measured over a merged local run rather than on the stand, where the
+   figures are the same code over the same documents; SUP-1384 confirms it from a deployment.
 2. **Everything on the claim is sealed.** The platform delivers a Secret only into the TEE; a
    volume is outside it and a host operator can read and rewrite it. The pack's unsigned
    `credentials` sibling therefore gains `stateKey`, 32 random bytes the officer's tooling
    generates (`tools/make-pack.mjs`), and the node writes the state as AES-256-GCM envelopes
-   keyed by `HKDF(stateKey, "cohort-agent/state/v1")`, with the file's own path and generation
-   number as additional authenticated data so an envelope cannot be moved or replayed into another
-   slot. A node that finds a claim it cannot open with its `stateKey` refuses to start — the same
-   no-degraded-mode rule as a bad pack signature. The receipts under `receipts/` are already
+   keyed by `HKDF(stateKey, "cohort-agent/state/v1")`, with **the file's own path** as additional
+   authenticated data so an envelope cannot be moved into another slot. The generation number is in
+   the AAD beside it and is load-bearing in exactly one slot: `private/tokens/<jti>.json` carries no
+   generation in its name, so the AAD is what binds a token to the generation it authorized. In every
+   other slot the generation is already in the path (`applied/<N>.json`,
+   `superseded/<stamp>/<N>.json`) or is a constant 0 (`keys.json`, `private/actors.json`), and there
+   it buys nothing — kept against a future layout that reuses a slot across generations, which the
+   implementation says rather than implies. What the envelope does **not** stop is truncation — see §6, where it is a stated
+   residual rather than a closed threat (corrected from the implementation, SUP-1380). A node that
+   finds a claim it cannot open with its `stateKey` refuses to start — the same no-degraded-mode
+   rule as a bad pack signature. The receipts under `receipts/` are already
    signed and are stored in clear, as they are published.
 3. **What the state holds** (`state/v1/`): `keys.json` — the signing key wrapped (CryptoKey
    exported as JWK inside the envelope, re-imported non-extractable at start) and the retired
@@ -416,7 +474,7 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
 | **Replay** of an apply | CAS on the base hash; `jti` of a token is recorded on the record it authorized and a second apply with the same `jti` and the same body is refused as a duplicate; `exp` bounds everything | None material |
 | **Role escalation** | Roles come from the token claim at the pointer the signed pack names; the dashboard's rendering is derived from `whoami`; the node refuses a role from a body; the mapping cannot be changed except by an officer change that is itself recorded | An identity-provider administrator can grant the officer role — which is the organization's identity governance, outside this application, and stated as such |
 | **Keycloak alongside** (same cloud, separate deployment) | Its evidence is pinned through `trust.identityProvider.evidence` using the same `verifyHostname` path the Router gets (ADR-001 item 6), hardware-bound signer required where the cloud is at the floor; `idp.evidence_digest` goes into every change receipt. The provider must run in production mode (`start`, not `start-dev`) with `KC_HOSTNAME` fixed, or `iss` follows the request's Host header and the node's exact-issuer check breaks; its evidence must show that build. Access tokens ≤ 5 min, `auth_time` in the access token, an audience mapper, the three roles kept out of `default-roles-<realm>`, conditional OTP on `officer` — all SUP-1378 | Its realm database (PostgreSQL, a component of the same listing and so inside the same evidence) is state outside the node's sealed claim and sits on a volume with the same VM-boot caveat; backup is a database dump, never a partial realm export, which does not carry the realm's signing keys — a rebuilt realm is a `kid` the node has never seen, refused until the JWKS refresh finds it, which is the correct failure (Q17) |
-| **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; AAD binds path and generation; a tamper is a refused start | A host operator can **delete** the volume, and the platform itself wipes it on a VM boot: the node then rebuilds generation 0 from the pack and says so, and the applied history is lost unless exported — which is what `export` and the scheduled export are for, and the ledger published at peers' observation points is evidence that it existed |
+| **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; the AAD binds the file's own path, so an envelope cannot be moved into another slot; a tamper is a refused start | Two, both stated rather than closed. **Deletion**: a host operator can delete the volume and the platform itself wipes it on a VM boot — the node rebuilds generation 0 from the pack and says so, and the applied history is lost unless exported, which is what `export` and the scheduled export are for. **Truncation**: a host operator can remove the newest `applied/<N>.json`, or restore an older copy of the volume, and the node finds a contiguous chain 0..N-1 in which every envelope opens and every signature and link verifies — so it starts on the earlier, **wider** boundary. Nothing on the claim records where the head is in a way the node can check, and without a trusted monotonic counter outside the volume nothing in this design can; detection is therefore **external** — the published ledger, the `policy.hash` each peer recorded in its own signed span at the last handshake, and the officer's export. Closed properly only by platform sealing (ADR-001 upgrade path), the same item the deployer residual below waits on |
 | **Phished officer password** | Conditional OTP on the `officer` role (realm setting, `organization-identity` 0.1.2), `actor.acr` / `actor.amr` in the receipt when the token carries them; a change authorized without a second factor becomes visible as such in the history once the realm maps levels of authentication — on 0.1.2 `acr` is `"1"` after an OTP sign-in too (Q24) | None beyond what the organization's identity governance accepts |
 | **Deployer who holds both the Secret and the volume** | Can unwrap the signing key offline and sign a set nobody applied | Such a set has no `boundary.applied` chain and `verify` fails it; the forged set still has to be mounted into an attested deployment to be served, and its hash shows at the next handshake. Closed properly only by platform sealing (node-local attestation API, ADR-001 upgrade path); owner CTO, platform roadmap |
 | **Dashboard server compromise** | It holds sessions and the client secret, inside the Pod, same perimeter as the node's keys | Equivalent to node compromise, which ADR-008 already treats as "approved code or not" |

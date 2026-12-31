@@ -153,6 +153,31 @@ export interface IdentityDocumentBody {
     identity: IdentityKeyEntry;
     /** Signs receipt spans and this document (ADR-006 decision 2). */
     receipt: IdentityKeyEntry;
+    /**
+     * The organization signing key — the fourth key (ADR-010 §2.1).
+     *
+     * Generated inside this process on first start and **persisted**, wrapped,
+     * in the node's sealed state: it signs the policy set an officer applies
+     * through the console, and a set signed by a key that died with the process
+     * that applied it could not be verified afterwards. Published here for the
+     * same reason the other two are — so a peer observing this document over a
+     * pinned channel binds the key to this deployment's evidence, which is what
+     * `verify` step 3a reads.
+     *
+     * Absent on a node whose pack names no identity provider: such a node applies
+     * nothing, generates no signing key, and the field says so rather than
+     * publishing a key nothing ever signs with. The document version stays `'1'`
+     * because the addition is optional (ADR-010's consequences).
+     */
+    signing?: IdentityKeyEntry;
+    /**
+     * Signing keys this node has retired — by rotation (§5.5) or by adopting an
+     * imported archive's keys (§3.7).
+     *
+     * Published because documents they signed keep verifying: `verify` resolves a
+     * set's signer by `kid` across the current key and these.
+     */
+    retiredSigning?: IdentityKeyEntry[];
   };
 }
 

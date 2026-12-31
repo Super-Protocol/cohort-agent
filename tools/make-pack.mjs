@@ -30,6 +30,10 @@
  * key), `study` (a path to the typed study brief the sponsor asks) and
  * `identityProvider` (the issuer, client id, display name, role claim and, under
  * `identityProvider.clientSecret`, the console's client secret — ADR-010 §1.3).
+ * A pack that names a provider also gets `credentials.stateKey`, 32 random bytes
+ * generated here, which is what the node's applied state is sealed under
+ * (ADR-010 §3.2); a spec may name one to keep a claim that already holds
+ * generations readable.
  * All of them are organization-specific and therefore belong in the pack and not
  * in a chart value, which would be rendered into the manifest and make every role
  * attest to a different digest (ADR-007 item 6, SUP-1248).
@@ -47,7 +51,14 @@
  * signature anybody can reproduce from this repository proves nothing
  * (`policies/README.md`).
  */
-import { createHash, createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign as signBytes,
+  verify as verifyBytes,
+} from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -243,6 +254,29 @@ async function main(argv) {
     throw new Error('identityProvider.issuer is required: a node compares `iss` to it by equality');
   }
 
+  // The key the node's applied state is sealed under (ADR-010 §3.2).
+  //
+  // **Generated here, not asked for.** A deployment that can apply a boundary
+  // change writes it to a `PersistentVolumeClaim`, which is outside the TEE and
+  // which a host operator can read and rewrite; everything on it is therefore an
+  // AES-256-GCM envelope under this key, which lives in the pack Secret and
+  // nowhere else. It is 32 random bytes and nobody has to choose them, so a spec
+  // that carried one would be a spec with a secret in it for no reason — and a
+  // spec is a file a human edits and may commit.
+  //
+  // A spec may still name one, for the one case that needs it: re-signing a pack
+  // for a deployment whose claim already holds applied generations, where a new
+  // key would be a claim the node cannot open and so a refusal to start. The
+  // officer keeps it where they keep the client secret.
+  const stateKey =
+    spec.identityProvider === undefined ? undefined : (spec.stateKey ?? randomBytes(32).toString('base64'));
+  if (stateKey !== undefined && Buffer.from(stateKey, 'base64').length !== 32) {
+    throw new Error('stateKey must be 32 random bytes, base64: the node derives its envelope key from exactly that');
+  }
+  if (spec.stateKey !== undefined && spec.identityProvider === undefined) {
+    throw new Error('stateKey is refused: this pack names no identityProvider, so nothing here applies a change');
+  }
+
   const trust = {
     version: '1',
     organization: spec.organization,
@@ -265,12 +299,13 @@ async function main(argv) {
     trustSignature: compactJws(trust, key),
     // Outside `trust` and outside the signature, but inside the same Secret: the
     // key travels in the pack and nowhere else, as it always has (architecture 1).
-    ...(spec.model === undefined && oidcClientSecret === undefined
+    ...(spec.model === undefined && oidcClientSecret === undefined && stateKey === undefined
       ? {}
       : {
           credentials: {
             ...(spec.model === undefined ? {} : { modelApiKey }),
             ...(oidcClientSecret === undefined ? {} : { oidcClientSecret }),
+            ...(stateKey === undefined ? {} : { stateKey }),
           },
         }),
     policies: Object.fromEntries(
@@ -301,6 +336,19 @@ async function main(argv) {
   );
   process.stdout.write(
     `  client secret ${pack.credentials?.oidcClientSecret === undefined ? '<none>' : 'in credentials (unsigned)'}\n`,
+  );
+  // Which one it is, never: a state key printed to a terminal is a state key in a
+  // scrollback. What matters to whoever runs this is whether the pack carries the
+  // key the claim already holds or a fresh one, because the second refuses to
+  // start on an existing claim.
+  process.stdout.write(
+    `  state key     ${
+      pack.credentials?.stateKey === undefined
+        ? '<none>'
+        : spec.stateKey === undefined
+          ? 'generated, in credentials (unsigned) — a node with an existing claim will not open it'
+          : "the spec's, in credentials (unsigned)"
+    }\n`,
   );
   process.stdout.write(`  study         ${trust.study === undefined ? '<none>' : trust.study.studyId}\n`);
   return 0;

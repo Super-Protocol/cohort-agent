@@ -126,6 +126,7 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
     step.pass(`${node}: identity.json signed by receipt key ${document.keys.receipt.kid}, naming ${document.hostname}`);
 
     await checkObservation({ ...params, node, hostname, observers, document, identityHash: checked.identityHash });
+    checkSigningKey({ ...params, node, hostname, observers, document });
   }
 
   if (params.hosts.size === 0) {
@@ -133,6 +134,71 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
   }
 
   return { documents };
+}
+
+/**
+ * Step 3a — the organization signing key, attested by observation (ADR-010 §2.5).
+ *
+ * A node that applied a boundary change signed the new set with a key it
+ * generated inside itself, and a key a node vouches for on its own behalf proves
+ * nothing: the node does not attest itself (ADR-009). What makes the signature
+ * worth something is the same cycle the receipt key rests on — the key was
+ * published in `identity.json`, served on the hostname whose TLS leaf is in this
+ * deployment's evidence, and **another** node recorded the kid it saw there in
+ * its own signed `handshake.peer.identity` span.
+ *
+ * Three outcomes, and the difference between them is what a reader is owed:
+ *
+ * - No signing key at all is **silence**, not a finding. A node whose pack names
+ *   no identity provider applies nothing and publishes none; step 5a is what
+ *   catches a set signed by a key the document does not list.
+ * - A key published and observed is a pass that names the observer.
+ * - A key published and **not** observed is "not proven": the deployment may well
+ *   hold it, and nothing in this bundle says a peer ever saw it served there.
+ */
+function checkSigningKey(
+  args: IdentityCheckParams & {
+    node: string;
+    hostname: string;
+    observers: readonly Receipt[];
+    document: IdentityDocument;
+  },
+): void {
+  const { step, node, document } = args;
+  const signing = document.keys.signing;
+  if (signing === undefined) return;
+
+  const name = args.names.ofNode(node);
+  const retired = (document.keys.retiredSigning ?? []).map((key) => key.kid);
+  const observed = args.observers.filter(
+    (observer) => text(observer.attributes['peer.signing_key_kid']) === signing.kid,
+  );
+
+  if (observed.length === 0) {
+    const sawSomethingElse = args.observers
+      .map((observer) => text(observer.attributes['peer.signing_key_kid']))
+      .filter((kid): kid is string => kid !== undefined);
+    if (sawSomethingElse.length > 0) {
+      step.fail(
+        `${node}: ${sawSomethingElse.join(', ')} was observed as its signing key on ${args.hostname} and identity.json lists ${signing.kid}`,
+        undefined,
+        fit(`${name}: the signing key a peer observed is not the one its document lists`),
+      );
+      return;
+    }
+    step.notProven(
+      `${node}: identity.json lists signing key ${signing.kid} and no other node's receipts record having observed it on ${args.hostname}, so the key a policy set was signed with is not attested by observation here`,
+      undefined,
+      fit(`${name}: its signing key is not attested by observation`),
+    );
+    return;
+  }
+
+  for (const observer of observed) {
+    step.pass(
+      `${node}: signing key ${signing.kid} attested by observation of ${observer.node} on ${args.hostname}${retired.length > 0 ? `, with ${retired.length} retired key(s) still resolvable by kid` : ''}`,
+    );
+  }
 }
 
 /**

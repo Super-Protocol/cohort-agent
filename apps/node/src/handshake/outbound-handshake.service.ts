@@ -191,7 +191,7 @@ export class OutboundHandshakeService {
 
     // 3. The hash crosses the boundary, then the body and the passport chain.
     const leg: Leg = { channel, hostname, audience, plan };
-    const decision = await this.exchange(leg, request, hash);
+    const decision = await this.exchange(leg, request, hash, requesterEvaluation.policyHash);
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
       return this.finish(decision, hostname);
     }
@@ -256,7 +256,7 @@ export class OutboundHandshakeService {
     // The requester accepts, so the raised request is put to the responder once.
     // Whatever comes back, this is the last round: a second counter-proposal is
     // not followed, so the protocol's length never depends on the peer.
-    const answer = await this.exchange(leg, raised, raisedHash);
+    const answer = await this.exchange(leg, raised, raisedHash, evaluation.policyHash);
     if (answer.outcome === 'DECLINED' && answer.counterProposal !== undefined) {
       const { counterProposal: _ignored, ...final } = answer;
       return {
@@ -300,6 +300,28 @@ export class OutboundHandshakeService {
   }
 
   /**
+   * The meaning hash **this node's own** engine evaluated an exchange under
+   * (ADR-010 §4.2).
+   *
+   * Kept per exchange rather than read when the session is built, because an apply
+   * can land in between — §2.2 swaps the engine — and a session that carried the
+   * new hash for a decision taken under the old one would let the egress gateway
+   * pass a message under a boundary the officer has already narrowed. The
+   * evaluation is the fact; the engine's current hash is a guess about it that is
+   * wrong exactly when it matters.
+   *
+   * In the **same entry** as the presented chain, so the two have one lifetime —
+   * and since SUP-1399 that entry is per (exchange, peer), which makes the
+   * reasoning stronger rather than weaker: two bounded maps would have evicted at
+   * different moments, and the one that matters here is the one whose absence
+   * fails *open*, while a missing chain fails closed. One entry makes "this node
+   * put that exchange to that peer" one answer rather than two.
+   */
+  requesterPolicyHash(exchangeHash: string, peerHostname: string): string | undefined {
+    return this.#presented.get(keyOf(exchangeHash, peerHostname))?.policyHash;
+  }
+
+  /**
    * Keep what was presented to one peer for one round, bounded.
    *
    * A node runs a handful of exchanges at a time and presents one chain per handshake round, so
@@ -328,7 +350,13 @@ export class OutboundHandshakeService {
    * binds. Issuing first keeps the ordering of 2.3: a node that cannot issue a
    * lawful passport for this leg sends nothing at all, not even a hello.
    */
-  private async exchange(leg: Leg, request: ExchangeRequest, hash: string): Promise<HandshakeDecision> {
+  private async exchange(
+    leg: Leg,
+    request: ExchangeRequest,
+    hash: string,
+    /** The meaning hash this node's own engine evaluated this request under. */
+    policyHash: string,
+  ): Promise<HandshakeDecision> {
     const { channel, hostname } = leg;
     let passportChain: PassportChain;
     try {
@@ -345,7 +373,7 @@ export class OutboundHandshakeService {
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
-      this.#remember(hash, hostname, { chain: passportChain, request });
+      this.#remember(hash, hostname, { chain: passportChain, request, policyHash });
     } catch (cause) {
       return this.errorFrom(cause, hash);
     }
@@ -355,8 +383,22 @@ export class OutboundHandshakeService {
       answer = await this.post(channel, hostname, '/a2a/handshake/hello', {
         callerHost: this.config.hostname,
         callerKeyId: this.identity.identityKid,
-        callerPolicyHash: this.boundary.engine.policyHash,
-        callerPolicySigner: this.config.officer.kid,
+        // The hash this node **evaluated this request under**, not the one in
+        // force the instant the hello goes out. They differ for exactly the window
+        // ADR-010 §2.2 creates: an apply between the evaluation and here swaps the
+        // engine, and announcing the new hash for a decision taken under the old
+        // one would put two different boundaries on the two sides' receipts for
+        // one exchange — the responder records this on `handshake.peer.proof` and
+        // on its `AdmittedCaller` envelope, so it is the caller's own statement
+        // about which boundary it decided under and it has to be true.
+        callerPolicyHash: policyHash,
+        /* The signer of the set **in force**, not the pack's officer (ADR-010
+           §2.5). The officer kid for generation 0 and the organization signing
+           kid after an apply: a hello that announced the officer's key for a set
+           the officer did not sign would make the one claim §2.6 forbids, and the
+           callee's `verify` accepts either the anchor's officer kid or a signing
+           kid that `identity/<org>.json` lists. */
+        callerPolicySigner: this.boundary.signerKid,
         exchangeHash: hash,
       });
     } catch (cause) {
@@ -557,6 +599,8 @@ function keyOf(exchangeHash: string, peerHostname: string): string {
 interface PresentedExchange {
   readonly chain: PassportChain;
   readonly request: ExchangeRequest;
+  /** The meaning hash this node's own engine evaluated the request under. */
+  readonly policyHash: string;
 }
 
 /** What a counter-proposal moved, as the outcome receipt records it. */

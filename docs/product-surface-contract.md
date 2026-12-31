@@ -225,6 +225,62 @@ forbids nothing; and neither of Cedar's two negations is read — an `unless { �
 skipped and a `!` node is not descended into, because a fact read out of either says the opposite of
 what the policy means. No committed set uses `!`; the officer writes these files.
 
+The document gains four fields on a node that holds applied state (ADR-010 §3): `generation` — 0 is
+the pack's officer-signed set and every number after it is a set the node compiled and signed on an
+officer's authorized request — `signerKid`, the key that signed the set in force, `history`, one
+entry per generation newest first, and `appliedBy`, the display name out of the node's own private
+store. `editable` is the answer to ADR-010 Q19: `false` for a boundary written outside the shapes the
+sentence has slots for, and the screen then shows it read-only with "edit the files and re-sign"
+rather than offering an edit that would silently rewrite a rule nobody asked it to touch.
+
+`appliedBy` is the one field here that is not in a published document. A `boundary.applied` receipt
+carries `actor.subject_hash` and no name at all, and the name beside it on the history screen comes
+from the sealed private store so that a reader can see which of the two the published record holds.
+
+### `POST /internal/console/boundary/preview` — what would be applied
+
+200, and nothing is written. The same compiler, the same cedar-wasm validation and the same meaning
+hash `apply` uses — `boundaryOf` in `packages/boundary/src/boundary-compile.ts`, the inverse of the
+`boundarySlotsOf` the read above is built on — so the review screen shows the Cedar that would be
+signed and the hash the officer is about to apply, rather than a rendering of it. 409 on a stale
+base, as for `apply`: a diff drawn against a boundary that has since moved is a diff of the wrong
+thing.
+
+`wouldClose` is counted by the very store that will do the closing, so the confirmation says what
+applying it costs before it is applied.
+
+### `POST /internal/console/boundary/apply` — the officer's authorized change
+
+200, and by the time it answers the boundary **is** the new one: the generation is on the state
+volume, the receipt is in the published ledger and the engine evaluates the new set. A 202 here would
+be the one place in this product where a screen said "asked for" about something already in force.
+
+The body is the **whole** slot set and not a delta — `boundaryOf` writes a set and cannot take one
+slot — plus the `@summary` of each policy, because the summary is the officer's own reading of the
+rule and sits inside the hashed AST: nothing here authors or rewrites one, and a policy whose summary
+is missing is a 422. There is no `requestedBy`: the actor is the token's subject, and a role a body
+names is ignored (rule 3).
+
+In order, and atomically: compile against the shape of the set the officer signed, validate with
+cedar-wasm in strict mode through the loader the node refuses to start without, compare and swap on
+`basePolicyHash` (409 with the hash in force), sign the manifest with the organization signing key,
+write the generation to the sealed state, emit `boundary.applied`, close the agreements admitted
+under the old hash, and swap the engine. A failure anywhere before the swap leaves the previous set in
+force and nothing half-written, and the receipt is written only for a set that is in force.
+
+### `GET /internal/console/ledger` and `/.well-known/cohort-agent/ledger/`
+
+Every applied change, with the signature of the organization signing key over it. The first is the
+console's read, behind the login like every other screen; the second is the same chain published
+unauthenticated, because "every change to this boundary is a receipt" is a claim a peer has to be able
+to check. Both carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
+identified by.
+
+It is filed **beside** the session stores rather than under the receipts root, and that placement is
+load-bearing: the receipts index at `/.well-known/cohort-agent/receipts/` keeps listing sessions only,
+because `discoverSession` in `apps/verify` takes its first entry and a ledger in that list would make
+`verify --from <host>` resolve to the ledger instead of to the newest session.
+
 ### `POST /internal/console/boundary/proposals`
 
 202, because nothing was applied. The answer carries `applied: false`, the `basePolicyHash` the

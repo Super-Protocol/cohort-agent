@@ -3,7 +3,8 @@ import { Module } from '@nestjs/common';
 import { AgentModule } from './agent/agent.module.js';
 import { CohortDriverService } from './agent/cohort-driver.service.js';
 import { AuthModule } from './auth/auth.module.js';
-import { BoundaryService } from './boundary/boundary.service.js';
+import { BoundaryModule } from './boundary/boundary.module.js';
+import { BoundaryApplyService } from './boundary/boundary-apply.service.js';
 import { ConfigModule } from './config/config.module.js';
 import { ConsoleController } from './console/console.controller.js';
 import { ConsoleService } from './console/console.service.js';
@@ -15,6 +16,7 @@ import { OutboundHandshakeService } from './handshake/outbound-handshake.service
 import { HealthController } from './health.controller.js';
 import { NodeIdentityService } from './identity/node-identity.service.js';
 import { InternalController } from './internal/internal.controller.js';
+import { LedgerController } from './internal/ledger.controller.js';
 import { ModelRelayController } from './internal/model-relay.controller.js';
 import { ReceiptsController } from './internal/receipts.controller.js';
 import { PassportService } from './passport/passport.service.js';
@@ -24,6 +26,7 @@ import { PsiRunGate } from './psi/psi-run.gate.js';
 import { PsiSessionService } from './psi/psi-session.service.js';
 import { ReceiptsModule } from './receipts/receipts.module.js';
 import { SessionViewService } from './session/session-view.service.js';
+import { StateModule } from './state/state.module.js';
 import { TrustModule } from './trust/trust.module.js';
 
 /**
@@ -44,12 +47,25 @@ import { TrustModule } from './trust/trust.module.js';
  * of: it registers the global guard in front of `/internal/console` and
  * `/internal/session` (ADR-010 §1.2), and a guard registered after the routes it
  * guards would be a guard somebody could reorder away.
+ *
+ * `StateModule` comes after the receipts and before the trust it bounds: it opens
+ * the sealed state, loads the generation in force and publishes the ledger
+ * (ADR-010 §3), and `BoundaryModule` builds its engine on what it found. Both are
+ * global, because which boundary is in force is one answer and it now moves at
+ * runtime.
  */
 @Module({
-  imports: [ConfigModule, AuthModule, ReceiptsModule, TrustModule, AgentModule],
-  controllers: [HealthController, InternalController, ModelRelayController, ReceiptsController, ConsoleController],
+  imports: [ConfigModule, AuthModule, ReceiptsModule, StateModule, BoundaryModule, TrustModule, AgentModule],
+  controllers: [
+    HealthController,
+    InternalController,
+    ModelRelayController,
+    ReceiptsController,
+    LedgerController,
+    ConsoleController,
+  ],
   providers: [
-    BoundaryService,
+    BoundaryApplyService,
     NodeIdentityService,
     PassportStore,
     PassportService,
@@ -66,7 +82,8 @@ import { TrustModule } from './trust/trust.module.js';
     NodeFactsService,
   ],
   exports: [
-    BoundaryService,
+    BoundaryModule,
+    BoundaryApplyService,
     NodeIdentityService,
     PassportService,
     PassportStore,

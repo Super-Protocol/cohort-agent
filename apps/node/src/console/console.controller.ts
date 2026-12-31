@@ -1,10 +1,17 @@
 import {
+  type BoundaryApplied,
+  type BoundaryApply,
   type BoundaryChangeRequest,
+  type BoundaryPreview,
+  type BoundaryPreviewed,
   type BoundaryProposal,
+  boundaryApplySchema,
   boundaryChangeRequestSchema,
+  boundaryPreviewSchema,
   type ConsoleBoundary,
   type ConsolePeers,
   type IdentityProvider,
+  type Ledger,
   type NodeFacts,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
@@ -20,6 +27,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   HttpCode,
   HttpException,
   HttpStatus,
@@ -28,9 +36,14 @@ import {
   Req,
 } from '@nestjs/common';
 import type { ZodType } from 'zod';
-
 import { actorOf } from '../auth/console-actor.js';
 import { PublicOnLoopback, RequiresRole } from '../auth/require-role.decorator.js';
+import {
+  ApplyUnavailable,
+  BoundaryApplyService,
+  StaleBoundary,
+  UncheckableChange,
+} from '../boundary/boundary-apply.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
@@ -64,6 +77,7 @@ export class ConsoleController {
   constructor(
     @Inject(ConsoleService) private readonly console: ConsoleService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
+    @Inject(BoundaryApplyService) private readonly applyService: BoundaryApplyService,
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(NodeFactsService) private readonly nodeFacts: NodeFactsService,
   ) {}
@@ -167,9 +181,81 @@ export class ConsoleController {
   }
 
   /**
+   * What a set compiled from this sentence would be, with nothing applied
+   * (ADR-010 appendix, SUP-1377 decision 3).
+   *
+   * The officer's own review screen: the Cedar the sentence compiles to, the
+   * meaning hash it would have, what moved, and what applying it would close.
+   * Officer rather than operator, and no `fresh`: a preview authorizes nothing,
+   * and a step-up in front of a question would be a step-up in front of reading.
+   */
+  @Post('boundary/preview')
+  @RequiresRole('officer')
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async previewBoundary(@Body() body: unknown): Promise<BoundaryPreviewed> {
+    const request = parse(boundaryPreviewSchema, body) as BoundaryPreview;
+    return await withPolicy(() => this.applyService.preview(request));
+  }
+
+  /**
+   * Apply the officer's change: compile, validate, sign, record, switch
+   * (ADR-010 §2.2).
+   *
+   * 200 and not 202, because by the time this answers the boundary **is** the new
+   * one: the generation is on the state volume, the receipt is in the ledger and
+   * the engine evaluates the new set. A 202 here would be the one place in the
+   * product where a screen said "asked for" about something already in force.
+   *
+   * `fresh`: an officer write needs an `auth_time` inside ten minutes, which a
+   * silent refresh does not move (§1.2's step-up). The authorization header is
+   * read for the token itself, which goes into the sealed private store for the
+   * organization's auditor and into no receipt (§3.3).
+   */
+  @Post('boundary/apply')
+  @RequiresRole('officer', { fresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async applyBoundary(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<BoundaryApplied> {
+    const change = parse(boundaryApplySchema, body) as BoundaryApply;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      // Unreachable through the guard, which refuses an unauthenticated request
+      // before the handler and never routes here on a node with no provider.
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.applyService.apply({ request: change, actor, ...optionalToken(authorization) }));
+  }
+
+  /**
+   * The organization ledger: every applied change, with its signature
+   * (ADR-010 §3.8).
+   *
+   * `viewer`, because reading what this organization has applied is reading. The
+   * same records are published unauthenticated at
+   * `/.well-known/cohort-agent/ledger/` — a peer has to be able to check that
+   * every change is a receipt — and this is the console's own read of them, which
+   * is served as one document rather than as a bundle.
+   */
+  @Get('ledger')
+  @RequiresRole('viewer')
+  @Header('cache-control', 'no-store')
+  ledger(): Ledger {
+    return this.console.ledgerPage();
+  }
+
+  /**
    * Propose a boundary change. 202, because nothing has been applied: the answer
    * is a record of what was asked for, and the boundary in force is the one the
    * read above still reports.
+   *
+   * Kept for a node whose pack names no identity provider, which is what
+   * ADR-010 §7.4 keeps: an organization that wants its officer to sign out of
+   * band gets exactly the read-only console it had.
    */
   @Post('boundary/proposals')
   @RequiresRole('operator')
@@ -239,6 +325,28 @@ async function withPolicy<T>(read: () => T | Promise<T>): Promise<T> {
 }
 
 function asHttp(cause: unknown): unknown {
+  if (cause instanceof StaleBoundary) {
+    /* The one answer a console has to be able to act on: the screen was drawn
+       against a boundary that has since moved, and the hash in force is what it
+       has to re-read before the officer can apply anything (ADR-010 appendix). */
+    return new HttpException(
+      { status: 'stale-boundary', currentHash: cause.currentHash, reason: cause.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  if (cause instanceof UncheckableChange) {
+    return new HttpException(
+      { status: 'uncheckable', field: cause.field, reason: cause.message },
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+  if (cause instanceof ApplyUnavailable) {
+    /* 404 and not 403: nobody holds a role that would open it. This deployment
+       applies nothing — either because its pack names no provider, or because its
+       boundary was written outside the shapes the sentence has slots for — and
+       the console draws the read-only screen for each. */
+    return new HttpException({ status: cause.reason, reason: cause.message }, HttpStatus.NOT_FOUND);
+  }
   if (cause instanceof NoPolicyLoaded) {
     return new HttpException({ status: 'no-policy', reason: cause.message }, HttpStatus.SERVICE_UNAVAILABLE);
   }
@@ -249,6 +357,19 @@ function asHttp(cause: unknown): unknown {
 }
 
 /** Parse a write body, or refuse it with the path of every field that is wrong. */
+/**
+ * The access token this request arrived with, for the sealed private store.
+ *
+ * The token itself is **not** in the published bundle: it is a bearer credential
+ * and it carries personal data. What is published is the hash of it in the
+ * receipt; the organization holding the private store can produce the token to an
+ * auditor who asks (ADR-010 §2.5).
+ */
+function optionalToken(authorization: string | undefined): { token?: string } {
+  const match = /^Bearer (.+)$/i.exec((authorization ?? '').trim());
+  return match?.[1] === undefined ? {} : { token: match[1] };
+}
+
 function parse<T>(schema: ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {

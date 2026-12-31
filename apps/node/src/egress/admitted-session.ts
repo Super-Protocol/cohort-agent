@@ -46,7 +46,22 @@ export interface AdmittedSessionInput {
   readonly peerSpiffeId: string;
   /** Session-scoped opaque handle both sides use for this cohort. */
   readonly cohortHandle: string;
-  /** Meaning hash of the policy set this node evaluated with. */
+  /**
+   * Meaning hash of the policy set **this node** evaluated the session with.
+   *
+   * This node's own, on both sides, and that is the whole of the field. A
+   * responder has it from its own `handshake.policy.evaluate`; a **requester** has
+   * it from the evaluation it made of its own proposal before the hello went out
+   * (`OutboundHandshakeService`, step 2), and *not* from the peer's decision — the
+   * `policyHash` on a `HandshakeDecision` a peer answers with is the peer's.
+   *
+   * Two things read it and both mean this node's. The egress gateway refuses a
+   * message on a session admitted under a boundary this node has since moved
+   * (ADR-010 §4.2), which would otherwise refuse every message any requester ever
+   * sent to a peer whose set differs from its own. And `CohortResult.provenance`
+   * names it, which is right for the same reason: `verify` replays the **sender's**
+   * decisions against the sender's archived set.
+   */
   readonly policyHash: string;
   /**
    * The passport chain this session rests on, newest link last.

@@ -219,6 +219,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       return { organization: peerOrganization, stage: 'handshake', decision };
     }
 
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization: peerOrganization });
+    if (ownPolicyHash === undefined) {
+      return { organization: peerOrganization, stage: 'handshake', decision };
+    }
+
     const session = admittedSessionOf({
       decision,
       proposal,
@@ -228,7 +233,12 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // like a fact and is not. The verdict is inside its cache window, so this costs no network.
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
     });
 
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
@@ -479,13 +489,23 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization}: the chain presented to it for this exchange is no longer held`);
       return null;
     }
+    // The same entry the chain came out of, so this cannot be absent while the
+    // chain is present: it is here because the value is needed and TypeScript
+    // narrows one lookup at a time, not because it is a second condition.
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
+    if (ownPolicyHash === undefined) return null;
 
     const admitted = admittedSessionOf({
       decision,
       proposal,
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
@@ -582,13 +602,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
       return;
     }
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
+    if (ownPolicyHash === undefined) return;
 
     const outbound = admittedSessionOf({
       decision,
       proposal,
       peerSpiffeId: inbound.peerSpiffeId,
       cohortHandle: inbound.cohortHandle ?? cohortHandleFor(inbound.exchangeHash),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
     });
     const draft: DraftCohortResult = {
       messageType: 'CohortResult',
@@ -723,6 +750,41 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       decision = await this.handshake.initiate(args);
     }
     return decision;
+  }
+
+  /**
+   * The meaning hash this node's own engine evaluated an exchange under
+   * (ADR-010 §4.2), or `undefined`.
+   *
+   * **No fallback**, and that is the decision. The key is `decision.exchangeHash`,
+   * which is a value the *responder* echoed back and which nothing compares with
+   * the digest this node computed; falling back to the hash in force would mean a
+   * peer that echoed any other well-formed digest got a session whose boundary can
+   * never have changed, and the egress rule this exists for could never refuse a
+   * thing. A miss is therefore a session this node will not build — the same
+   * direction `presentedChain` already fails in, which is keyed on the same entry.
+   *
+   * **The peer is part of the key** (SUP-1399): one pass puts the same exchange to
+   * every laboratory the pack names, so the hash alone identifies the exchange and
+   * not the leg. Asking with the hostname is what makes this the hash *this* leg
+   * was evaluated under, and it is the same lookup `presentedChain` makes a line
+   * or two above wherever both are used.
+   *
+   * Reachable in normal running only for an exchange this node did not put to this
+   * peer, and every session this driver builds is built in the lines after the
+   * handshake that produced it.
+   */
+  #requesterPolicyHash(
+    decision: HandshakeDecision,
+    peer: { readonly hostname: string; readonly organization: string },
+  ): string | undefined {
+    const own = this.handshake.requesterPolicyHash(decision.exchangeHash, peer.hostname);
+    if (own === undefined) {
+      this.#logger.warn(
+        `${peer.organization}: no boundary of this node's own is held for the exchange its answer names on ${peer.hostname}, so no session is opened on it`,
+      );
+    }
+    return own;
   }
 
   /**

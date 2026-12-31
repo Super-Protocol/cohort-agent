@@ -11,7 +11,7 @@ import { ClinicAgentService } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import { GuardrailsService } from '../model/guardrails.service.js';
 import { RouterModelClient } from '../model/router-model.client.js';
-import { clinicConfig } from './clinic-config.js';
+import { clinicBoundary, clinicConfig } from './clinic-config.js';
 import { committedCriteria } from './criteria.js';
 import { LocalRecords } from './local-records.js';
 
@@ -92,6 +92,7 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
         new GuardrailsService(config, new RecordingBundle().asService),
       ),
       new LocalRecords(),
+      clinicBoundary(),
     ),
   };
 }

@@ -21,6 +21,9 @@ const PROVIDER = {
   displayName: 'Clinic identity',
 };
 
+/** 32 random bytes as `tools/make-pack.mjs` writes them (ADR-010 §3.2). */
+const STATE_KEY = Buffer.alloc(32, 7).toString('base64');
+
 const packWith = (extra: { identityProvider?: unknown; credentials?: unknown }) => ({
   version: '1',
   organization: 'clinic',
@@ -71,13 +74,40 @@ describe('the identity provider in the signed pack', () => {
 
   it('is accepted in the pack with the secret beside the signed section', () => {
     const parsed = organizationPackSchema.safeParse(
-      packWith({ identityProvider: PROVIDER, credentials: { oidcClientSecret: 'shhh' } }),
+      packWith({ identityProvider: PROVIDER, credentials: { oidcClientSecret: 'shhh', stateKey: STATE_KEY } }),
     );
     expect(parsed.success).toBe(true);
   });
 
   it('is accepted with no secret at all, for a public client', () => {
-    expect(organizationPackSchema.safeParse(packWith({ identityProvider: PROVIDER })).success).toBe(true);
+    expect(
+      organizationPackSchema.safeParse(packWith({ identityProvider: PROVIDER, credentials: { stateKey: STATE_KEY } }))
+        .success,
+    ).toBe(true);
+  });
+
+  it('requires the state key beside it, because an applied change is written outside the TEE', () => {
+    const parsed = organizationPackSchema.safeParse(packWith({ identityProvider: PROVIDER }));
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials.stateKey');
+  });
+
+  it('refuses a state key in a pack that names no provider', () => {
+    const parsed = organizationPackSchema.safeParse(packWith({ credentials: { stateKey: STATE_KEY } }));
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials.stateKey');
+    expect(JSON.stringify(parsed.error?.issues)).not.toContain(STATE_KEY);
+  });
+
+  it('refuses a state key that is not 32 bytes', () => {
+    for (const wrong of ['', 'c2hvcnQ=', Buffer.alloc(16, 7).toString('base64'), `${STATE_KEY}extra`]) {
+      const parsed = organizationPackSchema.safeParse(
+        packWith({ identityProvider: PROVIDER, credentials: { stateKey: wrong } }),
+      );
+      expect(parsed.success).toBe(false);
+    }
   });
 
   it('refuses a client secret in a pack that names no provider', () => {

@@ -132,6 +132,27 @@ export class Bundle {
   }
 
   /**
+   * The generations of one organization's boundary the bundle carries, newest
+   * last (ADR-010 §2.2).
+   *
+   * Generation 0 is `policies/<org>/` and every applied generation is
+   * `policies/<org>/g<N>/` beside it, because a session that saw an officer apply
+   * a change names two meaning hashes in its receipts and both sets have to be
+   * replayable. A bundle from a node that applies nothing carries only the first,
+   * which is every bundle before stage 2.
+   */
+  policyGenerationsOf(organization: string): number[] {
+    const head = `${BUNDLE.policySet(organization)}/g`;
+    const generations = new Set<number>([0]);
+    for (const key of this.under(BUNDLE.policySet(organization))) {
+      if (!key.startsWith(head)) continue;
+      const value = Number(key.slice(head.length).split('/')[0]);
+      if (Number.isInteger(value) && value > 0) generations.add(value);
+    }
+    return [...generations].sort((left, right) => left - right);
+  }
+
+  /**
    * The pinned roots in the bundle, by the opaque name each one is filed under.
    *
    * Opaque on purpose: a pack may pin several roots for one cloud — it has to, during a root
@@ -188,6 +209,11 @@ export const BUNDLE = {
   policySet: (organization: string) => `policies/${organization}`,
   /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
   guardrails: (organization: string) => `settings/${organization}.guardrails.json`,
+  /** One applied generation of a set, beside generation 0 (ADR-010 §2.2). */
+  policyGeneration: (organization: string, generation: number) =>
+    generation === 0 ? `policies/${organization}` : `policies/${organization}/g${generation}`,
+  /** The chain of applied records a bundle carries so it stays self-contained (§3.8). */
+  provenance: (organization: string) => `policies/${organization}/provenance.json`,
   request: (exchangeHashHex: string) => `requests/${exchangeHashHex}.json`,
   entities: (organization: string, exchangeHashHex: string) => `entities/${organization}/${exchangeHashHex}.json`,
   /**

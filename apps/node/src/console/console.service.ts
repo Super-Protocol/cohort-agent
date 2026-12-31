@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 
-import { boundarySlotsOf } from '@cohort-agent/boundary';
+import { compiledSlotsOf } from '@cohort-agent/boundary';
 import {
   type BoundaryChangeRequest,
   type BoundaryProposal,
@@ -11,6 +9,8 @@ import {
   type ConsolePeers,
   consoleBoundarySchema,
   consolePeersSchema,
+  type Ledger,
+  ledgerSchema,
   OUTPUT_KINDS,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
@@ -26,6 +26,8 @@ import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
+import { OrganizationStateService } from '../state/organization-state.service.js';
+import { SigningKeyService } from '../state/signing-key.service.js';
 
 /** A console write this node will not record, with the reason a person reads. */
 export class ConsoleRejection extends Error {
@@ -84,6 +86,8 @@ export class ConsoleService {
     @Inject(SessionProjection) private readonly projection: SessionProjection,
     @Inject(CohortDriverService) private readonly driver: CohortDriverService,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
+    @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
+    @Inject(SigningKeyService) private readonly keys: SigningKeyService,
   ) {}
 
   /**
@@ -99,16 +103,53 @@ export class ConsoleService {
   async boundaryPage(now: Date = new Date()): Promise<ConsoleBoundary> {
     const policy = this.sessions.policyView();
     if (policy === undefined) throw new NoPolicyLoaded();
-    const set = this.boundary.engine.policySet;
+    const engine = this.boundary.engine;
+    const set = engine.policySet;
+    const durable = this.state.durable;
     return consoleBoundarySchema.parse({
       version: '1',
       observedAt: now.toISOString(),
       policy,
-      slots: boundarySlotsOf({ set, attributeClasses: this.config.attributeClasses }),
+      // Read off the entity store **in force** rather than off the configuration,
+      // which was read from the mounted set at start: the classes slot is an
+      // attribute of the signed `Cohort::Dataset` entity, so an applied narrowing
+      // moves it and a page that read the start-up value would show a boundary
+      // this node stopped evaluating (ADR-010 §5.3).
+      slots: compiledSlotsOf({ set, entities: engine.entityStore.entities as never }),
       source: await this.#policySource(),
       // Newest first: the console shows what is pending above what is older, and a
       // reader of a change history reads backwards from now.
       proposals: [...this.#boundaryProposals].reverse(),
+      generation: this.state.inForce.generation,
+      signerKid: set.signerKid,
+      /* Whether this boundary is one the compiler can reproduce — Q19's answer.
+         A set an officer hand-wrote outside the shapes the sentence has slots for
+         is shown read-only with "edit the files and re-sign", never silently
+         rewritten. `false` too on a node that applies nothing at all, which is
+         the read-only product of ADR-009. */
+      editable: durable && this.state.shape !== undefined,
+      ...(durable ? { history: this.state.history() } : {}),
+      ...optional('appliedBy', durable ? this.state.appliedBy : undefined),
+    });
+  }
+
+  /**
+   * The organization ledger as the console reads it (ADR-010 §3.8).
+   *
+   * The durable chain and the keys it is checked against: every record signed by
+   * the organization signing key, the key in force, and the keys this node has
+   * retired — because documents a retired key signed keep verifying and a reader
+   * resolves a signer by `kid` across all of them.
+   */
+  ledgerPage(now: Date = new Date()): Ledger {
+    return ledgerSchema.parse({
+      version: '1',
+      organization: this.config.organization,
+      observedAt: now.toISOString(),
+      signingKid: this.keys.kid ?? this.config.officer.kid,
+      retiredSigningKids: this.keys.retired.map((key) => key.kid),
+      generation: this.state.inForce.generation,
+      records: [...this.state.records],
     });
   }
 
@@ -136,7 +177,7 @@ export class ConsoleService {
         throw new ConsoleRejection(`"${kind}" is not an output kind this application produces`);
       }
     }
-    const declared = new Set(this.config.attributeClasses);
+    const declared = new Set(this.boundary.attributeClasses);
     for (const attributeClass of request.attributeClasses ?? []) {
       if (!declared.has(attributeClass)) {
         throw new ConsoleRejection(
@@ -294,12 +335,12 @@ export class ConsoleService {
   /**
    * The signed set as the officer wrote it, file by file.
    *
-   * Read from the directory the node loaded, with the same discipline
-   * `SessionBundleService.recordPolicySet` needs: in a deployment the set is a
-   * Kubernetes Secret volume, which is a directory of symbolic links into
-   * `..data/<timestamp>/`, so entries are resolved with `stat` — which follows a
-   * link — and the `..`-prefixed entries Kubernetes lays the volume out with are
-   * skipped (SUP-1298).
+   * Read through the set's own `files`, which is a mounted Kubernetes Secret
+   * volume on a deployment running generation 0 and this process's memory on one
+   * running a generation the console applied (ADR-010 §2.2). The Secret volume's
+   * symlink discipline — entries resolved through a link, `..`-prefixed entries
+   * skipped (SUP-1298) — lives in `directoryPolicySet`, so there is one reader of
+   * a mounted set rather than one per screen.
    *
    * The file text rather than the parsed policies, because the officer's comments
    * are part of what a reviewer reads on that screen, and they are not in the AST.
@@ -308,15 +349,13 @@ export class ConsoleService {
    * reconstruction.
    */
   async #policySource(): Promise<PolicySourceFile[]> {
-    const directory = this.boundary.engine.policySet.directory;
+    const set = this.boundary.engine.policySet;
     const files: PolicySourceFile[] = [];
     try {
-      for (const name of (await readdir(directory)).sort()) {
-        if (name.startsWith('..') || !name.endsWith('.cedar')) continue;
-        const path = join(directory, name);
-        if (!(await stat(path)).isFile()) continue;
-        const text = await readFile(path, 'utf8');
-        if (text.trim() !== '') files.push({ file: name, text });
+      for (const name of set.files.list().sort()) {
+        if (!name.endsWith('.cedar')) continue;
+        const text = set.files.read(name)?.toString('utf8');
+        if (text !== undefined && text.trim() !== '') files.push({ file: name, text });
       }
     } catch (cause) {
       this.#logger.warn(`the policy set could not be read for the console: ${messageOf(cause)}`);

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PolicySet } from '@cohort-agent/boundary';
+import { directoryPolicySet, type PolicySet } from '@cohort-agent/boundary';
 import { type ReceiptRecorder, ReceiptStore } from '@cohort-agent/receipts';
 import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,11 @@ import { SessionBundleService } from './session-bundle.service.js';
  * asked each entry whether it was a file, which a symlink is not, and copied nothing (SUP-1298).
  * The e2e suites all build their sets as real directories, so only a test laid out like the volume
  * can hold this.
+ *
+ * Since ADR-010 §2.2 a set is a value rather than a path — a generation the console applied lives
+ * sealed on the state volume and in the node's memory — so the archive reads the bytes through the
+ * set's own `files`. These cases therefore hold `directoryPolicySet`, which is the one reader of a
+ * mounted set, and the regression they were written for is where it has always been.
  */
 describe('the policy set a session bundle archives', () => {
   let bundleDir: string;
@@ -119,6 +124,14 @@ describe('the policy set a session bundle archives', () => {
 });
 
 /** Only the two fields the archive reads off a set; the rest is the boundary engine's business. */
+/**
+ * A set the archive reads through its own `files`, as every set does since
+ * ADR-010 §2.2 — a generation the console applied has no directory at all.
+ *
+ * The Secret-volume discipline this suite is about now lives in
+ * `directoryPolicySet`, which is what a *mounted* set is read through, so the
+ * cases below still exercise the one reader a deployment uses.
+ */
 function policySet(directory: string): PolicySet {
-  return { organization: 'clinic', directory } as PolicySet;
+  return { organization: 'clinic', directory, files: directoryPolicySet(directory) } as PolicySet;
 }
