@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
+import { operator } from '../../copy/operator';
 import { product } from '../../copy/product';
 import {
   eventsAt,
@@ -319,6 +320,9 @@ export const Exchange: Story = {
   ),
   play: async (context) => {
     await expectTheConclusion(context);
+    // A2A acts on the envelopes that crossed, and on nothing else here: one chip
+    // on the heading of the list, never one per envelope (SUP-1387).
+    await expect(context.canvas.getByText(operator.standards.a2a.what)).toBeInTheDocument();
     await expectNothingCropped(context);
   },
 };

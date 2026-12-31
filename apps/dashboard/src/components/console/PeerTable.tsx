@@ -17,9 +17,28 @@ import type { PeerRow } from '@/lib/product/compose';
  * version is not one the officer approved is named here before a session ever
  * stops at the third check.
  */
-export function PeerTable({ peers, className }: { peers: readonly PeerRow[]; className?: string }) {
+export function PeerTable({
+  peers,
+  id,
+  className,
+}: {
+  peers: readonly PeerRow[];
+  /**
+   * The anchor this table can be linked to, where the page gives it one.
+   *
+   * The Overview's `IETF RATS` row is labelled *Peers* and opens this console,
+   * which lands on the boundary with the peer table below the fold: a link whose
+   * label names something the reader then has to look for is a label that is not
+   * quite true (Design Engineer, 2026-12-31). The id is the page's to choose —
+   * this component does not know it is the only peer table on it — and
+   * `scroll-mt-6` is here rather than on the caller because the thing that must
+   * not land flush against the top of the scroll pane is this heading.
+   */
+  id?: string;
+  className?: string;
+}) {
   return (
-    <section className={cn('grid gap-2', className)}>
+    <section {...(id === undefined ? {} : { id })} className={cn('grid scroll-mt-6 gap-2', className)}>
       <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.peersTitle}</h2>
       <div className="overflow-hidden rounded-xl border border-border bg-surface-1">
         <table className="w-full border-collapse text-sm">

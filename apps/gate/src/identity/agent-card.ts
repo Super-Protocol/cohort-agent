@@ -1,3 +1,5 @@
+import { A2A_PROTOCOL_VERSION } from '@cohort-agent/schemas';
+
 import type { GateConfig } from '../config/gate-config.js';
 
 /**
@@ -23,7 +25,7 @@ export interface AgentCard {
 
 export function buildAgentCard(config: GateConfig, version: string): AgentCard {
   return {
-    protocolVersion: '0.3.0',
+    protocolVersion: A2A_PROTOCOL_VERSION,
     name: 'Cohort Agent',
     description:
       'Verifies a peer’s Deployment Evidence over a pinned channel in both directions before any data is exchanged.',

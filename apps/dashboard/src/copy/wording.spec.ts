@@ -163,3 +163,29 @@ describe('the wording ADR-010 §2.6 fixes', () => {
     }
   });
 });
+
+/**
+ * The standards table's own promise, which is about **this** release (SUP-1387).
+ *
+ * The lede is the sentence that says the table makes no claims, so it is the one
+ * sentence on the page that may not. It used to read *"Each links to where that
+ * standard does its work"* — true of the approved frame, where the fixture linked
+ * all eight rows, and false of the page that ships, where four rows draw a dash
+ * because this console has no screen for them yet (Design Engineer, 2026-12-31;
+ * wording decided by the CTO).
+ *
+ * Pinned verbatim rather than by a pattern: it is a decided sentence, and the
+ * next person to shorten it would reach for exactly the claim it replaced.
+ */
+describe('the standards table does not promise a link it does not draw', () => {
+  it('keeps the sentence the CTO decided, verbatim', () => {
+    expect(operator.overview.standardsLede).toBe(
+      'Every row is a fact this node serves about itself, not a claim of this screen. ' +
+        'Where this release already has the screen a standard acts on, the row links to it.',
+    );
+  });
+
+  it('says nothing about every row linking somewhere', () => {
+    expect(operator.overview.standardsLede).not.toMatch(/each links|every row links|all of them link/i);
+  });
+});

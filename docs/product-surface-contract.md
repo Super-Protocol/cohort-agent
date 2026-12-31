@@ -119,6 +119,7 @@ rendering both.
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
 | `POST /internal/console/boundary/proposals` | operator | `boundaryProposalSchema` | records a change; applies none |
 | `GET /internal/console/peers` | viewer | `consolePeersSchema` | the officer-signed pack, plus this session |
+| `GET /internal/console/facts` | viewer | `nodeFactsSchema` | the installed packages, the pack, the receipts, the records server |
 | `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
 
 Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
@@ -254,6 +255,57 @@ two facts with two lifetimes, and the console reads the second.
 A proposal is only ever about a peer the pack already names. Adding an organization is not a digest
 approval — it needs a hostname, a cloud and a pinned root for that cloud, each established out of
 band — so a console that let a reader name a new one here would produce a proposal nobody could sign.
+
+### `GET /internal/console/facts` — what this node is running of each standard
+
+The document behind the Overview's "Standards in this node" table (ADR-010 §9, SUP-1387). One entry
+per standard id — the eight the console's chips name, so a chip cannot exist without a row — and
+each entry is a fact or `null`.
+
+| id | What the node serves | Read from |
+|---|---|---|
+| `cedar` | engine version, Cedar language version, the meaning hash in force | the installed `@cedar-policy/cedar-wasm`, and `policy.loaded` |
+| `rats` | the evidence digest the pack declares, the cloud and API build that collect it, the last peer that attested this node | the signed pack, and this node's responder-side `handshake.outcome` receipts |
+| `oauth` | the passport profile and the draft it is compatible with; the issuer and client where the pack names a provider | `packages/passport`, `trust.identityProvider` |
+| `otel` | SDK version, the receipt key's `kid`, how many receipts this node has written | the installed `@opentelemetry/sdk-trace-base`, the recorder, the projection |
+| `mcp` | the records server's own name and version, the client's SDK version, the tools it advertises | the MCP initialize result and tool list, over loopback |
+| `a2a` | SDK version, the Agent Card's protocol version and URL, the schemas this node accepts | the installed `@a2a-js/sdk`, `A2A_PROTOCOL_VERSION`, `SCHEMA_NAMES` |
+| `spiffe` | the stable SPIFFE id and this process's instance | `identity.json` |
+| `guardrails` | the library version, the configuration hash the officer signed, and what the last completion's rails did; `null` where the pack signs no rails | `GuardrailsService.facts` (§8, SUP-1394) |
+
+Three properties hold over the whole document, and each is what a row on an evidence screen has to
+earn:
+
+1. **A version is the installed package's.** It is read at start from the manifest of the package
+   this process actually loaded (`apps/node/src/console/installed-version.ts`), never from a
+   constant — a hard-coded version is a fact about the day it was typed. ADR-010 §9's own recipe,
+   `require('<package>/package.json')`, does not work here for three independent reasons: pnpm's
+   layout puts a transitive dependency out of reach, `@cedar-policy/cedar-wasm` and `@a2a-js/sdk`
+   export no manifest, and `@modelcontextprotocol/sdk` exports one that is a `{"type":"module"}`
+   stub. A version that cannot be read is **absent**, and the row shows the rest.
+2. **`null` is an answer.** A laboratory with no dataset has no records server, a node that has
+   loaded no signed set has no Cedar facts, and no pack names rails. The screen draws those as "not
+   in this deployment" and shows nothing else: a table listing a library this Pod does not contain
+   would be marketing on the one screen that cannot carry any.
+3. **No sentence is in it.** Rule 1 again: the node serves `tools: ["search_notes", …]` and
+   `receipts: 412`, and `3 tools` and `412 receipts` are composed by the dashboard
+   (`apps/dashboard/src/lib/standards.ts`). Every value on the document is one word.
+
+The `guardrails` entry is `guardrailsFactsSchema` of `guardrails.ts` verbatim — the shape SUP-1394
+declared for this table and for `verify` — rather than a second shape for the same rails, and it is
+served by the service that loads them: the hash is recomputed over the mounted configuration at
+start-up and the node refuses to start when it differs from the one the officer signed, so a version
+on that row is a version this Pod is running. Its `lastOutcome` is served and not drawn on the
+Overview: what the rails did to one completion is a receipt.
+
+Two facts ADR-010 §9 lists are deliberately not served. The **attestation type** (`challengeType`)
+lives in the evidence document the cloud serves, which peers read and this process never does — a
+node does not attest itself (ADR-009), and a challenge type taken from a chart value would be a
+claim about hardware on an evidence screen. The boundary **generation** arrives with the sealed
+state of ADR-010 §3 (SUP-1380); until a node keeps generations there is none, and `0` would claim a
+history it does not have. The id of the OAuth row is `oauth`, which is what the console's own
+standard set calls it (`operator.standards`); §9's table wrote `oauth21`, and one spelling is the
+point of there being one set.
 
 ### `POST /internal/console/sessions`
 

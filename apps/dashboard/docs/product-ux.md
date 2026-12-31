@@ -649,6 +649,25 @@ makes the other seven worth reading.
 
 SUP-1387 builds the endpoint against `StandardFact` and reuses this page.
 
+**What ships, and what the frame above shows (SUP-1387, CTO 2026-12-31).** The page as served has
+**no deployment figures** and **four of its eight rows draw a dash**, and both are consequences of
+the same rule this table exists for — a screen that makes no claims cannot open with one:
+
+- *Boundary in force* is a **generation**, and a node keeps generations only once the sealed state
+  of ADR-010 §3 exists (SUP-1380, which adds the figure). A `0` there would claim a history this
+  node has not kept. *Peers approved* comes with SUP-1381 and *Sessions recorded* with SUP-1382;
+  until then the page opens on the table and the evidence digest stays on the nav's foot, where
+  this console has always carried it.
+- MCP, SPIFFE, OAuth 2.1 · OIDC and NeMo Guardrails have no screen in this console yet, so their
+  rows draw no link rather than a control that does nothing (SUP-1344). That is why the lede's
+  second sentence is *"Where this release already has the screen a standard acts on, the row links
+  to it"* and no longer *"Each links to where that standard does its work"*: the first was true of
+  the approved frame, whose fixture linked all eight, and false of the page a person opens.
+
+Both frames are stories, side by side: `Standards` is the design above, `AsServed` is
+`standardFactsOf` over the document the node serves. The four links are named after their screens —
+Boundary, Peers (`/console#peers`, the fragment the peer table answers to), Sessions, Receipts.
+
 ### 2. The consequence, counted, first
 
 Applying a boundary is not "a sentence changes": every agreement made under the set running now is

@@ -1,3 +1,4 @@
+import type { McpFacts } from '@cohort-agent/schemas';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
@@ -56,6 +57,18 @@ export interface RecordsPort {
   listCohortCandidates(terms: readonly string[], limit: number): Promise<CandidateResult>;
   searchNotes(terms: readonly string[], limit: number): Promise<SearchResult>;
   readNote(noteId: string): Promise<NoteResult>;
+  /**
+   * What the server says it is: the initialize result and the tool list
+   * (ADR-010 §9, the `mcp` row of the standards table).
+   *
+   * Optional on the port, and that is the honest shape rather than a
+   * convenience: it is answered by whatever actually speaks MCP, and an
+   * implementation that is not a server — the local corpus a unit spec drives —
+   * has nothing to report. The node then serves no `mcp` fact and the Overview
+   * says "not in this deployment", which is what it would say on a laboratory
+   * with no records server at all.
+   */
+  serverFacts?(): Promise<McpFacts>;
 }
 
 export const RECORDS = Symbol('RECORDS');
@@ -85,6 +98,30 @@ export class McpRecordsClient implements RecordsPort, OnModuleDestroy {
 
   async readNote(noteId: string): Promise<NoteResult> {
     return await this.#call('read_note', { noteId }, noteResultSchema);
+  }
+
+  /**
+   * The server's own name, version and tools, as this client negotiated them.
+   *
+   * Read from the live connection rather than from anything this repository
+   * knows about `records-mcp`: the standards table says what the server in
+   * *this* Pod is, and a deployment wired to another records implementation must
+   * show that one. The tool list is asked for each time because it is a property
+   * of the server and not of the connection — a reconnect to a server that
+   * advertises a different set must not report the old one.
+   */
+  async serverFacts(): Promise<McpFacts> {
+    const client = await this.#connect();
+    const server = client.getServerVersion();
+    if (server === undefined) {
+      throw new RecordsUnavailableError('the records server did not identify itself in the initialize result');
+    }
+    const { tools } = await client.listTools();
+    return {
+      server: server.name,
+      ...(typeof server.version === 'string' && server.version !== '' ? { serverVersion: server.version } : {}),
+      tools: tools.map((tool) => tool.name),
+    };
   }
 
   async #call<T>(tool: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {

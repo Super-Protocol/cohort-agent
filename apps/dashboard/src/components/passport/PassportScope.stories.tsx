@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { expect } from 'storybook/test';
 import { IdentifierProvider } from '@/components/primitives/Identifier';
+import { operator } from '@/copy/operator';
 import { passport, rootScope } from '@/fixtures/session';
 import { expectNoOverflow, narrowViewport } from '@/test/narrow';
 import { PassportScope } from './PassportScope';
@@ -30,7 +32,17 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const NarrowedForTheLab: Story = {};
+export const NarrowedForTheLab: Story = {
+  /**
+   * SPIFFE acts here: `iss`, `sub` and `aud` are workload identities and the
+   * narrowing below is what a passport does with them (SUP-1387). The chip
+   * carries its sentence as its accessible name, which is what makes it a fact
+   * and not an acronym.
+   */
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.standards.spiffe.what)).toBeInTheDocument();
+  },
+};
 
 /** The first link in the chain: nothing to compare against yet. */
 export const RootPassport: Story = {

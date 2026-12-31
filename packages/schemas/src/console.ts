@@ -1,7 +1,15 @@
 import { z } from 'zod';
 
 import { exchangeProposalSchema } from './authzen.js';
-import { evidenceDigestSchema, hostnameSchema, keyIdSchema, sha256Schema, tokenSchema } from './common.js';
+import {
+  agentSpiffeIdSchema,
+  evidenceDigestSchema,
+  hostnameSchema,
+  keyIdSchema,
+  sha256Schema,
+  tokenSchema,
+} from './common.js';
+import { guardrailsFactsSchema } from './guardrails.js';
 import { handshakeOutcomeSchema } from './handshake.js';
 import { nodePolicyViewSchema } from './session.js';
 
@@ -606,3 +614,191 @@ export const whoamiSchema = z
 
 export type IdentityProvider = z.infer<typeof identityProviderSchema>;
 export type WhoAmI = z.infer<typeof whoamiSchema>;
+
+/* ------------------------------------------------------- console: node facts */
+
+/**
+ * The eight open standards this product is built on, by the id both halves of
+ * the UI key off (ADR-010 §9, SUP-1387).
+ *
+ * The ids are the console's own (`apps/dashboard/src/copy/operator.ts`), so the
+ * Overview row and the contextual chip read one definition and a standard cannot
+ * be in the table and missing from the chips. ADR-010 §9's table wrote `oauth21`
+ * for the id the merged console calls `oauth`; one spelling is the point, and
+ * this is it.
+ */
+export const STANDARD_IDS = ['cedar', 'rats', 'oauth', 'otel', 'mcp', 'a2a', 'spiffe', 'guardrails'] as const;
+export const standardIdSchema = z.enum(STANDARD_IDS);
+
+/**
+ * Cedar: the engine, the language, and the set this node is running.
+ *
+ * `engineVersion` is read from the manifest of the `@cedar-policy/cedar-wasm`
+ * this process actually loaded and is absent where that read failed — a version
+ * this node cannot establish is not served as a guess. `languageVersion` and
+ * `policyHash` come off `policy.loaded`, the receipt the node writes before it
+ * serves anything, so they are the set under which every later decision was made.
+ */
+export const cedarFactsSchema = z
+  .object({
+    engineVersion: z.string().min(1).optional(),
+    /** Cedar language version, as the engine reported it when the set was loaded. */
+    languageVersion: z.string().min(1),
+    /** `policy.hash` — the meaning hash of the set in force. */
+    policyHash: sha256Schema,
+    /**
+     * The generation of the applied boundary, where this node keeps generations.
+     *
+     * Absent until the sealed state of ADR-010 §3 exists (SUP-1380). A node that
+     * served `0` for "no generations yet" would be claiming the pack's own set is
+     * generation 0 of a history it does not keep.
+     */
+    generation: z.int().min(0).optional(),
+  })
+  .strict();
+
+/**
+ * IETF RATS: the evidence about this node, and who has checked it.
+ *
+ * Every field is the pack's or this node's own receipts, because **a node does
+ * not attest itself** (ADR-009): the digest is what the officer signed, the cloud
+ * and the build are what collects and serves the evidence, and the one thing that
+ * says the evidence was actually checked is a peer that completed the two-way
+ * handshake into this node — it verified this node's evidence over a pinned
+ * channel before this node ever answered it.
+ *
+ * `attestationType` is deliberately not here. The challenge type lives in the
+ * evidence document the cloud serves, which peers read and this process never
+ * does; serving one from the chart or from a default would put a claim about
+ * hardware on the one screen that may not carry an unverified one.
+ */
+export const ratsFactsSchema = z
+  .object({
+    /** `trust.boundary.evidenceDigest` — the version the officer approved. */
+    evidenceDigest: evidenceDigestSchema,
+    /** The cloud that collects this node's evidence, and the API build that does it. */
+    cloud: tokenSchema,
+    cloudBuild: tokenSchema,
+    /** The last peer that attested this node and completed a handshake with it. */
+    lastObservedBy: z.object({ hostname: hostnameSchema, at: z.iso.datetime() }).strict().optional(),
+  })
+  .strict();
+
+/**
+ * OAuth 2.1 and the passport profile the node's own tokens follow (ADR-005).
+ *
+ * Two different token surfaces in one row, which is what the standard covers
+ * here: the **passport** this node issues for a task, and the **person's** token
+ * the console is read with. `profile` and `specification` are facts about the
+ * code — a key-bound JWS-signed JWT whose subject is a SPIFFE ID — and `issuer`
+ * and `clientId` are the signed pack's identity provider, absent on a deployment
+ * that names none.
+ */
+export const oauthFactsSchema = z
+  .object({
+    /** The passport profile, as a token: `task-bound-jwt-holder-of-key`. */
+    profile: tokenSchema,
+    /** The IETF draft the passport is compatible with, verbatim. */
+    specification: z.string().min(1),
+    issuer: z.url().optional(),
+    clientId: z.string().min(1).optional(),
+  })
+  .strict();
+
+/** OpenTelemetry: the SDK the receipts are written with, the key that signs them, how many. */
+export const otelFactsSchema = z
+  .object({
+    sdkVersion: z.string().min(1).optional(),
+    /** The receipt key's `kid` — the key `identity.json` publishes for this session. */
+    receiptKeyKid: keyIdSchema,
+    /** Receipts this node has written in this session. */
+    receipts: z.int().min(0),
+  })
+  .strict();
+
+/** MCP: the records server of this Pod, as it answered over loopback. */
+export const mcpFactsSchema = z
+  .object({
+    /** The server's own name from the initialize result, e.g. `cohort-agent-records`. */
+    server: z.string().min(1),
+    serverVersion: z.string().min(1).optional(),
+    sdkVersion: z.string().min(1).optional(),
+    /** The tools it advertises, in the order it lists them. */
+    tools: z.array(z.string().min(1)),
+  })
+  .strict();
+
+/** A2A: the SDK, the protocol version of the Agent Card, and the schemas it advertises. */
+export const a2aFactsSchema = z
+  .object({
+    sdkVersion: z.string().min(1).optional(),
+    protocolVersion: z.string().min(1),
+    /** Where the card is: the gate serves it unauthenticated on this node's hostname. */
+    agentCardUrl: z.url(),
+    /** The message schemas this node accepts, which is what the card advertises. */
+    schemas: z.array(z.string().min(1)),
+  })
+  .strict();
+
+/** SPIFFE: the workload identity this node acts under (architecture 4.1). */
+export const spiffeFactsSchema = z
+  .object({
+    /** The stable id, which is the Cedar principal. */
+    spiffeId: agentSpiffeIdSchema,
+    /** This process's own instance, the segment a passport's `sub` carries. */
+    instance: z.string().min(1),
+  })
+  .strict();
+
+/* NeMo Guardrails: `guardrailsFactsSchema` of `guardrails.ts`, which SUP-1394
+   declared for this table and for `verify` — the version pinned in the sidecar
+   image, the hash of the configuration inside the officer's signature, and what
+   the last completion's rails did. This file had its own two-field copy of it
+   while the rails were nobody's yet; one shape, served by the service that
+   actually loads them (`GuardrailsService.facts`). */
+
+/**
+ * What this node is running of each standard — the Overview table's own document
+ * (`GET /internal/console/facts`, ADR-010 §9).
+ *
+ * **`null` is an answer.** A deployment whose pack names no model has no
+ * guardrails, a laboratory with no dataset has no records server, and a node that
+ * has loaded no signed set has no Cedar facts. The screen draws those as "not in
+ * this deployment" and shows nothing else; a table that filled them with a
+ * default would be marketing on an evidence screen, which is the one kind of
+ * screen this product cannot afford to put one on.
+ *
+ * Nothing here is a sentence, for the reason every document on this surface is
+ * not: the node serves facts and the glossary serves words (CTO, 2026-12-29), so
+ * `4 tools` and `last observed by …, 2 h ago` are composed by the dashboard out
+ * of `copy/operator.ts` and no English enters the measured node image.
+ */
+export const nodeFactsSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    /** One entry per standard id, every id present, each one a fact or `null`. */
+    standards: z
+      .object({
+        cedar: cedarFactsSchema.nullable(),
+        rats: ratsFactsSchema.nullable(),
+        oauth: oauthFactsSchema.nullable(),
+        otel: otelFactsSchema.nullable(),
+        mcp: mcpFactsSchema.nullable(),
+        a2a: a2aFactsSchema.nullable(),
+        spiffe: spiffeFactsSchema.nullable(),
+        guardrails: guardrailsFactsSchema.nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type StandardId = z.infer<typeof standardIdSchema>;
+export type CedarFacts = z.infer<typeof cedarFactsSchema>;
+export type RatsFacts = z.infer<typeof ratsFactsSchema>;
+export type OauthFacts = z.infer<typeof oauthFactsSchema>;
+export type OtelFacts = z.infer<typeof otelFactsSchema>;
+export type McpFacts = z.infer<typeof mcpFactsSchema>;
+export type A2aFacts = z.infer<typeof a2aFactsSchema>;
+export type SpiffeFacts = z.infer<typeof spiffeFactsSchema>;
+export type NodeFacts = z.infer<typeof nodeFactsSchema>;

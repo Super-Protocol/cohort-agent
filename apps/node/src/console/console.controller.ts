@@ -5,6 +5,7 @@ import {
   type ConsoleBoundary,
   type ConsolePeers,
   type IdentityProvider,
+  type NodeFacts,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
   peerApprovalChangeRequestSchema,
@@ -33,6 +34,7 @@ import { PublicOnLoopback, RequiresRole } from '../auth/require-role.decorator.j
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionViewService } from '../session/session-view.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
+import { NodeFactsService } from './node-facts.service.js';
 
 /**
  * The Organization Console's surface, on the node's loopback address
@@ -63,6 +65,7 @@ export class ConsoleController {
     @Inject(ConsoleService) private readonly console: ConsoleService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
+    @Inject(NodeFactsService) private readonly nodeFacts: NodeFactsService,
   ) {}
 
   /**
@@ -133,6 +136,27 @@ export class ConsoleController {
       provider: provider.displayName,
       issuer: provider.issuer,
     };
+  }
+
+  /**
+   * What this node is running of each open standard (ADR-010 §9, SUP-1387).
+   *
+   * The document behind the Overview's "Standards in this node" table, and the
+   * reason that table is allowed to exist: every row on it is a fact this node
+   * serves about itself — a library version read from the package this process
+   * loaded, an identifier out of a document it holds, a hash off a receipt it
+   * wrote — and `null` where there is none. A screen whose claim is that nothing
+   * on it is a claim cannot carry a logo nobody can check.
+   *
+   * `viewer`, like every read here, and the gate relays none of it: the Overview
+   * is behind the login, and what a peer may see of this node is its public
+   * status page, which already carries the hashes a peer needs.
+   */
+  @Get('facts')
+  @RequiresRole('viewer')
+  @Header('cache-control', 'no-store')
+  async facts(): Promise<NodeFacts> {
+    return await this.nodeFacts.facts();
   }
 
   @Get('boundary')

@@ -11,6 +11,8 @@
  * attached to it.
  */
 
+import type { NodeFacts } from '@cohort-agent/schemas';
+
 import { cedarDiffOf, draftOf } from '@/lib/boundary-draft';
 import type {
   AgentSettings,
@@ -419,6 +421,65 @@ export const standardFacts: StandardFact[] = [
     where: 'receipts',
   },
 ];
+
+/**
+ * What `GET /internal/console/facts` actually puts on the wire (SUP-1387).
+ *
+ * The same clinic as `standardFacts` above, one layer earlier: this is the node's
+ * own document, and the shipped page draws it through `standardFactsOf` — the
+ * projection that turns `tools: [...]` into `3 tools` and decides which rows have
+ * a screen to link to in this release. The fixture above is the design's own
+ * eight-link frame; this one is what a person opens, and the two stories stand
+ * beside each other on purpose.
+ *
+ * Invented like every value here, with two exceptions that would be a poor joke
+ * anywhere else: the library versions are the ones this repository pins, and the
+ * tool names are the three `records-mcp` actually advertises.
+ */
+export const servedFacts: NodeFacts = {
+  version: '1',
+  observedAt: '2026-12-31T14:09:00.000Z',
+  standards: {
+    cedar: {
+      engineVersion: '4.16.0',
+      languageVersion: '4.7',
+      policyHash: `sha256/${HASH_NOW}${'b'.repeat(43 - HASH_NOW.length)}`,
+    },
+    rats: {
+      evidenceDigest: '7f3a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a',
+      cloud: 'recording-cloud-2',
+      cloudBuild: 'api-6d36444',
+      lastObservedBy: { hostname: 'pharma.conf-apps.superprotocol.dev', at: '2026-12-31T12:09:00.000Z' },
+    },
+    oauth: {
+      profile: 'task-bound-jwt-holder-of-key',
+      specification: 'draft-ietf-wimse-workload-creds-02',
+      issuer: 'https://id.clinic.conf-apps.superprotocol.dev/realms/clinic',
+      clientId: 'cohort-agent',
+    },
+    otel: { sdkVersion: '2.12.0', receiptKeyKid: '0d7e2a91f4c85b36', receipts: 412 },
+    mcp: {
+      server: 'cohort-agent-records',
+      serverVersion: '0.1.0',
+      sdkVersion: '1.32.3',
+      tools: ['search_notes', 'read_note', 'list_cohort_candidates'],
+    },
+    a2a: {
+      sdkVersion: '1.3.0',
+      protocolVersion: '0.3.0',
+      agentCardUrl: 'https://clinic.conf-apps.superprotocol.dev/.well-known/agent-card.json',
+      schemas: ['CohortCriteria', 'LabRequest', 'PsiRound', 'CohortResult'],
+    },
+    spiffe: {
+      spiffeId: 'spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e',
+      instance: 'i-01',
+    },
+    /* The clinic's pack names no rails, like every deployment today: the row says
+       so and shows no version, which is the row that makes the other seven worth
+       reading. */
+    guardrails: null,
+  },
+};
 
 /** A laboratory: its pack names no model, so the node serves no guardrails fact. */
 export const standardFactsNoModel: StandardFact[] = standardFacts.map((fact) =>
