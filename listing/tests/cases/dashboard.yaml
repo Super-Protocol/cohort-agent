@@ -15,6 +15,10 @@ images:
     digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
   recordsMcp:
     digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+  keycloak:
+    digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
+  postgresql:
+    digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
   dashboard:
     digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
 dashboard:
@@ -25,3 +29,13 @@ dashboard:
   boardOrder:
     - pharma.conf-apps.example.test
     - clinic.conf-apps.example.test
+# The identity component (ADR-010 item 1), fixed on: its hostname, the seed every
+# identity credential is derived from, and the first officer. The last two are
+# Secret contents and may differ between organizations freely.
+identityHostname: clinic-id.conf-apps.example.test
+identity:
+  secretSeed: FIXTURE-clinic-identity-seed-not-a-secret
+  firstOfficer:
+    username: clinic.officer
+    email: officer@clinic.example.test
+    password: FIXTURE-one-time-clinic

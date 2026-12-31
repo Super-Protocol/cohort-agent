@@ -136,6 +136,24 @@ spec:
             - name: COHORT_OFFICER_KID
               value: {{ . | quote }}
             {{- end }}
+            # The issuer every console request's token must name, and the
+            # audience it must carry (ADR-010 item 2). Read by the node from
+            # stage 2 of SUP-1375; through the excluded ConfigMap, because the
+            # issuer contains the identity hostname.
+            - name: COHORT_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: oidcIssuer
+            - name: COHORT_OIDC_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: oidcAudience
+            # Where the signing keys are fetched: Keycloak's Service, inside the
+            # namespace. The same in every deployment, so a value.
+            - name: COHORT_OIDC_JWKS_URL
+              value: {{ include "cohort-agent.oidcJwksUrl" . | quote }}
           # `node` binds 127.0.0.1, so there is no address for the kubelet to
           # probe: an HTTP probe would be answered by nothing and a port-less
           # container would be reported ready before it had read its pack. The
@@ -241,6 +259,22 @@ spec:
               value: {{ .Values.dashboard.pollIntervalMs | quote }}
             - name: COHORT_BOARD_TIMEOUT_MS
               value: {{ .Values.dashboard.requestTimeoutMs | quote }}
+            # The console's sign-in (ADR-010 item 1): the issuer and the audience
+            # from the excluded ConfigMap, the client secret and the session key
+            # from the `-oidc` Secret mounted whole at /etc/cohort/oidc. Read by
+            # the dashboard from stage 2 of SUP-1375.
+            - name: COHORT_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: oidcIssuer
+            - name: COHORT_OIDC_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: oidcAudience
+            - name: COHORT_OIDC_DIR
+              value: /etc/cohort/oidc
           ports:
             - name: board
               containerPort: {{ .Values.ports.dashboard }}
@@ -259,6 +293,10 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
             timeoutSeconds: 5
+          volumeMounts:
+            - name: oidc
+              mountPath: /etc/cohort/oidc
+              readOnly: true
           resources:
             {{- toYaml .Values.resources.dashboard | nindent 12 }}
 {{- end }}
@@ -272,6 +310,11 @@ spec:
         - name: receipts
           emptyDir:
             sizeLimit: {{ .Values.receipts.sizeLimit }}
+        {{- if .Values.dashboard.enabled }}
+        - name: oidc
+          secret:
+            secretName: {{ include "cohort-agent.fullname" . }}-oidc
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

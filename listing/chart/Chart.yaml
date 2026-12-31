@@ -13,7 +13,15 @@ type: application
 # SUP-1248 and again by SUP-1246, which is exactly what this line forbids: a deployment that
 # reconfigures asks the repository for the version it was created from, so an edited 0.1.0 would
 # hand it a render nobody measured. Both edits are in 0.1.1 and 0.1.0 is left as it was served.
-version: 0.1.1
+#
+# 0.2.0 — the identity component (ADR-010 item 1, SUP-1390): Keycloak 26 and its PostgreSQL
+# beside the node, fixed on, with realm `cohort` (roles viewer / operator / officer, client
+# `cohort-console`, a second factor for every officer) applied by an idempotent bootstrap Job; a
+# third hostname, `identityHostname`, on an Ingress of its own; the issuer and the audience in
+# the excluded public ConfigMap; the `-oidc` Secret mounted whole into the board. Every
+# deployment of this version renders three more workloads and a PersistentVolumeClaim, so its
+# evidence digest is not 0.1.1's and has to be measured again.
+version: 0.2.0
 appVersion: "0.1.0"
 home: https://github.com/Super-Protocol/cohort-agent
 sources:

@@ -1,0 +1,159 @@
+{{/*
+Keycloak's database: one PostgreSQL container on a PersistentVolumeClaim of its
+own (ADR-010 item 5). Keycloak's development file store is documented as not for
+production, which is why this is here at all.
+
+What the volume is worth: on a Swarm cloud the default StorageClass is
+`local-path` on the node VM's encrypted state disk, which is wiped and
+re-encrypted on every boot of that VM. So the realm survives a Pod restart and a
+redeploy and does not survive the host rebooting. The bootstrap Job is
+idempotent: on an empty database it recreates the realm, its roles, its client
+and the first officer — and not the people the officer added since. Keycloak's
+own realm export is the mitigation, and ADR-010 item 5 links it from
+Organization settings.
+
+The image is the bitnami PostgreSQL 17 build `confidential-s3` already runs in
+the catalog, as a plain Deployment rather than the vendored chart: one
+container, one Service, one claim. `Recreate`, because the claim is
+`ReadWriteOnce` and two Pods on one data directory is a corrupted database.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cohort-agent.identityDatabaseName" . }}
+  labels:
+    {{- include "cohort-agent.identityLabels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.identity.postgresql.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.identity.postgresql.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cohort-agent.identityDatabaseName" . }}
+  labels:
+    {{- include "cohort-agent.identityLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cohort-agent.identityDatabaseSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cohort-agent.identityLabels" . | nindent 8 }}
+        {{- include "cohort-agent.identityDatabaseSelectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false
+      containers:
+        - name: postgresql
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.postgresql "key" "postgresql") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.identitySecurityContext" . | nindent 12 }}
+          env:
+            - name: POSTGRESQL_USERNAME
+              value: keycloak
+            - name: POSTGRESQL_DATABASE
+              value: keycloak
+            - name: POSTGRESQL_PORT_NUMBER
+              value: {{ .Values.ports.identityDatabase | quote }}
+            - name: PGDATA
+              value: /bitnami/postgresql/data
+          envFrom:
+            # POSTGRESQL_PASSWORD and POSTGRESQL_POSTGRES_PASSWORD.
+            - secretRef:
+                name: {{ include "cohort-agent.identityDatabaseName" . }}
+          ports:
+            - name: postgresql
+              containerPort: {{ .Values.ports.identityDatabase }}
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -U keycloak -d dbname=keycloak -h 127.0.0.1 -p {{ .Values.ports.identityDatabase }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -U keycloak -d dbname=keycloak -h 127.0.0.1 -p {{ .Values.ports.identityDatabase }}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /bitnami/postgresql
+            - name: empty-dir
+              mountPath: /tmp
+              subPath: tmp-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/conf
+              subPath: app-conf-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/tmp
+              subPath: app-tmp-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/logs
+              subPath: app-logs-dir
+            - name: dshm
+              mountPath: /dev/shm
+          resources:
+            {{- toYaml .Values.identity.postgresql.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "cohort-agent.identityDatabaseName" . }}
+        - name: empty-dir
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cohort-agent.identityDatabaseName" . }}
+  labels:
+    {{- include "cohort-agent.identityLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgresql
+      port: {{ .Values.ports.identityDatabase }}
+      targetPort: postgresql
+      protocol: TCP
+  selector:
+    {{- include "cohort-agent.identityDatabaseSelectorLabels" . | nindent 4 }}

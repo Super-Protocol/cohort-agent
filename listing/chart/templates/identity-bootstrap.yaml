@@ -1,0 +1,82 @@
+{{/*
+The realm bootstrap (ADR-010 item 1): realm `cohort` with its three composite
+roles, the `cohort-console` client, the browser flow that requires a second
+factor of every officer, and the first officer.
+
+The rule is the analyst chart's, learned at its 0.5.3: the realm document and
+the script are a ConfigMap identical in every deployment of this version and
+attested in full; everything per-deployment reaches the Job as environment from
+the bootstrap Secret, whole (`identity-secrets.yaml`). `listing/tests/run.sh`
+checks that this ConfigMap is byte-identical across every golden case.
+
+The Job's name follows the ConfigMap's content, because a Job's Pod template is
+immutable and a changed script has to run as a new Job; content and not values,
+so the name is the same in every deployment of a version. The marketplace
+deletes and re-creates Jobs on a reconfigure and leaves them out of the evidence,
+which is why the script is idempotent.
+*/}}
+{{- $realm := .Files.Get "files/realm-cohort.json" }}
+{{- $script := .Files.Get "files/identity-bootstrap.sh" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cohort-agent.identityName" . }}-bootstrap
+  labels:
+    {{- include "cohort-agent.identityLabels" . | nindent 4 }}
+data:
+  realm.json: {{ $realm | quote }}
+  bootstrap.sh: {{ $script | quote }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-bootstrap-%s" (include "cohort-agent.identityName" .) (printf "%s\n%s" $realm $script | sha256sum | trunc 8) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "cohort-agent.identityLabels" . | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "cohort-agent.identityLabels" . | nindent 8 }}
+        app.kubernetes.io/name: cohort-identity-bootstrap
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          # Keycloak's own image: it carries bash and curl, so the bootstrap needs
+          # no image of its own and adds nothing to the allow-list.
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.keycloak "key" "keycloak") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/bash", "/bootstrap/bootstrap.sh"]
+          securityContext:
+            {{- include "cohort-agent.identitySecurityContext" . | nindent 12 }}
+          env:
+            - name: KEYCLOAK_URL
+              value: {{ printf "http://%s:%v" (include "cohort-agent.identityName" .) .Values.ports.identity | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ include "cohort-agent.identityName" . }}-bootstrap
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.identity.bootstrap.resources | nindent 12 }}
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: {{ include "cohort-agent.identityName" . }}-bootstrap
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

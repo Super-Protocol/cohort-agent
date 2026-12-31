@@ -110,7 +110,7 @@ for name in clinic lab-a tls dashboard; do
   # public ConfigMap's `data` — all of it excluded, and all three per-organization
   # by nature — the Ingress rule's `host`, and an entry of the TLS host list.
   # Anything else that mentions the hostname is reported.
-  config_keys="hostname|dashboardBoardOrder|dashboardPeerStatusUrls"
+  config_keys="hostname|dashboardBoardOrder|dashboardPeerStatusUrls|identityHostname|oidcIssuer"
   allowed="^[0-9]+:[[:space:]]+((${config_keys}): |- host: |- )\"?[^\"]*${host//./\\.}[^\"]*\"?$"
   unexpected=$(python3 "$here/documents.py" --drop-kind Secret < "$out/$name.yaml" \
     | grep -n -F -- "$host" \
@@ -123,6 +123,25 @@ for name in clinic lab-a tls dashboard; do
   fi
 done
 
+note "the identity hostname appears only where the listing excludes it"
+# The same rule for the third hostname (ADR-010 item 1): the public ConfigMap —
+# the hostname itself and the issuer URL built from it — and the identity
+# Ingress's rule and TLS host. Keycloak's `KC_HOSTNAME` is in a Secret, dropped
+# here like every Secret.
+for name in clinic lab-a tls dashboard; do
+  host=$(awk '/^identityHostname:/ { print $2; exit }' "$cases/$name.yaml")
+  allowed="^[0-9]+:[[:space:]]+((identityHostname|oidcIssuer): |- host: |- )\"?[^\"]*${host//./\\.}[^\"]*\"?$"
+  unexpected=$(python3 "$here/documents.py" --drop-kind Secret < "$out/$name.yaml" \
+    | grep -n -F -- "$host" \
+    | grep -v -E "$allowed" || true)
+  if [ -z "$unexpected" ]; then
+    pass "$name"
+  else
+    fail "$name: the identity hostname appears where nothing excludes it"
+    printf '%s\n' "$unexpected" | sed 's/^/        /'
+  fi
+done
+
 note "two organizations render the same manifests"
 # The whole of ADR-007 item 6 in one check: with the hostname masked and the
 # Secrets dropped, two deployments of this chart are byte-identical, so one
@@ -130,9 +149,9 @@ note "two organizations render the same manifests"
 clinic_masked="$out/clinic.masked"
 lab_masked="$out/lab-a.masked"
 python3 "$here/documents.py" --drop-kind Secret < "$out/clinic.yaml" \
-  | sed 's/clinic\.conf-apps\.example\.test/HOSTNAME/g' > "$clinic_masked"
+  | sed 's/clinic\.conf-apps\.example\.test/HOSTNAME/g; s/clinic-id\.conf-apps\.example\.test/IDENTITY_HOSTNAME/g' > "$clinic_masked"
 python3 "$here/documents.py" --drop-kind Secret < "$out/lab-a.yaml" \
-  | sed 's/lab-a\.conf-apps\.example\.test/HOSTNAME/g' > "$lab_masked"
+  | sed 's/lab-a\.conf-apps\.example\.test/HOSTNAME/g; s/lab-a-id\.conf-apps\.example\.test/IDENTITY_HOSTNAME/g' > "$lab_masked"
 if diff -u "$clinic_masked" "$lab_masked" > "$out/organizations.diff"; then
   pass "clinic and lab-a differ in the hostname and the Secrets alone"
 else
@@ -153,6 +172,45 @@ for name in clinic tag-render dashboard; do
   fi
 done
 
+note "the identity component's credentials stay in Secrets, consumed whole"
+# Every password the chart derives, the first officer's one-time password and
+# the client secret: in a Secret and nowhere else, and every Secret reaches its
+# container whole — `envFrom` or a volume, never `secretKeyRef` or `items`. See
+# `identity.py`.
+for name in clinic lab-a tls dashboard tag-render; do
+  if output=$(python3 "$here/identity.py" < "$out/$name.yaml" 2>&1); then
+    pass "$name: $output"
+  else
+    fail "$name"
+    printf '%s\n' "$output" | sed 's/^/        /'
+  fi
+  seed=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["identity"]["secretSeed"])' "$cases/$name.yaml")
+  if grep -qF -- "$seed" "$out/$name.yaml"; then
+    fail "$name: the identity seed itself is in the render"
+  fi
+done
+
+note "the realm and the bootstrap script are the same in every deployment"
+# The analyst chart's 0.5.3 lesson (ADR-010 item 1): the realm document and the
+# script the bootstrap Job runs are a ConfigMap attested in full, so they may not
+# carry anything per-deployment. Byte-identical across every golden case, which
+# differ in hostnames, officers, seeds, TLS and the board switch.
+for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
+  python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-identity-bootstrap"):
+        sys.stdout.write(yaml.safe_dump(d["data"], sort_keys=True))
+' "$out/$name.yaml" > "$out/$name.bootstrap"
+done
+for name in lab-a existing-pull-secret tls tag-render dashboard; do
+  if [ -s "$out/clinic.bootstrap" ] && cmp -s "$out/clinic.bootstrap" "$out/$name.bootstrap"; then
+    pass "$name: identical to clinic"
+  else
+    fail "$name: the bootstrap ConfigMap differs from clinic's (or is missing)"
+  fi
+done
+
 note "invariants"
 assert_contains() {
   if grep -qF -- "$2" "$1"; then pass "$3"; else fail "$3"; fi
@@ -169,12 +227,35 @@ if [ "$(grep -c 'image: ghcr.io/super-protocol/cohort-agent/[a-z-]*@sha256:' "$o
 else
   fail "all three images are pinned by digest"
 fi
+# Keycloak runs in three places (the server, its init container and the
+# bootstrap Job) and PostgreSQL in one, all from the two digests the listing
+# declares.
+if [ "$(grep -c 'image: docker.io/bitnamilegacy/keycloak@sha256:' "$out/clinic.yaml")" -eq 3 ] &&
+   [ "$(grep -c 'image: docker.io/bitnamilegacy/postgresql@sha256:' "$out/clinic.yaml")" -eq 1 ]; then
+  pass "Keycloak and PostgreSQL are pinned by digest"
+else
+  fail "Keycloak and PostgreSQL are pinned by digest"
+fi
+assert_absent "$out/clinic.yaml" 'image: docker.io/bitnamilegacy/keycloak:' "no Keycloak tag reference where a digest was given"
 assert_absent "$out/clinic.yaml" 'image: ghcr.io/super-protocol/cohort-agent/gate:' "no tag reference where a digest was given"
 
 # The exclusions the listing mirrors in `evidence.exclude`.
 assert_contains "$out/clinic.yaml" 'swarm.io/exclude-evidence-fields: "/data"' "the public ConfigMap excludes its data"
 assert_contains "$out/clinic.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host"' "the Ingress excludes its host"
 assert_contains "$out/tls.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host,/spec/tls/0/hosts/0"' "the TLS render excludes both hostname fields"
+# The identity Ingress is its own object, so its pointer does not move with the
+# board switch.
+if [ "$(grep -c 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host"' "$out/dashboard.yaml")" -eq 1 ] &&
+   grep -qF 'swarm.io/exclude-evidence-fields: "/spec/rules/0/host,/spec/rules/1/host"' "$out/dashboard.yaml"; then
+  pass "the identity Ingress excludes its own host, the node's Ingress its two"
+else
+  fail "the identity Ingress excludes its own host, the node's Ingress its two"
+fi
+# The node and the board read the issuer and the audience from the excluded
+# ConfigMap (ADR-010 item 2), never as values in their spec.
+assert_contains "$out/dashboard.yaml" 'key: oidcIssuer' "the issuer reaches the containers from the excluded ConfigMap"
+assert_absent "$out/dashboard.yaml" 'value: "https://clinic-id.conf-apps.example.test' "the issuer is not a value in any Pod spec"
+assert_contains "$out/dashboard.yaml" 'secretName: cohort-cohort-agent-oidc' "the board mounts the OIDC client Secret whole"
 
 # Without an ingressClassName the Ingress is created, the cloud registers the
 # hostname and writes its DNS, and nothing serves it.
@@ -209,6 +290,17 @@ assert_contains "$out/dashboard.yaml" 'key: dashboardPeerStatusUrls' "the board'
 # The dashboard is still only a reader: the node's surface stays on loopback.
 assert_absent "$out/dashboard.yaml" '/internal' "no route to the node's internal surface, dashboard or not"
 
+# The analyst chart's measured Keycloak decisions, carried over and held here
+# (catalog `conversational-analyst-identity` 0.8.0): the CVE-2026-114938
+# mitigation (SUP-896), the absolute heap cap (SUP-925), production mode
+# against PostgreSQL rather than `start-dev`, and readiness that takes a minute
+# of failures rather than three seconds to leave the Service (SUP-917).
+assert_contains "$out/clinic.yaml" 'value: -XX:-UseBASE64Intrinsics' "Keycloak runs with the CVE-2026-114938 mitigation"
+assert_contains "$out/clinic.yaml" 'JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"' "Keycloak's heap is capped at an absolute 768 MiB"
+assert_contains "$out/clinic.yaml" 'name: KEYCLOAK_PRODUCTION' "Keycloak runs in production mode"
+assert_contains "$out/clinic.yaml" 'path: /realms/master' "Keycloak's readiness reads the master realm"
+assert_contains "$out/clinic.yaml" 'kind: PersistentVolumeClaim' "PostgreSQL keeps its data on a claim"
+
 # The pull secret is a deploy-time credential, not part of the listing.
 assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"
 assert_absent "$out/existing-pull-secret.yaml" 'type: kubernetes.io/dockerconfigjson' "no pull secret is rendered when one already exists"
@@ -241,6 +333,36 @@ else
     printf '%s\n' "$render_error" | sed 's/^/        /'
   fi
 fi
+
+note "a render without an identity hostname is refused"
+# Fixed on (ADR-010 item 1): a node told to trust an issuer on no hostname is a
+# console nobody can sign in to, so the render fails rather than guess.
+if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
+      --values "$cases/clinic.yaml" --set identityHostname= \
+      --set-file 'organizationPack=listing/tests/cases/pack-clinic.json' 2>&1); then
+  fail "a render with no identity hostname succeeded"
+else
+  if printf '%s' "$render_error" | grep -q 'identityHostname is required'; then
+    pass "refused, naming what is missing"
+  else
+    fail "refused for the wrong reason"
+    printf '%s\n' "$render_error" | sed 's/^/        /'
+  fi
+fi
+
+note "a render without the identity seed or the first officer is refused"
+for unset in identity.secretSeed identity.firstOfficer.username identity.firstOfficer.password; do
+  if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \
+        --values "$cases/clinic.yaml" --set "$unset=" \
+        --set-file 'organizationPack=listing/tests/cases/pack-clinic.json' 2>&1); then
+    fail "a render with no $unset succeeded"
+  elif printf '%s' "$render_error" | grep -q "$unset is required"; then
+    pass "$unset: refused, naming what is missing"
+  else
+    fail "$unset: refused for the wrong reason"
+    printf '%s\n' "$render_error" | sed 's/^/        /'
+  fi
+done
 
 note "a render without a hostname is refused"
 if render_error=$(helm template "$RELEASE" "$chart" --namespace "$NAMESPACE" \

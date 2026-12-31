@@ -26,6 +26,9 @@ metadata:
     swarm.io/exclude-evidence-fields: "/data"
 data:
   hostname: {{ required "hostname is required: a node that guessed its own would publish an identity document nobody can bind to its evidence" .Values.hostname | quote }}
+  identityHostname: {{ required "identityHostname is required: every deployment ships its identity provider, and the issuer URL every token names is on that hostname" .Values.identityHostname | quote }}
+  oidcIssuer: {{ include "cohort-agent.oidcIssuer" . | quote }}
+  oidcAudience: {{ include "cohort-agent.oidcClientId" . | quote }}
   {{- if .Values.dashboard.enabled }}
   dashboardPeerStatusUrls: {{ join "," .Values.dashboard.peerStatusUrls | quote }}
   dashboardBoardOrder: {{ join "," .Values.dashboard.boardOrder | quote }}

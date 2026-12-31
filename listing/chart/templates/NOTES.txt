@@ -13,3 +13,11 @@ The node refuses to start on a pack whose trust section is unsigned, signed by
 another officer or edited after signing, and on a policy set whose files do not
 match the manifest the officer approved. There is no degraded mode: if the Pod
 does not become ready, read `kubectl logs` for the name of the value it rejected.
+
+The organization's identity provider, on its own hostname:
+
+  https://{{ .Values.identityHostname }}/realms/cohort                  the issuer
+  https://{{ .Values.identityHostname }}/admin/cohort/console/          people and brokering, for officers
+
+The first officer ({{ .Values.identity.firstOfficer.username | lower }}) signs in once with the one-time
+password given at deploy time, chooses a new one and enrols an authenticator app.

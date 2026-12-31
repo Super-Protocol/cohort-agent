@@ -105,6 +105,11 @@ def fixture_values(definition: dict) -> tuple[dict, str]:
         "boardPeerStatusUrls": "https://pharma.conf-apps.example.test/public/status",
         "boardOrder": "pharma.conf-apps.example.test,clinic.conf-apps.example.test",
         "organizationPack": "__PACK__",
+        "identityHostname": "clinic-id.conf-apps.example.test",
+        "identitySecret": "FIXTURE-clinic-identity-seed-not-a-secret",
+        "firstOfficerUsername": "clinic.officer",
+        "firstOfficerEmail": "officer@clinic.example.test",
+        "firstOfficerPassword": "FIXTURE-one-time-clinic",
     }
 
     def resolve(node):

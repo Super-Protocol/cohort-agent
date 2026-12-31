@@ -51,6 +51,20 @@ images:
     repository: ghcr.io/super-protocol/cohort-agent/dashboard
     tag: ""
     digest: ""
+  # The identity component's two images (ADR-010 item 1). The same bitnami
+  # Keycloak build `conversational-analyst-identity` runs (catalog chart 0.8.0,
+  # `sha256:5a480d09…`), and the bitnami PostgreSQL build `confidential-s3`
+  # runs — both already declared by digest in catalog listings, so neither is a
+  # new piece of third-party software on the stand. The repository names carry
+  # `docker.io/`, because the listing's allow-list matches the rendered string.
+  keycloak:
+    repository: docker.io/bitnamilegacy/keycloak
+    tag: 26.1.2-debian-12-r0
+    digest: ""
+  postgresql:
+    repository: docker.io/bitnamilegacy/postgresql
+    tag: 17.3.0-debian-12-r1
+    digest: ""
   pullPolicy: IfNotPresent
 
 # Until the GHCR packages go public with the repository (SUP-1260), a deployment
@@ -65,6 +79,10 @@ ports:
   node: 8081
   recordsMcp: 8082
   dashboard: 3000
+  # Keycloak and PostgreSQL. Each has a Service of its own; neither is reachable
+  # through the node's or the board's hostname.
+  identity: 8080
+  identityDatabase: 5432
 
 # The demo dashboard (SUP-1249, ADR-009): a read-only screen of this node's own
 # session, served for this organization.
@@ -125,6 +143,89 @@ resources:
   dashboard:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { cpu: 250m, memory: 512Mi }
+
+# The identity component (ADR-010 item 1): Keycloak and its PostgreSQL beside the
+# node, in every deployment of this chart. Not a switch, for the reason the board
+# is not one: a component that some deployments of a listing version run and
+# others do not gives that version two evidence digests (ADR-007 item 6).
+#
+# The identity hostname. It is in the issuer URL of every token the realm mints,
+# so it is immutable in the listing and required here: a render without it would
+# be a node told to trust an issuer nobody can reach. Like the other two
+# hostnames it reaches the containers only through the excluded public ConfigMap
+# and the identity Ingress's excluded host — and Keycloak's `KC_HOSTNAME` through
+# a Secret, so the Keycloak Pod spec carries no hostname at all.
+identityHostname: ""
+
+identity:
+  # The one per-deployment secret the identity component is keyed by. The
+  # listing declares it `generated` and `sensitive`, so the marketplace makes it
+  # once, seals it, and hands back the same value on every reconfigure (a blank
+  # sensitive field means "keep").
+  #
+  # Every credential below is derived from it — the realm administrator's
+  # password, PostgreSQL's two passwords, the `cohort-console` client secret and
+  # the dashboard's session key — rather than drawn with `randAlphaNum` at render
+  # time. A random draw would be a new password on every reconfigure, and
+  # PostgreSQL only reads its password when it initialises an empty volume: the
+  # second render would hand Keycloak a password the database on the
+  # PersistentVolumeClaim has never heard of. Derived, the passwords are stable
+  # for the life of the deployment and still never leave a Secret.
+  secretSeed: ""
+
+  # The first officer, created by the bootstrap Job and by nothing else. All
+  # three reach the Job as environment from a Secret — never from the rendered
+  # ConfigMap, which is attested and published (the analyst chart's 0.5.3
+  # lesson). The password is one-time: the account is created with
+  # `UPDATE_PASSWORD` and `CONFIGURE_TOTP` required, so the first sign-in replaces
+  # it and enrols the second factor before anything else.
+  firstOfficer:
+    username: ""
+    email: ""
+    password: ""
+
+  keycloak:
+    # `JAVA_OPTS_KC_HEAP`. The analyst chart's measured cap, carried over rather
+    # than re-measured: 768 MiB of heap under the 2Gi limit below, an 886 MiB peak
+    # with boot included, a ceiling 671 MiB clear of the limit (catalog
+    # `conversational-analyst-identity` 0.8.0, SUP-925). An absolute `-Xmx`, not a
+    # percentage, because a percentage resolves against the host on a kernel
+    # whose cgroup memory controller the JVM does not detect.
+    heap: "-Xms256m -Xmx768m"
+    # 2Gi is the analyst chart's figure, confirmed there against the capped
+    # ceiling; at 1Gi Keycloak was OOMKilled during the Quarkus augmentation that
+    # runs at boot (SUP-711). Requests equal limits: the space's LimitRange has
+    # `maxLimitRequestRatio: 1`.
+    resources:
+      requests: { cpu: 500m, memory: 2Gi }
+      limits: { cpu: 500m, memory: 2Gi }
+    # The init container that copies Keycloak's writable directories onto the
+    # emptyDir, so the root filesystem can stay read-only. It runs before the
+    # server and costs nothing at steady state; it still needs a request equal to
+    # its limit to be admitted.
+    initResources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 100m, memory: 128Mi }
+
+  postgresql:
+    # The size of the identity database's PersistentVolumeClaim. A realm of a
+    # few dozen users and their sessions is megabytes; 1Gi is the floor most
+    # provisioners round to anyway.
+    storage: 1Gi
+    # Empty is the cluster's default StorageClass. On a Swarm cloud that is the
+    # VM's own state disk (ADR-010 Context fact 3), so the volume survives a Pod
+    # restart and a redeploy and does not survive the VM booting.
+    storageClassName: ""
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: 250m, memory: 512Mi }
+
+  bootstrap:
+    # `kcadm.sh` is a JVM too; 256Mi is what the analyst chart's bootstrap Job
+    # runs in.
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: 100m, memory: 256Mi }
 
 # The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
 # published, not kept, and a node that restarts starts a new session anyway.

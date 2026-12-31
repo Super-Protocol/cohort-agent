@@ -9,3 +9,14 @@ images:
     tag: main-4c8bbaa8a868
   recordsMcp:
     tag: main-4c8bbaa8a868
+  # Keycloak and PostgreSQL keep the chart's default tags.
+# The identity component (ADR-010 item 1), fixed on: its hostname, the seed every
+# identity credential is derived from, and the first officer. The last two are
+# Secret contents and may differ between organizations freely.
+identityHostname: dev-id.conf-apps.example.test
+identity:
+  secretSeed: FIXTURE-dev-identity-seed-not-a-secret
+  firstOfficer:
+    username: dev.officer
+    email: officer@dev.example.test
+    password: FIXTURE-one-time-dev

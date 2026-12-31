@@ -31,6 +31,16 @@ say `FIXTURE` out loud, because nothing here verifies a signature — the chart
 only has to carry those bytes to the right file. The pack that a node actually
 accepts is built by `tools/make-pack.mjs` and signed by a privacy officer.
 
+Since chart 0.2.0 the invariants also cover the identity component (ADR-010
+item 1): the identity hostname appears only in the excluded ConfigMap and the
+identity Ingress's excluded host; the realm document and the bootstrap script
+are byte-identical across every golden case; Keycloak and PostgreSQL are pinned
+by digest and keep the analyst chart's heap cap, probes and CVE mitigation; and a
+render without an identity hostname, a seed or a first officer is refused.
+`identity.py` checks that every credential the chart derives or is given is in a
+Secret and nowhere else, and that every Secret reaches its container whole —
+`envFrom` or a volume, never `secretKeyRef` or `items`.
+
 `documents.py` filters a multi-document render by `kind`. It parses no YAML on
 purpose: this job installs Helm and nothing else, and splitting on the document
 separator is all the text checks need.

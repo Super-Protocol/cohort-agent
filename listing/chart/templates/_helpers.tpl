@@ -85,3 +85,96 @@ capabilities:
   drop:
     - ALL
 {{- end -}}
+
+{{/*
+The identity component (ADR-010 item 1). Its objects are named from the same
+release, with an `-identity` suffix, and its Pods carry `app.kubernetes.io/name`
+values of their own — `cohort-identity` and `cohort-identity-db` — so that the
+node's Deployment and Service, which select on `cohort-agent.selectorLabels`,
+can never pick a Keycloak or PostgreSQL Pod up as one of theirs.
+*/}}
+{{- define "cohort-agent.identityName" -}}
+{{- printf "%s-identity" (include "cohort-agent.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "cohort-agent.identityDatabaseName" -}}
+{{- printf "%s-identity-db" (include "cohort-agent.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "cohort-agent.identitySelectorLabels" -}}
+app.kubernetes.io/name: cohort-identity
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "cohort-agent.identityDatabaseSelectorLabels" -}}
+app.kubernetes.io/name: cohort-identity-db
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "cohort-agent.identityLabels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/part-of: {{ include "cohort-agent.name" . }}
+app.kubernetes.io/component: identity
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{/*
+The realm every token is issued in. A constant: the realm JSON names it, the
+issuer URL ends in it, and a per-deployment realm name would be a per-deployment
+ConfigMap.
+*/}}
+{{- define "cohort-agent.realm" -}}cohort{{- end -}}
+
+{{/*
+The OIDC client the dashboard signs people in with, and therefore the audience
+the node requires in every access token it accepts. A constant for the same
+reason as the realm.
+*/}}
+{{- define "cohort-agent.oidcClientId" -}}cohort-console{{- end -}}
+
+{{/*
+The public issuer URL, which is what `iss` says in every token: Keycloak's
+`KC_HOSTNAME` is the identity hostname with no path, so the realm lives under
+`/realms/<realm>` on it.
+*/}}
+{{- define "cohort-agent.oidcIssuer" -}}
+{{- printf "https://%s/realms/%s" (required "identityHostname is required: every deployment ships its identity provider, and the issuer URL every token names is on that hostname" .Values.identityHostname) (include "cohort-agent.realm" .) -}}
+{{- end -}}
+
+{{/*
+Where the JWKS is fetched from inside the namespace: Keycloak's Service, plain
+HTTP, no hostname. The keys are the same keys the public issuer serves; the node
+checks `iss` against the public URL above and the signature against these.
+*/}}
+{{- define "cohort-agent.oidcJwksUrl" -}}
+{{- printf "http://%s:%v/realms/%s/protocol/openid-connect/certs" (include "cohort-agent.identityName" .) .Values.ports.identity (include "cohort-agent.realm" .) -}}
+{{- end -}}
+
+{{/*
+A credential derived from `identity.secretSeed`: SHA-256 over the seed and a
+label, hex. Only ever rendered into a Secret. See `values.yaml` for why these are
+derived rather than drawn at random.
+*/}}
+{{- define "cohort-agent.identityCredential" -}}
+{{- $seed := required "identity.secretSeed is required: the identity component's passwords are derived from it (the listing generates it)" .context.Values.identity.secretSeed -}}
+{{- if lt (len $seed) 16 -}}
+{{- fail "identity.secretSeed must be at least 16 characters: every identity credential is derived from it" -}}
+{{- end -}}
+{{- printf "cohort-identity/%s/%s" .label $seed | sha256sum -}}
+{{- end -}}
+
+{{/*
+The security context of the identity component's containers. The bitnami images
+run as 1001 and keep their writable state on emptyDirs and the database volume,
+so the root filesystem stays read-only here as it does for the node.
+*/}}
+{{- define "cohort-agent.identitySecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+runAsUser: 1001
+capabilities:
+  drop:
+    - ALL
+{{- end -}}

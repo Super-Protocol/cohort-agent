@@ -26,8 +26,11 @@ metadata:
     approves, its policy set, its dataset and its model endpoint — arrives as one document signed
     by its privacy officer, and nothing in this form is a question about any of it. The node
     refuses to start on a pack signed by somebody else or edited after signing; there is no
-    degraded mode.
-  version: "0.1.8"
+    degraded mode. Every deployment also runs its own identity provider beside the node — Keycloak
+    with a realm of three roles, viewer, operator and officer, and a second factor required of
+    every officer — on a hostname of its own; an organization with an identity provider of its
+    own brokers it through that Keycloak.
+  version: "0.2.0"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -63,6 +66,29 @@ ui:
           widget: hostname
         - parameterId: dashboardHostname
           widget: hostname
+        - parameterId: identityHostname
+          widget: hostname
+
+    # The identity provider every deployment runs beside the node (ADR-010
+    # item 1). Its first officer is the one account the deployment creates;
+    # everybody else is added by that officer, in Keycloak, afterwards.
+    - id: signIn
+      title: Sign-in
+      description: >-
+        The first officer of this organization's console: the one account this deployment creates.
+        The password is used once — the first sign-in replaces it and enrols an authenticator app
+        before anything else, because an officer may change the boundary and that is not a
+        decision a password alone should be able to make. Everybody else is added by the officer,
+        in the identity provider's own console, afterwards.
+      fields:
+        - parameterId: firstOfficerUsername
+          widget: text
+        - parameterId: firstOfficerEmail
+          widget: text
+        - parameterId: firstOfficerPassword
+          widget: password
+        - parameterId: identitySecret
+          widget: password
 
     - id: organization
       title: Organization
@@ -114,6 +140,68 @@ parameters:
     validation:
       pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
 
+  - id: identityHostname
+    type: string
+    title: Identity hostname
+    description: >-
+      Where this organization's identity provider answers: the sign-in pages, and the issuer every
+      token the console is given names. Its own host, like the board's. Immutable, because the
+      issuer URL is in every token and in every authorization a receipt records; a rename would
+      leave the node trusting an issuer that no longer exists.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: firstOfficerUsername
+    type: string
+    title: First officer — username
+    description: >-
+      The username the first officer signs in with. Lowercase letters, digits, dots, hyphens and
+      underscores. Used once, to create the account; changing it later does not rename anybody.
+    required: true
+    sensitive: true
+    validation:
+      pattern: "^[a-z0-9][a-z0-9._-]{1,62}$"
+
+  - id: firstOfficerEmail
+    type: string
+    title: First officer — e-mail
+    description: >-
+      The first officer's e-mail address, kept in the identity provider and nowhere else: it is not
+      in the tokens the node receives and not in any receipt, because receipt bundles are
+      published.
+    required: true
+    sensitive: true
+    validation:
+      pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+
+  - id: firstOfficerPassword
+    type: string
+    title: First officer — one-time password
+    description: >-
+      Used for the first sign-in only, which replaces it and enrols the second factor. Give it to
+      the officer over a channel of their choosing; it stops working the moment they sign in.
+    required: true
+    sensitive: true
+    validation:
+      minLength: 12
+
+  - id: identitySecret
+    type: string
+    title: Identity credential seed
+    description: >-
+      Every credential inside the identity component — the identity provider's administrator, its
+      database and the console's client secret — is derived from this. Leave it blank and one is
+      generated; it is never shown and never needed by a person. It cannot be changed afterwards,
+      because the database keeps the password it was first given.
+    required: true
+    sensitive: true
+    generated: true
+    immutable: true
+    validation:
+      minLength: 16
+
   - id: organizationPack
     type: string
     title: Organization pack
@@ -155,23 +243,35 @@ parameters:
 resources:
   # The cluster space is created with this quota and it has to cover every
   # container's limit at once, or the heaviest pod is evicted and the hostname
-  # reads as a broken application. One Pod, four containers: gate 250m/512Mi,
-  # node 500m/1Gi, records-mcp 100m/256Mi, dashboard 250m/512Mi — 1100m and
-  # 2304Mi, with the rest of each figure as headroom for the sidecars the cloud
-  # adds and the receipts emptyDir.
+  # reads as a broken application. Three Pods and a Job:
   #
-  # `maxPod` is deliberately not declared. It exists so a cloud does not have to
-  # find one node as large as the whole quota for an application that spreads
-  # over several pods; this one has exactly one pod, so `min` already is the
-  # heaviest pod and the fallback is the right answer rather than a missing one.
+  #   node Pod       gate 250m/512Mi, node 500m/1Gi, records-mcp 100m/256Mi,
+  #                  dashboard 250m/512Mi                       1100m / 2304Mi
+  #   identity       Keycloak 500m/2Gi (the analyst chart's measured figure,
+  #                  heap capped at 768 MiB; its init container
+  #                  runs before it and does not add)            500m / 2048Mi
+  #   identity-db    PostgreSQL 250m/512Mi                       250m /  512Mi
+  #   bootstrap Job  100m/256Mi, running beside the rest at
+  #                  every (re)deploy                            100m /  256Mi
+  #                                                             1950m / 5120Mi
+  #
+  # 3 CPU and 6Gi leave about the same headroom 0.1.8 left over its one Pod, for
+  # the sidecars the cloud adds. Storage: the identity database's 1Gi claim is
+  # the one `requests.storage` the namespace quota counts; 4Gi leaves room for
+  # the node's own state claim ADR-010 item 5 adds in stage 2 without a new
+  # quota.
+  #
+  # `maxPod` is still not declared: the heaviest Pod is the node's (1100m /
+  # 2304Mi), every cloud node has many times that, and a quota of 3 CPU / 6Gi as
+  # the fallback per-Pod bound places nothing a real node cannot hold.
   min:
-    cpu: "2"
-    memory: "3Gi"
-    storage: "2Gi"
-  recommended:
-    cpu: "2"
-    memory: "4Gi"
+    cpu: "3"
+    memory: "6Gi"
     storage: "4Gi"
+  recommended:
+    cpu: "4"
+    memory: "8Gi"
+    storage: "8Gi"
 
 components:
   # ---------------------------------------------------------------------------
@@ -186,7 +286,7 @@ components:
       type: helm
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
-      version: "0.1.1"
+      version: "0.2.0"
     # Built from `main` at a262f388fb3b72e8aabcf12041cd626c34942a16 by the Images
     # workflow, run 52755148111, and copied from the digest table that run
     # printed (ADR-007 item 4) rather than read back from a local pull — a
@@ -257,11 +357,32 @@ components:
         digest: sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
         digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
+      # The identity component (ADR-010 item 1): the same bitnami Keycloak 26
+      # build the catalog's `conversational-analyst-identity` 0.8.0 declares,
+      # and the same bitnami PostgreSQL 17 build `confidential-s3` declares —
+      # both index digests already running on the stand, so neither is
+      # third-party software new to it. Keycloak's image also runs the realm
+      # bootstrap Job, which is why there is no third.
+      - name: docker.io/bitnamilegacy/keycloak
+        digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+      - name: docker.io/bitnamilegacy/postgresql
+        digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e
     deployment:
       values:
         base:
           hostname: "{{ params.hostname }}"
           organizationPack: "{{ params.organizationPack }}"
+          # The identity component (ADR-010 item 1). The hostname reaches the
+          # containers through the excluded ConfigMap and the identity Ingress's
+          # excluded host; the seed and the first officer reach a Secret and
+          # nothing else.
+          identityHostname: "{{ params.identityHostname }}"
+          identity:
+            secretSeed: "{{ params.identitySecret }}"
+            firstOfficer:
+              username: "{{ params.firstOfficerUsername }}"
+              email: "{{ params.firstOfficerEmail }}"
+              password: "{{ params.firstOfficerPassword }}"
           # The session every node of one cohort files its receipts under, and the
           # key `verify --from <hostnames>` merges their parts by (ADR-006 item 5).
           #
@@ -325,6 +446,12 @@ components:
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
               digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
+            keycloak:
+              repository: docker.io/bitnamilegacy/keycloak
+              digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+            postgresql:
+              repository: docker.io/bitnamilegacy/postgresql
+              digest: sha256:51db17ce1aa19e1b4ba65bf4ff45f0afcde6b59e44623d0005142703b91f4a1e
 
 outputs:
   - id: identityDocument
@@ -346,6 +473,21 @@ outputs:
     title: Board
     type: url
     value: "https://{{ params.dashboardHostname }}"
+
+  - id: signIn
+    title: Sign-in
+    type: url
+    value: "https://{{ params.identityHostname }}/realms/cohort/account"
+
+  - id: identityAdmin
+    title: People and identity provider (officers)
+    type: url
+    value: "https://{{ params.identityHostname }}/admin/cohort/console/"
+
+  - id: oidcIssuer
+    title: OIDC issuer
+    type: string
+    value: "https://{{ params.identityHostname }}/realms/cohort"
 
   - id: peerSetup
     title: Give this node to a peer
@@ -392,7 +534,15 @@ evidence:
   # it (SUP-108) — and a prerelease label rather than a patch bump because the
   # recorded session and the public catalog have to ship ONE version. The render
   # is identical: same chart 0.1.1, same four image digests, same values.
-  expectedDigest: "b552a2eaade31954b4c4424dbedbd816de50a4b7d1b9662bcd72b16c3f72efa6"
+  #
+  # **Not declared on 0.2.0, and not by omission.** This version renders three
+  # more workloads, two more Services, an Ingress, a PersistentVolumeClaim and the
+  # bootstrap ConfigMap that the number above was not taken over, so it is not
+  # this version's number; and the number may only come from two real
+  # deployments, never from a render (marketplace trap 7). It is measured and
+  # declared when the listing is re-pinned for the redeploy (SUP-1384). Until
+  # then a deployment of this version shows no expected digest rather than a
+  # wrong one.
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
@@ -419,11 +569,16 @@ evidence:
       fields:
         - "/spec/rules/0/host"
         - "/spec/rules/1/host"
-    # The one place outside the Ingress where a per-organization value reaches a
-    # manifest: the containers read the hostname, the board's peers and the card
-    # order from here rather than from their own env, so that there is one
+    # The one place outside the Ingresses where a per-organization value reaches
+    # a manifest: the containers read the hostnames, the OIDC issuer, the board's
+    # peers and the card order from here rather than from their own env, so that there is one
     # pointer to exclude instead of an index per container that moves the next
     # time an entry is added.
+    # The identity hostname, on the identity component's own Ingress (ADR-010
+    # item 1), so its pointer is rule 0 whatever the node's Ingress carries.
+    - match: { kind: Ingress, name: cohort-agent-cohort-agent-identity }
+      fields:
+        - "/spec/rules/0/host"
     - match: { kind: ConfigMap, name: cohort-agent-cohort-agent-public }
       fields:
         - "/data"

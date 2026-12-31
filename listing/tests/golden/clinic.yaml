@@ -1,11 +1,97 @@
 ---
+# Source: cohort-agent/templates/identity-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-cohort-agent-identity-env
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  # The public URL, no path: the issuer every token names is this plus
+  # `/realms/cohort`. In a Secret rather than in the Pod spec because it is the
+  # identity hostname, and a hostname in the spec is a per-deployment digest — the
+  # analyst chart moved its own `KC_HOSTNAME` out of the spec for exactly this
+  # (`conversational-analyst-identity`, `templates/keycloak-env.yaml`).
+  KC_HOSTNAME: "https://clinic-id.conf-apps.example.test"
+  KC_BOOTSTRAP_ADMIN_PASSWORD: "b9642e39f28d77bf28db6044473a2919952a986b948d11b92d07fa0ffc55f072"
+  KEYCLOAK_DATABASE_PASSWORD: "b672d2b106cc09fd4df1be30f976c6f1c38b2176e8b902ebfc79e3f7b0922f8d"
+---
+# Source: cohort-agent/templates/identity-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-cohort-agent-identity-db
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  # Read by the image only when it initialises an empty data directory, which is
+  # why they are derived and not drawn at random (`values.yaml`).
+  POSTGRESQL_PASSWORD: "b672d2b106cc09fd4df1be30f976c6f1c38b2176e8b902ebfc79e3f7b0922f8d"
+  POSTGRESQL_POSTGRES_PASSWORD: "785b6a8766e7b80bd4b753d332b4b68400fab2db3c595184520c7f87fc6e3359"
+---
+# Source: cohort-agent/templates/identity-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-cohort-agent-identity-bootstrap
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  KC_ADMIN_PASSWORD: "b9642e39f28d77bf28db6044473a2919952a986b948d11b92d07fa0ffc55f072"
+  CLIENT_SECRET: "ea21a89b29ee98f23180197d2347222b62d09e4d351cabb5dc376570dbca424f"
+  # The only redirect URI the client accepts. Empty when the board is off, which
+  # leaves a realm nobody can sign in to through the console — the listing fixes
+  # the board on, so a deployment never sees that.
+  BOARD_URL: ""
+  OFFICER_USERNAME: "clinic.officer"
+  OFFICER_EMAIL: "officer@clinic.example.test"
+  OFFICER_PASSWORD: "FIXTURE-one-time-clinic"
+---
+# Source: cohort-agent/templates/identity-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-cohort-agent-oidc
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  # Mounted whole into the dashboard at /etc/cohort/oidc. The issuer and the
+  # audience are not here: they are public, and they reach the containers through
+  # the excluded ConfigMap beside the hostnames.
+  client-id: "cohort-console"
+  client-secret: "ea21a89b29ee98f23180197d2347222b62d09e4d351cabb5dc376570dbca424f"
+  # 32 bytes, hex: the key the dashboard encrypts its server-side session cookie
+  # with (ADR-010 item 1). Stable across a reconfigure, so a redeploy does not
+  # sign everybody out.
+  session-key: "d3c17e1a2315e7149b7fc17637314b0677e03de7d67b3cc3ea0b1ba831061baf"
+---
 # Source: cohort-agent/templates/secret-organization.yaml
 apiVersion: v1
 kind: Secret
 metadata:
   name: cohort-cohort-agent-pack
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -25,7 +111,7 @@ kind: Secret
 metadata:
   name: cohort-cohort-agent-policies
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -44,7 +130,7 @@ kind: Secret
 metadata:
   name: cohort-cohort-agent-pull
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -59,7 +145,7 @@ kind: ConfigMap
 metadata:
   name: cohort-cohort-agent-public
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -71,6 +157,101 @@ metadata:
     swarm.io/exclude-evidence-fields: "/data"
 data:
   hostname: "clinic.conf-apps.example.test"
+  identityHostname: "clinic-id.conf-apps.example.test"
+  oidcIssuer: "https://clinic-id.conf-apps.example.test/realms/cohort"
+  oidcAudience: "cohort-console"
+---
+# Source: cohort-agent/templates/identity-bootstrap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cohort-cohort-agent-identity-bootstrap
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+data:
+  realm.json: "{\n  \"realm\": \"cohort\",\n  \"displayName\": \"Cohort Agent\",\n  \"enabled\": true,\n  \"sslRequired\": \"external\",\n  \"registrationAllowed\": false,\n  \"resetPasswordAllowed\": false,\n  \"rememberMe\": false,\n  \"editUsernameAllowed\": false,\n  \"loginWithEmailAllowed\": true,\n  \"duplicateEmailsAllowed\": false,\n  \"bruteForceProtected\": true,\n  \"permanentLockout\": false,\n  \"failureFactor\": 5,\n  \"waitIncrementSeconds\": 60,\n  \"maxFailureWaitSeconds\": 900,\n  \"maxDeltaTimeSeconds\": 43200,\n  \"accessTokenLifespan\": 300,\n  \"ssoSessionIdleTimeout\": 1800,\n  \"ssoSessionMaxLifespan\": 36000,\n  \"revokeRefreshToken\": true,\n  \"refreshTokenMaxReuse\": 0,\n  \"otpPolicyType\": \"totp\",\n  \"otpPolicyAlgorithm\": \"HmacSHA1\",\n  \"otpPolicyDigits\": 6,\n  \"otpPolicyPeriod\": 30,\n  \"otpPolicyLookAheadWindow\": 1,\n  \"roles\": {\n    \"realm\": [\n      {\n        \"name\": \"viewer\",\n        \"description\": \"Reads every screen of the console. Changes nothing.\"\n      },\n      {\n        \"name\": \"operator\",\n        \"description\": \"Everything a viewer may do, and runs sessions, binds data sources and edits the agent settings that are not trust.\",\n        \"composite\": true,\n        \"composites\": {\n          \"realm\": [\n            \"viewer\"\n          ]\n        }\n      },\n      {\n        \"name\": \"officer\",\n        \"description\": \"Everything an operator may do, and changes the boundary, the peers and their approved versions, the model endpoint's trust, the organization's settings and its key. Signs in with a second factor.\",\n        \"composite\": true,\n        \"composites\": {\n          \"realm\": [\n            \"operator\"\n          ]\n        }\n      }\n    ]\n  },\n  \"clients\": [\n    {\n      \"clientId\": \"cohort-console\",\n      \"name\": \"Cohort Agent console\",\n      \"description\": \"The organization's console. Authorization Code with PKCE; the dashboard holds the session server-side and the browser never sees a token.\",\n      \"enabled\": true,\n      \"protocol\": \"openid-connect\",\n      \"publicClient\": false,\n      \"clientAuthenticatorType\": \"client-secret\",\n      \"standardFlowEnabled\": true,\n      \"implicitFlowEnabled\": false,\n      \"directAccessGrantsEnabled\": false,\n      \"serviceAccountsEnabled\": false,\n      \"frontchannelLogout\": true,\n      \"fullScopeAllowed\": false,\n      \"consentRequired\": false,\n      \"redirectUris\": [],\n      \"webOrigins\": [],\n      \"attributes\": {\n        \"pkce.code.challenge.method\": \"S256\",\n        \"use.refresh.tokens\": \"true\",\n        \"backchannel.logout.session.required\": \"true\"\n      },\n      \"defaultClientScopes\": [\n        \"acr\",\n        \"basic\",\n        \"roles\"\n      ],\n      \"optionalClientScopes\": [],\n      \"protocolMappers\": [\n        {\n          \"name\": \"audience cohort-console\",\n          \"protocol\": \"openid-connect\",\n          \"protocolMapper\": \"oidc-audience-mapper\",\n          \"consentRequired\": false,\n          \"config\": {\n            \"included.client.audience\": \"cohort-console\",\n            \"access.token.claim\": \"true\",\n            \"id.token.claim\": \"false\",\n            \"introspection.token.claim\": \"true\"\n          }\n        },\n        {\n          \"name\": \"username\",\n          \"protocol\": \"openid-connect\",\n          \"protocolMapper\": \"oidc-usermodel-attribute-mapper\",\n          \"consentRequired\": false,\n          \"config\": {\n            \"user.attribute\": \"username\",\n            \"claim.name\": \"preferred_username\",\n            \"jsonType.label\": \"String\",\n            \"access.token.claim\": \"true\",\n            \"id.token.claim\": \"true\",\n            \"userinfo.token.claim\": \"true\",\n            \"introspection.token.claim\": \"true\"\n          }\n        },\n        {\n          \"name\": \"email, ID token only\",\n          \"protocol\": \"openid-connect\",\n          \"protocolMapper\": \"oidc-usermodel-attribute-mapper\",\n          \"consentRequired\": false,\n          \"config\": {\n            \"user.attribute\": \"email\",\n            \"claim.name\": \"email\",\n            \"jsonType.label\": \"String\",\n            \"access.token.claim\": \"false\",\n            \"id.token.claim\": \"true\",\n            \"userinfo.token.claim\": \"true\",\n            \"introspection.token.claim\": \"false\"\n          }\n        },\n        {\n          \"name\": \"full name, ID token only\",\n          \"protocol\": \"openid-connect\",\n          \"protocolMapper\": \"oidc-full-name-mapper\",\n          \"consentRequired\": false,\n          \"config\": {\n            \"access.token.claim\": \"false\",\n            \"id.token.claim\": \"true\",\n            \"userinfo.token.claim\": \"true\",\n            \"introspection.token.claim\": \"false\"\n          }\n        }\n      ]\n    }\n  ],\n  \"scopeMappings\": [\n    {\n      \"client\": \"cohort-console\",\n      \"roles\": [\n        \"viewer\",\n        \"operator\",\n        \"officer\"\n      ]\n    }\n  ]\n}\n"
+  bootstrap.sh: "#!/bin/bash\n# Realm `cohort` (ADR-010 item 1), applied to a live Keycloak over its admin API.\n#\n# Identical in every deployment of this chart version and attested in full:\n# every per-deployment value — the administrator's password, the client secret,\n# the board URL and the first officer — arrives as environment from the\n# bootstrap Secret. Nothing here is a credential.\n#\n# Idempotent. Each step is \"make it so unless it already is\", so a re-run on a\n# bootstrapped realm changes nothing, and a run on a database the VM's reboot\n# wiped (ADR-010 item 5) brings back the realm, its roles, its client, its\n# browser flow and the first officer — not the people the officer added since.\n#\n# curl, not kcadm.sh: each kcadm call starts a JVM, which at this Job's 100m of\n# CPU is seconds per call. The image has no jq, so ids are read out of the JSON\n# by splitting it on `{` and taking the `id` off the object that matches — the\n# analyst chart's technique, for the same reason.\nset -u\n\nSRV=\"${KEYCLOAK_URL:?KEYCLOAK_URL is not set}\"\nREALM=cohort\nCLIENT_ID=cohort-console\nFLOW=cohort-browser\nOTP_SUBFLOW=\"$FLOW Browser - Conditional OTP\"\n\nfor v in KC_ADMIN_PASSWORD CLIENT_SECRET OFFICER_USERNAME OFFICER_EMAIL OFFICER_PASSWORD; do\n  if [ -z \"${!v:-}\" ]; then echo \"$v is empty — the bootstrap Secret is incomplete\"; exit 1; fi\ndone\n\nurlencode() { local s=\"$1\"; s=\"${s// /%20}\"; printf '%s' \"$s\"; }\n\necho \"== waiting for keycloak ==\"\nfor _ in $(seq 1 120); do\n  curl -sf -o /dev/null \"$SRV/realms/master\" && break\n  sleep 5\ndone\ncurl -sf -o /dev/null \"$SRV/realms/master\" || { echo \"keycloak did not answer in ten minutes\"; exit 1; }\n\n# A fresh token for every call: the master realm's admin tokens live 60 s and a\n# slow run outlives one.\ntoken() {\n  curl -s -X POST \"$SRV/realms/master/protocol/openid-connect/token\" \\\n    -d grant_type=password -d client_id=admin-cli -d username=admin \\\n    --data-urlencode password=\"$KC_ADMIN_PASSWORD\" \\\n    | sed -n 's/.*\"access_token\":\"\\([^\"]*\\)\".*/\\1/p'\n}\napi() {\n  local t\n  t=$(token)\n  if [ -z \"$t\" ]; then echo \"could not sign in to the master realm as admin\" >&2; return 1; fi\n  curl -s -H \"Authorization: Bearer $t\" -H \"Content-Type: application/json\" \"$@\"\n}\n# The `id` of the first object in a JSON body whose text matches $1.\nid_where() { tr '{' '\\n' | grep -F -- \"$1\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p' | head -1; }\n\n[ -n \"$(token)\" ] || { echo \"could not sign in to the master realm as admin\"; exit 1; }\nA=\"$SRV/admin/realms\"\n\necho \"== realm $REALM ==\"\nCODE=$(api -o /dev/null -w '%{http_code}' \"$A/$REALM\")\nif [ \"$CODE\" = \"404\" ]; then\n  CODE=$(api -X POST \"$A\" --data-binary @/bootstrap/realm.json -o /tmp/realm.out -w '%{http_code}')\n  echo \"  create: $CODE\"\n  if [ \"$CODE\" != \"201\" ] && [ \"$CODE\" != \"409\" ]; then cat /tmp/realm.out; echo; exit 1; fi\nelif [ \"$CODE\" = \"200\" ]; then\n  echo \"  exists\"\n  # Roles and the client from the same document, each skipped if present: what\n  # this version declares exists after every run, and nothing an officer changed\n  # is overwritten.\n  CODE=$(api -X POST \"$A/$REALM/partialImport\" -o /tmp/partial.out -w '%{http_code}' \\\n    --data-binary \"$(sed 's/^{/{\"ifResourceExists\":\"SKIP\",/' /bootstrap/realm.json)\")\n  echo \"  partial import (skip existing): $CODE\"\n  [ \"$CODE\" = \"200\" ] || { cat /tmp/partial.out; echo; exit 1; }\nelse\n  echo \"  unexpected answer $CODE reading the realm\"; exit 1\nfi\n\necho \"== client $CLIENT_ID ==\"\nCID=$(api \"$A/$REALM/clients?clientId=$CLIENT_ID\" | id_where \"\\\"clientId\\\":\\\"$CLIENT_ID\\\"\")\n[ -n \"$CID\" ] || { echo \"  the client is missing after the import\"; exit 1; }\n# The per-deployment half of the client: its secret, and the board as its only\n# redirect URI, web origin and post-logout redirect. Set on every run, because\n# the realm document cannot carry them.\nif [ -n \"${BOARD_URL:-}\" ]; then\n  BODY=$(printf '{\"secret\":\"%s\",\"rootUrl\":\"%s\",\"baseUrl\":\"%s\",\"redirectUris\":[\"%s/*\"],\"webOrigins\":[\"%s\"],\"attributes\":{\"post.logout.redirect.uris\":\"%s/*\",\"pkce.code.challenge.method\":\"S256\"}}' \\\n    \"$CLIENT_SECRET\" \"$BOARD_URL\" \"$BOARD_URL\" \"$BOARD_URL\" \"$BOARD_URL\" \"$BOARD_URL\")\nelse\n  BODY=$(printf '{\"secret\":\"%s\",\"redirectUris\":[],\"webOrigins\":[]}' \"$CLIENT_SECRET\")\nfi\nCODE=$(api -X PUT \"$A/$REALM/clients/$CID\" -d \"$BODY\" -o /tmp/client.out -w '%{http_code}')\necho \"  secret and redirect URIs: $CODE\"\n[ \"$CODE\" = \"204\" ] || { cat /tmp/client.out; echo; exit 1; }\n\necho \"== browser flow: a second factor for every officer ==\"\n# The built-in browser flow, copied, with its conditional OTP subflow's condition\n# changed from \"the user has configured OTP\" to \"the user holds `officer`\". An\n# officer without OTP is then sent to enrol it before the sign-in completes; an\n# operator or a viewer is not asked. Built once: an officer who later changes\n# the flow in the admin console keeps the change.\nFLOWS=$(api \"$A/$REALM/authentication/flows\")\nif ! printf '%s' \"$FLOWS\" | grep -qF \"\\\"alias\\\":\\\"$FLOW\\\"\"; then\n  CODE=$(api -X POST \"$A/$REALM/authentication/flows/browser/copy\" -d \"{\\\"newName\\\":\\\"$FLOW\\\"}\" -o /tmp/flow.out -w '%{http_code}')\n  echo \"  copy of browser: $CODE\"\n  [ \"$CODE\" = \"201\" ] || { cat /tmp/flow.out; echo; exit 1; }\n  EXECS=$(api \"$A/$REALM/authentication/flows/$FLOW/executions\")\n  CONFIGURED=$(printf '%s' \"$EXECS\" | id_where '\"providerId\":\"conditional-user-configured\"')\n  [ -n \"$CONFIGURED\" ] || { echo \"  the copied flow has no conditional-user-configured step: $EXECS\"; exit 1; }\n  CODE=$(api -X DELETE \"$A/$REALM/authentication/executions/$CONFIGURED\" -o /dev/null -w '%{http_code}')\n  echo \"  drop 'user configured' condition: $CODE\"\n  CODE=$(api -X POST \"$A/$REALM/authentication/flows/$(urlencode \"$OTP_SUBFLOW\")/executions/execution\" \\\n    -d '{\"provider\":\"conditional-user-role\"}' -o /tmp/exec.out -w '%{http_code}')\n  echo \"  add 'user role' condition: $CODE\"\n  [ \"$CODE\" = \"201\" ] || { cat /tmp/exec.out; echo; exit 1; }\n  EXECS=$(api \"$A/$REALM/authentication/flows/$FLOW/executions\")\n  ROLE_EXEC=$(printf '%s' \"$EXECS\" | id_where '\"providerId\":\"conditional-user-role\"')\n  [ -n \"$ROLE_EXEC\" ] || { echo \"  the role condition was not added: $EXECS\"; exit 1; }\n  CODE=$(api -X PUT \"$A/$REALM/authentication/flows/$(urlencode \"$OTP_SUBFLOW\")/executions\" \\\n    -d \"{\\\"id\\\":\\\"$ROLE_EXEC\\\",\\\"requirement\\\":\\\"REQUIRED\\\"}\" -o /dev/null -w '%{http_code}')\n  echo \"  condition required: $CODE\"\n  # Ahead of the OTP form, so the subflow reads in the order it is decided.\n  api -X POST \"$A/$REALM/authentication/executions/$ROLE_EXEC/raise-priority\" -o /dev/null\n  CODE=$(api -X POST \"$A/$REALM/authentication/executions/$ROLE_EXEC/config\" \\\n    -d '{\"alias\":\"cohort-officer-role\",\"config\":{\"condUserRole\":\"officer\",\"negate\":\"false\"}}' \\\n    -o /tmp/cfg.out -w '%{http_code}')\n  echo \"  condition: role officer: $CODE\"\n  [ \"$CODE\" = \"201\" ] || { cat /tmp/cfg.out; echo; exit 1; }\n  CODE=$(api -X PUT \"$A/$REALM\" -d \"{\\\"browserFlow\\\":\\\"$FLOW\\\"}\" -o /dev/null -w '%{http_code}')\n  echo \"  bound as the realm's browser flow: $CODE\"\n  [ \"$CODE\" = \"204\" ] || exit 1\nelse\n  echo \"  exists\"\nfi\n\necho \"== first officer ==\"\nOFFICER_ID=$(api \"$A/$REALM/users?username=$OFFICER_USERNAME&exact=true\" | id_where \"\\\"username\\\":\\\"$OFFICER_USERNAME\\\"\")\nif [ -z \"$OFFICER_ID\" ]; then\n  # Created with both required actions: the one-time password is replaced and\n  # the second factor enrolled at the first sign-in, before anything else.\n  BODY=$(printf '{\"username\":\"%s\",\"email\":\"%s\",\"emailVerified\":true,\"enabled\":true,\"requiredActions\":[\"UPDATE_PASSWORD\",\"CONFIGURE_TOTP\"],\"credentials\":[{\"type\":\"password\",\"value\":\"%s\",\"temporary\":true}]}' \\\n    \"$OFFICER_USERNAME\" \"$OFFICER_EMAIL\" \"$(printf '%s' \"$OFFICER_PASSWORD\" | sed 's/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g')\")\n  CODE=$(api -X POST \"$A/$REALM/users\" -d \"$BODY\" -o /tmp/user.out -w '%{http_code}')\n  echo \"  create: $CODE\"\n  [ \"$CODE\" = \"201\" ] || { cat /tmp/user.out; echo; exit 1; }\n  OFFICER_ID=$(api \"$A/$REALM/users?username=$OFFICER_USERNAME&exact=true\" | id_where \"\\\"username\\\":\\\"$OFFICER_USERNAME\\\"\")\n  [ -n \"$OFFICER_ID\" ] || { echo \"  could not resolve the officer's id\"; exit 1; }\n\n  ROLE=$(api \"$A/$REALM/roles/officer\")\n  CODE=$(api -X POST \"$A/$REALM/users/$OFFICER_ID/role-mappings/realm\" -d \"[$ROLE]\" -o /dev/null -w '%{http_code}')\n  echo \"  realm role officer: $CODE\"\n  [ \"$CODE\" = \"204\" ] || exit 1\n\n  # And the realm's own administration: the officer is the one who adds the\n  # organization's people and brokers its identity provider, in Keycloak's admin\n  # console (ADR-010 item 1). Scoped to realm `cohort`; the master realm stays\n  # the bootstrap administrator's, whose password only the Secret holds.\n  RM=$(api \"$A/$REALM/clients?clientId=realm-management\" | id_where '\"clientId\":\"realm-management\"')\n  ADMIN_ROLE=$(api \"$A/$REALM/clients/$RM/roles/realm-admin\")\n  CODE=$(api -X POST \"$A/$REALM/users/$OFFICER_ID/role-mappings/clients/$RM\" -d \"[$ADMIN_ROLE]\" -o /dev/null -w '%{http_code}')\n  echo \"  realm-management realm-admin: $CODE\"\n  [ \"$CODE\" = \"204\" ] || exit 1\nelse\n  # Left alone: the password was one-time and is the officer's now, and their\n  # roles are the officers' to manage.\n  echo \"  exists, unchanged\"\nfi\n\necho \"== done ==\"\n"
+---
+# Source: cohort-agent/templates/identity-keycloak.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cohort-cohort-agent-identity-java-heap
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+data:
+  # `kc.sh` reads this only while `JAVA_OPTS` is unset; nothing here sets it.
+  JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+---
+# Source: cohort-agent/templates/identity-postgresql.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cohort-cohort-agent-identity-db
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Source: cohort-agent/templates/identity-keycloak.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: cohort-cohort-agent-identity
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: cohort-identity
+    app.kubernetes.io/instance: cohort
+---
+# Source: cohort-agent/templates/identity-postgresql.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: cohort-cohort-agent-identity-db
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: cohort-identity-db
+    app.kubernetes.io/instance: cohort
 ---
 # Source: cohort-agent/templates/service.yaml
 apiVersion: v1
@@ -78,7 +259,7 @@ kind: Service
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -100,7 +281,7 @@ kind: Deployment
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
@@ -119,7 +300,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: cohort-agent-0.1.1
+        helm.sh/chart: cohort-agent-0.2.0
         app.kubernetes.io/name: cohort-agent
         app.kubernetes.io/instance: cohort
         app.kubernetes.io/version: "0.1.0"
@@ -218,6 +399,24 @@ spec:
               value: http://127.0.0.1:8082/mcp
             - name: COHORT_INSTANCE
               value: "i-01"
+            # The issuer every console request's token must name, and the
+            # audience it must carry (ADR-010 item 2). Read by the node from
+            # stage 2 of SUP-1375; through the excluded ConfigMap, because the
+            # issuer contains the identity hostname.
+            - name: COHORT_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-cohort-agent-public
+                  key: oidcIssuer
+            - name: COHORT_OIDC_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-cohort-agent-public
+                  key: oidcAudience
+            # Where the signing keys are fetched: Keycloak's Service, inside the
+            # namespace. The same in every deployment, so a value.
+            - name: COHORT_OIDC_JWKS_URL
+              value: "http://cohort-cohort-agent-identity:8080/realms/cohort/protocol/openid-connect/certs"
           # `node` binds 127.0.0.1, so there is no address for the kubelet to
           # probe: an HTTP probe would be answered by nothing and a port-less
           # container would be reported ready before it had read its pack. The
@@ -305,13 +504,414 @@ spec:
           emptyDir:
             sizeLimit: 512Mi
 ---
+# Source: cohort-agent/templates/identity-keycloak.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cohort-cohort-agent-identity
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cohort-identity
+      app.kubernetes.io/instance: cohort
+  template:
+    metadata:
+      labels:
+        helm.sh/chart: cohort-agent-0.2.0
+        app.kubernetes.io/part-of: cohort-agent
+        app.kubernetes.io/component: identity
+        app.kubernetes.io/version: "0.1.0"
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: cohort-identity
+        app.kubernetes.io/instance: cohort
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # Keycloak needs no Kubernetes API access.
+      automountServiceAccountToken: false
+      initContainers:
+        # The vendored chart's `prepare-write-dirs`: the directories Keycloak
+        # writes at boot are copied onto the emptyDir so the root filesystem can
+        # stay read-only.
+        - name: prepare-write-dirs
+          image: docker.io/bitnamilegacy/keycloak@sha256:5555555555555555555555555555555555555555555555555555555555555555
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1001
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              cp -r --preserve=mode /opt/bitnami/keycloak/lib/quarkus /emptydir/app-quarkus-dir
+              cp -r --preserve=mode /opt/bitnami/keycloak/data /emptydir/app-data-dir
+              cp -r --preserve=mode /opt/bitnami/keycloak/providers /emptydir/app-providers-dir
+          volumeMounts:
+            - name: empty-dir
+              mountPath: /emptydir
+          resources:
+            limits:
+              cpu: 100m
+              memory: 128Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+      containers:
+        - name: keycloak
+          image: docker.io/bitnamilegacy/keycloak@sha256:5555555555555555555555555555555555555555555555555555555555555555
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1001
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: KEYCLOAK_PRODUCTION
+              value: "true"
+            # TLS ends at the cloud gateway; Keycloak serves plain HTTP inside the
+            # namespace and trusts the forwarded headers for the scheme.
+            - name: KEYCLOAK_ENABLE_HTTPS
+              value: "false"
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KEYCLOAK_PROXY_HEADERS
+              value: xforwarded
+            - name: KEYCLOAK_HTTP_PORT
+              value: "8080"
+            - name: KEYCLOAK_HTTP_RELATIVE_PATH
+              value: "/"
+            - name: KEYCLOAK_ENABLE_HEALTH_ENDPOINTS
+              value: "true"
+            - name: KEYCLOAK_CACHE_TYPE
+              value: local
+            - name: KEYCLOAK_DATABASE_VENDOR
+              value: postgresql
+            - name: KEYCLOAK_DATABASE_HOST
+              value: "cohort-cohort-agent-identity-db"
+            - name: KEYCLOAK_DATABASE_PORT
+              value: "5432"
+            - name: KEYCLOAK_DATABASE_NAME
+              value: keycloak
+            - name: KEYCLOAK_DATABASE_USER
+              value: keycloak
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            # CVE-2026-114938: see the header. `_JAVA_OPTIONS` reaches every JVM in
+            # the container, the build step `kc.sh start` runs at boot included.
+            - name: _JAVA_OPTIONS
+              value: -XX:-UseBASE64Intrinsics
+          envFrom:
+            - configMapRef:
+                name: cohort-cohort-agent-identity-java-heap
+            # KC_HOSTNAME and the two passwords.
+            - secretRef:
+                name: cohort-cohort-agent-identity-env
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /realms/master
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+            successThreshold: 1
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 300
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+            successThreshold: 1
+          volumeMounts:
+            - name: empty-dir
+              mountPath: /tmp
+              subPath: tmp-dir
+            - name: empty-dir
+              mountPath: /bitnami/keycloak
+              subPath: app-volume-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/conf
+              subPath: app-conf-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/lib/quarkus
+              subPath: app-quarkus-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/data
+              subPath: app-data-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/keycloak/providers
+              subPath: app-providers-dir
+          resources:
+            limits:
+              cpu: 500m
+              memory: 2Gi
+            requests:
+              cpu: 500m
+              memory: 2Gi
+      volumes:
+        - name: empty-dir
+          emptyDir:
+            sizeLimit: 512Mi
+---
+# Source: cohort-agent/templates/identity-postgresql.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cohort-cohort-agent-identity-db
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cohort-identity-db
+      app.kubernetes.io/instance: cohort
+  template:
+    metadata:
+      labels:
+        helm.sh/chart: cohort-agent-0.2.0
+        app.kubernetes.io/part-of: cohort-agent
+        app.kubernetes.io/component: identity
+        app.kubernetes.io/version: "0.1.0"
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: cohort-identity-db
+        app.kubernetes.io/instance: cohort
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false
+      containers:
+        - name: postgresql
+          image: docker.io/bitnamilegacy/postgresql@sha256:6666666666666666666666666666666666666666666666666666666666666666
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1001
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: POSTGRESQL_USERNAME
+              value: keycloak
+            - name: POSTGRESQL_DATABASE
+              value: keycloak
+            - name: POSTGRESQL_PORT_NUMBER
+              value: "5432"
+            - name: PGDATA
+              value: /bitnami/postgresql/data
+          envFrom:
+            # POSTGRESQL_PASSWORD and POSTGRESQL_POSTGRES_PASSWORD.
+            - secretRef:
+                name: cohort-cohort-agent-identity-db
+          ports:
+            - name: postgresql
+              containerPort: 5432
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -U keycloak -d dbname=keycloak -h 127.0.0.1 -p 5432
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -U keycloak -d dbname=keycloak -h 127.0.0.1 -p 5432
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /bitnami/postgresql
+            - name: empty-dir
+              mountPath: /tmp
+              subPath: tmp-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/conf
+              subPath: app-conf-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/tmp
+              subPath: app-tmp-dir
+            - name: empty-dir
+              mountPath: /opt/bitnami/postgresql/logs
+              subPath: app-logs-dir
+            - name: dshm
+              mountPath: /dev/shm
+          resources:
+            limits:
+              cpu: 250m
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cohort-cohort-agent-identity-db
+        - name: empty-dir
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+---
+# Source: cohort-agent/templates/identity-bootstrap.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cohort-cohort-agent-identity-bootstrap-c851b309
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        helm.sh/chart: cohort-agent-0.2.0
+        app.kubernetes.io/part-of: cohort-agent
+        app.kubernetes.io/component: identity
+        app.kubernetes.io/version: "0.1.0"
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: cohort-identity-bootstrap
+        app.kubernetes.io/instance: cohort
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          # Keycloak's own image: it carries bash and curl, so the bootstrap needs
+          # no image of its own and adds nothing to the allow-list.
+          image: docker.io/bitnamilegacy/keycloak@sha256:5555555555555555555555555555555555555555555555555555555555555555
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "/bootstrap/bootstrap.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1001
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: KEYCLOAK_URL
+              value: "http://cohort-cohort-agent-identity:8080"
+          envFrom:
+            - secretRef:
+                name: cohort-cohort-agent-identity-bootstrap
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            limits:
+              cpu: 100m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: cohort-cohort-agent-identity-bootstrap
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+# Source: cohort-agent/templates/identity-keycloak.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cohort-cohort-agent-identity
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/part-of: cohort-agent
+    app.kubernetes.io/component: identity
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    # Declared in the listing's `evidence.exclude` as well.
+    swarm.io/exclude-evidence-fields: "/spec/rules/0/host"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: "clinic-id.conf-apps.example.test"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cohort-cohort-agent-identity
+                port:
+                  number: 8080
+---
 # Source: cohort-agent/templates/ingress.yaml
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: cohort-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort
     app.kubernetes.io/version: "0.1.0"
