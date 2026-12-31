@@ -34,9 +34,11 @@ export class ReceiptsController {
    * `verify --from <hosts> --session <id>`, and the console's own verify reader
    * always passes the id.
    *
-   * Every store this node holds is listed, stopped ones included: a stopped session
-   * happened, its receipts are signed, and a reader who was handed its id must be
-   * able to fetch it. What is **not** here is the organization ledger, which is
+   * Stopped sessions are listed: one happened, its receipts are signed, and a
+   * reader handed its id must be able to fetch it. A store a caller opened and
+   * never reached an agreement on is **not** listed, so a peer cannot fill this
+   * index with sessions nobody agreed to (`SessionRecorders.published`); it stays
+   * fetchable by name. What is also not here is the organization ledger, which is
    * filed beside the session stores and published at its own path for exactly this
    * reason — a ledger in this list would make the no-argument form resolve to it
    * and never to a session (`LedgerService`).
@@ -44,7 +46,7 @@ export class ReceiptsController {
   @Get()
   @Header('cache-control', 'no-store')
   sessions(): { sessions: string[] } {
-    return { sessions: this.recorders.sessions.map((session) => session.sessionId) };
+    return { sessions: this.recorders.published.map((session) => session.sessionId) };
   }
 
   @Get(':sessionId/*path')

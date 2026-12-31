@@ -42,6 +42,11 @@ export class RecordingRecorders {
     return this.sessions.filter((session) => !this.stopped.has(session.sessionId));
   }
 
+  /** Every session, because a stand-in opens no store a caller could have opened. */
+  get published(): readonly SessionReceipts[] {
+    return this.sessions;
+  }
+
   /** What each session was started with, and which were stopped, for a spec to assert on. */
   readonly parameterHashes = new Map<string, string>();
   readonly stopped = new Set<string>();

@@ -414,6 +414,20 @@ export class OutboundHandshakeService {
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
       this.#remember(hash, hostname, { chain: passportChain, request, policyHash });
+      /* And the interior of this arc files where the handshake does (ADR-010 §5.1,
+         shape 2). The responder binds the exchange when it admits one; this is the
+         same bind on the requester's side, beside the one other thing this node
+         remembers about its own exchange. Without it the criteria this act is
+         about to send, the PSI rounds and the result that comes back all resolve
+         through `forExchange` to the **default** store, while the handshake that
+         opened them is filed under the session's — the split arc shape 3 was
+         rejected for, on the side that minted the id.
+
+         Bound before the hello and not after the decision: everything downstream
+         resolves by this hash, and a bind that waited for an outcome would be a
+         bind that an early return could skip. An exchange that is then DECLINED
+         has no interior, so the entry is simply never read. */
+      this.recorders.bindExchange(hash, leg.session.sessionId);
     } catch (cause) {
       return this.errorFrom(leg.session, cause, hash);
     }
@@ -643,16 +657,6 @@ export class OutboundHandshakeService {
     hostname?: string,
     counter?: CounterMove,
   ): HandshakeDecision {
-    /* The interior of this arc files where the handshake did (ADR-010 §5.1,
-       shape 2). The responder binds the exchange when it admits one; this is the
-       same bind on the requester's side, and without it the criteria this act is
-       about to send — and the agent, PSI and egress spans after them — would be
-       filed under the bootstrap session while the handshake that opened them is
-       filed under the session's. Bound on ADMITTED only: a refused exchange has
-       no interior, and its hash may be the `UNKNOWN_HASH` placeholder. */
-    if (decision.outcome === 'ADMITTED') {
-      this.recorders.bindExchange(decision.exchangeHash, session.sessionId);
-    }
     session.receipts.emit({
       name: SPAN.handshakeOutcome,
       attributes: {

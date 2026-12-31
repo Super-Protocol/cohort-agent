@@ -165,6 +165,33 @@ export class SessionRecorders implements OnModuleDestroy {
   }
 
   /**
+   * The sessions this node **publishes**: the ones a reader may be pointed at
+   * (ADR-010 §5.1, CTO review of SUP-1403).
+   *
+   * A store opens when a caller's prove names an id, before this node has agreed
+   * to anything, so an attested peer can open as many as it likes by sending
+   * fresh ids. Nothing is granted by one — it is a directory and a projection —
+   * but advertising them would let a peer fill this node's published index with
+   * sessions nobody agreed to, and `verify --from` with no `--session` takes the
+   * first entry of that index.
+   *
+   * So what is published is a session this deployment can account for: the
+   * bootstrap one, one its own console started, and one that reached an **agreed**
+   * exchange. The rest keep their store, their receipts and their row on the
+   * operator's own list — a refusal is a receipt like any other, and the operator
+   * of this node should see a peer opening sessions here — and are simply not
+   * advertised. A reader handed such an id can still fetch it by name.
+   */
+  get published(): readonly SessionReceipts[] {
+    return this.sessions.filter(
+      (session) =>
+        session.sessionId === this.config.sessionId ||
+        session.parametersHash !== undefined ||
+        session.projection.outcomes.some((outcome) => outcome.outcome === 'ADMITTED'),
+    );
+  }
+
+  /**
    * Record what an operator started a session with, once the document is signed.
    *
    * Kept on the registry rather than on the console service because the sessions
@@ -380,8 +407,14 @@ export class SessionRecorders implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    // The bootstrap recorder is the module's own provider and is shut down with
-    // it; the ones this registry opened are its to close.
+    /* The stores this registry opened are its to close; the bootstrap recorder is
+       the module's own provider and is **not** closed by anything — nothing in
+       `apps/node` calls `shutdown()` on `RECEIPT_RECORDER`, which is a gap this
+       class did not open and does not close. What it does not do is close it from
+       here: a provider shut down by a consumer of it is the kind of ownership two
+       objects disagree about later. Its spans are flushed either way — `flush()`
+       above covers every store, and a shutdown awaits the act that is running
+       (CTO review of SUP-1403). */
     for (const [sessionId, recorder] of this.#recorders) {
       if (sessionId === this.config.sessionId) continue;
       await recorder.shutdown().catch((cause: unknown) => {

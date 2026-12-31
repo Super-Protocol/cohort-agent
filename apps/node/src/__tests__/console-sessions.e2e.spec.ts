@@ -191,6 +191,33 @@ describe('a session started from the operator console', () => {
       expect(spansOf(labA, started.sessionId)).toContain(SPAN.psiRun);
     });
 
+    it('does not publish a store a caller opened but never agreed anything on', async () => {
+      // A store opens when a caller's prove names an id, before this node has
+      // agreed to anything, so an attested peer could otherwise fill the published
+      // index — whose first entry is what `verify --from` resolves to — with
+      // sessions nobody agreed to. Driven here through the registry itself,
+      // because what it takes on the wire is a well-formed prove per id.
+      const unagreed = 's-01JQ4Z8KPVZZZZZZZZZZZZZZZY';
+      const opened = await pharma.node.get(SessionRecorders).open(unagreed);
+      opened.receipts.emit({
+        name: SPAN.handshakeOutcome,
+        attributes: { outcome: 'DECLINED', stage: 'boundary.responder', 'peer.hostname': clinic.hostname },
+      });
+
+      const index = await published<{ sessions: string[] }>(pharma, '/.well-known/cohort-agent/receipts/');
+      const status = await published<PublicNodeStatus>(pharma, '/public/status');
+      const list = await get<SessionList>(pharma, '/internal/console/sessions', await viewer());
+
+      expect(index.sessions).not.toContain(unagreed);
+      expect(status.sessions?.map((session) => session.id)).not.toContain(unagreed);
+      // Nor is it the session in force: a peer must not be able to move this
+      // node's own board onto a session it opened and never agreed anything on.
+      expect(status.sessionId).toBe(started.sessionId);
+      // The operator's own list does show it: a refusal is a receipt like any
+      // other, and whoever runs this node should see a peer opening sessions on it.
+      expect(list.sessions.map((session) => session.id)).toContain(unagreed);
+    });
+
     it('is what each node publishes, newest first', async () => {
       for (const peer of [pharma, clinic, labA]) {
         const index = await published<{ sessions: string[] }>(peer, '/.well-known/cohort-agent/receipts/');

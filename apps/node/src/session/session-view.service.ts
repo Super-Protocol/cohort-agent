@@ -86,12 +86,15 @@ export class SessionViewService {
    * which is the only store that exists there. Which sessions there are at all is
    * `sessions` on this document and the console's own list.
    *
-   * The newest **with a receipt in it**, not simply the newest: a store is opened
-   * when a hello names it and before anything is written, and a document that
-   * reported an empty session would blank the board for the instant between.
+   * The newest **published** session with a receipt in it. Both qualifications are
+   * load-bearing: a store is opened when a caller's prove names an id and before
+   * anything is written, so "with a receipt" is what keeps the board from blanking
+   * for the instant between; and "published" is what keeps a peer from moving this
+   * node's own board onto a session it opened and never agreed anything on
+   * (`SessionRecorders.published`, CTO review of SUP-1403).
    */
   get live(): SessionReceipts {
-    return this.recorders.sessions.find((session) => session.projection.startedAt !== null) ?? this.recorders.default;
+    return this.recorders.published.find((session) => session.projection.startedAt !== null) ?? this.recorders.default;
   }
 
   /** The receipts of the session in force, which is what both documents are built from. */
@@ -127,7 +130,7 @@ export class SessionViewService {
          a responder files under the requester's id. Ids and windows only — what a
          session reached and what it produced are read out of its published bundle,
          not out of a peer's status page. */
-      sessions: this.recorders.sessions.map((session) => ({
+      sessions: this.recorders.published.map((session) => ({
         id: session.sessionId,
         startedAt: session.startedAt.toISOString(),
         ...optional('stoppedAt', session.stoppedAt?.toISOString()),

@@ -416,10 +416,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
           proposal,
           // The session this leg is part of: the one this node is **answering**,
           // read off the exchange the sponsor opened (ADR-010 §5.1). A laboratory
-          // brought in mid-arc files its half under the sponsor's id, which is what
-          // puts every participant of one session in one bundle. Absent where the
-          // sponsor named none, which is every `0.1.8` caller and the bootstrap act.
-          ...sessionOf(this.recorders.forExchange(inbound.exchangeHash).sessionId, this.config.sessionId),
+          // brought in mid-arc files its half under the requester's id, which is
+          // what puts every participant of one session in one bundle. The default
+          // resolves to `COHORT_SESSION_ID`, which `exchange()` leaves out of the
+          // hello — so a bootstrap arc announces nothing, as before.
+          requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
         },
         peer.hostname,
         deadline,
@@ -634,9 +635,9 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
         datasetId: assessment.datasetId,
         proposal,
         // The result travels back inside the session it answers, so the sponsor
-        // files the crossing it receives under the same id it asked under
+        // files the crossing it receives under the id it asked under
         // (ADR-010 §5.1). Read off the inbound exchange, like the laboratory leg.
-        ...sessionOf(this.recorders.forExchange(inbound.exchangeHash).sessionId, this.config.sessionId),
+        requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
       },
       hostname,
       Date.now() + this.config.driver.exchangeTimeoutMs,
@@ -897,19 +898,6 @@ export interface OpeningOutcome {
 /** The A2A envelope a boundary message travels in: one DataPart, nothing else. */
 export function dataEnvelope(messageId: string, payload: unknown): unknown {
   return { kind: 'message', messageId, role: 'agent', parts: [{ kind: 'data', data: payload }] };
-}
-
-/**
- * The session a mid-arc leg announces, where there is one to announce.
- *
- * The bootstrap session is deliberately **not** announced: `COHORT_SESSION_ID` is
- * set by a chart to values like `s-clinic` and by a recording to one id across five
- * deployments, so it is not an id this node minted and not a shape a responder
- * accepts (`sessionIdSchema`). Sending it would be sending a value the other side
- * drops.
- */
-function sessionOf(sessionId: string, bootstrapSessionId: string): { requesterSessionId?: string } {
-  return sessionId === bootstrapSessionId ? {} : { requesterSessionId: sessionId };
 }
 
 function trustDomainOf(spiffeId: string): string {
