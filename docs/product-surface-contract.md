@@ -538,12 +538,20 @@ second span would make the session's rail read as two ends to one session. A re-
 with parameters of its own, so there is no counterpart that reopens one. 404 for an id this node
 holds no store for.
 
-**A stop ends the session, and what makes that true is that nothing is filed under it afterwards.**
-A run still going stops at its next peer rather than handshaking another organization under a
-stopped id, and a caller whose hello names a stopped session is refused at `error.pre-check` with
-the refusal filed under the default store — it re-handshakes into a session of its own, which is
-what the peer was going to do anyway. Without both, a stop was a fifteen-minute hiccup: the
-agreements came back on the next handshake and the receipts kept arriving after `session.stopped`.
+**A stop closes the session's boundary: nothing *new* is admitted or sent under it.** A run still
+going asks no further peer rather than handshaking another organization under a stopped id, no
+result crosses, and a caller whose hello names a stopped session is refused at `error.pre-check`
+with the refusal filed under the default store — it re-handshakes into a session of its own, which
+is what the peer was going to do anyway. Without those, a stop was a fifteen-minute hiccup: the
+agreements came back on the next handshake and new exchanges kept being admitted after
+`session.stopped`.
+
+What a stop does **not** do is cancel work already running. An agent half-way through a corpus
+keeps writing `agent.tool.call` and `agent.conclusion` through the exchange it was bound to, and a
+PSI party finishes its round, so a stopped session's rail may still gain the tail of a step that was
+in flight. That is deliberate: a receipt is evidence of something that happened, and dropping the
+tail would leave a bundle whose spans stop mid-step with nothing saying why. Cancelling interior
+work is a separate decision (CTO review of SUP-1403).
 
 409 for `COHORT_SESSION_ID` itself. The session this deployment falls back to cannot end: the
 bootstrap act files there, and so does every exchange no caller named a session for, every refusal

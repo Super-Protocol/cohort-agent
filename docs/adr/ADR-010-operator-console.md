@@ -536,10 +536,15 @@ Two further corrections, both outside §4, were forced by writing the suite:
    as the id of the bootstrap opening act, so the recording flow is unchanged. `POST
    …/sessions/<id>/stop` closes
    the agreements (4.2) and emits `session.stopped`; re-run is a new session with the same
-   parameters. **A stop ends the session**: after `session.stopped` no span is written into that
-   session's store, so a run still going stops at its next peer and a caller that names the id in a
-   later hello is refused — it re-handshakes into a new session rather than reopening the one whose
-   rail already has its one end. The session this deployment falls back to (`COHORT_SESSION_ID`)
+   parameters. **A stop closes the session's boundary**: after `session.stopped` nothing *new* is
+   admitted or sent under it — a run still going asks no further peer, a caller that names the id in
+   a later hello is refused and re-handshakes into a session of its own, no agreement is recorded
+   under it and no result crosses. A step **already running** finishes its receipts there: an agent
+   half-way through a corpus keeps writing `agent.tool.call` and `agent.conclusion` through the
+   exchange it was bound to, and a PSI party finishes its round. That is deliberate — a receipt is
+   evidence of something that happened, and dropping the tail of a run would leave a bundle whose
+   spans stop mid-step with nothing saying why. Cancelling interior work in flight is a separate
+   decision nobody has needed yet. The session this deployment falls back to (`COHORT_SESSION_ID`)
    cannot be stopped, because everything unbound keeps filing into it. The sessions list stops being
    one row.
 2. **Agent settings.** The model endpoint, its pinned root and approved digest stay a trust
