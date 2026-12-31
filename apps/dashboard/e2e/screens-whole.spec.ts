@@ -16,7 +16,7 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
-import { actIdOf } from '../src/lib/room';
+import { ACTS, type ActId, actIdOf } from '../src/lib/room';
 import type { BoardAct } from '../src/lib/session';
 import { type Stand, startStand } from './stand';
 
@@ -68,6 +68,8 @@ interface StreamedState {
 interface Recording {
   /** The first state of each act, by `ActId`, as the stream served it. */
   readonly acts: Map<string, string>;
+  /** Every act the stream served, in the order it served them, one per change. */
+  readonly arc: ActId[];
   /** Every receipt span name the session had written, latest state. */
   receipts: string[];
 }
@@ -170,7 +172,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
       Object.entries(product.act).flatMap(([id, line]) => (typeof line === 'string' ? [] : [[id, line.lead]])),
     );
 
-    const recorded: Recording = { acts: new Map<string, string>(), receipts: [] };
+    const recorded: Recording = { acts: new Map<string, string>(), arc: [], receipts: [] };
     const recorder = new AbortController();
     const recording = record(`${stand.url}/api/product`, recorder.signal, recorded);
     const answer = holdTheAnswer(stand.viewer);
@@ -280,6 +282,18 @@ describe('every screen whole, at 1920 and at 1440', () => {
       missing,
       `acts recorded: ${[...recorded.acts.keys()].join(' → ')}; receipts written: ${tally(recorded.receipts)}`,
     ).toEqual([]);
+
+    /* And it served them forwards. An arc may skip an act the poll was too slow
+       to land on, but it may never step back into one the session had left: the
+       act machine never unsets `board.psi` and the node never unsends a result,
+       so a `laboratories` after an `exchange` is a stale read delivered after a
+       fresh one — the stream serving two overlapping polls out of order, which is
+       what put `laboratories → exchange → laboratories → answer` on this stand
+       and is now serialised in `src/server/sse.ts` (SUP-1398). This is that fix's
+       regression test on the real stand, where the overlap actually happens. */
+    const served = recorded.arc.map((act) => ACTS.indexOf(act));
+    const backwards = recorded.arc.filter((_, step) => step > 0 && (served[step] ?? 0) < (served[step - 1] ?? 0));
+    expect(backwards, `arc served: ${recorded.arc.join(' → ')}`).toEqual([]);
   }, 600_000);
 
   for (const frame of FRAMES) {
@@ -377,8 +391,10 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * The receipt names ride along because they are what a missing act has to be
    * read against (SUP-1395). The document is the session's whole receipt stream
    * so far, so they are read off one state rather than accumulated — the longest
-   * one seen, because two overlapping polls can deliver a state that is older
-   * than the one before it.
+   * one seen, which also survives a stream this recorder had to reopen.
+   *
+   * `arc` is every act the stream served, in the order it served them: the order
+   * is the property SUP-1398 fixed, and this is where a real stand can break it.
    */
   async function record(source: string, signal: AbortSignal, into: Recording): Promise<void> {
     try {
@@ -407,6 +423,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
             into.receipts = state.receipts.map((receipt) => receipt.name);
           }
           const id = actIdOf(act);
+          if (into.arc.at(-1) !== id) into.arc.push(id);
           if (!into.acts.has(id)) into.acts.set(id, payload);
         }
       }
