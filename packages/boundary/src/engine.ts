@@ -15,11 +15,42 @@ export interface BoundaryEvaluation {
   readonly determiningPolicies: readonly string[];
   readonly exchangeHash: string;
   readonly policyHash: string;
+  /**
+   * The key that signed the set this decision was taken under (ADR-010 §2.5).
+   *
+   * Beside the meaning hash because the two are one fact about one set — the
+   * officer's key for generation 0, the organization signing key after an apply —
+   * and because an apply can land between a decision and whatever states it on
+   * the wire (§2.2). A caller that went back to the engine for the signer would
+   * be reading the set in force rather than the one it decided under, which is a
+   * guess that is wrong exactly when it matters.
+   */
+  readonly policySignerKid: string;
   readonly entitiesHash: string;
   readonly engineVersion: string;
   readonly langVersion: string;
   /** The AuthZEN response, which is what goes on the wire and into the bundle. */
   readonly authzen: ExchangeResponse;
+}
+
+/**
+ * The boundary one evaluation was taken under: the meaning hash of the set and
+ * the key that signed it (ADR-010 §2.5).
+ *
+ * One type because it is one fact, carried from an evaluation to everything that
+ * states which boundary decided — a hello, a passport, a remembered agreement —
+ * rather than read off the engine again at each of those moments. The two
+ * readings differ for exactly the window §2.2 creates, and in it the engine's
+ * answer is about a set the exchange was never decided under (SUP-1402).
+ */
+export interface EvaluatedBoundary {
+  readonly hash: string;
+  readonly signer: string;
+}
+
+/** The set an evaluation ran against, as the two facts that name it. */
+export function evaluatedBoundaryOf(evaluation: BoundaryEvaluation): EvaluatedBoundary {
+  return { hash: evaluation.policyHash, signer: evaluation.policySignerKid };
 }
 
 /**
@@ -125,6 +156,7 @@ export class BoundaryEngine {
       determiningPolicies,
       exchangeHash: await exchangeHash(request),
       policyHash: this.policySet.hash,
+      policySignerKid: this.policySet.signerKid,
       entitiesHash: this.entityStore.hash,
       engineVersion: cedar.getCedarVersion(),
       langVersion: this.policySet.cedarLangVersion,
