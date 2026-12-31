@@ -1,12 +1,16 @@
 # Cohort Agent — the application
 
-The screens a person uses, and the screen the pitch video is filmed on, read-only against one
-organization's own node. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002).
+The screens a person uses, and the screen the pitch video is filmed on, against one organization's
+own node. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002). Read-only
+everywhere except the boundary editor behind the sign-in, which is the one surface that changes
+something — and it changes it by asking the node to, on an officer's authorized request (ADR-010 §2).
 
 | Route | Screen |
 |---|---|
 | `/` | **Session Room** — one session as it happens: perimeters, channels, the four checks, the sealed exchange, the answer |
-| `/console` | **Organization console** — the boundary this organization signed, and who may ask it |
+| `/console` | **Organization console** — the boundary this organization is running. On a deployment whose pack names an identity provider this is the operator console's boundary page, with the editor on it for an officer (SUP-1400); on one that names none it is the read-only console of ADR-009, unchanged |
+| `/console/overview` | **Overview** — what this node is running of each open standard, behind the sign-in (SUP-1387) |
+| `/console/history` | **Change history** — every generation of the boundary this node has served, from its own records, with a rollback into the editor for an officer |
 | `/sessions` | every session this organization took part in |
 | `/receipts` | the verdict, the ten checks, and every receipt of this session |
 | `/receipts/transcript` | the `verify` run as the CLI printed it, in the camera form (SUP-1287, SUP-1339) |

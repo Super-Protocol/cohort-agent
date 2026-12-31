@@ -2,7 +2,7 @@ import { Identifier } from '@/components/primitives/Identifier';
 import { operator } from '@/copy/operator';
 import type { BoundaryGeneration, Identity } from '@/lib/operator';
 import { may } from '@/lib/operator';
-import { Action, ActionLink } from './Action';
+import { ActionLink } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { RoleBadge, SessionBanner } from './SignedInAs';
 import { StandardChip } from './StandardChip';
@@ -33,19 +33,40 @@ export function HistoryPage({
   identity,
   generations,
   receiptHrefs = {},
+  rollbackHrefs = {},
+  signInHref,
 }: {
   identity: Identity;
   /** Newest first, as the ledger serves them. */
   generations: readonly BoundaryGeneration[];
   /** Where each receipt opens, by span id. One with no entry is not a link. */
   receiptHrefs?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Where rolling back to a generation opens its sentence as a draft, by
+   * generation.
+   *
+   * A rollback is an **apply**, not an undo: it opens the boundary editor with
+   * that generation's sentence in it, and the officer reviews the diff and the
+   * hash and applies it like any other change, under a new signature and a new
+   * receipt (ADR-010 §2.6). So it is a link to the editor rather than a button
+   * that does something from here.
+   *
+   * A generation with no entry draws no control: the sentence of an older
+   * generation is walked back through the moves the node recorded between each
+   * pair of them (`slotsAtOf`), and a history with a gap in it cannot be walked.
+   * A rollback offered from a reconstruction with a hole in it would put a
+   * sentence on screen that no generation ever was.
+   */
+  rollbackHrefs?: Readonly<Record<number, string | undefined>>;
+  /** Where authenticating again happens, for a session that is running out. */
+  signInHref?: string;
 }) {
   const officer = may(identity.role, 'boundary.apply');
   const copy = operator.history;
 
   return (
     <ConsoleMain>
-      <SessionBanner identity={identity} />
+      <SessionBanner identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} />
       <PageHead title={copy.title} lede={copy.lede} />
 
       {generations.length === 0 ? (
@@ -96,7 +117,11 @@ export function HistoryPage({
                         ) : (
                           <span className="flex flex-wrap items-center gap-2">
                             <span className="whitespace-nowrap">{entry.who}</span>
-                            <RoleBadge role={entry.role} />
+                            {/* The role the record carries, where it carries one.
+                                A generation no console request produced has no
+                                actor, and a badge there would name a role the
+                                record does not have. */}
+                            {entry.role === undefined ? null : <RoleBadge role={entry.role} />}
                           </span>
                         )}
                       </td>
@@ -135,7 +160,9 @@ export function HistoryPage({
                       </td>
                       {officer ? (
                         <td className="px-4 py-3">
-                          {entry.current === true || entry.anchored === true ? null : <Action>{copy.rollback}</Action>}
+                          {entry.current === true || rollbackHrefs[entry.generation] === undefined ? null : (
+                            <ActionLink href={rollbackHrefs[entry.generation] as string}>{copy.rollback}</ActionLink>
+                          )}
                         </td>
                       ) : null}
                     </tr>
@@ -149,6 +176,16 @@ export function HistoryPage({
             <div className="rounded-xl border border-border bg-surface-1 p-4">
               <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.chain}</p>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.chainNote}</p>
+            </div>
+            {/* The two lifetimes on this table, which are not the same: the record
+                in the hash column survives every restart and the receipt the span
+                column names is in the published ledger until the next one
+                (ADR-010 §5, amended on SUP-1380). A reader who took a span id away
+                and could not resolve it later would otherwise read that as a
+                change that was never recorded. */}
+            <div className="rounded-xl border border-border bg-surface-1 p-4">
+              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.receiptLifetime}</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.receiptLifetimeNote}</p>
             </div>
             {officer ? (
               <div className="rounded-xl border border-border bg-surface-1 p-4">

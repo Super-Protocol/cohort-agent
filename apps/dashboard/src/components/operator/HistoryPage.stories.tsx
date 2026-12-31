@@ -37,6 +37,17 @@ const meta = {
     receiptHrefs: Object.fromEntries(
       generations.flatMap((entry) => (entry.receiptSpanId === undefined ? [] : [[entry.receiptSpanId, '/receipts']])),
     ),
+    /* A rollback is a link into the boundary editor with that generation's
+       sentence in the draft (SUP-1400): the officer reviews the diff and the hash
+       before anything is applied, like any other change. Never on the set that is
+       running, and never on a generation whose sentence the walk back through the
+       history cannot reach — generation 0 is reachable, and re-applying the
+       sentence the pack carried is exactly what a rollback is for. */
+    rollbackHrefs: Object.fromEntries(
+      generations
+        .filter((entry) => entry.current !== true)
+        .map((entry) => [entry.generation, `/console?rollback=${entry.generation}`]),
+    ),
   },
 } satisfies Meta<typeof HistoryPage>;
 
@@ -54,9 +65,10 @@ export const Rows: Story = {
     /* One `Open` per generation that has a receipt — four of the five rows.
        Generation 0 is the one with none: nobody applied it through a console. */
     await expect(context.canvas.getAllByRole('link', { name: operator.history.receipt })).toHaveLength(4);
-    /* The rollback is its own column and never offered on the running set or
-       on the anchor, so it is three of the five rows. */
-    await expect(context.canvas.getAllByRole('button', { name: operator.history.rollback })).toHaveLength(3);
+    /* The rollback is its own column and never offered on the set that is
+       running, so it is four of the five rows — generation 0 included, because
+       re-applying the sentence the pack carried is what a rollback is for. */
+    await expect(context.canvas.getAllByRole('link', { name: operator.history.rollback })).toHaveLength(4);
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
 };
@@ -79,7 +91,7 @@ export const AsViewer: Story = {
     </Stage>
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.queryByRole('button', { name: operator.history.rollback })).toBeNull();
+    await expect(canvas.queryByRole('link', { name: operator.history.rollback })).toBeNull();
   },
 };
 

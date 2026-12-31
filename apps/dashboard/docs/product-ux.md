@@ -541,8 +541,9 @@ ADR-010 appendix row the screen reads or writes.
 | `ConsoleShell`, `ConsoleMain`, `PageHead` | `components/operator/ConsoleShell.tsx` | `identity`, `organizationName`, `evidenceDigest?`, `active`, `hrefs` | `GET /internal/console/whoami` |
 | `SignedInAs`, `WhoAmI`, `SessionBanner`, `StepUpNote`, `RoleBadge` | `components/operator/SignedInAs.tsx` | `identity` | `GET /internal/console/whoami` |
 | `Action`, `ActionLink`, `RoleNote`, `Confirm` | `components/operator/Action.tsx` | `tone`, `size`; `note` + `role`; `title`/`note`/`confirm`/`cancel`/`busy` | — |
-| `BoundaryPage` | `components/operator/BoundaryPage.tsx` | `identity`, `slots`, `draft?`, `preview?`, `source`, `appliedBy`, `appliedWhen?`, `issuer?`, `appliedHash`, `generation`, `anchored?`, `cedarText?`, `openSlot?`, `stage`, `refusal`, `receiptSpanId?`, `receiptHref?`, `historyHref?` | `GET /internal/console/boundary`; `POST /internal/console/boundary/preview` (the draft, compiled and hashed, nothing signed); `POST /internal/console/boundary/apply` |
-| `DraftSentence` | `components/operator/DraftSentence.tsx` | `slots: DraftSlot[]`, `openSlot?` | — (the draft never leaves the browser until it is compiled) |
+| `BoundaryPage` | `components/operator/BoundaryPage.tsx` | `identity`, `slots`, `draft?`, `preview?`, `source`, `appliedBy`, `appliedWhen?`, `issuer?`, `appliedHash`, `generation`, `anchored?`, `cedarText?`, `openSlot?`, `stage`, `refusal`, `receiptSpanId?`, `receiptHref?`, `historyHref?`; since SUP-1400 `editable?`, `summaries?`, `reason?`, `signInHref?` and one handler per control (`onEdit`, `onOpenSlot`, `onChoose`, `onSummary`, `onReason`, `onDiscard`, `onReview`, `onApply`, `onCancel`, `onBackToDraft`, `onReload`, `onAdvanced`) — all optional, because a handler that is absent is a frame rather than a control | `GET /internal/console/boundary`; `POST /internal/console/boundary/preview` (the draft, compiled and hashed, nothing signed); `POST /internal/console/boundary/apply` — all three through `LiveBoundary`, which holds the state this component does not |
+| `LiveBoundary` | `components/operator/LiveBoundary.tsx` | `identity`, `initial: ConsoleBoundary`, `rollbackTo?`, `historyHref?` | the flow: the debounced preview on every edit of a slot or a reading, the apply, and the re-read a 409 or a lost answer calls for (SUP-1400) |
+| `DraftSentence` | `components/operator/DraftSentence.tsx` | `slots: DraftSlot[]`, `openSlot?`, `onOpenSlot?`, `onChoose?` | — (the draft never leaves the browser until the node compiles it; a list slot's choice adds or drops a member, and the floor is a field) |
 | `CedarPreview`, `HashChange`, `ValidationFailure` | `components/operator/CedarPreview.tsx` | `lines: CedarLine[]`; `now`, `next?`; `message?` | `POST /internal/console/boundary/preview` — the node compiles, validates and hashes the whole slot set and returns `lines`, `hashNow`, `hashNext?`, `validation` (ADR-010 appendix, #88); the browser marks the difference |
 | `HistoryPage` | `components/operator/HistoryPage.tsx` | `identity`, `generations`, `receiptHrefs?` | `GET /internal/console/ledger`, filtered to `boundary.applied` |
 | `PeersPage` | `components/operator/PeersPage.tsx` | `identity`, `approved`, `evidence?`, `revoking?`, `stage`, `hostname?`, `boundaryHref?` | `GET /internal/console/peers` (each approved peer carries `open: {agreements, sessions}`, which the revoke confirmation should state as what it closes — #88); `POST …/peers/inspect`; `POST …/peers/apply` |
@@ -560,11 +561,17 @@ The logic, and it is tested rather than reviewed:
 | `checksOfEvidence` | `lib/operator.ts` | which of the four checks a public fetch can answer: two, ever. |
 | `draftOf`, `isChanged`, `movedOf` | `lib/boundary-draft.ts` | which slots moved, and the §2.6 line. A value set back to the applied one is not a change — an apply that changed nothing would still be a generation, a signature and a receipt. |
 | `cedarDiffOf`, `diffCountOf` | `lib/boundary-draft.ts` | which lines of the compiled text differ from the applied one. A longest-common-subsequence diff, because a set that gained a policy shifts every line after it and a positional comparison would report the rest of the file as changed on the one screen where the diff is what is being applied. |
+| `slotsAtOf` | `lib/boundary-draft.ts` | the sentence an earlier generation was running, walked back through the moves the node recorded between each pair of them. `undefined` where the walk cannot be completed, and the rollback control is then not drawn at all: a rollback offered from a reconstruction with a hole in it would put a sentence on screen that no generation ever was (SUP-1400). |
+| `generationsOf` | `lib/boundary-draft.ts` | the change history as the table renders it, including the fall back to the subject hash a receipt actually carries where this deployment's private store has no name for it. |
+| `staleSummariesOf` | `lib/boundary-draft.ts` | which rules' `@summary` still names a value this draft moved — the only ones whose field is drawn. Matched on a word boundary, because `10` is inside `100`. |
+| `toggledList`, `membersOf` | `lib/boundary-draft.ts` | a list slot's value with one member added or dropped, in the catalogue's own order — the compiler sorts the classes it writes, so a draft that kept the click order would show a diff the apply does not produce. |
 
 **What this deliberately does not do**, and why:
 
 - **It does not wire anything.** No node changes, no routes, no session middleware; `src/app/*` is
   untouched and the filmed screens are the filmed screens. SUP-1391 does the OIDC half.
+  *(SUP-1400 wires it: `LiveBoundary` holds the flow and `BoundaryPage` still holds no state —
+  see* What SUP-1400 mounted *below.)*
 - **It does not compile Cedar or compute a hash in the browser.** Both are the node's (§2.2). The
   screen marks the difference between two texts the node served, which is presentation.
 - **It does not redraw the Overview.** The standards table came in afterwards, from SUP-1377 — see
@@ -700,3 +707,61 @@ the shape of what is coming, so the page does not jump when it arrives.
 
 One new motion utility in `globals.css`, no new colour token: the contrast gate still reports 130
 pairs passing.
+
+## What SUP-1400 mounted (the boundary editor on the node)
+
+SUP-1389 drew the screen and SUP-1380 built the endpoints; this is the wiring between them. The
+division it keeps is the one the design was reviewed on: **`BoundaryPage` holds no state**. Every
+control takes its handler as a prop, a handler that is absent is a frame rather than a control, and
+the flow — compile the draft on the node, compare and swap on the base hash, re-read a boundary a
+409 says has moved — lives in `components/operator/LiveBoundary.tsx`. That is why the stories still
+mount every stage with no handlers at all, and why the design check is still a check on what a
+reader sees.
+
+| Screen | Route | What it reads and writes |
+|---|---|---|
+| `app/console/page.tsx` | `/console` | reads `whoami` and the boundary **on the server**, so the screen opens on the set that is running rather than on a skeleton. A deployment whose pack names no identity provider still renders the read-only console of ADR-009 here, unchanged — that is the recording stand, and it is the one page that must not redirect it to a sign-in it does not have |
+| `app/console/history/page.tsx` | `/console/history` | the change history, read once on the server for the reason the Overview is: a history moves when somebody applies something, which is an act with a confirmation screen in front of it and not a thing that happens on a tick |
+
+Four decisions worth naming, because each one is a thing the screen could have got wrong:
+
+1. **Which slots are editable, and why only two.** The attribute classes are chosen from the
+   catalogue the officer signed — the node holds the console's shape to the *anchor's*, so the
+   catalogue is what generation 0's own sentence says, walked back through the history — and the
+   smallest group is **typed**, because no document bounds it. A list of five round numbers there
+   would be this screen inventing a constraint the boundary does not have, and an officer who needs
+   12 would have to edit the files and re-sign to get it. The two output kinds carry their own id as
+   their value and the two `forbid` slots carry a context attribute, so neither has anything to
+   choose between and both are drawn as words.
+2. **The readings, offered where the change made them stale.** `@summary` is inside the Cedar AST
+   and travels under the same meaning hash as the rule it describes, so the node refuses to write
+   one and refuses an apply that leaves one out. Raising the floor leaves two clinic rules saying
+   *at least 10 people*, and those two get a field. A column of six text fields on every draft is
+   six questions nobody asked.
+3. **The reason is above the Apply, not below it.** The node records a `reason` with every change
+   and publishes a hash of it, and refuses an apply without one — so a field under the control would
+   be a control that refuses and a field nobody looked at.
+4. **`Edit the Cedar directly` is not drawn.** The node's console surface takes a slot set and
+   nothing else; there is no endpoint that takes Cedar text, so on a mounted screen there is no such
+   control (SUP-1344). The `advanced` stage stays as a story, for whatever endpoint answers it.
+
+Two things the screen says that it could not have said honestly any other way:
+
+- **A rollback is an apply.** The control on the history is a link into the editor with that
+  generation's sentence in the draft; the officer reviews the diff and the hash against the set
+  running now and applies it under a new signature and a new receipt. Nothing is rolled back from
+  the table, and generation 0 is offered too — re-applying the sentence the pack carried is exactly
+  what a rollback is for.
+- **A receipt id and a change record have different lifetimes.** A receipt is signed by a key that
+  exists only in the node process that wrote it and the ledger's span store is emptied at start, so
+  the published ledger carries a `boundary.applied` span until the next restart; the signed record
+  of the change is on the state volume and outlives every restart. The console cannot know from a
+  screen which side of a restart a reader is on, so it says the thing that is true on both — beside
+  the span id on the applied screen, and as its own card on the history — rather than offering a
+  link that works today and resolves to nothing next week (ADR-010 §5, amended on SUP-1380).
+
+**One thing it took away.** The Overview's `IETF RATS` row pointed at `/console#peers`, the fragment
+the read-only console's peer table answers to. A deployment with an identity provider now has the
+boundary editor on that path and no peer table on it, so the row draws no link until SUP-1381's
+peers screen exists — a label that sends a reader looking for something is the thing SUP-1387
+removed.

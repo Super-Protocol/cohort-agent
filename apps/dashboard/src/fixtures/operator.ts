@@ -13,7 +13,7 @@
 
 import type { NodeFacts } from '@cohort-agent/schemas';
 
-import { cedarDiffOf, draftOf } from '@/lib/boundary-draft';
+import { cedarDiffOf, draftOf, type SlotEdit } from '@/lib/boundary-draft';
 import type {
   AgentSettings,
   ApprovedPeer,
@@ -72,25 +72,32 @@ export const staleAuthOfficer: Identity = { ...officer, authenticatedMinutesAgo:
 
 /* ------------------------------------------------------------------ boundary */
 
-/** The values each slot of the sentence may take, as the templates define them. */
-export const slotChoices: Record<string, readonly string[]> = {
-  aggregate: ['aggregate'],
-  range: ['range', 'count'],
-  classes: ['diagnosis', 'biomarker', 'demographics', 'medication'],
-  minimum: ['5', '10', '25', '50', '100'],
+/**
+ * How each slot of the sentence is edited (SUP-1400).
+ *
+ * Two of the six, which is what the node's documents support: the attribute
+ * classes are chosen from the catalogue the officer's signed entity set declares,
+ * and the smallest group is typed — no document bounds it, so a list of round
+ * numbers here would be a constraint the boundary does not have. The two output
+ * kinds carry their own id as their value and the two `forbid` slots carry a
+ * context attribute, so neither has anything to choose between.
+ */
+export const slotEdits: Record<string, SlotEdit> = {
+  classes: { choices: ['diagnosis', 'biomarker', 'demographics', 'medication'], list: true },
+  minimum: { number: true },
 };
 
 /** The sentence as the clinic is running it, with nothing changed. */
-export const draftUnchanged: DraftSlot[] = draftOf(boundarySlots, {}, slotChoices);
+export const draftUnchanged: DraftSlot[] = draftOf(boundarySlots, {}, slotEdits);
 
 /** The same sentence with the one change this concept walks through. */
-export const draftChanged: DraftSlot[] = draftOf(boundarySlots, { minimum: '25' }, slotChoices);
+export const draftChanged: DraftSlot[] = draftOf(boundarySlots, { minimum: '25' }, slotEdits);
 
 /** Two slots moved at once, which is what the change line has to fit. */
 export const draftTwoChanges: DraftSlot[] = draftOf(
   boundarySlots,
   { minimum: '25', classes: 'diagnosis, biomarker' },
-  slotChoices,
+  slotEdits,
 );
 
 export const HASH_NOW = 'b907e4c1d5a28f36019b7c4e2a6d8f05';
@@ -116,6 +123,31 @@ export const preview: BoundaryPreview = {
   /* What the node says applying this would close (ADR-010 appendix). */
   wouldClose: { agreements: 2, sessions: 1 },
 };
+
+/**
+ * The two rules whose reading still names the floor this draft moved.
+ *
+ * Pre-filled from the set in force and marked `stale`, which is what puts the
+ * field on screen: the node will not write a reading, so a change that leaves a
+ * summary naming the old value leaves it to the officer to say what the rule now
+ * reads as (ADR-010 §2.2).
+ */
+export const staleSummaries: readonly { id: string; text: string; stale?: boolean }[] = [
+  {
+    id: 'clinic-aggregates',
+    text: 'Aggregate and range answers about declared classes, for groups of at least 10 people.',
+    stale: true,
+  },
+  {
+    id: 'clinic-psi-run',
+    text: 'Private set intersection over declared classes, for groups of at least 10 people.',
+    stale: true,
+  },
+  { id: 'clinic-no-raw-records', text: 'Raw records never leave this perimeter.' },
+  { id: 'clinic-no-free-text', text: 'Free text never leaves this perimeter.' },
+  { id: 'within-passport-ceiling', text: 'Never act above the ceiling a passport granted.' },
+  { id: 'within-passport-floor', text: 'Never act below the floor a passport granted.' },
+];
 
 /** The same preview on a node where nothing is agreed and nothing is running. */
 export const previewQuiet: BoundaryPreview = { ...preview, wouldClose: { agreements: 0, sessions: 0 } };

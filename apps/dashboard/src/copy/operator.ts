@@ -266,7 +266,22 @@ export const operator = {
     /** The open choice list on a slot. */
     choiceTitle: 'Allowed values for {slot}',
     choiceNote: 'These are the values this policy template defines. Anything else is a new template, not an edit.',
+    /** The same heading on a slot whose value is a list: a choice adds or drops. */
+    choiceListNote:
+      'Every class your organization’s signed entity set declares. Switch one off to narrow the boundary; nothing here can name a class that set does not have.',
     changedSlot: 'changed from {previous}',
+    /**
+     * The floor, which is a field and not a list (SUP-1400).
+     *
+     * No signed document bounds it: the compiler takes any whole number of at
+     * least one, and what is too low is the officer's judgement to make
+     * (`boundary-compile.ts`). Five round numbers in a list here would be this
+     * screen inventing a constraint the set does not have — so it is typed, and
+     * the refusal, where there is one, is the node's and is rendered verbatim.
+     */
+    numberTitle: 'The smallest group this boundary allows',
+    numberNote:
+      'A whole number of people. Nothing in the signed set bounds it, so nothing here offers you a list: your node checks the number and refuses one it cannot compile.',
     review: {
       title: 'What you are about to apply',
       note: 'The node compiled this set, checked it against the organization’s schema and computed the hash below. Nothing is signed until you apply.',
@@ -298,6 +313,21 @@ export const operator = {
       recordedAs: 'Recorded as',
       recordedNote:
         'The receipt carries your role, a hash of your account, a hash of the token this request came with, the issuer that authorized it and both meaning hashes. It carries no name and no free text, because it is published.',
+      /**
+       * Why the change was made, which the node records and publishes a hash of
+       * (ADR-010 §2.2 and §2.3).
+       *
+       * The apply carries a `reason` and the node refuses one without it. The
+       * words stay in this deployment's own sealed store, for the organization's
+       * auditor; what the published receipt carries is `change.reason_hash`, so
+       * the field is the one place on this surface where free text is both
+       * required and safe.
+       */
+      reason: 'Why this change',
+      reasonNote:
+        'Kept in this deployment’s own records for your auditor. The published receipt carries a hash of these words and not the words.',
+      reasonPlaceholder: 'The ethics board raised the floor for this study',
+      reasonMissing: 'Your node records a reason with every change, so the apply opens once there is one.',
       apply: 'Apply',
       /**
        * Under the button, because the button is an imperative and the officer is
@@ -321,7 +351,38 @@ export const operator = {
     invalid: {
       title: 'The compiled set did not pass the schema check',
       note: 'Nothing was signed and nothing changed. The boundary running now is still running. This is the validator’s own message, as the node returned it.',
+      /** The 422's own field, which is which part of the sentence it is about. */
+      field: 'The part of the sentence it is about',
       action: 'Back to the draft',
+    },
+    /**
+     * The summaries, where a change made one of them stale (ADR-010 §2.2).
+     *
+     * `@summary` is the officer's own reading of a rule and lives inside the
+     * hashed Cedar AST, so it travels under the same meaning hash as the rule it
+     * describes — which is exactly why the node will not write one and refuses an
+     * apply that leaves one out. They are pre-filled here from the set in force;
+     * the fields appear only for the rules whose reading names a value this draft
+     * moved, because a column of six text fields on every draft is six questions
+     * nobody asked.
+     */
+    summaries: {
+      title: 'How these rules read, now that the value moved',
+      note: 'Your node will not rewrite a reading you wrote: the line is part of the rule and travels under the same meaning hash. These still name the old value.',
+      rule: 'The rule',
+    },
+    /**
+     * A set this console does not apply changes to, with a sentence to read.
+     *
+     * Two deployments land here and the document does not tell them apart, so
+     * neither does this: a node whose rules are outside the shapes the sentence
+     * has slots for (Q19), and a node that keeps no applied state to record a
+     * generation in — the read-only product of ADR-009. What is true of both is
+     * what it says.
+     */
+    readOnly: {
+      title: 'This boundary is not changed from here',
+      note: 'This deployment applies nothing through the console — either its rules are outside the shapes this screen edits, or it keeps no applied state for a change to be recorded in. The sentence above is the set it is running, and the Cedar beside it is that set in full.',
     },
     signing: {
       title: 'The node is signing',
@@ -332,6 +393,21 @@ export const operator = {
       title: 'Applied and signed',
       note: 'Generation {generation} is what this node now serves. Every peer compares the new hash against its own set at its next handshake.',
       receipt: 'This change is receipt {span}',
+      /**
+       * What that span id is good for, said where the id is (ADR-010 §5, amended
+       * on SUP-1380).
+       *
+       * A receipt is signed by a key that exists only in the node process that
+       * wrote it, and the ledger's span store is emptied at start — so the id
+       * resolves in the published ledger until the next restart and not after it,
+       * while the signed record of the change is on the state volume and outlives
+       * every restart. Said once, always, rather than as a link that works today
+       * and 404s next week: the console cannot know from here which side of a
+       * restart a reader is on, and the honest line is the one that is true on
+       * both.
+       */
+      receiptNote:
+        'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart, and the change history is where to read it.',
       openReceipt: 'Open the receipt',
       history: 'See the change history',
     },
@@ -412,6 +488,18 @@ export const operator = {
     chain: 'Unbroken chain back to the set the officer signed',
     chainNote:
       'Each row’s previous hash is the row below it, back to generation 0, which is the set in the signed pack. Verify replays the same chain and fails a set it cannot reach this way.',
+    /**
+     * What a span id in the receipt column is, and how long it resolves for
+     * (ADR-010 §5, amended on SUP-1380).
+     *
+     * The row *is* the record; the span is the receipt that record was emitted
+     * as. The two have different lifetimes and the table has to say so, because a
+     * reader who takes a span id away and cannot resolve it later would otherwise
+     * read that as a change that was never recorded.
+     */
+    receiptLifetime: 'What a receipt id resolves to',
+    receiptLifetimeNote:
+      'The span id is the receipt this change was written as. Receipts are signed by a key that exists only in the node process that wrote them, so the published ledger carries one until the next restart; the signed record in the hash column outlives every restart and is what verify replays.',
     empty: 'No changes yet',
     emptyNote:
       'This node is running the set it was deployed with. The first change an officer applies is the first row here.',

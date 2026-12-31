@@ -137,7 +137,16 @@ export function HashChange({ now, next, className }: { now: string; next?: strin
  * neutral error panel of `docs/visual-language.md` and not a red one: a
  * configuration fault must not look like a privacy decision (ADR-003).
  */
-export function ValidationFailure({ message, className }: { message?: string; className?: string }) {
+export function ValidationFailure({
+  message,
+  field,
+  className,
+}: {
+  message?: string;
+  /** Which part of the sentence the refusal is about, as the node named it. */
+  field?: string;
+  className?: string;
+}) {
   const invalid = operator.boundary.invalid;
   return (
     <section
@@ -146,6 +155,16 @@ export function ValidationFailure({ message, className }: { message?: string; cl
     >
       <h3 className="text-base font-semibold">{invalid.title}</h3>
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{invalid.note}</p>
+      {/* The field a 422 names (ADR-010 appendix). On this surface a refusal is a
+          typo far more often than it is a fault, and which part of the sentence it
+          is about is the difference between a message somebody can act on and a
+          parser error on a screen. */}
+      {field === undefined ? null : (
+        <p className="mt-3 flex flex-wrap items-baseline gap-2 text-sm">
+          <span className="text-eyebrow font-semibold uppercase text-faint-foreground">{invalid.field}</span>
+          <code className="font-mono text-sm font-semibold">{field}</code>
+        </p>
+      )}
       {message === undefined ? null : (
         <pre className="mt-3 overflow-x-auto rounded-lg border border-border bg-surface-1 p-3 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
           {message}

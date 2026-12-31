@@ -63,17 +63,18 @@ const POSITION: Record<StandardId, number> = {
  * data sources, the sessions and the settings), so five of the eight have nowhere
  * to go yet and are deliberately absent here rather than pointed at a page that
  * would 404. The three that are here are the screens this product ships today.
+ *
+ * `rats` is the fifth of them, and it had a link until SUP-1400: `/console#peers`, the
+ * fragment the read-only console's peer table answers to. A deployment with an
+ * identity provider now has the operator console's boundary editor on that path
+ * and no peer table on it, so the fragment would name an element the screen does
+ * not have — and a label that sends a reader looking for something is the thing
+ * SUP-1387 removed. SUP-1381's peers screen is what the row points at when there
+ * is one.
  */
 const WHERE: Partial<Record<StandardId, { href: string; where: StandardFact['where'] }>> = {
-  /** The boundary sentence and the Cedar beside it, read-only until SUP-1380. */
+  /** The boundary sentence and the Cedar beside it, with the editor on it. */
   cedar: { href: '/console', where: 'boundary' },
-  /**
-   * The approved peers and the digests approved for them, on the same screen as
-   * the boundary — so the link carries the fragment the peer table answers to
-   * (`PeerTable id="peers"`). A link labelled *Peers* that lands on the boundary
-   * with the table below the fold is a label the page does not keep.
-   */
-  rats: { href: '/console#peers', where: 'peers' },
   /** Every envelope that crossed, by schema, on the sessions this node took part in. */
   a2a: { href: '/sessions', where: 'sessions' },
   /** The receipts themselves, and what `verify` concluded over them. */

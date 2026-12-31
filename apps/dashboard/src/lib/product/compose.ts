@@ -459,13 +459,20 @@ export function sessionSummariesOf(
     end: session.end,
     outcomes: session.outcomes,
     ...(verify !== undefined && verify.sessionId === session.id ? { verdict: verify.verdict } : {}),
-    startedAt: formatStart(session.startedAt),
+    startedAt: formatMoment(session.startedAt),
     duration: session.endedAt === undefined ? '—' : formatSpan(session.startedAt, session.endedAt),
   }));
 }
 
-/** `2026-12-28T20:39:04Z` → `28 Dec 2026, 20:39 UTC`. The node's clock, always. */
-function formatStart(at: string): string {
+/**
+ * `2026-12-28T20:39:04Z` → `28 Dec 2026, 20:39 UTC`. The node's clock, always.
+ *
+ * Exported because the operator console renders the same moment in the same
+ * words: the change history's `when` column and the line under the applied
+ * sentence are both a node timestamp, and two spellings of one instant on two
+ * screens of one console is the kind of difference a reader reads as two facts.
+ */
+export function formatMoment(at: string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return at;
   const month = MONTHS[date.getUTCMonth()] ?? '';

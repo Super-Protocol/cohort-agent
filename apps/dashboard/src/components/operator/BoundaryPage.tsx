@@ -45,6 +45,16 @@ import { StandardChip } from './StandardChip';
  * previous one. So `review` is the page itself: the sentence as it will read, the
  * compiled set beside it, both hashes, what it closes for peers, who it will be
  * recorded as — and one filled button under all of it.
+ *
+ * ## Where the behaviour is, and why it is not here
+ *
+ * Every control takes its handler as a prop and this file holds no state at all.
+ * The flow those handlers drive — compile the draft on the node, compare and swap
+ * on the base hash, re-read the boundary a 409 says has moved — is in
+ * `LiveBoundary`, because it is a conversation with the node and not a rendering
+ * decision. A handler that is absent is a frame rather than a control: the
+ * stories mount every stage with none, which is what keeps the design check a
+ * check on what a reader sees (SUP-1400).
  */
 export type BoundaryStage =
   | 'applied'
@@ -79,6 +89,22 @@ export function BoundaryPage({
   receiptSpanId,
   receiptHref,
   historyHref,
+  editable = true,
+  summaries,
+  reason = '',
+  signInHref,
+  onEdit,
+  onOpenSlot,
+  onChoose,
+  onSummary,
+  onReason,
+  onDiscard,
+  onReview,
+  onApply,
+  onCancel,
+  onBackToDraft,
+  onReload,
+  onAdvanced,
 }: {
   identity: Identity;
   /** The applied sentence: what the node is running. */
@@ -106,6 +132,34 @@ export function BoundaryPage({
   receiptSpanId?: string;
   receiptHref?: string;
   historyHref?: string;
+  /**
+   * Whether this deployment applies a boundary change at all (ADR-010 Q19).
+   *
+   * `false` for a set the compiler cannot reproduce and for a node that keeps no
+   * applied state — the node answers `editable: false` for both and does not say
+   * which, so neither does the screen. It draws the sentence, the Cedar in full,
+   * and how to change it: by editing the files and re-signing.
+   */
+  editable?: boolean;
+  /** The rules whose reading the draft made stale, pre-filled from the set in force. */
+  summaries?: readonly { id: string; text: string; stale?: boolean }[];
+  /** The reason this change is being made, which the node records (§2.2). */
+  reason?: string;
+  /** Where to authenticate again: the step-up and an expired session (§6). */
+  signInHref?: string;
+  onEdit?: () => void;
+  onOpenSlot?: (id: string | undefined) => void;
+  onChoose?: (id: string, value: string) => void;
+  onSummary?: (policyId: string, text: string) => void;
+  onReason?: (reason: string) => void;
+  onDiscard?: () => void;
+  onReview?: () => void;
+  onApply?: () => void;
+  onCancel?: () => void;
+  onBackToDraft?: () => void;
+  onReload?: () => void;
+  /** Show or hide the Cedar editor. Absent where no endpoint takes Cedar text. */
+  onAdvanced?: (show: boolean) => void;
 }) {
   const officer = may(identity.role, 'boundary.apply');
   const stepUp = stepUpNeeded(identity, 'boundary.apply');
@@ -119,7 +173,7 @@ export function BoundaryPage({
   return (
     <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
       <ConsoleMain>
-        <SessionBanner identity={identity} />
+        <SessionBanner identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} />
 
         <PageHead title={copy.title} lede={copy.lede}>
           {/* The chip is the stage, not a constant. A green `Applied` above a
@@ -141,13 +195,22 @@ export function BoundaryPage({
           {/* The one control this console was missing. It is drawn for the role
               that has it and for no other; everybody else gets the sentence that
               says whose it is, under the sentence it is about (SUP-1344). */}
-          {officer && stage === 'applied' ? <Action tone="quiet">{copy.edit}</Action> : null}
+          {officer && editable && stage === 'applied' ? (
+            <Action tone="quiet" onClick={onEdit}>
+              {copy.edit}
+            </Action>
+          ) : null}
         </PageHead>
 
         {stage === 'unrecognised' ? (
           <UnrecognisedSet />
         ) : drafting ? (
-          <DraftSentence slots={draft ?? []} openSlot={stage === 'draft' ? openSlot : undefined} />
+          <DraftSentence
+            slots={draft ?? []}
+            openSlot={stage === 'draft' ? openSlot : undefined}
+            {...(onOpenSlot === undefined ? {} : { onOpenSlot })}
+            {...(onChoose === undefined ? {} : { onChoose })}
+          />
         ) : stage === 'advanced' ? (
           <AdvancedEditor text={cedarText ?? ''} />
         ) : (
@@ -156,35 +219,77 @@ export function BoundaryPage({
 
         {officer ? null : <RoleNote note={copy.editNote} role={identity.role} />}
 
-        {officer && stepUp && stage !== 'applied' ? <StepUpNote identity={identity} /> : null}
+        {/* A deployment that applies nothing through the console, with a sentence
+            to read: the officer's control is not drawn and the way to change the
+            set is named instead (ADR-010 Q19, SUP-1344). `unrecognised` has no
+            sentence at all and says so in its own panel above. */}
+        {officer && !editable && stage === 'applied' ? <ReadOnlySet /> : null}
+
+        {officer && stepUp && stage !== 'applied' ? (
+          <StepUpNote identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} />
+        ) : null}
+
+        {/* The readings this draft made stale, and only those: the node will not
+            author one, so a change that leaves a summary naming the old value
+            leaves it to the officer to say what the rule now reads as (§2.2). */}
+        {stage === 'draft' && summaries !== undefined && summaries.some((rule) => rule.stale === true) ? (
+          <Summaries rules={summaries} onSummary={onSummary} />
+        ) : null}
 
         {stage === 'draft' ? (
           <div className="flex flex-wrap items-center gap-3">
-            <Action tone="signing" disabled={!changed}>
+            <Action tone="signing" disabled={!changed} onClick={onReview}>
               {copy.draftReview}
             </Action>
-            <Action tone="quiet">{copy.draftDiscard}</Action>
-            <Action tone="quiet">{copy.advanced.show}</Action>
+            <Action tone="quiet" onClick={onDiscard}>
+              {copy.draftDiscard}
+            </Action>
+            {/* The Cedar editor is drawn where something takes Cedar text. The
+                node's console surface takes a slot set and nothing else, so on a
+                mounted screen there is no such endpoint and no such button
+                (SUP-1344); the stage itself stays, as a story and for whatever
+                endpoint answers it. */}
+            {onAdvanced === undefined ? null : (
+              <Action tone="quiet" onClick={() => onAdvanced(true)}>
+                {copy.advanced.show}
+              </Action>
+            )}
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">{copy.draftNote}</p>
           </div>
         ) : null}
 
         {stage === 'advanced' ? (
           <div className="flex flex-wrap items-center gap-3">
-            <Action tone="signing">{copy.advanced.validate}</Action>
-            <Action tone="quiet">{copy.advanced.hide}</Action>
+            <Action tone="signing" onClick={onReview}>
+              {copy.advanced.validate}
+            </Action>
+            <Action tone="quiet" onClick={onAdvanced === undefined ? undefined : () => onAdvanced(false)}>
+              {copy.advanced.hide}
+            </Action>
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">{copy.draftNote}</p>
           </div>
         ) : null}
 
         {stage === 'review' || stage === 'signing' ? (
-          <ReviewAndSign identity={identity} preview={preview} signing={stage === 'signing'} blocked={stepUp} />
+          <ReviewAndSign
+            identity={identity}
+            preview={preview}
+            signing={stage === 'signing'}
+            blocked={stepUp}
+            reason={reason}
+            {...(onReason === undefined ? {} : { onReason })}
+            {...(onApply === undefined ? {} : { onApply })}
+            {...(onCancel === undefined ? {} : { onCancel })}
+          />
         ) : null}
 
         {stage === 'invalid' ? (
           <>
-            <ValidationFailure message={preview?.validationMessage} />
-            <Action tone="quiet" className="self-start">
+            <ValidationFailure
+              {...(preview?.validationMessage === undefined ? {} : { message: preview.validationMessage })}
+              {...(preview?.validationField === undefined ? {} : { field: preview.validationField })}
+            />
+            <Action tone="quiet" className="self-start" onClick={onBackToDraft}>
               {copy.invalid.action}
             </Action>
           </>
@@ -195,7 +300,16 @@ export function BoundaryPage({
             <h2 className="text-base font-semibold text-admitted">{copy.done.title}</h2>
             <p className="mt-2 max-w-[72ch] text-sm text-muted-foreground">{fill(copy.done.note, { generation })}</p>
             {receiptSpanId === undefined ? null : (
-              <p className="mt-2 text-sm text-muted-foreground">{fill(copy.done.receipt, { span: receiptSpanId })}</p>
+              <>
+                <p className="mt-2 text-sm text-muted-foreground">{fill(copy.done.receipt, { span: receiptSpanId })}</p>
+                {/* How long that id resolves for, said where the id is (ADR-010
+                    §5, amended on SUP-1380): the receipt is in the published
+                    ledger until the next restart, the signed record of the change
+                    is on the state volume and outlives it. */}
+                <p className="mt-1.5 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">
+                  {copy.done.receiptNote}
+                </p>
+              </>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {receiptHref === undefined ? null : <ActionLink href={receiptHref}>{copy.done.openReceipt}</ActionLink>}
@@ -204,7 +318,13 @@ export function BoundaryPage({
           </section>
         ) : null}
 
-        {stage === 'refused' ? <Refused reason={refusal} /> : null}
+        {stage === 'refused' ? (
+          <Refused
+            reason={refusal}
+            {...(onReload === undefined ? {} : { onReload })}
+            {...(signInHref === undefined ? {} : { signInHref })}
+          />
+        ) : null}
 
         {/* The applied facts, and only where something is applied.
             Under `Draft — not signed`, a card headed `APPROVED BY · M. Halvorsen`
@@ -314,11 +434,19 @@ function ReviewAndSign({
   preview,
   signing,
   blocked,
+  reason,
+  onReason,
+  onApply,
+  onCancel,
 }: {
   identity: Identity;
   preview?: BoundaryPreview;
   signing: boolean;
   blocked: boolean;
+  reason: string;
+  onReason?: (reason: string) => void;
+  onApply?: () => void;
+  onCancel?: () => void;
 }) {
   const copy = operator.boundary;
   const review = copy.review;
@@ -375,28 +503,150 @@ function ReviewAndSign({
         </p>
       )}
 
+      {/* Why, which the node records and publishes a hash of (§2.2, §2.3). It is
+          above the button because it is part of what is applied: the node refuses
+          an apply without one, so a field below the control would be a control
+          that refuses and a field nobody looked at. */}
+      <div className="mt-5 border-t border-border pt-4">
+        <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor="apply-reason">
+          {review.reason}
+        </label>
+        <input
+          id="apply-reason"
+          type="text"
+          maxLength={500}
+          value={reason}
+          placeholder={review.reasonPlaceholder}
+          onChange={onReason === undefined ? undefined : (event) => onReason(event.target.value)}
+          readOnly={onReason === undefined || signing}
+          className="mt-2.5 block h-10 w-full max-w-[64ch] rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        />
+        <p className="mt-2.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{review.reasonNote}</p>
+      </div>
+
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Action tone="signing" size="lg" disabled={signing || blocked} aria-busy={signing || undefined}>
+        <Action
+          tone="signing"
+          size="lg"
+          disabled={signing || blocked || (onApply !== undefined && reason.trim() === '')}
+          aria-busy={signing || undefined}
+          onClick={onApply}
+        >
           {signing ? copy.signing.step : review.apply}
         </Action>
-        {signing ? null : <Action tone="quiet">{review.cancel}</Action>}
+        {signing ? null : (
+          <Action tone="quiet" onClick={onCancel}>
+            {review.cancel}
+          </Action>
+        )}
       </div>
-      <SigningNote className="mt-2.5">{review.applyNote}</SigningNote>
+      <SigningNote className="mt-2.5">
+        {onApply !== undefined && reason.trim() === '' ? review.reasonMissing : review.applyNote}
+      </SigningNote>
     </section>
   );
 }
 
 /** The apply came back without a signature, and what is in force is what was. */
-function Refused({ reason }: { reason: RefusalReason }) {
+function Refused({
+  reason,
+  onReload,
+  signInHref,
+}: {
+  reason: RefusalReason;
+  onReload?: () => void;
+  signInHref?: string;
+}) {
   const refused = operator.boundary.refused;
+  const expired = reason === 'expired';
   return (
     <section role="alert" className="rounded-xl border border-border-strong bg-surface-2 p-6">
       <h2 className="text-base font-semibold">{refused.title}</h2>
       <p className="mt-2 max-w-[72ch] text-sm text-muted-foreground">{refused.note}</p>
       <p className="mt-2 max-w-[72ch] text-sm text-muted-foreground">{refused[reason]}</p>
-      <Action tone="signing" className="mt-4">
-        {reason === 'expired' ? refused.action : refused.reload}
-      </Action>
+      {/* An expired sign-in is answered at the provider, which is a navigation;
+          everything else is answered by re-reading what is in force. */}
+      {expired && signInHref !== undefined ? (
+        <ActionLink tone="signing" href={signInHref} className="mt-4">
+          {refused.action}
+        </ActionLink>
+      ) : (
+        <Action tone="signing" className="mt-4" onClick={onReload}>
+          {expired ? refused.action : refused.reload}
+        </Action>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The readings this draft made stale, as fields the officer fills in.
+ *
+ * `@summary` is inside the Cedar AST and travels under the same meaning hash as
+ * the rule it describes, so the node refuses to write one and refuses an apply
+ * that leaves one out (`boundaryOf`). Nothing here rewrites one either: a console
+ * that edited an officer's reading would be putting words under their own meaning
+ * hash that they did not write. What it does is show the line that still names
+ * the old value, beside the rule it belongs to, so the officer can say what the
+ * rule now reads as before they apply it.
+ */
+function Summaries({
+  rules,
+  onSummary,
+}: {
+  rules: readonly { id: string; text: string; stale?: boolean }[];
+  onSummary?: (policyId: string, text: string) => void;
+}) {
+  const copy = operator.boundary.summaries;
+  return (
+    <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.title}>
+      <h2 className="text-base font-semibold">{copy.title}</h2>
+      <p className="mt-2 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">{copy.note}</p>
+      <div className="mt-4 grid gap-4">
+        {rules
+          .filter((rule) => rule.stale === true)
+          .map((rule) => (
+            <div key={rule.id}>
+              <label
+                className="text-eyebrow font-semibold uppercase text-faint-foreground"
+                htmlFor={`summary-${rule.id}`}
+              >
+                {rule.id}
+              </label>
+              <input
+                id={`summary-${rule.id}`}
+                type="text"
+                maxLength={400}
+                value={rule.text}
+                onChange={onSummary === undefined ? undefined : (event) => onSummary(rule.id, event.target.value)}
+                readOnly={onSummary === undefined}
+                className="mt-2 block h-10 w-full rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              />
+            </div>
+          ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A boundary this console does not apply changes to, with a sentence to read
+ * (ADR-010 Q19).
+ *
+ * Two deployments reach it and the node's document does not tell them apart — a
+ * set written outside the shapes the sentence has slots for, and a node keeping no
+ * applied state at all — so this says what is true of both and names the way to
+ * change either: edit the files, sign the set, deploy it with the pack.
+ */
+function ReadOnlySet() {
+  const copy = operator.boundary.readOnly;
+  const unrecognised = operator.boundary.unrecognised;
+  return (
+    <section className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6">
+      <h2 className="text-base font-semibold">{copy.title}</h2>
+      <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.note}</p>
+      <p className="mt-4 text-eyebrow font-semibold uppercase text-faint-foreground">{unrecognised.how}</p>
+      <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{unrecognised.howNote}</p>
     </section>
   );
 }

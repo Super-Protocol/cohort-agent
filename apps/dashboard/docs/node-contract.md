@@ -15,6 +15,40 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
 
+## The two writes, and what the screen does with each answer
+
+The boundary editor (SUP-1400) is the first screen on this surface that **changes** something, and
+it is the only one: `src/components/operator/LiveBoundary.tsx` drives two node routes through two
+relays of this container, and `src/components/operator/BoundaryPage.tsx` holds no state at all.
+
+| Route | Relay | Body / answer |
+|---|---|---|
+| `POST /internal/console/boundary/preview` | `POST /api/console/boundary/preview` | `boundaryPreviewSchema` → `boundaryPreviewedSchema`: the compiled Cedar, the hash the set would have, what applying it would close. Nothing is signed and nothing is written |
+| `POST /internal/console/boundary/apply` | `POST /api/console/boundary/apply` | `boundaryApplySchema` → `boundaryAppliedSchema`: 200 means the generation is on the state volume, the receipt is in the ledger and both engines evaluate the new set |
+| `GET /internal/console/boundary` | `GET /api/console/boundary` | the same document the page rendered on the server, re-read in the browser after a 409, after an apply, and after a write whose answer was lost |
+
+A read that fails is absent; a **write** that fails is not, and this is the one place on the surface
+where the difference is the product. Each answer has a screen of its own:
+
+| The node answers | The screen |
+|---|---|
+| 409 `stale-boundary` with `currentHash` | re-reads the boundary and says the screen moved. It never retries: the sentence the officer was looking at is not the one running, and retrying would apply a change they were never shown |
+| 422 `uncheckable` with `field` | the validator's own message, verbatim, with the field beside it, and nothing applied |
+| 403 with `requiredRole` | relayed as itself. The screen for a role that may not apply a boundary is the page without the control on it, which it is already showing |
+| 401, or 403 with no role | the door: `NodeRefused`, and the browser goes back to the sign-in page |
+| 404 `no-identity-provider` / `not-editable` | the read-only screen with *edit the files and re-sign* (ADR-010 Q19). The `editable` flag on the boundary document says so before any write is attempted |
+| nothing at all | the boundary is re-read, because an apply whose answer was lost may have landed. A retried apply is answered by the node with the generation it already applied (§6, replay) |
+
+Two things this container deliberately does not do on a write: it does not parse the body (the node
+is the only parser that matters, and a second one would answer 400 where the enforcement point would
+have answered 422 with a field in it), and it does not check the role, the freshness of the
+authentication or the base hash. All three are the node's, and a copy of any of them here would be a
+second enforcement point that can drift from the first.
+
+The write timeout is its own number — 30 s in `src/server/console-boundary.ts`, not the 2 s that
+bounds a board poll. An apply compiles a Cedar set, validates it in cedar-wasm's strict mode, signs
+the manifest, writes the sealed generation and emits the receipt before it answers.
+
 ## Every one of these needs the person's own token
 
 Since SUP-1379 the node requires an access token on every route above — `viewer` included — and

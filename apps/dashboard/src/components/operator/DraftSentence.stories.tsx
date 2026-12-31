@@ -18,7 +18,7 @@ const meta = {
   title: 'Operator console/Draft sentence',
   component: DraftSentence,
   parameters: {
-    review: { order: ['Unchanged', 'Changed', 'ChoicesOpen', 'TwoChanges', 'Narrow'] },
+    review: { order: ['Unchanged', 'Changed', 'ChoicesOpen', 'FloorOpen', 'TwoChanges', 'Narrow'] },
     docs: {
       description: {
         component:
@@ -55,8 +55,36 @@ export const Changed: Story = {
   },
 };
 
-/** The allowed values a template defines, under the sentence they change. */
+/**
+ * The classes a signed entity set declares, under the sentence they change.
+ *
+ * A **list** slot: a choice adds or drops a member rather than replacing the
+ * value, so `aria-pressed` says whether that class is in the boundary. Nothing
+ * here can name a class the officer's entity set does not declare, and the node
+ * refuses one by name.
+ */
 export const ChoicesOpen: Story = {
+  args: { slots: draftTwoChanges, openSlot: 'classes' },
+  render: (args) => (
+    <div className="max-w-4xl">
+      <DraftSentence {...args} />
+    </div>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: 'diagnosis' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(canvas.getByRole('button', { name: 'demographics' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(canvas.getByText(operator.boundary.choiceListNote)).toBeInTheDocument();
+  },
+};
+
+/**
+ * The floor, which is typed (SUP-1400).
+ *
+ * No signed document bounds it — the compiler takes any whole number of at least
+ * one — so a list of round numbers here would be a constraint the boundary does
+ * not have. The refusal, where there is one, is the node's.
+ */
+export const FloorOpen: Story = {
   args: { slots: draftChanged, openSlot: 'minimum' },
   render: (args) => (
     <div className="max-w-4xl">
@@ -64,8 +92,8 @@ export const ChoicesOpen: Story = {
     </div>
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole('button', { name: '25' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(canvas.getByText(operator.boundary.choiceNote)).toBeInTheDocument();
+    await expect(canvas.getByLabelText(operator.boundary.numberTitle)).toHaveValue(25);
+    await expect(canvas.getByText(operator.boundary.numberNote)).toBeInTheDocument();
   },
 };
 

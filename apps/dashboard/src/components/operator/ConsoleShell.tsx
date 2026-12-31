@@ -3,7 +3,7 @@ import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import type { Identity } from '@/lib/operator';
-import { Action } from './Action';
+import { Action, ActionLink } from './Action';
 import { SignedInAs } from './SignedInAs';
 
 /**
@@ -34,6 +34,7 @@ export function ConsoleShell({
   evidenceDigest,
   active,
   hrefs = {},
+  signOutHref,
   children,
   className,
 }: {
@@ -44,6 +45,15 @@ export function ConsoleShell({
   active: NavKey;
   /** Where each nav item goes. An item with no href is not a link, and not drawn. */
   hrefs?: Partial<Record<NavKey | 'home', string>>;
+  /**
+   * Where signing out happens (`/auth/logout`), which ends the session at the
+   * provider too.
+   *
+   * A prop rather than a constant because this shell is mounted in stories, where
+   * there is no route behind it: a frame draws the control and a page gives it
+   * somewhere to go — the rule every other control on this surface follows.
+   */
+  signOutHref?: string;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -67,7 +77,11 @@ export function ConsoleShell({
               {product.app.syntheticBadge}
             </span>
             <SignedInAs identity={identity} className="border-l border-border pl-4" />
-            <Action>{operator.header.signOut}</Action>
+            {signOutHref === undefined ? (
+              <Action>{operator.header.signOut}</Action>
+            ) : (
+              <ActionLink href={signOutHref}>{operator.header.signOut}</ActionLink>
+            )}
           </div>
         </header>
 

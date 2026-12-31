@@ -16,6 +16,7 @@ import {
   previewQuiet,
   previewUnchanged,
   staleAuthOfficer,
+  staleSummaries,
   viewer,
 } from '../../fixtures/operator';
 import { boundarySlots } from '../../fixtures/product';
@@ -48,6 +49,8 @@ const meta = {
         'Applied',
         'Draft',
         'DraftChoices',
+        'DraftFloor',
+        'DraftSummaries',
         'Review',
         'Signing',
         'Signed',
@@ -56,6 +59,7 @@ const meta = {
         'RefusedExpired',
         'Advanced',
         'Unrecognised',
+        'NotEditable',
         'Anchored',
         'AsOperator',
         'AsViewer',
@@ -153,8 +157,40 @@ export const Draft: Story = {
   },
 };
 
-/** One slot moved, and the allowed values for it are open under the sentence. */
+/**
+ * The classes slot open, which is the one slot with a catalogue behind it.
+ *
+ * Its value is a **list**, so a choice adds or drops a member rather than
+ * replacing the value, and `aria-pressed` says whether that class is in the
+ * boundary — the question a reader of the sentence is actually asking. The
+ * catalogue is the one the officer's signed entity set declares; nothing here can
+ * name a class that set does not have, and the node refuses one by name.
+ */
 export const DraftChoices: Story = {
+  args: { stage: 'draft', draft: draftTwoChanges, preview, openSlot: 'classes' },
+  render: (args) => (
+    <Stage>
+      <BoundaryPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.getByRole('button', { name: 'diagnosis' })).toHaveAttribute('aria-pressed', 'true');
+    /* Switched off: it is in the catalogue and not in the draft's own list. */
+    await expect(context.canvas.getByRole('button', { name: 'demographics' })).toHaveAttribute('aria-pressed', 'false');
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+};
+
+/**
+ * The floor open, which is a field and not a list (SUP-1400).
+ *
+ * Nothing in the signed set bounds it: the compiler takes any whole number of at
+ * least one, and what is too low is the officer's judgement to make. Five round
+ * numbers in a list here would be this screen inventing a constraint the boundary
+ * does not have, and an officer who needs 12 would have to edit the files and
+ * re-sign to get it.
+ */
+export const DraftFloor: Story = {
   args: { stage: 'draft', draft: draftChanged, preview, openSlot: 'minimum' },
   render: (args) => (
     <Stage>
@@ -162,11 +198,9 @@ export const DraftChoices: Story = {
     </Stage>
   ),
   play: async (context) => {
-    /* The applied value is struck through in the change line and offered again
-       in the choice list: two renderings of `10`, which is the point of the
-       story. */
-    await expect(context.canvas.getAllByText('10')).toHaveLength(2);
-    await expect(context.canvas.getByRole('button', { name: '25' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(context.canvas.getByLabelText(operator.boundary.numberTitle)).toHaveValue(25);
+    /* The applied value is struck through in the change line under the sentence. */
+    await expect(context.canvas.getByText('10')).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
 };
@@ -417,5 +451,52 @@ export const StepUp: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('button', { name: operator.boundary.review.apply })).toBeDisabled();
     await expect(canvas.getByText(operator.session.stepUpTitle)).toBeInTheDocument();
+  },
+};
+
+/**
+ * The readings this change made stale, offered as fields (ADR-010 §2.2).
+ *
+ * `@summary` is inside the Cedar AST, so the line travels under the same meaning
+ * hash as the rule it describes — which is why the node refuses to write one and
+ * refuses an apply that leaves one out. Raising the floor leaves two rules saying
+ * *for groups of at least 10 people*, and the officer is the only one who may say
+ * what they now read as.
+ */
+export const DraftSummaries: Story = {
+  args: { stage: 'draft', draft: draftChanged, preview, summaries: staleSummaries },
+  render: (args) => (
+    <Stage>
+      <BoundaryPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.getByText(operator.boundary.summaries.title)).toBeInTheDocument();
+    /* Only the rules whose reading names the old value: two of the six. */
+    await expect(context.canvas.getAllByRole('textbox')).toHaveLength(2);
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+};
+
+/**
+ * A boundary with a sentence to read that this console does not change.
+ *
+ * Two deployments reach it and the node's own document does not tell them apart:
+ * a set whose rules are outside the shapes the sentence has slots for, and a node
+ * keeping no applied state at all. So the officer's control is not drawn and the
+ * way to change either set is named instead — the same answer `Unrecognised`
+ * gives for a set with no sentence.
+ */
+export const NotEditable: Story = {
+  args: { editable: false },
+  render: (args) => (
+    <Stage>
+      <BoundaryPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.queryByRole('button', { name: operator.boundary.edit })).toBeNull();
+    await expect(context.canvas.getByText(operator.boundary.readOnly.note)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
 };

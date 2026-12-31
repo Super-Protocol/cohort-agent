@@ -165,8 +165,20 @@ export interface DraftSlot {
   effect: 'permit' | 'forbid';
   /** The Cedar rule the value comes out of, as the node named it. */
   source: string;
-  /** The values this policy template defines. A slot with none is not editable. */
+  /** The values this slot may take. A slot with none and no number is not editable. */
   choices?: readonly string[];
+  /** The value is a list of `choices`; choosing one adds or drops it. */
+  list?: boolean;
+  /**
+   * A whole number, typed rather than chosen.
+   *
+   * The floor is the one slot of the sentence no document bounds: the compiler
+   * takes any whole number of at least one, and what is too low is a judgement the
+   * officer makes (`boundary-compile.ts`). A list of five round numbers here would
+   * be this screen inventing a constraint the signed set does not have — so it is
+   * a field, and the refusal, where there is one, is the node's.
+   */
+  number?: boolean;
   /** This slot differs from the applied set. */
   changed?: boolean;
   /** What the applied set has in this slot, when this one differs from it. */
@@ -240,6 +252,14 @@ export interface BoundaryPreview {
   validation: 'ok' | 'failed';
   /** The validator's own message, rendered verbatim where it failed. */
   validationMessage?: string;
+  /**
+   * The field a 422 names, as the node named it (ADR-010 appendix).
+   *
+   * A refusal on this surface is a person's typo far more often than it is a
+   * fault, and "which part of the sentence" is the whole difference between a
+   * message somebody can act on and a parser error on a screen.
+   */
+  validationField?: string;
   /** What applying this set would close, counted by the node (ADR-010 appendix). */
   wouldClose?: Closes;
 }
@@ -261,8 +281,14 @@ export interface BoundaryGeneration {
   previousHash?: string;
   /** The display name behind `actor.subject_hash`, or the hash where there is none. */
   who: string;
-  /** `actor.role` — which role authorized it. */
-  role: Role;
+  /**
+   * `actor.role` — which role authorized it.
+   *
+   * Absent on a generation no console request produced: generation 0 carries no
+   * actor at all, and a row that named a role there would be naming one the
+   * record does not have.
+   */
+  role?: Role;
   /** `idp.issuer`, as the signed pack's display name for it. */
   issuer?: string;
   when: string;
@@ -432,4 +458,21 @@ export interface StandardFact {
   href?: string;
   /** That page's nav key, so the link is named after the screen, not the standard. */
   where?: keyof typeof operator.nav;
+}
+
+/**
+ * The word for a slot, with its article: for a heading or a line that names one.
+ *
+ * Here and not in a component because two surfaces read it — the draft's change
+ * line and the history table's *what moved* column — and ADR-010 §2.6 fixes those
+ * two as **the same line**. Two copies of the mapping would be two readings of one
+ * change, which is exactly what an officer would compare them for.
+ */
+export function labelOf(id: string): string {
+  return operator.boundary.slotLabels[id] ?? id;
+}
+
+/** The same word in a line that is already about a slot, so without the article. */
+export function movedLabelOf(id: string): string {
+  return operator.boundary.movedLabels[id] ?? labelOf(id);
 }
