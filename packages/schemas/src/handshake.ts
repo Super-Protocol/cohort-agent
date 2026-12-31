@@ -104,6 +104,9 @@ export const handshakeDecisionSchema = z
  * to it: the workload identity of ADR-005 item 1 is the pair, published by the
  * deployment whose evidence binds the keys below.
  */
+/** One public key as `identity.json` publishes it: the id a reader resolves by, and the JWK. */
+const publishedKeySchema = z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict();
+
 export const identityDocumentSchema = z
   .object({
     version: z.literal('1'),
@@ -115,8 +118,34 @@ export const identityDocumentSchema = z
     issuedAt: z.iso.datetime(),
     keys: z
       .object({
-        identity: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
-        receipt: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
+        identity: publishedKeySchema,
+        receipt: publishedKeySchema,
+        /**
+         * The organization signing key, on a deployment that holds one
+         * (ADR-010 §2.1).
+         *
+         * Published since SUP-1380 by every node whose pack names an identity
+         * provider, because a peer has to be able to say "this key was served by
+         * that attested deployment" about the key a policy set and a settings
+         * document are signed with. Absent on a node that applies nothing, and the
+         * absence is the claim: such a deployment has no signing key at all.
+         *
+         * **This envelope is strict**, so leaving the two keys below out of it did
+         * not mean "ignored" — it meant every peer of a node that published one
+         * refused its handshake at the inbound envelope check, with
+         * `caller.identity.keys: Unrecognized key: "signing"` (found while
+         * building SUP-1403 §5.1, whose end-to-end run is the first one with a
+         * signing key on both sides of a real handshake).
+         */
+        signing: publishedKeySchema.optional(),
+        /**
+         * The keys a rotation retired (ADR-010 §5.5).
+         *
+         * Nothing is re-signed on a rotation, so a document the retired key signed
+         * keeps verifying and a reader resolves a signer by `kid` across current
+         * and retired keys. Absent on a node that has rotated none.
+         */
+        retiredSigning: z.array(publishedKeySchema).optional(),
       })
       .strict(),
     signature: z.string().min(1),

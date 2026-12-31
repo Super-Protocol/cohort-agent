@@ -124,6 +124,46 @@ describe('the handshake documents', () => {
   it('refuses an identity document without a signature', () => {
     expect(identityDocumentSchema.safeParse({ version: '1', hostname: 'a.example.org' }).success).toBe(false);
   });
+
+  /**
+   * The organization signing key, which a node publishes since ADR-010 §2.1 and
+   * this schema refused until SUP-1403.
+   *
+   * It is a **closed** schema and it is what the responder validates the gate's
+   * envelope with, so a key it did not describe was not a key it ignored: every
+   * peer of a deployment that published one refused its handshake with
+   * `caller.identity.keys: Unrecognized key: "signing"` — which is every
+   * deployment whose pack names an identity provider. The first end-to-end run
+   * with a signing key on both sides of a real handshake is what found it.
+   */
+  describe('the keys an identity document publishes', () => {
+    const key = (kid: string) => ({ kid, jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } });
+    const document = (keys: Record<string, unknown>) => ({
+      version: '1' as const,
+      hostname: 'clinic.conf-apps.superprotocol.dev',
+      evidenceDigest: 'a'.repeat(64),
+      spiffeId: `spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/${'a'.repeat(12)}`,
+      instance: 'i-01',
+      issuedAt: '2026-12-31T12:00:00.000Z',
+      keys: { identity: key('identity-kid'), receipt: key('receipt-kid'), ...keys },
+      signature: 'eyJhbGciOiJFUzI1NiJ9..signature',
+    });
+
+    it('accepts the two per-process keys on their own, as a node that applies nothing serves them', () => {
+      expect(identityDocumentSchema.safeParse(document({})).success).toBe(true);
+    });
+
+    it('accepts the signing key and the keys a rotation retired', () => {
+      const parsed = identityDocumentSchema.safeParse(
+        document({ signing: key('signing-kid'), retiredSigning: [key('retired-kid')] }),
+      );
+      expect(parsed.success).toBe(true);
+    });
+
+    it('still refuses a key nobody declared, because this envelope is what a responder trusts', () => {
+      expect(identityDocumentSchema.safeParse(document({ escrow: key('escrow-kid') })).success).toBe(false);
+    });
+  });
 });
 
 describe('the agent passport', () => {
