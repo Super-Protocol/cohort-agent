@@ -1,4 +1,5 @@
 import { cva } from 'class-variance-authority';
+import { StandardChip } from '@/components/operator/StandardChip';
 import { Identifier, IdentifierProvider } from '@/components/primitives/Identifier';
 import { OutcomeBadge } from '@/components/primitives/OutcomeBadge';
 import { product } from '@/copy/product';
@@ -433,7 +434,20 @@ function SelfColumn({ self, board, act }: { self?: SelfSummary; board: BoardStat
             )}
           </div>
           <div className="grid min-w-0 content-start gap-2 *:min-w-0">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.room.crosses}</p>
+            {/* A2A acts on exactly this: the envelopes that crossed the wall.
+                One chip on the heading of the list rather than one per envelope —
+                a chip on every card is a badge collection, and the schema name on
+                the envelope is the claim a reader is here for (`StandardChip`).
+
+                It folds away at the laptop breakpoint with the rest of the third
+                tier of detail, and that is not a compromise: the chip is the last
+                thing on this column a reader should notice, and at 1440 the four
+                extra pixels of its row were the clinic's own perimeter cut by its
+                wall — the exact regression SUP-1354 removed. */}
+            <p className="flex min-w-0 items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+              <span className="min-w-0 truncate">{product.room.crosses}</span>
+              <StandardChip id="a2a" className="@max-stage/room:hidden" />
+            </p>
             {crossing.length === 0 ? (
               <p className="text-sm text-muted-foreground">{product.room.nothingCrossed}</p>
             ) : (

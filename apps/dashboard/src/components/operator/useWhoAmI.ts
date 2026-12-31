@@ -2,7 +2,7 @@
 
 import type { WhoAmI } from '@cohort-agent/schemas';
 import { useEffect, useState } from 'react';
-import type { Identity } from '@/lib/operator';
+import { type Identity, identityOf } from '@/lib/operator';
 import type { Unavailable } from '@/lib/product/stream';
 
 /**
@@ -22,6 +22,16 @@ import type { Unavailable } from '@/lib/product/stream';
  * draws is never one the node answers 403 to.
  */
 export type WhoAmIRead = { identity: Identity } | { unavailable: Unavailable } | null;
+
+/**
+ * Re-exported from `lib/operator`, where it has to live.
+ *
+ * It is a pure projection of the node's `whoami` onto the console's `Identity`
+ * and the Overview renders on the **server** (SUP-1387), which cannot call a
+ * function exported from a `'use client'` module at all — Next answers that with
+ * a 500 rather than with a type error, so the page is where it was found.
+ */
+export { identityOf } from '@/lib/operator';
 
 export function useWhoAmI(source = '/api/whoami'): WhoAmIRead {
   const [read, setRead] = useState<WhoAmIRead>(null);
@@ -55,28 +65,6 @@ export function useWhoAmI(source = '/api/whoami'): WhoAmIRead {
   }, [source]);
 
   return read;
-}
-
-/**
- * `whoami` as the console's own `Identity`.
- *
- * The two derived numbers are derived here and not served: minutes are what the
- * header and the step-up note read, and a node that served a countdown would be
- * serving a value that is stale the instant it is written (SUP-1313's rule — the
- * node serves receipts, the glossary serves sentences).
- */
-export function identityOf(who: WhoAmI, now: number = Date.now()): Identity {
-  return {
-    name: who.displayName ?? who.subjectHash.slice('sha256/'.length, 'sha256/'.length + 12),
-    role: who.role,
-    provider: who.provider,
-    subjectHash: who.subjectHash,
-    authenticatedMinutesAgo:
-      who.authTime === undefined
-        ? Number.POSITIVE_INFINITY
-        : Math.max(0, Math.floor((now - Date.parse(who.authTime)) / 60_000)),
-    expiresInMinutes: Math.floor((Date.parse(who.expiresAt) - now) / 60_000),
-  };
 }
 
 /**

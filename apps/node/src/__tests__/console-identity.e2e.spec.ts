@@ -66,6 +66,7 @@ describe('the console behind an identity provider', () => {
     '/internal/session',
     '/internal/session/receipts',
     '/internal/console/boundary',
+    '/internal/console/facts',
     '/internal/console/peers',
     '/internal/console/sessions',
     '/internal/console/whoami',

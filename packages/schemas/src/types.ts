@@ -87,6 +87,16 @@ export type BoundaryMessage = CohortCriteria | LabRequest | PsiRound | CohortRes
 
 /** The schema names the Agent Card advertises, in the order of architecture 5.1. */
 export const SCHEMA_NAMES = ['CohortCriteria', 'LabRequest', 'PsiRound', 'CohortResult'] as const;
+
+/**
+ * The A2A protocol version the Agent Card declares (ADR-004).
+ *
+ * Here rather than in the gate that serves the card, because the node's own
+ * standards facts name it too (`GET /internal/console/facts`, ADR-010 §9) and a
+ * version a screen reads from a second constant is a version that can disagree
+ * with the card a peer actually fetches.
+ */
+export const A2A_PROTOCOL_VERSION = '0.3.0';
 export type SchemaName = (typeof SCHEMA_NAMES)[number];
 
 export type MessageOf<N extends SchemaName> = Extract<BoundaryMessage, { messageType: N }>;

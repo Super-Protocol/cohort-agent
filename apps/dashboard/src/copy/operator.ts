@@ -715,6 +715,44 @@ export const operator = {
     /** Where the node serves no fact. Never a default, never a dash alone. */
     unavailable: 'Not in this deployment',
     unavailableNote: 'The node serves no fact for it, so this screen shows none.',
+
+    /**
+     * The words around the node's own values, in the order each row reads them.
+     *
+     * Every one of these is a template over a value the node served
+     * (`GET /internal/console/facts`, ADR-010 §9) and none of them is a value:
+     * the node serves `tools: ['search_notes', …]` and this is where that
+     * becomes `3 tools`, because a node that wrote the screen's words would be
+     * a node whose measured image moves on a copy edit (SUP-1292) — and a word
+     * this file cannot change is a word the Videographer cannot fix.
+     *
+     * The library names are spelled as the manifests spell them: a reader who
+     * wants to check a version has the package name to check it against, which
+     * is the whole difference between this table and a row of logos.
+     */
+    facts: {
+      cedarEngine: '@cedar-policy/cedar-wasm {version}',
+      cedarLanguage: 'Cedar language {version}',
+      meaningHash: 'meaning hash {hash}',
+      generation: 'generation {generation}',
+      evidence: 'evidence {digest}',
+      cloud: 'cloud {cloud}, API build {build}',
+      /** Who last read this node's evidence and accepted it. Never this node itself. */
+      lastObservedBy: 'last observed by {peer}, {ago}',
+      /** The passport profile, by the token the node serves for it. */
+      profiles: { 'task-bound-jwt-holder-of-key': 'Task-bound JWT, holder-of-key' },
+      specification: 'compatible with {specification}',
+      issuer: 'issuer {issuer}',
+      client: 'client {client}',
+      otelSdk: '@opentelemetry/sdk-trace-base {version}',
+      receiptKey: 'receipt key {kid}',
+      mcpSdk: '@modelcontextprotocol/sdk {version}',
+      a2aSdk: '@a2a-js/sdk {version}',
+      agentCard: 'Agent Card {version}',
+      instance: 'instance {instance}',
+      guardrailsLibrary: 'NeMo Guardrails {version}',
+      guardrailsConfig: 'config {hash}',
+    },
   },
 
   /**
@@ -727,6 +765,28 @@ export const operator = {
   counts: {
     agreements: { none: 'no open agreement', one: '1 open agreement', many: '{n} open agreements' },
     sessions: { none: 'no run in flight', one: '1 running session', many: '{n} running sessions' },
+    /** The standards table's own three, counted the same way (`standardFactsOf`). */
+    tools: { none: 'no tool', one: '1 tool', many: '{n} tools' },
+    receipts: { none: 'no receipt yet', one: '1 receipt', many: '{n} receipts' },
+    schemas: { none: 'no message schema', one: '1 message schema', many: '{n} message schemas' },
+  },
+
+  /**
+   * How long ago something the node timed happened.
+   *
+   * Coarse on purpose, and never a clock: the fact a reader needs from "last
+   * observed by" is whether it was recently, and a minute-accurate age of
+   * somebody else's observation is precision this screen cannot justify. The
+   * node serves the instant; the age is computed here against the browser's
+   * clock, which is the one place a relative time may be computed (the node
+   * serving a countdown would be serving a value stale the moment it is
+   * written).
+   */
+  since: {
+    now: 'just now',
+    minutes: '{n} min ago',
+    hours: '{n} h ago',
+    days: '{n} d ago',
   },
 
   /**

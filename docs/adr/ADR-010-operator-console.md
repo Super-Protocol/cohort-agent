@@ -528,6 +528,27 @@ documents the node already holds, and `null` where a fact is unavailable rather 
 The gate does not serve this document publicly: the Overview is behind the login, and the public
 status page already carries the hashes a peer needs.
 
+**As built (SUP-1387).** Three corrections this record keeps rather than hides, each made in the
+build and reviewed with it:
+
+- The id of the OAuth row is **`oauth`**, not `oauth21`: it is the id the merged console's own
+  standard set uses for the chip and the row (`apps/dashboard/src/copy/operator.ts`), and one
+  spelling is the whole point of there being one set.
+- **No `attestationType`.** The challenge type is in the evidence document the cloud serves, which
+  peers read and this process never does; a node does not attest itself (ADR-009), so the `rats`
+  row serves the digest the pack declares, the cloud and API build that collect the evidence, and
+  the last peer that attested this node — a responder-side handshake, which only happens after that
+  caller read this node's evidence over a pinned channel and accepted it.
+- **No `generation` yet.** It arrives with the sealed state of §3 (SUP-1380). Until a node keeps
+  generations the field is absent, because `0` would claim a history it does not have.
+
+The version read also departs from the recipe above, which does not work in this repository:
+pnpm's layout puts a transitive dependency out of reach of `apps/node`, two of the four packages
+export no `./package.json`, and `@modelcontextprotocol/sdk` exports one that is a `{"type":"module"}`
+stub with no version in it. The entry the code imports is resolved instead and the nearest manifest
+whose `name` matches is read (`apps/node/src/console/installed-version.ts`); a version that cannot
+be established is absent rather than defaulted.
+
 ## Alternatives considered
 
 - **Officer's private key in the browser (WebAuthn / local key file) signing the set

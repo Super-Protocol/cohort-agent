@@ -19,6 +19,8 @@
  * control SUP-1344 removed, re-introduced with a role on it.
  */
 
+import type { WhoAmI } from '@cohort-agent/schemas';
+
 import { operator } from '@/copy/operator';
 import { fill } from '@/lib/product/compose';
 import { CHECK_ORDER, type CheckState } from '@/lib/room';
@@ -103,6 +105,28 @@ export interface Identity {
   authenticatedMinutesAgo: number;
   /** Minutes until the access token expires. Negative once it has. */
   expiresInMinutes: number;
+}
+
+/**
+ * `whoami` as the console's own `Identity`.
+ *
+ * The two derived numbers are derived here and not served: minutes are what the
+ * header and the step-up note read, and a node that served a countdown would be
+ * serving a value that is stale the instant it is written (SUP-1313's rule — the
+ * node serves receipts, the glossary serves sentences).
+ */
+export function identityOf(who: WhoAmI, now: number = Date.now()): Identity {
+  return {
+    name: who.displayName ?? who.subjectHash.slice('sha256/'.length, 'sha256/'.length + 12),
+    role: who.role,
+    provider: who.provider,
+    subjectHash: who.subjectHash,
+    authenticatedMinutesAgo:
+      who.authTime === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, Math.floor((now - Date.parse(who.authTime)) / 60_000)),
+    expiresInMinutes: Math.floor((Date.parse(who.expiresAt) - now) / 60_000),
+  };
 }
 
 /** How much of a session is left, as the header and the banner read it. */
