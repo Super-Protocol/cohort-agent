@@ -245,7 +245,7 @@ async function narrowTheClasses(peer: Peer, idp: FakeIdentityProvider): Promise<
           .flatMap((file) => [...file.text.matchAll(/@id\("([^"]+)"\)\s*\n@summary\("((?:[^"\\]|\\.)*)"\)/g)])
           .map((match) => [match[1] as string, (match[2] as string).replace(/\\(["\\])/g, '$1')]),
       ),
-      basePolicyHash: page.policy.hash,
+      baseGeneration: page.generation ?? 0,
       reason: 'a class left the catalogue while a handshake was in flight',
     }),
   });

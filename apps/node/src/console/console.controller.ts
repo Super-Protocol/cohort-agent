@@ -631,10 +631,18 @@ async function withPolicy<T>(read: () => T | Promise<T>): Promise<T> {
 function asHttp(cause: unknown): unknown {
   if (cause instanceof StaleBoundary) {
     /* The one answer a console has to be able to act on: the screen was drawn
-       against a boundary that has since moved, and the hash in force is what it
-       has to re-read before the officer can apply anything (ADR-010 appendix). */
+       against a boundary that has since moved, and the generation in force is what
+       it has to re-read before the officer can apply anything (ADR-010 appendix).
+       The hash travels beside it — a reader lines the 409 up with the ledger by it,
+       and a classes-only apply is a generation whose hash did not move, which is
+       exactly why the number and not the hash is the one to re-read against. */
     return new HttpException(
-      { status: 'stale-boundary', currentHash: cause.currentHash, reason: cause.message },
+      {
+        status: 'stale-boundary',
+        currentGeneration: cause.currentGeneration,
+        currentHash: cause.currentHash,
+        reason: cause.message,
+      },
       HttpStatus.CONFLICT,
     );
   }

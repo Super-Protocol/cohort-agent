@@ -278,7 +278,10 @@ names is ignored (rule 3).
 
 In order, and atomically: compile against the shape of the set the officer signed, validate with
 cedar-wasm in strict mode through the loader the node refuses to start without, compare and swap on
-`basePolicyHash` (409 with the hash in force), sign the manifest with the organization signing key,
+`baseGeneration` — the generation the screen was drawn from, which a 409 answers with the generation
+in force and the hash beside it; the generation and not the meaning hash, because a classes-only
+apply leaves that hash exactly where it was (ADR-010 §6a) — sign the manifest with the organization
+signing key,
 write the generation to the sealed state, emit `boundary.applied`, close the agreements admitted
 under the old hash, and swap the engine. A failure anywhere before the swap leaves the previous set in
 force and nothing half-written, and the receipt is written only for a set that is in force.

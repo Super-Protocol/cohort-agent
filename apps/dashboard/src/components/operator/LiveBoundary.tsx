@@ -40,15 +40,21 @@ import { useWhoAmI } from './useWhoAmI';
  * drawn against, and what to do with each of the four answers a write can come
  * back as.
  *
- * ## The base hash, which is the whole of the safety
+ * ## The base generation, which is the whole of the safety
  *
- * Every preview and every apply carries `basePolicyHash` — the hash of the set
- * the screen was drawn against. The node compares and swaps on it, so a draft
- * composed against a boundary that has since moved is a 409 with the hash in
- * force, never a change applied on top of somebody else's. The screen's answer to
- * that 409 is to **re-read the boundary** and say the screen moved; it does not
- * retry, because the sentence the officer was looking at is not the sentence that
- * is running and retrying would apply a change they were never shown.
+ * Every preview and every apply carries `baseGeneration` — the generation of the
+ * applied state the screen was drawn from, which is the number on the screen. The
+ * node compares and swaps on it, so a draft composed against a boundary that has
+ * since moved is a 409 with the generation in force, never a change applied on top
+ * of somebody else's. The screen's answer to that 409 is to **re-read the
+ * boundary** and say the screen moved; it does not retry, because the sentence the
+ * officer was looking at is not the sentence that is running and retrying would
+ * apply a change they were never shown.
+ *
+ * The generation and not the meaning hash, which this carried until SUP-1414: the
+ * classes slot compiles into the entity set alone, so a narrowing of the catalogue
+ * is a generation whose meaning hash did not move — and two screens drawn either
+ * side of one looked identical to a hash-keyed guard.
  *
  * ## Why the preview runs on every change
  *
@@ -130,8 +136,13 @@ export function LiveBoundary({
      arrives for a draft that has since moved on is dropped, which is what the
      counter is for. */
   const asked = useRef(0);
+  /* The generation this screen was drawn from, which every write compares against.
+     `undefined` is a node with no applied state at all — a `0.1.x` node, which
+     `openingStage` opens read-only — and there is nothing for a draft to be
+     composed against there, so no preview and no apply is sent. */
+  const baseGeneration = boundary.generation;
   useEffect(() => {
-    if (!drafting) return;
+    if (!drafting || baseGeneration === undefined) return;
     asked.current += 1;
     const mine = asked.current;
     const timer = setTimeout(() => {
@@ -139,7 +150,7 @@ export function LiveBoundary({
         const answer = await previewOf({
           slots: draft,
           summaries,
-          basePolicyHash: boundary.policy.hash,
+          baseGeneration,
           applied: appliedCedarOf(boundary.source),
         });
         if (asked.current !== mine) return;
@@ -189,11 +200,16 @@ export function LiveBoundary({
       })();
     }, PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [drafting, draft, summaries, boundary.policy.hash, boundary.source, reload]);
+  }, [drafting, draft, summaries, baseGeneration, boundary.policy.hash, boundary.source, reload]);
 
   const apply = useCallback(async () => {
+    /* A node with no applied state has no generation to compare against and no
+       control that reaches here (`openingStage` opens it read-only). Said rather
+       than coerced to 0, which would send an apply against generation 0 of a
+       deployment that has one. */
+    if (baseGeneration === undefined) return;
     setStage('signing');
-    const answer = await applyOf({ slots: draft, summaries, basePolicyHash: boundary.policy.hash, reason });
+    const answer = await applyOf({ slots: draft, summaries, baseGeneration, reason });
     if (answer.kind === 'ok') {
       setApplied(answer.applied);
       setChanges({});
@@ -220,7 +236,7 @@ export function LiveBoundary({
     await reload();
     setRefusal(answer.kind === 'stale' ? 'stale' : answer.kind === 'unauthorized' ? 'expired' : 'failed');
     setStage('refused');
-  }, [draft, summaries, boundary.policy.hash, reason, reload]);
+  }, [draft, summaries, baseGeneration, boundary.policy.hash, reason, reload]);
 
   const newest = boundary.history?.[0];
   const generation = stage === 'signed' && applied !== undefined ? applied.generation : (boundary.generation ?? 0);
@@ -368,19 +384,20 @@ type PreviewAnswer = { kind: 'ok'; preview: BoundaryPreview } | Exclude<Written,
 async function previewOf(args: {
   slots: readonly { id: string; value: string; effect: 'permit' | 'forbid'; source: string }[];
   summaries: Record<string, string>;
-  basePolicyHash: string;
+  baseGeneration: number;
   /** The boundary file in force, which the compiled one is marked against. */
   applied: string;
 }): Promise<PreviewAnswer> {
   const answer = await post('/api/console/boundary/preview', {
     slots: args.slots.map(wireSlot),
     summaries: args.summaries,
-    basePolicyHash: args.basePolicyHash,
+    baseGeneration: args.baseGeneration,
   });
   if (answer.kind !== 'ok') return answer;
   const previewed = answer.body as {
     lines: string[];
     policyHash: string;
+    basePolicyHash: string;
     wouldClose: { agreements: number; sessions: number };
   };
   return {
@@ -389,7 +406,9 @@ async function previewOf(args: {
       // The node compiled both texts; this marks the difference between them,
       // which is presentation and not a second opinion about either.
       lines: cedarDiffOf(args.applied, previewed.lines.join('\n')),
-      hashNow: args.basePolicyHash,
+      // The node's own reading of what is in force at the generation it compared
+      // against, rather than this screen's copy of it: one answer, one hash.
+      hashNow: previewed.basePolicyHash,
       hashNext: previewed.policyHash,
       validation: 'ok',
       wouldClose: previewed.wouldClose,
@@ -420,13 +439,13 @@ type Written =
 async function applyOf(args: {
   slots: readonly { id: string; value: string; effect: 'permit' | 'forbid'; source: string }[];
   summaries: Record<string, string>;
-  basePolicyHash: string;
+  baseGeneration: number;
   reason: string;
 }): Promise<ApplyAnswer> {
   const answer = await post('/api/console/boundary/apply', {
     slots: args.slots.map(wireSlot),
     summaries: args.summaries,
-    basePolicyHash: args.basePolicyHash,
+    baseGeneration: args.baseGeneration,
     reason: args.reason,
   });
   if (answer.kind !== 'ok') return answer;

@@ -37,15 +37,17 @@ export interface WriteRefused {
     | 'not-editable'
     | 'no-policy'
     | 'unavailable';
-  /** The hash in force, on a 409 about the boundary — what to re-read against. */
+  /** The hash in force, on a 409 about the boundary or the trust — for the ledger. */
   currentHash?: string;
   /**
-   * The generation in force, on a 409 about the settings.
+   * The generation in force, on any 409 this surface answers.
    *
    * One counter for the whole organization: a boundary apply, a peers apply and a
    * settings apply all move it (ADR-010 §3.3), so a settings screen drawn before
-   * somebody else's **boundary** change is stale too, and this is the number it
-   * has to re-read against.
+   * somebody else's **boundary** change is stale too, and this is the number every
+   * one of them has to re-read against. It is the boundary's compare-and-swap as
+   * well since SUP-1414 — a classes-only apply moves the entity set and leaves the
+   * meaning hash where it was, so the hash is not an identity of the set in force.
    */
   currentGeneration?: number;
   /** Which field a 422 is about. */
