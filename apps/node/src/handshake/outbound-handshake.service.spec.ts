@@ -7,8 +7,10 @@ import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { NodeConfig } from '../config/node-config.js';
 import type { NodeIdentityService } from '../identity/node-identity.service.js';
 import type { PassportPlan, PassportService } from '../passport/passport.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import { OutboundHandshakeService } from './outbound-handshake.service.js';
 
 const hostnameOf = (organization: string): string => `${organization}.conf-apps.superprotocol.dev`;
@@ -139,12 +141,12 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
 
     service = new OutboundHandshakeService(
       config,
-      new RecordingReceipts(),
       verifier,
       boundary,
       identity,
       passports,
-      new RecordingBundle().asService,
+      new RecordingRecorders(new RecordingReceipts(), new RecordingBundle().asService, new SessionProjection())
+        .asRecorders,
     );
   });
 
