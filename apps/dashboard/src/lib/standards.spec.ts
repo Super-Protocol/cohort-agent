@@ -214,11 +214,15 @@ describe('the standards table, as the node feeds it', () => {
 
       expect(linked).toEqual({
         cedar: '/console',
-        // The fragment is the label keeping its word: *Peers* lands on the peers.
-        rats: '/console#peers',
         a2a: '/sessions',
         otel: '/receipts',
       });
+      /* `rats` had `/console#peers` until SUP-1400 — the fragment the read-only
+         console's peer table answers to. A deployment with an identity provider
+         now has the boundary editor on that path and no peer table on it, so the
+         fragment would name an element the screen does not have; the row draws no
+         link until SUP-1381 gives it a peers screen. */
+      expect(linked.rats).toBeUndefined();
       // The rest have nowhere to go yet (SUP-1381, SUP-1382) and draw no link
       // rather than a control that does nothing (SUP-1344).
       for (const row of rows.filter((candidate) => candidate.href === undefined)) {

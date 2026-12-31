@@ -1,7 +1,8 @@
 import { BoundarySentence, Caret, slotStyle } from '@/components/console/BoundarySentence';
 import { operator } from '@/copy/operator';
+import { membersOf } from '@/lib/boundary-draft';
 import { cn } from '@/lib/cn';
-import type { DraftSlot } from '@/lib/operator';
+import { type DraftSlot, labelOf, movedLabelOf } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 
 /**
@@ -36,15 +37,25 @@ import { fill } from '@/lib/product/compose';
 export function DraftSentence({
   slots,
   openSlot,
+  onOpenSlot,
+  onChoose,
   className,
 }: {
   slots: readonly DraftSlot[];
   /** The slot whose allowed values are open, if any. */
   openSlot?: string;
+  /**
+   * Open or close a slot's values. Absent in a story, where the sentence is a
+   * frame and not a control: a slot with nowhere to send a click is still drawn,
+   * because what it looks like is what the frame is for.
+   */
+  onOpenSlot?: (id: string | undefined) => void;
+  /** Set a slot's value — one of its choices, a member of its list, or a number. */
+  onChoose?: (id: string, value: string) => void;
   className?: string;
 }) {
   const changes = slots.filter((slot) => slot.changed === true && slot.previous !== undefined);
-  const open = slots.find((slot) => slot.id === openSlot && slot.choices !== undefined);
+  const open = slots.find((slot) => slot.id === openSlot && isEditable(slot));
 
   return (
     <section className={cn('rounded-xl border border-primary-border bg-surface-1', className)}>
@@ -58,7 +69,7 @@ export function DraftSentence({
           renderSlot={(slot, id) => {
             const draft = slots.find((candidate) => candidate.id === id) ?? (slot as DraftSlot | undefined);
             if (!draft) return null;
-            const editable = draft.choices !== undefined;
+            const editable = isEditable(draft);
             const content = (
               <>
                 {draft.value}
@@ -83,6 +94,9 @@ export function DraftSentence({
                 type="button"
                 aria-expanded={draft.id === openSlot}
                 aria-controls={draft.id === openSlot ? `choices-${draft.id}` : undefined}
+                onClick={
+                  onOpenSlot === undefined ? undefined : () => onOpenSlot(draft.id === openSlot ? undefined : draft.id)
+                }
                 className={cn(
                   slotStyle({ effect: draft.effect }),
                   /* A moved slot is outlined rather than re-coloured: its colour
@@ -117,46 +131,107 @@ export function DraftSentence({
           </ul>
         )}
 
-        {open === undefined ? null : (
-          <div id={`choices-${open.id}`} className="mt-5 rounded-xl border border-border bg-surface-2 p-4">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
-              {fill(operator.boundary.choiceTitle, { slot: labelOf(open.id) })}
-            </p>
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {(open.choices ?? []).map((choice) => {
-                const current = choice === open.value;
-                return (
-                  <li key={choice}>
-                    <button
-                      type="button"
-                      aria-pressed={current}
-                      className={cn(
-                        'flex h-9 items-center rounded-[0.5625rem] border px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                        current
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border-strong bg-surface-1 hover:bg-surface-2',
-                      )}
-                    >
-                      {choice}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="mt-3 text-sm text-muted-foreground">{operator.boundary.choiceNote}</p>
-          </div>
+        {open === undefined ? null : open.number === true ? (
+          <Floor slot={open} onChoose={onChoose} />
+        ) : (
+          <Choices slot={open} onChoose={onChoose} />
         )}
       </div>
     </section>
   );
 }
 
-/** The word for a slot, with its article: for a heading that names one. */
-export function labelOf(id: string): string {
-  return operator.boundary.slotLabels[id] ?? id;
+/**
+ * Whether this slot can be changed at all.
+ *
+ * A slot the node served with nothing behind it — the two `forbid` slots, whose
+ * value is a context attribute, and the two output kinds, whose value *is* their
+ * id — has nothing to choose between and no number to type, so it is drawn as a
+ * word and not as a control (SUP-1344: a deployment draws a control only for
+ * something it can do).
+ */
+function isEditable(slot: DraftSlot): boolean {
+  return slot.choices !== undefined || slot.number === true;
 }
 
-/** The same word in a line that is already about a slot, so without the article. */
-export function movedLabelOf(id: string): string {
-  return operator.boundary.movedLabels[id] ?? labelOf(id);
+/**
+ * The values a slot may take, in the flow of the page.
+ *
+ * A list slot's buttons **toggle membership**: the classes slot's value is the
+ * whole list, and narrowing it is switching one off. `aria-pressed` then says
+ * whether that class is in the boundary, which is the question a reader of the
+ * sentence is actually asking — and the same attribute a single-value slot uses
+ * for "this is the value", because in both cases it is the state of that choice.
+ */
+function Choices({ slot, onChoose }: { slot: DraftSlot; onChoose?: (id: string, value: string) => void }) {
+  const copy = operator.boundary;
+  const members = slot.list === true ? membersOf(slot.value) : [slot.value];
+  const order = slot.choices ?? [];
+  return (
+    <div id={`choices-${slot.id}`} className="mt-5 rounded-xl border border-border bg-surface-2 p-4">
+      <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+        {fill(copy.choiceTitle, { slot: labelOf(slot.id) })}
+      </p>
+      <ul className="mt-3 flex flex-wrap gap-2">
+        {order.map((choice) => {
+          const current = members.includes(choice);
+          return (
+            <li key={choice}>
+              <button
+                type="button"
+                aria-pressed={current}
+                onClick={onChoose === undefined ? undefined : () => onChoose(slot.id, choice)}
+                className={cn(
+                  'flex h-9 items-center rounded-[0.5625rem] border px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  current
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border-strong bg-surface-1 hover:bg-surface-2',
+                )}
+              >
+                {choice}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-sm text-muted-foreground">{slot.list === true ? copy.choiceListNote : copy.choiceNote}</p>
+    </div>
+  );
+}
+
+/**
+ * The floor, which is a field and not a list of five round numbers.
+ *
+ * Nothing in the signed set bounds it: the compiler takes any whole number of at
+ * least one, and what is too low is the officer's judgement
+ * (`minimumOf` in `@cohort-agent/boundary`). A console that offered `5 · 10 · 25 ·
+ * 50 · 100` would be inventing a constraint the boundary does not have, and an
+ * officer who needs 12 would have to edit the files and re-sign to get it.
+ *
+ * It is not validated here either. The node compiles the draft on every keystroke
+ * the preview answers, and a number it cannot compile comes back as its own
+ * refusal with the field named — which is the message an officer can act on,
+ * rather than this screen's guess at one.
+ */
+function Floor({ slot, onChoose }: { slot: DraftSlot; onChoose?: (id: string, value: string) => void }) {
+  const copy = operator.boundary;
+  return (
+    <div id={`choices-${slot.id}`} className="mt-5 rounded-xl border border-border bg-surface-2 p-4">
+      <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor={`slot-${slot.id}`}>
+        {copy.numberTitle}
+      </label>
+      <input
+        id={`slot-${slot.id}`}
+        type="number"
+        min={1}
+        step={1}
+        inputMode="numeric"
+        value={slot.value}
+        onChange={onChoose === undefined ? undefined : (event) => onChoose(slot.id, event.target.value)}
+        readOnly={onChoose === undefined}
+        className="mt-2.5 block h-10 w-40 rounded-[0.5625rem] border border-border-strong bg-surface-1 px-3 text-base font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      />
+      <p className="mt-3 max-w-[72ch] text-sm text-muted-foreground">{copy.numberNote}</p>
+    </div>
+  );
 }
