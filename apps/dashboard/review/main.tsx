@@ -99,15 +99,16 @@ function Review() {
   return (
     <div className="min-h-dvh bg-neutral-100 text-neutral-900">
       <header className="border-b border-neutral-300 bg-white px-6 py-8">
-        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">SUP-1377 · design review, hi-fi</p>
+        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">
+          SUP-1377 · design review, hi-fi
+        </p>
         <h1 className="mt-1 text-3xl font-semibold">Cohort Agent — the operator console</h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-neutral-700">
           Every component and every state, each rendered twice: light above, dark below. The{' '}
-          <strong>Operator console</strong> section is the hi-fi design under review — the Overview with the
-          standards table, sign-in, the boundary from draft to signed, peers, sessions, data sources and organization
-          settings, at 1920×1080 and at 1440×900. Everything below it is the product surface as it ships today,
-          unchanged, so the two can be compared. All values are fixtures — no patient data, no real digests, no keys,
-          no real names.
+          <strong>Operator console</strong> section is the hi-fi design under review — the Overview with the standards
+          table, sign-in, the boundary from draft to signed, peers, sessions, data sources and organization settings, at
+          1920×1080 and at 1440×900. Everything below it is the product surface as it ships today, unchanged, so the two
+          can be compared. All values are fixtures — no patient data, no real digests, no keys, no real names.
         </p>
         <nav className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
           {entries.map((entry) => (

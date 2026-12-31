@@ -188,6 +188,23 @@ export const Signed: Story = {
 };
 
 /**
+ * The same review on a quiet node.
+ *
+ * A count of none has to read as a sentence too — "nothing is open with any peer
+ * right now, so applying closes nothing" — because a `0` in that line would make
+ * a reader work out what zero meant.
+ */
+export const ReviewQuiet: Story = {
+  args: { impact: impactNone },
+  play: (context) => expectNothingCropped({ ...context, scrolls: SCROLLS }),
+  render: (args) => (
+    <Frame>
+      <BoundaryPage {...args} stage="review" />
+    </Frame>
+  ),
+};
+
+/**
  * It did not, and nothing changed.
  *
  * The sign-in expired between the review and the apply — the one failure this

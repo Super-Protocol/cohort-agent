@@ -13,7 +13,18 @@ const meta = {
   component: OrganizationPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Settings', 'Importing', 'ImportRefused', 'Imported', 'Viewer', 'Laptop1440'] },
+    review: {
+      order: [
+        'Settings',
+        'ChangingName',
+        'ChangingProvider',
+        'Importing',
+        'ImportRefused',
+        'Imported',
+        'Viewer',
+        'Laptop1440',
+      ],
+    },
     docs: {
       description: {
         component:
@@ -61,6 +72,40 @@ export const Settings: Story = {
       canvas.getByText(operator.organization.peopleNote.replace('{provider}', organization.provider.name)),
     ).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: operator.organization.rotate })).toBeEnabled();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame>
+      <OrganizationPage {...args} />
+    </Frame>
+  ),
+};
+
+/** Renaming the organization: every receipt written after it carries the new name. */
+export const ChangingName: Story = {
+  args: { settingStage: 'name' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.organization.changeName)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame>
+      <OrganizationPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * Changing the identity provider, which decides who may authorize anything here
+ * at all — including the officer doing it, whose own sign-in stops working the
+ * moment it is applied. The panel says so before the button.
+ */
+export const ChangingProvider: Story = {
+  args: { settingStage: 'provider' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.organization.changeProvider)).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
   render: (args) => (

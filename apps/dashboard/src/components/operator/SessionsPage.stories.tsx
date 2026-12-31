@@ -22,7 +22,9 @@ const meta = {
   component: SessionsPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Start', 'Running', 'Finished', 'NoModel', 'Viewer', 'Laptop1440'] },
+    review: {
+      order: ['Start', 'Running', 'Finished', 'ChangingSampling', 'ChangingModel', 'NoModel', 'Viewer', 'Laptop1440'],
+    },
     docs: {
       description: {
         component:
@@ -114,6 +116,46 @@ export const Finished: Story = {
   render: (args) => (
     <Frame>
       <SessionsPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * The operator changes how the agent samples.
+ *
+ * ADR-010 §5.2 gives sampling to the operator and the model endpoint to the
+ * officer, and both are signed state: so this is the same panel as a boundary
+ * apply, with the same order — consequence, what changes, why, who it is
+ * recorded as, one filled button.
+ */
+export const ChangingSampling: Story = {
+  args: { settingStage: 'sampling' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.sessions.changeSampling)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame>
+      <SessionsPage {...args} stage="start" />
+    </Frame>
+  ),
+};
+
+/**
+ * The officer changes which model the agent may talk to at all — a trust
+ * decision, so an operator does not get this control and is told whose it is.
+ */
+export const ChangingModel: Story = {
+  args: { identity: officer, settingStage: 'model' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.sessions.changeModel)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame identity={officer}>
+      <SessionsPage {...args} stage="start" />
     </Frame>
   ),
 };
