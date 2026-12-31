@@ -40,6 +40,36 @@ import type { SealedState } from './sealed-state.js';
 import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
 
 /**
+ * The screen the officer was looking at is not the boundary in force (409).
+ *
+ * Thrown by {@link OrganizationStateService.append}, inside the lock, because the
+ * counter and the hash it guards are this object's: a caller that checked them
+ * and then awaited a signature would be checking a value another append could
+ * move before it wrote.
+ */
+export class StaleBoundary extends Error {
+  constructor(readonly currentHash: string) {
+    super(`the boundary has moved since this screen was drawn; it is now ${currentHash}`);
+    this.name = 'StaleBoundary';
+  }
+}
+
+/**
+ * The screen a settings or peers change was drawn against is not the generation
+ * in force (409).
+ *
+ * The same rule one step out: the generation counter is one counter for the whole
+ * organization, so a settings screen drawn before somebody else's boundary apply
+ * is as stale as one drawn before another settings change (ADR-010 §3.3).
+ */
+export class StaleGeneration extends Error {
+  constructor(readonly currentGeneration: number) {
+    super(`this organization is at generation ${currentGeneration}, which is not the one this change was drawn from`);
+    this.name = 'StaleGeneration';
+  }
+}
+
+/**
  * The Cedar entity array, as this module hands it around.
  *
  * `@cedar-policy/cedar-wasm` is a dependency of `packages/boundary` and
@@ -111,6 +141,8 @@ export class OrganizationStateService implements OnModuleInit {
    * settings exactly as it is for the boundary, and this service does not know
    * how to read a pack.
    */
+  /** One append at a time — see {@link OrganizationStateService.#serialise}. */
+  #appending: Promise<unknown> = Promise.resolve();
   #settings: SettingsDocument | null = null;
   /**
    * The policy set files of the generation in force.
@@ -238,6 +270,13 @@ export class OrganizationStateService implements OnModuleInit {
    * Append a generation: the compiled, signed set and the record that links it to
    * the one before it.
    *
+   * **Serialised, and the compare-and-swap is inside the lock** — see
+   * {@link OrganizationStateService.#serialise}. The set is compiled by
+   * {@link AppendBoundary.build}, which this calls with the generation it has
+   * decided, because the generation is in the manifest's own `version`: a set
+   * compiled against a predicted generation and written at another one would
+   * carry a version naming a generation it is not.
+   *
    * Written to the claim **before** the engine is switched by the caller, because
    * a set that is in force and not on the claim would come back as the previous
    * one after a restart — a boundary that tightened and then quietly widened
@@ -251,86 +290,75 @@ export class OrganizationStateService implements OnModuleInit {
    * write that fails leaves the previous set in force and **no** published receipt
    * for a change that did not happen.
    */
-  async append(args: {
-    files: ReadonlyMap<string, Buffer>;
-    set: PolicySet;
-    entities: EntityStore;
-    slots: readonly BoundarySlot[];
-    summaries: Readonly<Record<string, string>>;
-    record: Omit<
-      AppliedRecord,
-      'version' | 'organization' | 'generation' | 'previousHash' | 'policyHash' | 'policyVersion' | 'signerKid'
-    >;
-    /** The officer's own words, kept in the private store and never published. */
-    reason?: string;
-    /** The display name off the token, kept in the private store (§3.3). */
-    displayName?: string;
-    /** The access token that authorized it, for the organization's auditor (§3.3). */
-    token?: string;
-  }): Promise<{ generation: number; signed: SignedRecord }> {
-    const sealed = this.#sealed();
-    const previous = this.inForce;
-    const generation = previous.generation + 1;
+  async append(args: AppendBoundary): Promise<AppendedBoundary> {
+    return await this.#serialise(async () => {
+      const sealed = this.#sealed();
 
-    const record = appliedRecordSchema.parse({
-      version: '1',
-      organization: this.config.organization,
-      generation,
-      policyHash: args.set.hash,
-      previousHash: previous.set.hash,
-      policyVersion: args.set.manifest.version,
-      signerKid: args.set.signerKid,
-      ...args.record,
-    } satisfies AppliedRecord);
-    const signed = signedRecordSchema.parse({
-      record,
-      signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      /* The replay guard, under the lock with everything else. A client whose
+         first attempt timed out after the generation landed sends the same body
+         with the same token, and the base it names has moved precisely *because*
+         that attempt succeeded — so it is answered with what it did rather than
+         with the 409 a genuinely stale screen gets (§6, replay). Nothing is
+         written on this path. */
+      const duplicate = this.#alreadyApplied(args.replay);
+      if (duplicate !== undefined) {
+        return { generation: duplicate.record.generation, signed: duplicate, duplicate: true };
+      }
+
+      const previous = this.inForce;
+      if (args.basePolicyHash !== previous.set.hash) throw new StaleBoundary(previous.set.hash);
+      const generation = previous.generation + 1;
+      const built = await args.build(generation);
+
+      const record = appliedRecordSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        generation,
+        policyHash: built.set.hash,
+        previousHash: previous.set.hash,
+        policyVersion: built.set.manifest.version,
+        signerKid: built.set.signerKid,
+        ...args.record,
+      } satisfies AppliedRecord);
+      const signed = signedRecordSchema.parse({
+        record,
+        signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      });
+
+      await sealed.put(appliedPath(generation), generation, {
+        generation,
+        files: Object.fromEntries([...built.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
+        signed,
+        slots: [...built.slots],
+        summaries: { ...built.summaries },
+        reason: args.reason,
+        // Carried forward verbatim: a boundary apply moves the set and leaves the
+        // settings exactly as they were, and a generation that stored none would
+        // make "what was in force here?" a fold backwards over the chain. The
+        // document keeps its own `generation` — the one it was applied at — because
+        // that is what the settings history is read by.
+        ...(this.#settings === null ? {} : { settings: this.#settings }),
+      } satisfies StoredGeneration);
+      await this.#private(sealed, record, args);
+
+      await this.#commit({
+        generation,
+        signed,
+        files: new Map(built.files),
+        slots: [...built.slots],
+        summaries: { ...built.summaries },
+        reason: args.reason,
+        inForce: {
+          generation,
+          durable: true,
+          set: built.set,
+          entities: built.entities,
+          slots: [...built.slots],
+          summaries: { ...built.summaries },
+        },
+      });
+      return { generation, signed, duplicate: false };
     });
-
-    await sealed.put(appliedPath(generation), generation, {
-      generation,
-      files: Object.fromEntries([...args.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
-      signed,
-      slots: [...args.slots],
-      summaries: { ...args.summaries },
-      reason: args.reason,
-      // Carried forward verbatim: a boundary apply moves the set and leaves the
-      // settings exactly as they were, and a generation that stored none would
-      // make "what was in force here?" a fold backwards over the chain. The
-      // document keeps its own `generation` — the one it was applied at — because
-      // that is what the settings history is read by.
-      ...(this.#settings === null ? {} : { settings: this.#settings }),
-    } satisfies StoredGeneration);
-
-    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
-      await this.#putToken(sealed, record.actor.tokenJti, generation, args.token);
-    }
-    if (args.displayName !== undefined && record.actor !== undefined) {
-      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
-    }
-
-    this.#records.push(signed);
-    this.#generations.set(generation, {
-      files: new Map(args.files),
-      summaries: { ...args.summaries },
-      reason: args.reason,
-    });
-    this.#filesInForce = new Map(args.files);
-    // The sentence this generation is, so the change history can say what moved
-    // between it and the one before it. Kept here as well as on a load, because a
-    // generation applied in this process is never re-read off the volume.
-    this.#slotsByGeneration.set(generation, [...args.slots]);
-    if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
-    this.#inForce = {
-      generation,
-      durable: true,
-      set: args.set,
-      entities: args.entities,
-      slots: [...args.slots],
-      summaries: { ...args.summaries },
-    };
-    await this.ledger.publish(this.#records);
-    return { generation, signed };
   }
 
   /**
@@ -376,80 +404,79 @@ export class OrganizationStateService implements OnModuleInit {
    * policy-set files because the set is the previous generation's, and the signed
    * settings document under `settings/<g>.json`, which is what a session bundle
    * archives and a reader checks one signature over.
+   *
+   * Serialised with every other append and its compare-and-swap is inside that
+   * lock: `baseGeneration` is checked against the counter *here*, not by the
+   * caller, because one counter that two services move is a counter only its owner
+   * can check.
    */
   async appendSettings(args: {
+    baseGeneration: number;
     settings: SettingsDocument;
     section: SettingsSection;
-    record: Omit<
-      AppliedRecord,
-      'version' | 'organization' | 'generation' | 'previousHash' | 'policyHash' | 'policyVersion' | 'signerKid'
-    >;
+    record: AppendedRecordFields;
     reason?: string;
     displayName?: string;
     token?: string;
   }): Promise<{ generation: number; signed: SignedRecord; document: SignedSettings }> {
-    const sealed = this.#sealed();
-    const previous = this.inForce;
-    const generation = previous.generation + 1;
+    return await this.#serialise(async () => {
+      const sealed = this.#sealed();
+      const previous = this.inForce;
+      if (args.baseGeneration !== previous.generation) throw new StaleGeneration(previous.generation);
+      const generation = previous.generation + 1;
 
-    const settings = settingsDocumentSchema.parse({ ...args.settings, generation } satisfies SettingsDocument);
-    const document = signedSettingsSchema.parse({
-      settings,
-      signature: await this.keys.sign(jcs(settings as unknown as JsonValue)),
-    } satisfies SignedSettings);
+      const settings = settingsDocumentSchema.parse({ ...args.settings, generation } satisfies SettingsDocument);
+      const document = signedSettingsSchema.parse({
+        settings,
+        signature: await this.keys.sign(jcs(settings as unknown as JsonValue)),
+      } satisfies SignedSettings);
 
-    const record = appliedRecordSchema.parse({
-      version: '1',
-      organization: this.config.organization,
-      generation,
-      // The set did not move, so the two hashes are the same hash. Written out
-      // rather than left absent: `previousHash` is what the chain is walked by,
-      // and a record missing it would read as a second generation 0.
-      policyHash: previous.set.hash,
-      previousHash: previous.set.hash,
-      policyVersion: previous.set.manifest.version,
-      signerKid: previous.set.signerKid,
-      settingsSection: args.section,
-      ...args.record,
-    } satisfies AppliedRecord);
-    const signed = signedRecordSchema.parse({
-      record,
-      signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      const record = appliedRecordSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        generation,
+        // The set did not move, so the two hashes are the same hash. Written out
+        // rather than left absent: `previousHash` is what the chain is walked by,
+        // and a record missing it would read as a second generation 0.
+        policyHash: previous.set.hash,
+        previousHash: previous.set.hash,
+        policyVersion: previous.set.manifest.version,
+        signerKid: previous.set.signerKid,
+        settingsSection: args.section,
+        ...args.record,
+      } satisfies AppliedRecord);
+      const signed = signedRecordSchema.parse({
+        record,
+        signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      });
+
+      // The settings document first: a chain record naming a generation whose
+      // settings slot is missing would be a record of a change nobody can read,
+      // where the reverse order leaves a document no record points at — which the
+      // next start ignores, because the chain is what it walks.
+      await sealed.put(settingsPath(generation), generation, document);
+      await sealed.put(appliedPath(generation), generation, {
+        generation,
+        signed,
+        slots: [...previous.slots],
+        summaries: { ...previous.summaries },
+        reason: args.reason,
+        settings,
+      } satisfies StoredGeneration);
+      await this.#private(sealed, record, args);
+
+      await this.#commit({
+        generation,
+        signed,
+        files: this.#filesInForce,
+        slots: [...previous.slots],
+        summaries: { ...previous.summaries },
+        reason: args.reason,
+        settings,
+        inForce: { ...previous, generation },
+      });
+      return { generation, signed, document };
     });
-
-    // The settings document first: a chain record naming a generation whose
-    // settings slot is missing would be a record of a change nobody can read,
-    // where the reverse order leaves a document no record points at — which the
-    // next start ignores, because the chain is what it walks.
-    await sealed.put(settingsPath(generation), generation, document);
-    await sealed.put(appliedPath(generation), generation, {
-      generation,
-      signed,
-      slots: [...previous.slots],
-      summaries: { ...previous.summaries },
-      reason: args.reason,
-      settings,
-    } satisfies StoredGeneration);
-
-    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
-      await this.#putToken(sealed, record.actor.tokenJti, generation, args.token);
-    }
-    if (args.displayName !== undefined && record.actor !== undefined) {
-      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
-    }
-
-    this.#records.push(signed);
-    this.#generations.set(generation, {
-      files: this.#filesInForce,
-      summaries: { ...previous.summaries },
-      reason: args.reason,
-    });
-    this.#slotsByGeneration.set(generation, [...previous.slots]);
-    if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
-    this.#settings = settings;
-    this.#inForce = { ...previous, generation };
-    await this.ledger.publish(this.#records);
-    return { generation, signed, document };
   }
 
   /**
@@ -464,19 +491,16 @@ export class OrganizationStateService implements OnModuleInit {
    * caller supplies them, because this service holds no key: `SigningKeyService`
    * is what generates the successor and signs with both halves while it still
    * has them.
+   *
+   * **The record is written before the new key is in force**, which is the order
+   * a failure has to be loud in: a key committed first and a record that never
+   * landed is a node whose succession nothing records, and whose every existing
+   * record still verifies against the retired key — so it would start cleanly on a
+   * key no document introduces. The reverse leaves a record naming a key the
+   * volume does not hold, which {@link #verifyRecord} refuses at the next start.
    */
   async appendRotation(args: {
-    record: Omit<
-      AppliedRecord,
-      | 'version'
-      | 'organization'
-      | 'generation'
-      | 'previousHash'
-      | 'policyHash'
-      | 'policyVersion'
-      | 'signerKid'
-      | 'receiptSpanId'
-    >;
+    record: Omit<AppendedRecordFields, 'receiptSpanId'>;
     /**
      * Emit the receipt and answer the span id, before the record is signed.
      *
@@ -488,58 +512,119 @@ export class OrganizationStateService implements OnModuleInit {
      * the record is signed exactly once.
      */
     receipt: (generation: number) => string;
-    sign: (canonical: string) => Promise<{ signature: string; previousSignature: string }>;
+    /**
+     * Sign the record with both keys and answer how to put the new one in force.
+     *
+     * Two steps rather than one because of the order above: `commit` is called
+     * only after the record is on the claim, so a failed seal leaves the retiring
+     * key still in force and the chain unchanged.
+     */
+    sign: (canonical: string) => Promise<RotationSignatures>;
     reason?: string;
     displayName?: string;
     token?: string;
   }): Promise<{ generation: number; signed: SignedRecord }> {
-    const sealed = this.#sealed();
-    const previous = this.inForce;
-    const generation = previous.generation + 1;
+    return await this.#serialise(async () => {
+      const sealed = this.#sealed();
+      const previous = this.inForce;
+      const generation = previous.generation + 1;
 
-    const record = appliedRecordSchema.parse({
-      version: '1',
-      organization: this.config.organization,
-      generation,
-      policyHash: previous.set.hash,
-      previousHash: previous.set.hash,
-      policyVersion: previous.set.manifest.version,
-      signerKid: previous.set.signerKid,
-      receiptSpanId: args.receipt(generation),
-      ...args.record,
-    } satisfies AppliedRecord);
-    const signed = signedRecordSchema.parse({
-      record,
-      ...(await args.sign(jcs(record as unknown as JsonValue))),
+      const record = appliedRecordSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        generation,
+        policyHash: previous.set.hash,
+        previousHash: previous.set.hash,
+        policyVersion: previous.set.manifest.version,
+        signerKid: previous.set.signerKid,
+        receiptSpanId: args.receipt(generation),
+        ...args.record,
+      } satisfies AppliedRecord);
+      const rotation = await args.sign(jcs(record as unknown as JsonValue));
+      const signed = signedRecordSchema.parse({
+        record,
+        signature: rotation.signature,
+        previousSignature: rotation.previousSignature,
+      });
+
+      await sealed.put(appliedPath(generation), generation, {
+        generation,
+        signed,
+        slots: [...previous.slots],
+        summaries: { ...previous.summaries },
+        reason: args.reason,
+        ...(this.#settings === null ? {} : { settings: this.#settings }),
+      } satisfies StoredGeneration);
+      // Only now is the successor in force and the old key retired. A failure
+      // here leaves a record on the claim naming a key `keys.json` does not hold,
+      // which the next start refuses — which is the point.
+      await rotation.commit();
+      await this.#private(sealed, record, args);
+
+      await this.#commit({
+        generation,
+        signed,
+        files: this.#filesInForce,
+        slots: [...previous.slots],
+        summaries: { ...previous.summaries },
+        reason: args.reason,
+        inForce: { ...previous, generation },
+      });
+      return { generation, signed };
     });
+  }
 
-    await sealed.put(appliedPath(generation), generation, {
-      generation,
-      signed,
-      slots: [...previous.slots],
-      summaries: { ...previous.summaries },
-      reason: args.reason,
-      ...(this.#settings === null ? {} : { settings: this.#settings }),
-    } satisfies StoredGeneration);
+  /**
+   * Name the receipt a generation was emitted as, once it has been.
+   *
+   * Re-signs and re-seals the same slot: the record is the signed half of a
+   * receipt, so a record that names the span is a record whose signature covers
+   * the link. A failure here leaves the generation in force with a record that
+   * names no span — the ledger still carries the span, and the console's "this
+   * change is receipt `<span id>`" is the one thing missing, which is the right
+   * thing to lose if anything has to be lost.
+   *
+   * On the same lock as the appends: it rewrites a slot one of them wrote, and a
+   * re-seal that interleaved with the next append would publish a chain from
+   * halfway through this one.
+   */
+  async attachReceipt(generation: number, receiptSpanId: string): Promise<SignedRecord> {
+    return await this.#serialise(async () => {
+      const index = this.#records.findIndex((entry) => entry.record.generation === generation);
+      const existing = this.#records[index];
+      const stored = this.#generations.get(generation);
+      if (existing === undefined || stored === undefined) {
+        throw new Error(`generation ${generation} is not one this process appended`);
+      }
 
-    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
-      await this.#putToken(sealed, record.actor.tokenJti, generation, args.token);
-    }
-    if (args.displayName !== undefined && record.actor !== undefined) {
-      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
-    }
+      const record = appliedRecordSchema.parse({ ...existing.record, receiptSpanId });
+      const signed = signedRecordSchema.parse({
+        record,
+        signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+        // Re-signed by the key in force and not by the retired one, so a rotation
+        // whose receipt span is attached afterwards keeps both halves of its
+        // succession rather than losing the proof that the old key authorized it.
+        ...(existing.previousSignature === undefined ? {} : { previousSignature: existing.previousSignature }),
+      });
+      await this.#sealed().put(appliedPath(generation), generation, {
+        generation,
+        // Absent on a generation that moved no boundary: the files of its set are
+        // the previous generation's, and writing this one's copy of them back would
+        // turn a settings change into a second archived set on every re-seal.
+        ...(this.#movedTheBoundary(generation)
+          ? { files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])) }
+          : {}),
+        signed,
+        slots: [...(this.#slotsByGeneration.get(generation) ?? [])],
+        summaries: { ...stored.summaries },
+        reason: stored.reason,
+        ...(this.#settings === null ? {} : { settings: this.#settings }),
+      } satisfies StoredGeneration);
 
-    this.#records.push(signed);
-    this.#generations.set(generation, {
-      files: this.#filesInForce,
-      summaries: { ...previous.summaries },
-      reason: args.reason,
+      this.#records[index] = signed;
+      await this.ledger.publish(this.#records);
+      return signed;
     });
-    this.#slotsByGeneration.set(generation, [...previous.slots]);
-    if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
-    this.#inForce = { ...previous, generation };
-    await this.ledger.publish(this.#records);
-    return { generation, signed };
   }
 
   /**
@@ -557,7 +642,7 @@ export class OrganizationStateService implements OnModuleInit {
       if (record.name !== SPAN.settingsApplied || record.settingsSection === undefined) continue;
       entries.push({
         generation: record.generation,
-        section: record.settingsSection as SettingsSection,
+        section: record.settingsSection,
         at: record.at,
         ...(record.actor === undefined ? {} : { actor: record.actor }),
         ...optional('appliedBy', this.#actors.get(record.actor?.subjectHash ?? '')?.displayName),
@@ -570,50 +655,74 @@ export class OrganizationStateService implements OnModuleInit {
   }
 
   /**
-   * Name the receipt a generation was emitted as, once it has been.
+   * One append at a time, across every service that moves the counter.
    *
-   * Re-signs and re-seals the same slot: the record is the signed half of a
-   * receipt, so a record that names the span is a record whose signature covers
-   * the link. A failure here leaves the generation in force with a record that
-   * names no span — the ledger still carries the span, and the console's "this
-   * change is receipt `<span id>`" is the one thing missing, which is the right
-   * thing to lose if anything has to be lost.
+   * This is the lock, and it is **here** rather than in the apply services
+   * because this object owns the generation counter. `BoundaryApplyService` and
+   * `SettingsApplyService` each used to hold one of their own, which made two
+   * applies of the same kind safe and two of different kinds not: both read
+   * `inForce`, both awaited a signature, and both wrote `applied/<N+1>.json` —
+   * the second over the first, leaving two records at one generation and the
+   * counter one short. Nothing refused it; `verify` step 5a would have found it at
+   * the next reader.
+   *
+   * A promise chain is enough: an append is one signature and two sealed writes,
+   * there is one officer, and a queue of two is a correct outcome for both. The
+   * compare-and-swap runs inside, so the second of the two is told the counter
+   * moved rather than writing over the first.
    */
-  async attachReceipt(generation: number, receiptSpanId: string): Promise<SignedRecord> {
-    const index = this.#records.findIndex((entry) => entry.record.generation === generation);
-    const existing = this.#records[index];
-    const stored = this.#generations.get(generation);
-    if (existing === undefined || stored === undefined) {
-      throw new Error(`generation ${generation} is not one this process appended`);
-    }
+  async #serialise<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#appending.then(work, work);
+    this.#appending = run.catch(() => undefined);
+    return await run;
+  }
 
-    const record = appliedRecordSchema.parse({ ...existing.record, receiptSpanId });
-    const signed = signedRecordSchema.parse({
-      record,
-      signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
-      // Re-signed by the key in force and not by the retired one, so a rotation
-      // whose receipt span is attached afterwards keeps both halves of its
-      // succession rather than losing the proof that the old key authorized it.
-      ...(existing.previousSignature === undefined ? {} : { previousSignature: existing.previousSignature }),
+  /**
+   * Everything an append does to this process's own view, once the claim has it.
+   *
+   * One place, so the lock above has one body to protect and a new kind of
+   * generation cannot be added with half the bookkeeping. Nothing here can fail
+   * except the ledger publish, which is the last thing and is derived state.
+   */
+  async #commit(args: {
+    generation: number;
+    signed: SignedRecord;
+    files: ReadonlyMap<string, Buffer>;
+    slots: readonly BoundarySlot[];
+    summaries: Readonly<Record<string, string>>;
+    reason?: string;
+    settings?: SettingsDocument;
+    inForce: GenerationInForce;
+  }): Promise<void> {
+    this.#records.push(args.signed);
+    this.#generations.set(args.generation, {
+      files: args.files,
+      summaries: { ...args.summaries },
+      reason: args.reason,
     });
-    await this.#sealed().put(appliedPath(generation), generation, {
-      generation,
-      // Absent on a generation that moved no boundary: the files of its set are
-      // the previous generation's, and writing this one's copy of them back would
-      // turn a settings change into a second archived set on every re-seal.
-      ...(this.#movedTheBoundary(generation)
-        ? { files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])) }
-        : {}),
-      signed,
-      slots: [...(this.#slotsByGeneration.get(generation) ?? [])],
-      summaries: { ...stored.summaries },
-      reason: stored.reason,
-      ...(this.#settings === null ? {} : { settings: this.#settings }),
-    } satisfies StoredGeneration);
-
-    this.#records[index] = signed;
+    this.#filesInForce = args.files;
+    // The sentence this generation is, so the change history can say what moved
+    // between it and the one before it. Kept here as well as on a load, because a
+    // generation applied in this process is never re-read off the volume.
+    this.#slotsByGeneration.set(args.generation, [...args.slots]);
+    if (args.reason !== undefined) this.#reasons.set(args.generation, args.reason);
+    if (args.settings !== undefined) this.#settings = args.settings;
+    this.#inForce = args.inForce;
     await this.ledger.publish(this.#records);
-    return signed;
+  }
+
+  /** The private store's half of an append: the token and the display name (§3.3). */
+  async #private(
+    sealed: SealedState,
+    record: AppliedRecord,
+    args: { token?: string; displayName?: string },
+  ): Promise<void> {
+    if (args.token !== undefined && record.actor?.tokenJti !== undefined) {
+      await this.#putToken(sealed, record.actor.tokenJti, record.generation, args.token);
+    }
+    if (args.displayName !== undefined && record.actor !== undefined) {
+      await this.#rememberActor(sealed, record.actor.subjectHash, args.displayName);
+    }
   }
 
   /**
@@ -623,7 +732,8 @@ export class OrganizationStateService implements OnModuleInit {
    * The compare-and-swap on the base hash is what stops a replay that would
    * matter; this is what stops a retried request being recorded twice, or — which
    * is worse — answered with a 409 that tells a client its change did not happen
-   * when it did.
+   * when it did. Read **inside** the lock, before the compare-and-swap, because a
+   * retry and a stale screen send the same base and only this tells them apart.
    *
    * "And still in force" is the part that is easy to leave out. Without it an
    * officer who moved the floor 10 → 15 → 20 and then back to 15 inside one
@@ -632,11 +742,11 @@ export class OrganizationStateService implements OnModuleInit {
    * as a success. A retry is a request whose effect is already the present state;
    * anything else is a change and goes through the compare-and-swap.
    */
-  alreadyApplied(args: { tokenJti?: string; policyHash: string }): SignedRecord | undefined {
-    if (args.tokenJti === undefined) return undefined;
+  #alreadyApplied(replay: { tokenJti?: string; policyHash: string } | undefined): SignedRecord | undefined {
+    if (replay?.tokenJti === undefined) return undefined;
     const newest = this.#records.at(-1);
-    if (newest?.record.policyHash !== args.policyHash) return undefined;
-    return newest.record.actor?.tokenJti === args.tokenJti ? newest : undefined;
+    if (newest?.record.policyHash !== replay.policyHash) return undefined;
+    return newest.record.actor?.tokenJti === replay.tokenJti ? newest : undefined;
   }
 
   /** The access token a generation was authorized by, for the organization's auditor. */
@@ -1025,6 +1135,69 @@ export class OrganizationStateService implements OnModuleInit {
     }
     return header.kid;
   }
+}
+
+/**
+ * The fields of a record every append fills in, beside the ones the counter owns.
+ *
+ * Named once because three appends take it and the list of what
+ * `OrganizationStateService` derives — the generation, both hashes, the policy
+ * version, the signer — is the thing a caller must not be able to set.
+ */
+export type AppendedRecordFields = Omit<
+  AppliedRecord,
+  'version' | 'organization' | 'generation' | 'previousHash' | 'policyHash' | 'policyVersion' | 'signerKid'
+>;
+
+/** A boundary generation, as its caller asks for it. */
+export interface AppendBoundary {
+  /** The compare-and-swap, checked inside the lock against the set in force. */
+  basePolicyHash: string;
+  /**
+   * The token and the meaning hash a retried request would produce, where the
+   * caller has them (§6, replay row). Absent means "treat it as a change".
+   */
+  replay?: { tokenJti?: string; policyHash: string };
+  /**
+   * Compile, sign and load the set for **this** generation.
+   *
+   * Called under the lock with the generation this append has taken, because the
+   * generation is in the manifest's own `version`: a set compiled against a
+   * predicted generation and written at another one would carry a version naming
+   * a generation it is not.
+   */
+  build: (generation: number) => Promise<{
+    files: ReadonlyMap<string, Buffer>;
+    set: PolicySet;
+    entities: EntityStore;
+    slots: readonly BoundarySlot[];
+    summaries: Readonly<Record<string, string>>;
+  }>;
+  record: AppendedRecordFields;
+  /** The officer's own words, kept in the private store and never published. */
+  reason?: string;
+  /** The display name off the token, kept in the private store (§3.3). */
+  displayName?: string;
+  /** The access token that authorized it, for the organization's auditor (§3.3). */
+  token?: string;
+}
+
+export interface AppendedBoundary {
+  generation: number;
+  signed: SignedRecord;
+  /**
+   * `true` where this was a retry of the generation already in force and nothing
+   * was written — the caller answers with what it did rather than with a 409.
+   */
+  duplicate: boolean;
+}
+
+/** What a rotation's signer hands back: both signatures, and how to commit the key. */
+export interface RotationSignatures {
+  signature: string;
+  previousSignature: string;
+  /** Retire the old key and put the new one in force. Called after the record lands. */
+  commit: () => Promise<void>;
 }
 
 /** What the engine is built on, and where it came from. */

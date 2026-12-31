@@ -3,6 +3,7 @@ import { SPAN } from '@cohort-agent/receipts';
 import type {
   ChangeActor,
   ConsoleRole,
+  IdentityProvider,
   KeyRotated,
   SettingsApplied,
   SettingsApply,
@@ -22,16 +23,17 @@ import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
-import { SigningKeyService } from '../state/signing-key.service.js';
+import { type PreparedRotation, SigningKeyService } from '../state/signing-key.service.js';
 import { SettingsService } from './settings.service.js';
 
-/** The screen this change was drawn against is not the generation in force (409). */
-export class StaleGeneration extends Error {
-  constructor(readonly currentGeneration: number) {
-    super(`this organization is at generation ${currentGeneration}, which is not the one this change was drawn from`);
-    this.name = 'StaleGeneration';
-  }
-}
+/**
+ * The screen this change was drawn against is not the generation in force (409).
+ *
+ * Declared by `OrganizationStateService`, which owns the counter and is the only
+ * place that can check it without a window, and re-exported here because this is
+ * the service that answers the operator with it.
+ */
+export { StaleGeneration } from '../state/organization-state.service.js';
 
 /** The role this section needs, which the caller does not hold (403). */
 export class SectionForbidden extends Error {
@@ -104,20 +106,6 @@ export const SECTION_ROLE: Record<SettingsSection, ConsoleRole> = {
 @Injectable()
 export class SettingsApplyService {
   readonly #log = new Logger(SettingsApplyService.name);
-  /**
-   * One change at a time, for the reason the boundary apply is serialised: the
-   * compare-and-swap is over the generation in force, and two concurrent changes
-   * that read the same base would both pass it.
-   *
-   * The **same** chain as the boundary's would be better still and is not
-   * possible without one lock across two services; what makes this safe is that
-   * both end in `OrganizationStateService.append*`, which reads `inForce` and
-   * writes `inForce + 1` synchronously up to its first `await`. A boundary apply
-   * and a settings apply that interleaved would have the second refused by its
-   * own compare-and-swap, which is the correct outcome for a screen drawn before
-   * the other change landed.
-   */
-  #applying: Promise<unknown> = Promise.resolve();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -136,26 +124,26 @@ export class SettingsApplyService {
     return this.config.identityProvider?.evidence?.digest;
   }
 
+  /**
+   * One section of the settings, applied.
+   *
+   * No lock here: the one that matters is `OrganizationStateService.#serialise`,
+   * which holds the compare-and-swap on `baseGeneration` and the two sealed
+   * writes inside it. A lock in this service made two settings applies safe and a
+   * settings apply racing a boundary apply not — they move one counter, and only
+   * its owner can guard it.
+   */
   async apply(args: { request: SettingsApply; actor: ConsoleActor; token?: string }): Promise<SettingsApplied> {
-    const run = this.#applying.then(
-      () => this.#apply(args),
-      () => this.#apply(args),
-    );
-    this.#applying = run.catch(() => undefined);
-    return await run;
-  }
-
-  async #apply(args: { request: SettingsApply; actor: ConsoleActor; token?: string }): Promise<SettingsApplied> {
     const { request, actor } = args;
     this.#authorize(request.section, actor);
     if (!this.state.durable) throw new SettingsUnavailable();
 
-    const next = this.#merge(request);
+    const next = await this.#merge(request);
     const previousGeneration = this.state.inForce.generation;
-    if (request.baseGeneration !== previousGeneration) throw new StaleGeneration(previousGeneration);
 
     const reasonHash = await sha256OfText(request.reason);
     const { generation, document } = await this.state.appendSettings({
+      baseGeneration: request.baseGeneration,
       settings: next,
       section: request.section,
       record: {
@@ -209,21 +197,12 @@ export class SettingsApplyService {
   /**
    * Rotate the organization signing key (ADR-010 §5.5).
    *
-   * Serialised with the settings applies on the same chain, because a rotation is
-   * a generation: a change applied between the new key being generated and the
-   * succession being recorded would be a document signed by a key the chain does
-   * not yet know about.
+   * On the same lock as every other append, which is `OrganizationStateService`'s:
+   * a rotation is a generation, and a change applied between the successor being
+   * generated and the succession being recorded would be a document signed by a
+   * key the chain does not yet know about.
    */
   async rotate(args: { reason: string; actor: ConsoleActor; token?: string }): Promise<KeyRotated> {
-    const run = this.#applying.then(
-      () => this.#rotate(args),
-      () => this.#rotate(args),
-    );
-    this.#applying = run.catch(() => undefined);
-    return await run;
-  }
-
-  async #rotate(args: { reason: string; actor: ConsoleActor; token?: string }): Promise<KeyRotated> {
     const { actor } = args;
     if (!this.state.durable) throw new SettingsUnavailable();
 
@@ -243,14 +222,13 @@ export class SettingsApplyService {
      * longer exists, which is worse than no counter-signature at all. So the span
      * id is in the record from the start and the record is signed once.
      *
-     * What that costs is the window a failed seal leaves: a published
-     * `key.rotated` span for a rotation whose chain record did not land. The
-     * rotation did happen in this process either way — the key is generated and
-     * retired inside the signing step below — and a start that finds a chain with
-     * no succession in it refuses loudly rather than signing on with a key no
-     * document publishes.
+     * What that costs is a published `key.rotated` span for a rotation whose
+     * record did not land — and the key is **not** in force in that case, because
+     * `commit` runs after the record is on the claim (`appendRotation`). A reader
+     * of the ledger sees a span with no record behind it, which is the honest
+     * shape of "it was attempted and did not take".
      */
-    let rotated: Awaited<ReturnType<SigningKeyService['rotate']>> | null = null;
+    let rotated: PreparedRotation | null = null;
     const { generation, signed } = await this.state.appendRotation({
       record: {
         name: SPAN.keyRotated,
@@ -274,7 +252,7 @@ export class SettingsApplyService {
       // the old one proves that whoever held it authorized being succeeded.
       sign: async (canonical) => {
         rotated = await this.keys.rotate(async (key) => await this.keys.sign(canonical, key));
-        return { signature: rotated.signature, previousSignature: rotated.previousSignature };
+        return rotated;
       },
       reason: args.reason,
       ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }),
@@ -315,7 +293,7 @@ export class SettingsApplyService {
    * the boundary compiler works under, and it is what makes a 422 here mean "your
    * officer has not approved this" rather than "this node does not support it".
    */
-  #merge(request: SettingsApply): SettingsDocument {
+  async #merge(request: SettingsApply): Promise<SettingsDocument> {
     const current = this.settings.inForce;
     switch (request.section) {
       case 'organization':
@@ -324,11 +302,23 @@ export class SettingsApplyService {
         if (current.model === undefined) {
           throw new UncheckableSetting('model', 'this organization pack declares no model dependency');
         }
-        const roots = this.config.trust.rootsFor(request.value.cloud);
-        if (roots.length === 0) {
+        /* Both halves of what verifying this endpoint needs, checked here rather
+           than discovered at the next `agent.model.call`: the pinned root its
+           evidence chain has to terminate in, and an approved digest for the
+           hostname on that cloud build. Either missing is an endpoint this
+           organization's officer has not approved — `PeerVerifier` would refuse it
+           at `pin.root` or at `attestation.digest` — and an officer is owed that
+           answer at apply time, with the field, rather than as a model outage. */
+        if (this.config.trust.rootsFor(request.value.cloud).length === 0) {
           throw new UncheckableSetting(
             'model.cloud',
             `this organization pins no cloud root for ${request.value.cloud}, so an endpoint there could not be verified`,
+          );
+        }
+        if (this.config.trust.approvedDigests(request.value.hostname, request.value.cloudBuild).length === 0) {
+          throw new UncheckableSetting(
+            'model.hostname',
+            `this organization approves no deployment digest for ${request.value.hostname} on cloud build ${request.value.cloudBuild}, so its evidence could not be accepted`,
           );
         }
         return { ...current, model: request.value };
@@ -350,7 +340,73 @@ export class SettingsApplyService {
         return { ...current, dataSource: request.value };
       }
       case 'identity.provider':
+        await this.#reachable(request.value);
         return { ...current, identityProvider: request.value };
+    }
+  }
+
+  /**
+   * That the issuer being applied is a provider that exists and agrees about who
+   * it is (ADR-010 §1.2's issuer rule, applied one step earlier).
+   *
+   * The one apply in this service that can take the organization's own console
+   * away from it: `TokenValidator.reconfigure` drops the key set, the sign-in page
+   * is drawn from the new provider, and an officer who applied an unreachable
+   * issuer or a typo has locked every role out — with re-anchoring the pack
+   * through a listing redeploy as the only way back (§3.4). "Everything that can
+   * fail runs before anything is in force" has to hold here too, so the discovery
+   * document is fetched and held to the two things the node will check against it:
+   * it names this very issuer, and it names a JWKS this node can read.
+   *
+   * What this cannot check is whether a token will ever carry the right audience
+   * or the three role names — that needs somebody to sign in. So it is a 422 for
+   * a provider that is not there, and not a promise that the realm is configured.
+   */
+  async #reachable(provider: IdentityProvider): Promise<void> {
+    const discovery = new URL('.well-known/openid-configuration', `${provider.issuer.replace(/\/?$/, '/')}`);
+    let document: { issuer?: unknown; jwks_uri?: unknown };
+    try {
+      const response = await fetch(discovery, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        throw new Error(`${discovery.href} answered ${response.status}`);
+      }
+      document = (await response.json()) as { issuer?: unknown; jwks_uri?: unknown };
+    } catch (cause) {
+      throw new UncheckableSetting(
+        'identityProvider.issuer',
+        `${discovery.href} could not be read, so this issuer cannot be applied: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+
+    if (document.issuer !== provider.issuer) {
+      // `iss` is compared by equality and never by prefix (§1.2), so a provider
+      // that disagrees with the pack about who it is has nothing more to say — and
+      // this is where that is cheap to find out.
+      throw new UncheckableSetting(
+        'identityProvider.issuer',
+        `${discovery.href} names ${String(document.issuer)} as its issuer, which is not the value being applied`,
+      );
+    }
+    if (typeof document.jwks_uri !== 'string' || document.jwks_uri === '') {
+      throw new UncheckableSetting(
+        'identityProvider.issuer',
+        `${discovery.href} names no jwks_uri, so no token from this issuer could be verified`,
+      );
+    }
+    try {
+      const keys = await fetch(document.jwks_uri, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      if (!keys.ok) throw new Error(`${document.jwks_uri} answered ${keys.status}`);
+    } catch (cause) {
+      throw new UncheckableSetting(
+        'identityProvider.issuer',
+        `the key set at ${document.jwks_uri} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
     }
   }
 
@@ -385,6 +441,15 @@ export class UncheckableSetting extends Error {
 }
 
 const RANK: Record<ConsoleRole, number> = { viewer: 0, operator: 1, officer: 2 };
+
+/**
+ * What the pre-flight allows the provider, before it counts as unreachable.
+ *
+ * The same five seconds `TokenValidator` gives discovery on a verify, because it
+ * is the same question asked of the same endpoint: a provider slower than this is
+ * one the console would be unusable against anyway.
+ */
+const DISCOVERY_TIMEOUT_MS = 5_000;
 
 /** The actor, as the published receipt carries them (§2.3). */
 function attributesOf(

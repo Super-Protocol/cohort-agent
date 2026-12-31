@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,6 +7,7 @@ import type { IdentityDocument } from '@cohort-agent/peer-attestation';
 import { FakePeer } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
+  ConsoleBoundary,
   ConsoleDataSources,
   ConsoleSettings,
   KeyRotated,
@@ -20,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLINIC_DATASET } from '../agent/__tests__/local-records.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { SealedState } from '../state/sealed-state.js';
+import { SigningKeyService } from '../state/signing-key.service.js';
 import { Cohort, type FakeIdentityProvider, type Peer, startIdentityProvider } from '../testing/index.js';
 
 /**
@@ -426,14 +428,225 @@ describe('settings an officer and an operator applied', () => {
       expect(response.status).toBe(200);
       expect(clinic.node.get(SettingsService).model?.name).toBe('qwen/qwen3-coder-next-2');
     });
+
+    /**
+     * The other half of what verifying this endpoint needs. A hostname with no
+     * approved digest for its cloud build is one `PeerVerifier` would refuse at
+     * `attestation.digest`, so an officer is owed that at apply time with the
+     * field rather than as a model outage at the next `agent.model.call`.
+     */
+    it('refuses a hostname this organization approves no digest for', async () => {
+      const page = await settingsPage();
+      const response = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'model.endpoint',
+          value: { ...nonNull(page.settings.model), hostname: 'router-two.test' },
+          baseGeneration: page.generation,
+          reason: 'move the Router to its sibling',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ status: 'uncheckable', field: 'model.hostname' });
+    });
+  });
+
+  /**
+   * The identity provider is the one setting whose apply can take the console
+   * away from the organization that applied it: the validator drops its key set,
+   * the sign-in page is drawn from the new issuer, and an officer who applied a
+   * typo has locked every role out with a pack re-anchor as the only way back
+   * (§3.4). So the discovery document is read and held to the two things the node
+   * checks against it before anything is signed.
+   */
+  describe('the officer’s identity-provider change', () => {
+    let second: FakeIdentityProvider;
+
+    beforeAll(async () => {
+      second = await startIdentityProvider({ displayName: 'Clinic identity, restored' });
+    }, 60_000);
+
+    afterAll(async () => {
+      await second?.close();
+    });
+
+    it('refuses an issuer nothing answers at, naming the field', async () => {
+      const page = await settingsPage();
+      const response = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'identity.provider',
+          value: { ...nonNull(page.settings.identityProvider), issuer: 'https://127.0.0.1:1/realms/nowhere' },
+          baseGeneration: page.generation,
+          reason: 'point at a realm that is not there',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ status: 'uncheckable', field: 'identityProvider.issuer' });
+      // Nothing applied, so the door this organization signs in through is the one
+      // it signed in through a moment ago.
+      expect((await settingsPage()).settings.identityProvider?.issuer).toBe(idp.issuer);
+    });
+
+    /**
+     * `iss` is compared by equality and never by prefix (§1.2), so a provider that
+     * disagrees with the pack about who it is has nothing more to say — and this
+     * is where that is cheap to find out, rather than on every token afterwards.
+     */
+    it('refuses an issuer whose own discovery document names another', async () => {
+      const page = await settingsPage();
+      const response = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'identity.provider',
+          // The second provider's host with the first one's path: discovery
+          // answers, and it names itself rather than what is being applied.
+          value: { ...nonNull(page.settings.identityProvider), issuer: `${second.issuer}/..` },
+          baseGeneration: page.generation,
+          reason: 'a typo in the realm path',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ field: 'identityProvider.issuer' });
+    });
+
+    it('applies a provider that answers, and the node then verifies against it', async () => {
+      const applied = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'identity.provider',
+          value: second.pack,
+          baseGeneration: (await settingsPage()).generation,
+          reason: 'the realm was restored under a new hostname',
+        },
+        await officer(),
+      );
+      expect(applied.status).toBe(200);
+
+      // The sign-in page is drawn from this, so it has to be the new one: a node
+      // serving the old issuer would send everybody to a door it no longer accepts
+      // a token from (§1.3). Served without a token, which is how a sign-in page
+      // can be drawn before anybody is signed in.
+      const provider = (await (await fetch(`${clinic.nodeOrigin}/internal/console/identity-provider`)).json()) as {
+        issuer: string;
+      };
+      expect(provider.issuer).toBe(second.issuer);
+
+      // And the enforcement point followed: a token from the provider that was in
+      // force a moment ago is a token from an issuer this node does not accept.
+      const stale = await fetch(`${clinic.nodeOrigin}/internal/console/settings`, {
+        headers: { authorization: `Bearer ${await viewer()}` },
+      });
+      expect(stale.status).toBe(401);
+      /* `signature` and not `issuer`: the key set the validator now holds is the
+         new provider's, so a token the old one signed fails the signature before
+         `iss` is ever compared. Either way it is a 401 and the sign-in screen draws
+         its "this deployment's issuer settings disagree with the provider" state —
+         which is the right screen for somebody holding a token from the realm this
+         organization has just moved off. */
+      expect(await stale.json()).toMatchObject({ status: 'unauthorized', reason: 'signature' });
+
+      // A token from the new one is accepted, and the document says which provider
+      // is in force.
+      const fresh = await get('/internal/console/settings', await second.token({ roles: ['viewer'] }));
+      expect(fresh.status).toBe(200);
+      expect(((await fresh.json()) as ConsoleSettings).settings.identityProvider?.issuer).toBe(second.issuer);
+
+      // Put it back, signed in through the provider that is in force now, so the
+      // rest of the suite signs in where it started.
+      const current = (await (
+        await get('/internal/console/settings', await second.token({ roles: ['viewer'] }))
+      ).json()) as ConsoleSettings;
+      const back = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'identity.provider',
+          value: idp.pack,
+          baseGeneration: current.generation,
+          reason: 'back to the pack’s realm',
+        },
+        await second.token({ roles: ['officer'], preferredUsername: 'c.officer' }),
+      );
+      expect(back.status).toBe(200);
+      expect((await settingsPage()).settings.identityProvider?.issuer).toBe(idp.issuer);
+    });
+  });
+
+  /**
+   * One counter, two services that move it (§3.3).
+   *
+   * A boundary apply and a settings apply used to hold a lock each, which made two
+   * of a kind safe and one of each not: both read the generation in force, both
+   * awaited a signature, and both wrote `applied/<N+1>.json`. The lock is now the
+   * one in `OrganizationStateService`, with the compare-and-swap inside it, and
+   * this is what says so.
+   */
+  describe('a boundary apply and a settings apply at the same moment', () => {
+    it('takes two generations, not one, with a record for each', async () => {
+      const before = await settingsPage();
+      const boundary = (await (await get('/internal/console/boundary', await officer())).json()) as ConsoleBoundary;
+
+      const [boundaryResult, settingsResult] = await Promise.all([
+        post(
+          '/internal/console/boundary/apply',
+          {
+            slots: boundary.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
+            summaries: summariesOf(boundary),
+            basePolicyHash: boundary.policy.hash,
+            reason: 'raise the floor',
+          },
+          await officer(),
+        ),
+        post(
+          '/internal/console/settings/apply',
+          {
+            section: 'model.sampling',
+            value: { temperature: 0.4, topP: 0.9, seed: 7, maxOutputTokens: 512 },
+            baseGeneration: before.generation,
+            reason: 'at the same moment as the boundary',
+          },
+          await operator(),
+        ),
+      ]);
+
+      // Whichever went first took N+1. The other either took N+2 or was refused
+      // with the generation in force — both are correct, and both are the
+      // opposite of two records at one generation.
+      const statuses = [boundaryResult.status, settingsResult.status].sort();
+      expect(statuses[0]).toBe(200);
+      expect([200, 409]).toContain(statuses[1]);
+
+      const after = await settingsPage();
+      const records = (await ledger()).records;
+      const generations = records.map((entry) => entry.record.generation);
+
+      expect(generations).toEqual([...generations].sort((left, right) => left - right));
+      expect(new Set(generations).size).toBe(generations.length);
+      expect(after.generation).toBe(generations.at(-1));
+      expect(after.generation).toBeGreaterThan(before.generation);
+    });
   });
 
   describe('rotating the organization signing key', () => {
     let rotated: KeyRotated;
-    let beforeRotation: string;
+    /**
+     * The **counter**, which is not the settings document's own generation.
+     *
+     * `SettingsService.inForce.generation` is the generation the settings were
+     * last applied at; the counter moves on a boundary apply too (§3.3). Reading
+     * the first for the second is the mistake the concurrency case above made
+     * visible, and the page's `generation` is the counter.
+     */
+    let beforeRotation: number;
 
     beforeAll(async () => {
-      beforeRotation = clinic.node.get(SettingsService).inForce.generation.toString();
+      beforeRotation = (await settingsPage()).generation;
       rotated = (await (
         await post('/internal/console/keys/rotate', { reason: 'the quarterly rotation' }, await officer())
       ).json()) as KeyRotated;
@@ -441,7 +654,7 @@ describe('settings an officer and an operator applied', () => {
 
     it('retires the old key for a new one and takes a generation of its own', () => {
       expect(rotated.kid).not.toBe(rotated.previousKid);
-      expect(rotated.generation).toBe(Number(beforeRotation) + 1);
+      expect(rotated.generation).toBe(beforeRotation + 1);
     });
 
     it('publishes both halves in identity.json, so a document the old key signed still verifies', async () => {
@@ -590,7 +803,123 @@ describe('settings an officer and an operator applied', () => {
       cohort = undefined as unknown as Cohort;
     }, 180_000);
   });
+
+  /**
+   * A rotation whose write fails, in both directions (ADR-010 §5.5).
+   *
+   * The succession is two writes — the `key.rotated` record on the claim, then
+   * `keys.json` with the successor in force — and the order between them decides
+   * what a failure looks like. It used to be the other way round, which made a
+   * failure **silent**: the key moved, the record did not land, and every record
+   * on the volume still verified against the key now sitting in `retired[]`, so
+   * the node started cleanly on a successor no succession introduces.
+   *
+   * Its own deployment and its own claim, because one of the two cases
+   * deliberately leaves a claim no node will start on again.
+   */
+  describe('a rotation whose seal fails', () => {
+    const failing = async (
+      fail: (path: string) => boolean,
+    ): Promise<{ started: Cohort; peer: Peer; directory: string; key: string; token: string }> => {
+      const directory = mkdtempSync(join(tmpdir(), 'cohort-state-rotate-'));
+      const key = randomBytes(32).toString('base64');
+      const started = await Cohort.start(['clinic'], {
+        datasets: { clinic: CLINIC_DATASET },
+        identityProviders: { clinic: idp.pack },
+        oidcClientSecrets: { clinic: 'the-dashboards-secret' },
+        stateDirectories: { clinic: directory },
+        stateKeys: { clinic: key },
+      });
+      const peer = started.peer('clinic');
+      const sealed = peer.node.get(SigningKeyService).sealed as SealedState;
+      const put = sealed.put.bind(sealed);
+      // The one write this case is about, and only that one: everything else on
+      // the claim behaves exactly as it does in a deployment.
+      sealed.put = async (path: string, generation: number, value: unknown): Promise<void> => {
+        if (fail(path)) throw new Error(`the state volume refused ${path}`);
+        await put(path, generation, value);
+      };
+      return { started, peer, directory, key, token: await officer() };
+    };
+
+    it('leaves the key and the chain untouched when the record does not land', async () => {
+      const { started, peer, directory, key, token } = await failing((path) => path.startsWith('v1/applied/'));
+      try {
+        const before = peer.node.get(SigningKeyService).key.kid;
+        const response = await fetch(`${peer.nodeOrigin}/internal/console/keys/rotate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ reason: 'the write will fail' }),
+        });
+
+        expect(response.status).toBe(500);
+        // The successor is signed and discarded: `commit` runs only after the
+        // record is on the claim, so the key in force is the one that was.
+        expect(peer.node.get(SigningKeyService).key.kid).toBe(before);
+        expect(peer.node.get(SigningKeyService).retired).toEqual([]);
+        await started.stop();
+
+        // And the claim is a claim a node starts on, because nothing happened to it.
+        const again = await Cohort.start(['clinic'], {
+          datasets: { clinic: CLINIC_DATASET },
+          identityProviders: { clinic: idp.pack },
+          oidcClientSecrets: { clinic: 'the-dashboards-secret' },
+          stateDirectories: { clinic: directory },
+          stateKeys: { clinic: key },
+        });
+        expect(again.peer('clinic').node.get(SigningKeyService).key.kid).toBe(before);
+        await again.stop();
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 180_000);
+
+    /**
+     * The other direction, and the loud one. The record is on the claim naming a
+     * key `keys.json` does not hold, so the next start refuses rather than
+     * resolving it — which is what the old order could not do.
+     */
+    it('refuses to start when the record landed and the key did not', async () => {
+      const { started, peer, directory, key, token } = await failing((path) => path === 'v1/keys.json');
+      try {
+        const response = await fetch(`${peer.nodeOrigin}/internal/console/keys/rotate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ reason: 'the key will not be committed' }),
+        });
+        expect(response.status).toBe(500);
+        await started.stop();
+
+        await expect(
+          Cohort.start(['clinic'], {
+            datasets: { clinic: CLINIC_DATASET },
+            identityProviders: { clinic: idp.pack },
+            oidcClientSecrets: { clinic: 'the-dashboards-secret' },
+            stateDirectories: { clinic: directory },
+            stateKeys: { clinic: key },
+          }),
+        ).rejects.toThrow(/a signing key this node neither holds nor has retired/);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 180_000);
+  });
 });
+
+/**
+ * The `@summary` of each policy, as the apply body has to carry them.
+ *
+ * Read off the Cedar the boundary page serves rather than invented: the summary is
+ * the officer's own reading of the rule and sits inside the hashed AST, so a body
+ * that wrote one would be a body rewriting what they signed.
+ */
+function summariesOf(page: ConsoleBoundary): Record<string, string> {
+  return Object.fromEntries(
+    page.source
+      .flatMap((file) => [...file.text.matchAll(/@id\("([^"]+)"\)\s*\n@summary\("((?:[^"\\]|\\.)*)"\)/g)])
+      .map((match) => [match[1] as string, (match[2] as string).replace(/\\(["\\])/g, '$1')]),
+  );
+}
 
 /** A value for a section that changes nothing, for the role cases. */
 function valueFor(section: 'organization' | 'model.endpoint' | 'identity.provider', page: ConsoleSettings): unknown {

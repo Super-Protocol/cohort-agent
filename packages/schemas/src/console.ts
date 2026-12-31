@@ -370,6 +370,32 @@ export const changeActorSchema = z
   .strict();
 
 /**
+ * The parts of this organization's settings a change names, one at a time
+ * (ADR-010 §5.2–5.4).
+ *
+ * A section rather than a whole document, because the two halves of "what the
+ * agent runs as" are authorized by different roles: where the model endpoint is
+ * and which digest it is approved at is a trust decision an officer makes, while
+ * the sampling numbers it is asked with are an operator's. One body carrying both
+ * would be a body whose required role depends on which fields happen to differ
+ * from what is in force — and the node would then be deciding authority from a
+ * diff rather than from the request.
+ *
+ * The spelling is the receipt's: `settings.section` carries exactly these values
+ * (ADR-010 §5.3 fixes `data.source`), so the dotted family reads the same in the
+ * ledger, in the console and here.
+ */
+export const SETTINGS_SECTIONS = [
+  'organization',
+  'model.endpoint',
+  'model.sampling',
+  'data.source',
+  'identity.provider',
+] as const;
+export const settingsSectionSchema = z.enum(SETTINGS_SECTIONS);
+export type SettingsSection = z.infer<typeof settingsSectionSchema>;
+
+/**
  * One generation's durable record — the signed half of a `*.applied` receipt.
  *
  * Signed by the organization signing key and kept in the node's sealed state, so
@@ -422,15 +448,13 @@ export const appliedRecordSchema = z
      * one that moved the identity provider, and the policy hash is unchanged
      * across both.
      *
-     * Declared here as a string rather than imported from
-     * {@link settingsSectionSchema}, which is declared below this record: the
-     * value is the enum's and the pattern is what keeps a file name out of it.
+     * The enum itself, so the one value a reader of the chain reads it as is the
+     * one the console and the receipt use. It was a regex while
+     * {@link settingsSectionSchema} was declared below this record, which left a
+     * cast in `settingsHistory()` and a settings page that could 500 on a value
+     * the pattern admitted and the enum did not.
      */
-    settingsSection: z
-      .string()
-      .regex(/^[a-z]+(\.[a-z]+)?$/)
-      .max(40)
-      .optional(),
+    settingsSection: settingsSectionSchema.optional(),
     /**
      * The signing key this generation retired, on a `key.rotated` record
      * (ADR-010 §5.5).
@@ -1130,32 +1154,6 @@ export type SpiffeFacts = z.infer<typeof spiffeFactsSchema>;
 export type NodeFacts = z.infer<typeof nodeFactsSchema>;
 
 /* --------------------------------------------------------- console: settings */
-
-/**
- * The parts of this organization's settings a change names, one at a time
- * (ADR-010 §5.2–5.4).
- *
- * A section rather than a whole document, because the two halves of "what the
- * agent runs as" are authorized by different roles: where the model endpoint is
- * and which digest it is approved at is a trust decision an officer makes, while
- * the sampling numbers it is asked with are an operator's. One body carrying both
- * would be a body whose required role depends on which fields happen to differ
- * from what is in force — and the node would then be deciding authority from a
- * diff rather than from the request.
- *
- * The spelling is the receipt's: `settings.section` carries exactly these values
- * (ADR-010 §5.3 fixes `data.source`), so the dotted family reads the same in the
- * ledger, in the console and here.
- */
-export const SETTINGS_SECTIONS = [
-  'organization',
-  'model.endpoint',
-  'model.sampling',
-  'data.source',
-  'identity.provider',
-] as const;
-export const settingsSectionSchema = z.enum(SETTINGS_SECTIONS);
-export type SettingsSection = z.infer<typeof settingsSectionSchema>;
 
 /**
  * One officer of this organization, as the organization settings list them.

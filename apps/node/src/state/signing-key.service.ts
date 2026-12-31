@@ -147,14 +147,30 @@ export class SigningKeyService {
   }
 
   /**
-   * Generate the successor, counter-sign the succession with both keys, retire
-   * the old one (ADR-010 §5.5).
+   * Generate the successor and counter-sign the succession with both keys
+   * (ADR-010 §5.5).
    *
    * The two signatures are made **here** and handed back, because this is the
    * only moment both private halves exist in one process: the retiring key is
-   * still the key in force when `sign` is called with it, and it is a public half
-   * and a retirement timestamp a line later. A caller that signed afterwards
+   * still the key in force when `sign` is called with it, and after `commit` it is
+   * a public half and a retirement timestamp. A caller that signed afterwards
    * would have nothing to sign the old half with.
+   *
+   * ## The successor is not in force until `commit`
+   *
+   * This used to retire the old key and seal `keys.json` before returning, and
+   * that order made a failure **silent** rather than loud. If the caller's record
+   * then failed to land, the volume held a chain every record of which verifies —
+   * they were all signed by the old key, which is now in `retired[]`, so
+   * `verifierFor` resolves it — and the node started cleanly on a key no
+   * succession record introduces, with `identity.json` listing a retirement the
+   * chain never made.
+   *
+   * So the order is inverted: the caller puts the record on the claim and *then*
+   * calls `commit`. A failure between the two leaves a record naming a key
+   * `keys.json` does not hold, which `#verifyRecord` refuses at the next start —
+   * which is the loud failure the rotation is owed. A failure before it leaves the
+   * retiring key in force and the chain untouched.
    *
    * Nothing is re-signed and nothing is invalidated. Documents the retired key
    * signed keep verifying — `verifierFor` resolves a `kid` across current and
@@ -162,21 +178,8 @@ export class SigningKeyService {
    * `verify` reads both lists — so a session bundle written under the old key is
    * as checkable after a rotation as before it. What changes is which key the
    * next document is signed by.
-   *
-   * The order is the same order the apply path uses and for the same reason: the
-   * sealed `keys.json` is written **before** this returns, so a process that dies
-   * between the write and the caller's record leaves a node whose key in force is
-   * the new one and whose chain has no succession in it — which the next start
-   * refuses with "a record signed by a key this node neither holds nor has
-   * retired", loudly, rather than silently signing on with a key no document
-   * publishes.
    */
-  async rotate(sign: (key: SigningKey) => Promise<string>): Promise<{
-    kid: string;
-    previousKid: string;
-    signature: string;
-    previousSignature: string;
-  }> {
+  async rotate(sign: (key: SigningKey) => Promise<string>): Promise<PreparedRotation> {
     const sealed = this.sealed;
     if (sealed === null) {
       throw new Error('this deployment has no organization signing key to rotate: its pack names no identity provider');
@@ -192,24 +195,30 @@ export class SigningKeyService {
     const previousSignature = await sign(retiring);
     const signature = await sign(generated.key);
 
-    // The public half and the verify handle only. A retired key verifies what it
-    // signed and signs nothing ever again, so the private handle is dropped here
-    // rather than carried in a list that outlives every use of it.
-    this.#retired = [
-      ...this.#retired,
-      {
-        kid: retiring.kid,
-        publicJwk: retiring.publicJwk,
-        publicKey: retiring.publicKey,
-        retiredAt: new Date().toISOString(),
+    return {
+      kid: generated.key.kid,
+      previousKid: retiring.kid,
+      signature,
+      previousSignature,
+      commit: async () => {
+        // The public half and the verify handle only. A retired key verifies what
+        // it signed and signs nothing ever again, so the private handle is dropped
+        // here rather than carried in a list that outlives every use of it.
+        this.#retired = [
+          ...this.#retired,
+          {
+            kid: retiring.kid,
+            publicJwk: retiring.publicJwk,
+            publicKey: retiring.publicKey,
+            retiredAt: new Date().toISOString(),
+          },
+        ];
+        this.#key = generated.key;
+        this.#rotation += 1;
+        await this.#persist(sealed, generated.privateJwk);
+        this.#log.log(`the organization signing key ${retiring.kid} was retired and ${generated.key.kid} is in force`);
       },
-    ];
-    this.#key = generated.key;
-    this.#rotation += 1;
-    await this.#persist(sealed, generated.privateJwk);
-    this.#log.log(`the organization signing key ${retiring.kid} was retired and ${generated.key.kid} is in force`);
-
-    return { kid: generated.key.kid, previousKid: retiring.kid, signature, previousSignature };
+    };
   }
 
   /** A key by its id, current or retired, for verifying a document it signed. */
@@ -254,6 +263,23 @@ export interface SigningKey {
   readonly publicJwk: JWK;
   readonly privateKey: webcrypto.CryptoKey;
   readonly publicKey: webcrypto.CryptoKey;
+}
+
+/**
+ * A succession that is signed and not yet in force.
+ *
+ * `commit` is what puts the successor in force and seals it; the caller calls it
+ * only after the `key.rotated` record is on the claim — see
+ * {@link SigningKeyService.rotate}.
+ */
+export interface PreparedRotation {
+  readonly kid: string;
+  readonly previousKid: string;
+  /** The successor's signature over the record: possession. */
+  readonly signature: string;
+  /** The retiring key's signature over the same record: authority to be succeeded. */
+  readonly previousSignature: string;
+  commit: () => Promise<void>;
 }
 
 export interface RetiredSigningKey {

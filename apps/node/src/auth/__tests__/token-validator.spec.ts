@@ -278,4 +278,70 @@ describe('the access token the node verifies', () => {
       expect(authenticationIsFresh(actorAged(null))).toBe(false);
     });
   });
+
+  /**
+   * The provider an officer moved the organization to (ADR-010 §1.3, §5.4).
+   *
+   * The identity provider starts in the signed pack and may afterwards be changed
+   * through the console. This is the other half of that: a node that applied a new
+   * issuer and kept verifying against the old one would be a node whose officer
+   * moved the door and whose lock did not follow — and the change would *look*
+   * applied, because the ledger and the settings document would both say so.
+   */
+  describe('the provider this validator is pointed at', () => {
+    it('drops the cached key set when the issuer moves, and verifies against the new one', async () => {
+      const moved = await startIdentityProvider({ displayName: 'the realm it moved to' });
+      try {
+        const pointed = new TokenValidator(idp.pack, { jwksCooldownMs: 0 });
+        expect((await pointed.verify(await idp.token({ roles: ['officer'] }))).ok).toBe(true);
+
+        pointed.reconfigure(moved.pack);
+
+        expect(pointed.provider.issuer).toBe(moved.issuer);
+        expect((await pointed.verify(await moved.token({ roles: ['officer'] }))).ok).toBe(true);
+        /* A token the previous realm signed fails at the signature rather than at
+           the issuer: the key set this validator now holds is the new realm's, and
+           the signature is checked before `iss` is compared. Either way it is a
+           401, which is the screen somebody holding a token from the realm this
+           organization has moved off is owed. */
+        expect(await pointed.verify(await idp.token({ roles: ['officer'] }))).toEqual({
+          ok: false,
+          refusal: 'signature',
+        });
+      } finally {
+        await moved.close();
+      }
+    });
+
+    /**
+     * An officer who applied a display-name change should not cost the node its
+     * key set: the discovery document and the keys belong to the issuer, and the
+     * issuer did not move.
+     */
+    it('keeps the key set when nothing it verifies against changed', async () => {
+      const pointed = new TokenValidator(idp.pack, { jwksCooldownMs: 0 });
+      expect((await pointed.verify(await idp.token({ roles: ['viewer'] }))).ok).toBe(true);
+
+      const before = idp.jwksFetches;
+      pointed.reconfigure({ ...idp.pack, displayName: 'The Clinic, renamed' });
+
+      expect((await pointed.verify(await idp.token({ roles: ['viewer'] }))).ok).toBe(true);
+      expect(idp.jwksFetches).toBe(before);
+      expect(pointed.provider.displayName).toBe('The Clinic, renamed');
+    });
+
+    it('re-discovers when the role claim or the client moves, because the audience check does', async () => {
+      const pointed = new TokenValidator(idp.pack, { jwksCooldownMs: 0 });
+      expect((await pointed.verify(await idp.token({ roles: ['officer'] }))).ok).toBe(true);
+
+      pointed.reconfigure({ ...idp.pack, clientId: 'another-client' });
+
+      // The token's audience is the client the pack named a moment ago, which is
+      // not the one this validator now requires.
+      expect(await pointed.verify(await idp.token({ roles: ['officer'] }))).toEqual({
+        ok: false,
+        refusal: 'audience',
+      });
+    });
+  });
 });
