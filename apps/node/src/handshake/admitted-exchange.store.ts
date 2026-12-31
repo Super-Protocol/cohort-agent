@@ -3,6 +3,31 @@ import type { AdmittedCaller, ExchangeProposal, ExchangeRequest, HandshakeDecisi
 import { Injectable, Logger } from '@nestjs/common';
 
 /**
+ * The boundary one decision was taken under: the meaning hash of the policy set
+ * **and** the hash of the entity set (ADR-010 §4.2).
+ *
+ * The pair and not the meaning hash alone, because the officer's sentence is
+ * compiled into both files and the `classes` slot lands in `entities.json`
+ * rather than in the policies. An apply that only narrows the catalogue
+ * therefore moves the entity store and leaves the meaning hash exactly where it
+ * was (`verify-entities-of-the-decision.e2e` asserts that), and a closure keyed
+ * on the meaning hash closed nothing — so an exchange admitted under the three
+ * classes stayed in force after the officer took one out of the catalogue, and a
+ * later message on it was held to an agreement the boundary in force would
+ * refuse today (SUP-1412).
+ *
+ * `BoundaryEvaluation` already names both, which is why this is a pair and not
+ * the applied generation number: keying on the generation would close every
+ * agreement on an apply that changed nothing material, a summary edit included.
+ */
+export interface AdmittedBoundary {
+  /** The meaning hash of the policy set, in either framing. */
+  readonly policyHash: string;
+  /** The entity set's hash, as `EntityStore.hash` spells it. */
+  readonly entitiesHash: string;
+}
+
+/**
  * What this node admitted, on the responder's side.
  *
  * The responder answers a handshake and hands the decision back to its gate, which turns an
@@ -79,8 +104,25 @@ export interface AdmittedExchange {
    * produce the normal outcome. Without it, "which agreements did this change
    * close?" would have to be answered from the gate's sessions, which this node
    * cannot read.
+   *
+   * It is half of what a closure is decided by; {@link AdmittedExchange.entitiesHash}
+   * is the other half.
    */
   readonly policyHash: string;
+  /**
+   * The entity set that same evaluation ran against, 64 lower-case hex
+   * (ADR-010 §4.2).
+   *
+   * Beside the meaning hash because the two are one fact about one boundary, and
+   * only the pair answers "was this agreement reached under the set in force?".
+   * Taken from the very evaluation that permitted the exchange rather than read
+   * off the engine afterwards, for the reason `BoundaryService` states: an apply
+   * can land between the decision and here, and the set in force then is not the
+   * set that decided.
+   *
+   * See {@link AdmittedBoundary} for why the pair and not the meaning hash alone.
+   */
+  readonly entitiesHash: string;
   /**
    * The version the caller was attested to be running when this was admitted,
    * 64 lower-case hex (ADR-010 §4.2).
@@ -122,8 +164,8 @@ export class AdmittedExchangeStore {
     caller: AdmittedCaller;
     request: ExchangeRequest;
     decision: HandshakeDecision;
-    /** The meaning hash this node evaluated with, in either framing. */
-    policyHash: string;
+    /** The boundary this node evaluated with, both hashes, in either framing. */
+    boundary: AdmittedBoundary;
     now?: number;
   }): AdmittedExchange | null {
     if (args.decision.outcome !== 'ADMITTED') return null;
@@ -152,7 +194,8 @@ export class AdmittedExchangeStore {
       request: args.request,
       passportChain: [...args.caller.passportChain],
       decision: args.decision,
-      policyHash: hexDigest(args.policyHash),
+      policyHash: hexDigest(args.boundary.policyHash),
+      entitiesHash: hexDigest(args.boundary.entitiesHash),
       callerDigest: hexDigest(args.caller.evidenceDigest),
       admittedAt: args.now ?? Date.now(),
     };
@@ -207,13 +250,25 @@ export class AdmittedExchangeStore {
    * stage — it simply stops existing, which is the state a message meets as "no
    * agreement matching the message" and which makes the peer re-handshake.
    *
+   * "Another boundary" is the **pair** — the meaning hash and the entity set's
+   * hash — because the `classes` slot of the officer's sentence compiles into
+   * `entities.json` and not into the policies. Keyed on the meaning hash alone,
+   * an apply that only narrowed the catalogue closed nothing and the officer was
+   * told so, which was true in the code and false in the meaning (SUP-1412).
+   *
    * The dry run is what the preview screen's "this would close N agreements"
    * reads, so the number the officer is shown before applying is produced by the
    * very code that will do the closing.
    */
-  closeOtherThan(policyHash: string, options: { dryRun?: boolean; now?: number } = {}): readonly AdmittedExchange[] {
-    const inForce = hexDigest(policyHash);
-    const closed = this.live(options.now).filter((entry) => entry.policyHash !== inForce);
+  closeOtherThan(
+    boundary: AdmittedBoundary,
+    options: { dryRun?: boolean; now?: number } = {},
+  ): readonly AdmittedExchange[] {
+    const policyHash = hexDigest(boundary.policyHash);
+    const entitiesHash = hexDigest(boundary.entitiesHash);
+    const closed = this.live(options.now).filter(
+      (entry) => entry.policyHash !== policyHash || entry.entitiesHash !== entitiesHash,
+    );
     if (options.dryRun !== true) {
       for (const entry of closed) this.#admitted.delete(entry.exchangeHash);
       if (closed.length > 0) {

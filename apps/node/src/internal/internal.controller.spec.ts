@@ -35,6 +35,7 @@ const LAB_B = 'lab-b.conf-apps.superprotocol.dev';
 const SESSION_ID = 'session-lab-a-1';
 const EXCHANGE_HASH = hexDigest(`sha256/${'x'.repeat(43)}`);
 const POLICY_HASH = `sha256/${'p'.repeat(43)}`;
+const ENTITIES_HASH = `sha256/${'e'.repeat(43)}`;
 const COHORT_HANDLE = 'a'.repeat(32);
 
 /**
@@ -161,7 +162,7 @@ describe('the refusal reason a message is answered with', () => {
       caller: callerWith(ADMITTED_CHAIN),
       request: REQUEST,
       decision: DECISION,
-      policyHash: POLICY_HASH,
+      boundary: { policyHash: POLICY_HASH, entitiesHash: ENTITIES_HASH },
     });
 
     identifierSet = {
