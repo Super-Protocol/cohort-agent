@@ -29,6 +29,8 @@ import {
   peersApplySchema,
   type SessionList,
   type SessionStart,
+  type SessionStartRequest,
+  type SessionStopped,
   type SettingsApplied,
   type SettingsApply,
   sessionStartRequestSchema,
@@ -46,11 +48,12 @@ import {
   HttpException,
   HttpStatus,
   Inject,
+  Param,
   Post,
   Req,
 } from '@nestjs/common';
 import type { ZodType } from 'zod';
-import { actorOf } from '../auth/console-actor.js';
+import { actorOf, type ConsoleActor } from '../auth/console-actor.js';
 import { PublicOnLoopback, RequiresRole } from '../auth/require-role.decorator.js';
 import {
   ApplyUnavailable,
@@ -70,6 +73,12 @@ import {
 import { SettingsViewService } from '../settings/settings-view.service.js';
 import { PeersApplyService, StaleTrust } from '../trust/peers-apply.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
+import {
+  ConsoleSessionsService,
+  NoSuchSession,
+  SessionNotStoppable,
+  UncheckableParameter,
+} from './console-sessions.service.js';
 import { NodeFactsService } from './node-facts.service.js';
 
 /**
@@ -99,6 +108,7 @@ import { NodeFactsService } from './node-facts.service.js';
 export class ConsoleController {
   constructor(
     @Inject(ConsoleService) private readonly console: ConsoleService,
+    @Inject(ConsoleSessionsService) private readonly consoleSessions: ConsoleSessionsService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
     @Inject(BoundaryApplyService) private readonly applyService: BoundaryApplyService,
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -464,6 +474,14 @@ export class ConsoleController {
     return await withPolicy(() => this.peersApply.apply({ request: change, actor, ...optionalToken(authorization) }));
   }
 
+  /**
+   * The sessions this node holds, newest first (ADR-010 §5.1).
+   *
+   * Many rows since a node outlives a session: one per receipt store it holds —
+   * the bootstrap act's, every session an operator started here, and every session
+   * a caller announced in a hello and this node filed its half of. Each row is
+   * what **this** node knows about one of them and never what it was told.
+   */
   @Get('sessions')
   @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
@@ -472,20 +490,51 @@ export class ConsoleController {
   }
 
   /**
-   * Start the session this deployment's brief asks for.
+   * Start a session with the parameters an operator stated (ADR-010 §5.1).
    *
-   * 202 and not 200: the act runs off the request — a handshake per laboratory
-   * plus a model call per note — and the console reads what happened off the
-   * receipt stream. A deployment with nothing to ask answers 202 with
-   * `accepted: false` and the reason, because "this node asks nothing" is an
-   * answer and not a fault.
+   * 202 and not 200: by the time this answers the session exists — the id is
+   * minted, its document is signed and `session.started` is in its store — but the
+   * act runs off the request, because a handshake per laboratory plus a model call
+   * per note is minutes of work and a console must not hold a connection open for
+   * it. What happened is read off the receipt stream of the id in this answer.
+   *
+   * A deployment with nothing to ask answers 202 with `accepted: false` and the
+   * reason, because "this node asks nothing" is an answer and not a fault. A
+   * parameter the signed set makes uncheckable is a 422 naming the field, before
+   * anything is minted.
    */
   @Post('sessions')
   @RequiresRole('operator')
   @HttpCode(HttpStatus.ACCEPTED)
-  startSession(@Body() body: unknown): SessionStart {
-    parse(sessionStartRequestSchema, body);
-    return this.console.startSession();
+  async startSession(@Body() body: unknown, @Req() request: unknown): Promise<SessionStart> {
+    const { parameters } = parse(sessionStartRequestSchema, body) as SessionStartRequest;
+    return await withPolicy(() =>
+      this.consoleSessions.start({
+        ...(parameters === undefined ? {} : { parameters }),
+        ...optionalActor(actorOf(request)),
+      }),
+    );
+  }
+
+  /**
+   * Stop a session: close what it agreed and record that an operator ended it
+   * (ADR-010 §5.1, §4.2).
+   *
+   * 200, because by the time this answers the agreements are gone: a message that
+   * arrives on one afterwards meets the path that already exists for "no agreement
+   * matching the message" and the peer re-handshakes. A re-run is a new session
+   * with parameters of its own, which is why there is no counterpart that reopens
+   * one.
+   *
+   * 404 for an id this node holds no store for — a stop against nothing is not a
+   * stop that succeeded.
+   */
+  @Post('sessions/:sessionId/stop')
+  @RequiresRole('operator')
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async stopSession(@Param('sessionId') sessionId: string, @Req() request: unknown): Promise<SessionStopped> {
+    return await withPolicy(() => this.consoleSessions.stop(sessionId, optionalActor(actorOf(request))));
   }
 }
 
@@ -513,6 +562,25 @@ function asHttp(cause: unknown): unknown {
       HttpStatus.CONFLICT,
     );
   }
+  if (cause instanceof SessionNotStoppable) {
+    /* 409 and not 422: the request is well formed and the id is one this node
+       holds — what is wrong is the state it asks for, which is the same shape of
+       answer a stale boundary gets. The default store cannot end while everything
+       unbound still files into it (ADR-010 §5.1). */
+    return new HttpException(
+      { status: 'bootstrap-session', sessionId: cause.sessionId, reason: cause.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  if (cause instanceof NoSuchSession) {
+    /* An id this node holds no receipt store for. 404 and not 409: there is
+       nothing here to stop, and a reader of the sessions list that is one poll
+       behind a restart is exactly who gets this. */
+    return new HttpException(
+      { status: 'unknown-session', sessionId: cause.sessionId, reason: cause.message },
+      HttpStatus.NOT_FOUND,
+    );
+  }
   if (cause instanceof StaleTrust) {
     /* The peers screen was drawn against a trust generation that has since
        moved. The generation is what an apply compares against, and the hash is
@@ -527,7 +595,11 @@ function asHttp(cause: unknown): unknown {
       HttpStatus.CONFLICT,
     );
   }
-  if (cause instanceof UncheckableChange || cause instanceof UncheckableSetting) {
+  if (
+    cause instanceof UncheckableChange ||
+    cause instanceof UncheckableSetting ||
+    cause instanceof UncheckableParameter
+  ) {
     return new HttpException(
       { status: 'uncheckable', field: cause.field, reason: cause.message },
       HttpStatus.UNPROCESSABLE_ENTITY,
@@ -578,6 +650,17 @@ function asHttp(cause: unknown): unknown {
 }
 
 /** Parse a write body, or refuse it with the path of every field that is wrong. */
+/**
+ * The actor a console write is recorded under, where this node authenticated one.
+ *
+ * Absent on a deployment whose pack names no identity provider: there is nobody to
+ * authenticate, the guard admits every loopback request, and a receipt carrying
+ * invented actor attributes would be worse than one carrying none (ADR-010 §7.4).
+ */
+function optionalActor(actor: ConsoleActor | undefined): { actor?: ConsoleActor } {
+  return actor === undefined ? {} : { actor };
+}
+
 /**
  * The access token this request arrived with, for the sealed private store.
  *

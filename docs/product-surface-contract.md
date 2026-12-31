@@ -114,8 +114,9 @@ rendering both.
 | `GET /internal/console/whoami` | viewer | `whoamiSchema` | the verified token and the signed pack |
 | `GET /internal/session/receipts` | viewer | `sessionReceiptStreamSchema` | this node's own receipts |
 | `GET /internal/session` | viewer | `nodeSessionSchema` | this node's own receipts and signed pack |
-| `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts, plus the result that crossed |
-| `POST /internal/console/sessions` | operator | `sessionStartSchema` | runs `CohortDriverService.openingAct` |
+| `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts of every session this node holds, plus the result that crossed |
+| `POST /internal/console/sessions` | operator | `sessionStartSchema` | mints `s-<ulid>`, signs `sessions/<id>.json`, runs the act with the parameters |
+| `POST /internal/console/sessions/:id/stop` | operator | `sessionStoppedSchema` | closes this node's agreements for that session |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
 | `POST /internal/console/boundary/proposals` | operator | `boundaryProposalSchema` | records a change; applies none |
 | `GET /internal/console/peers` | viewer | `consolePeersSchema` | the trust generation in force, plus this session |
@@ -178,9 +179,11 @@ reads wrong for a single refused message. The wire is right; the template needs 
 
 ### `GET /internal/console/sessions` — the sessions list
 
-One row per session this node holds, which is one today: one process is one session
-(`COHORT_SESSION_ID`). It is a list anyway — the receipt store is keyed by session, and a surface
-built around a single row would have to be rebuilt the first time a node outlives one.
+One row per session this node holds a receipt store for, newest first (ADR-010 §5.1). A node
+outlives a session: an operator starts one from the console, a responder opens one for the id a
+caller announced in its hello, and `COHORT_SESSION_ID` stays as the id of the bootstrap act. Each
+row is what **this** node knows about one session — its own handshakes, its own crossings — and a
+row about a session another organization started says nothing about the other participants' halves.
 
 - `end` is **what the session produced**: `range`, `suppressed` or `none`, copied from the
   `cohortSize.kind` of the `CohortResult` that crossed. Nothing is re-bounded; the gateway produced
@@ -199,6 +202,11 @@ built around a single row would have to be rebuilt the first time a node outlive
   window this node measured rather than observed. There is deliberately no `durationMs`: one
   computed from the node's clock kept growing after the session had produced its answer, so a
   finished row read a longer duration on every poll.
+- `parametersHash` is the hash of the parameters the session was started with, present only on a
+  session **this** node started from its console: the bootstrap act runs the signed brief, and a
+  session learnt from a caller's hello carries parameters that caller signed, not this one.
+- `stoppedAt` is when an operator stopped it. A stopped session keeps its store, its bundle and its
+  row — it happened, and its receipts stay published — so "open" is the absence of a stop.
 - **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
   that reported its own session VERIFIED would be asserting the one thing the whole proof surface
   exists not to take on trust. The console fills that column from a `verify` run.
@@ -480,19 +488,80 @@ history it does not have. The id of the OAuth row is `oauth`, which is what the 
 standard set calls it (`operator.standards`); §9's table wrote `oauth21`, and one spelling is the
 point of there being one set.
 
-### `POST /internal/console/sessions`
+### `POST /internal/console/sessions` — a session is signed state
 
-Starts the opening act: a handshake with each organization the signed study brief addresses and, on
-ADMITTED, the criteria. Nothing in the body chooses any of that — whom to ask is the brief's, where
-they are is the pack's, what may be asked is the boundary's — so the body carries `requestedBy` and
-nothing else.
+Mints the session id `s-<ulid>`, opens a receipt store for it, writes `sessions/<id>.json` signed by
+the organization signing key, records `session.started` with the parameters' hash and the operator's
+subject hash, and runs the opening act **with those parameters** (ADR-010 §5.1). The id travels to
+every responder in `HandshakeHello.requesterSessionId`, so each of them files its half of the
+exchange under it and `verify --from` merges the parts without five deployments having been
+configured with one `COHORT_SESSION_ID`.
 
-202 and not 200: the act runs off the request, because a handshake per laboratory plus a model call
-per note is minutes of work and a console must not hold a connection open for it. The console reads
-what happened off the receipt stream. Two answers carry `accepted: false` and a reason rather than a
-status code: `no-study-brief` (this deployment asks nothing, which is three of the five
-organizations and is not a fault) and `already-running` (one act at a time, so the same brief is not
-driven against the same laboratories twice — `CohortDriverService.acting`).
+`parameters` is optional and its absence means the signed brief's own, which is the act a deployment
+runs at bootstrap. What it carries is the four things an operator chooses — `peerOrganizations`,
+`attributeClasses`, `outputKind` and `criteria` — and not one thing more: where a peer is, which
+digests are approved for it, the dataset, the purpose, the sample floor and the rounding width stay
+the officer-signed pack's and the brief's, because an operator who could lower a floor from a
+session screen would be editing the boundary from it.
+
+Every parameter is checked against what the officer signed **before** anything is minted, and one
+the signed set makes uncheckable is a 422 naming the field: a peer the pack does not approve
+(`parameters.peerOrganizations`), an attribute class the signed entity set does not declare
+(`parameters.attributeClasses`), an output kind no permit policy of the set in force names
+(`parameters.outputKind`), a criterion outside the published vocabulary (`parameters.criteria`).
+
+202 and not 200: by the time it answers the session exists — the id is minted, the document is signed
+and the receipt is in its store — but the act runs off the request, because a handshake per
+laboratory plus a model call per note is minutes of work and a console must not hold a connection
+open for it. The console reads what happened off the receipt stream of the id in the answer. Two
+answers carry `accepted: false` and a reason rather than a status code: `no-study-brief` (this
+deployment asks nothing, which is three of the five organizations and is not a fault) and
+`already-running` (one act at a time, so the same brief is not driven against the same laboratories
+twice — `CohortDriverService.acting`); both name the bootstrap session, because nothing was minted.
+
+A deployment whose pack names no identity provider holds no signing key and writes no document: it
+applies nothing, and an unsigned file where a reader checks a signature would be a claim with
+nothing behind it. The session still runs and `session.started` still carries the parameters' hash
+(§7.4).
+
+### `POST /internal/console/sessions/:id/stop`
+
+Closes this node's agreements for that session and records one end to it: a `session.closed` per
+agreement with `reason: operator.stopped` and one `session.stopped` (ADR-010 §5.1, §4.2). The
+agreements are not revoked — that would be a new outcome and a new stage — they stop existing, so a
+message that arrives afterwards meets the path that already exists for "no agreement matching the
+message" and the peer re-handshakes.
+
+200, because by the time it answers they are gone. A second stop closes nothing and writes nothing,
+and answers without a `receiptSpanId`: the stop that happened is the one with the receipt, and a
+second span would make the session's rail read as two ends to one session. A re-run is a new session
+with parameters of its own, so there is no counterpart that reopens one. 404 for an id this node
+holds no store for.
+
+**A stop closes the session's boundary: nothing *new* is admitted or sent under it.** A run still
+going asks no further peer rather than handshaking another organization under a stopped id, no
+result crosses, and a caller whose hello names a stopped session is refused at `error.pre-check`
+with the refusal filed under the default store — it re-handshakes into a session of its own, which
+is what the peer was going to do anyway. Without those, a stop was a fifteen-minute hiccup: the
+agreements came back on the next handshake and new exchanges kept being admitted after
+`session.stopped`.
+
+What a stop does **not** do is cancel work already running. An agent half-way through a corpus
+keeps writing `agent.tool.call` and `agent.conclusion` through the exchange it was bound to, and a
+PSI party finishes its round, so a stopped session's rail may still gain the tail of a step that was
+in flight. That is deliberate: a receipt is evidence of something that happened, and dropping the
+tail would leave a bundle whose spans stop mid-step with nothing saying why. Cancelling interior
+work is a separate decision (CTO review of SUP-1403).
+
+409 for `COHORT_SESSION_ID` itself. The session this deployment falls back to cannot end: the
+bootstrap act files there, and so does every exchange no caller named a session for, every refusal
+of an envelope this node could not read, and the start-up `policy.loaded`. Stopping it would close
+those agreements, publish it as stopped and then go on writing into it.
+
+`closed.gateSessions` counts the **gate** sessions those agreements were being driven from, which is
+not the `sessionId` beside it: an agreement binds a gate session on its first message, so one nobody
+has sent a message on closes no run. `BoundaryApplied.closed.sessions` counts the same thing under
+the shorter name, where no `sessionId` sits beside it to be confused with.
 
 ## What the frontend reads somewhere else
 

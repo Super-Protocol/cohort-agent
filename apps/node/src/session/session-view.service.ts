@@ -28,12 +28,12 @@ import {
 } from '@cohort-agent/schemas';
 import { Inject, Injectable } from '@nestjs/common';
 import type { CohortAssessment } from '../agent/contracts.js';
-import { SessionStateService } from '../agent/session-state.service.js';
+import { type CrossedCohortResult, SessionStateService } from '../agent/session-state.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import type { ObservedReceipt } from './session-projection.service.js';
-import { SessionProjection } from './session-projection.service.js';
+import { type SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
+import { type ObservedReceipt, SessionProjection } from './session-projection.service.js';
 
 export class NoSessionYet extends Error {
   constructor() {
@@ -61,7 +61,10 @@ export class NoSessionYet extends Error {
 export class SessionViewService {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
-    @Inject(SessionProjection) private readonly projection: SessionProjection,
+    // Every session this node holds a store for (ADR-010 §5.1). The sessions list
+    // is a row per store, `/public/status` lists the open ones, and the two
+    // documents below are about the session in force — see {@link live}.
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
@@ -69,6 +72,35 @@ export class SessionViewService {
     // node telling its screen what it decided, which no receipt carries (SUP-1248).
     @Inject(SessionStateService) private readonly agent: SessionStateService,
   ) {}
+
+  /**
+   * The session this node's own two documents are about: the newest one it has
+   * written a receipt in (ADR-010 §5.1).
+   *
+   * One node now holds several sessions, and `/public/status` and
+   * `/internal/session` are each **one** document — a board draws a card per
+   * organization, not per session. The newest is the one a reader is asking
+   * about: on the sponsor it is the session its operator just started, on a
+   * responder it is the session whose hello most recently arrived, and on a
+   * deployment whose console nobody has touched it is the bootstrap session,
+   * which is the only store that exists there. Which sessions there are at all is
+   * `sessions` on this document and the console's own list.
+   *
+   * The newest **published** session with a receipt in it. Both qualifications are
+   * load-bearing: a store is opened when a caller's prove names an id and before
+   * anything is written, so "with a receipt" is what keeps the board from blanking
+   * for the instant between; and "published" is what keeps a peer from moving this
+   * node's own board onto a session it opened and never agreed anything on
+   * (`SessionRecorders.published`, CTO review of SUP-1403).
+   */
+  get live(): SessionReceipts {
+    return this.recorders.published.find((session) => session.projection.startedAt !== null) ?? this.recorders.default;
+  }
+
+  /** The receipts of the session in force, which is what both documents are built from. */
+  private get projection(): SessionProjection {
+    return this.live.projection;
+  }
 
   /**
    * What this node's gate may publish.
@@ -82,7 +114,7 @@ export class SessionViewService {
 
     return publicNodeStatusSchema.parse({
       version: '1',
-      sessionId: this.config.sessionId,
+      sessionId: this.live.sessionId,
       startedAt: startedAt.toISOString(),
       observedAt: now.toISOString(),
       identity: this.#identity(),
@@ -92,6 +124,17 @@ export class SessionViewService {
       handshakes: this.#handshakes(),
       crossings: [...this.projection.crossings],
       ...optional('psi', this.#psi()),
+      /* Every session this node currently holds a store for, newest first
+         (ADR-010 §5.1). The two fields above are the bootstrap session's, because
+         a node outlives a session now: an operator starts one from the console and
+         a responder files under the requester's id. Ids and windows only — what a
+         session reached and what it produced are read out of its published bundle,
+         not out of a peer's status page. */
+      sessions: this.recorders.published.map((session) => ({
+        id: session.sessionId,
+        startedAt: session.startedAt.toISOString(),
+        ...optional('stoppedAt', session.stoppedAt?.toISOString()),
+      })),
     });
   }
 
@@ -122,7 +165,7 @@ export class SessionViewService {
   receiptStream(now: Date = new Date()): SessionReceiptStream {
     return sessionReceiptStreamSchema.parse({
       version: '1',
-      sessionId: this.config.sessionId,
+      sessionId: this.live.sessionId,
       observedAt: now.toISOString(),
       receipts: this.projection.receipts.map((receipt) => this.#receipt(receipt)),
     });
@@ -141,11 +184,17 @@ export class SessionViewService {
    * of zeroes would be a different claim.
    */
   sessions(now: Date = new Date()): SessionList {
-    const startedAt = this.projection.startedAt;
     return sessionListSchema.parse({
       version: '1',
       observedAt: now.toISOString(),
-      sessions: startedAt === null ? [] : [this.#summary(startedAt)],
+      // A row per store this node holds, newest first, and none for a session
+      // nothing has been written under yet: a session with no receipt is a store
+      // that exists and an act that has not begun, and a row of zeroes would be a
+      // different claim from an absent row (the same distinction `publicStatus`
+      // makes with a status code).
+      sessions: this.recorders.sessions
+        .filter((session) => session.projection.startedAt !== null)
+        .map((session) => this.#summary(session)),
     });
   }
 
@@ -184,10 +233,11 @@ export class SessionViewService {
    * session has been running is `observedAt - startedAt`, which the reader of this
    * document already has, so no duration is served.
    */
-  #summary(startedAt: Date): SessionSummary {
-    const crossed = this.agent.latestCohortResult();
+  #summary(session: SessionReceipts): SessionSummary {
+    const { projection } = session;
+    const crossed = this.#endOf(session.sessionId);
     const outcomes = { admitted: 0, declined: 0, blocked: 0 };
-    for (const outcome of this.projection.outcomes) {
+    for (const outcome of projection.outcomes) {
       if (outcome.outcome === 'ADMITTED') outcomes.admitted += 1;
       else if (outcome.outcome === 'DECLINED') outcomes.declined += 1;
       else if (outcome.outcome === 'BLOCKED') outcomes.blocked += 1;
@@ -195,13 +245,33 @@ export class SessionViewService {
       // decision, and a column of three decisions must not report one (ADR-003).
     }
     return {
-      id: this.config.sessionId,
-      participants: this.#participants(),
+      id: session.sessionId,
+      participants: this.#participants(projection),
       end: crossed === null ? 'none' : crossed.result.cohortSize.kind,
       outcomes,
-      startedAt: startedAt.toISOString(),
-      ...optional('endedAt', this.#endedAt()),
+      startedAt: (projection.startedAt ?? session.startedAt).toISOString(),
+      ...optional('endedAt', this.#endedAt(projection)),
+      ...optional('parametersHash', session.parametersHash),
+      ...optional('stoppedAt', session.stoppedAt?.toISOString()),
     };
+  }
+
+  /**
+   * What one session produced, out of the results this node holds.
+   *
+   * A result belongs to the session its **exchange** belongs to, which is the join
+   * `SessionRecorders` already answers: the agent's session state is keyed by
+   * exchange hash, and the registry says which store that exchange files in. The
+   * last such result is the session's end, because one exchange produces one result
+   * and a session that produced two would be two rows a reader has to choose
+   * between.
+   */
+  #endOf(sessionId: string): CrossedCohortResult | null {
+    return (
+      [...this.agent.results]
+        .reverse()
+        .find((crossed) => this.recorders.forExchange(crossed.result.exchangeHash).sessionId === sessionId) ?? null
+    );
   }
 
   /**
@@ -214,8 +284,8 @@ export class SessionViewService {
    * the sponsor's node has nothing that times the arrival. The alternative, its
    * own last receipt, would be a window this node measured instead of observed.
    */
-  #endedAt(): string | undefined {
-    return this.projection.receipts
+  #endedAt(projection: SessionProjection): string | undefined {
+    return projection.receipts
       .filter((receipt) => receipt.name === 'egress.message' && receipt.schema === COHORT_RESULT)
       .at(-1)
       ?.at.toISOString();
@@ -229,8 +299,8 @@ export class SessionViewService {
    * contacted, and a row that named them would say a laboratory took part in a
    * collaboration it was never asked about.
    */
-  #participants(): string[] {
-    const contacted = new Set(this.projection.outcomes.map((outcome) => outcome.hostname));
+  #participants(projection: SessionProjection): string[] {
+    const contacted = new Set(projection.outcomes.map((outcome) => outcome.hostname));
     return [
       this.config.boundary.displayName,
       ...this.config.trust.peers.filter((peer) => contacted.has(peer.hostname)).map((peer) => peer.displayName),
@@ -291,7 +361,14 @@ export class SessionViewService {
    * there is no case where a rule is on screen without one.
    */
   policyView(): NodePolicyView | undefined {
-    const observed = this.projection.policy;
+    /* The boundary in force is a fact about the **node**, not about one session:
+       `policy.loaded` is written once at start-up, into the store that exists
+       then, and a session opened later is not a session that loaded another set.
+       So this reads the bootstrap projection whichever session is in force — the
+       alternative was a console-started session reporting no boundary at all, and
+       a boundary page that raised `no-policy` the moment an operator started
+       something. */
+    const observed = this.recorders.default.projection.policy;
     if (observed === null) return undefined;
     const set = this.boundary.engine.policySet;
     const rules: CedarRuleView[] = set.policies.map((policy) => ({

@@ -16,7 +16,8 @@ export interface RecordedArtifact {
     | 'proof'
     | 'passports'
     | 'provenance'
-    | 'settings';
+    | 'settings'
+    | 'session';
   /** The peer, the organization or the exchange the call was about, where there is one. */
   subject?: string;
 }
@@ -82,6 +83,10 @@ export class RecordingBundle {
 
   async recordSettings(settings: { generation: number }): Promise<void> {
     this.artifacts.push({ kind: 'settings', subject: String(settings.generation) });
+  }
+
+  async recordSession(signed: { session: { sessionId: string } }): Promise<void> {
+    this.artifacts.push({ kind: 'session', subject: signed.session.sessionId });
   }
 
   /** `SessionBundleService` carries private fields, so the cast is the only way to pass this. */

@@ -98,6 +98,18 @@ export class SessionStateService {
     return [...this.#results.values()].at(-1) ?? null;
   }
 
+  /**
+   * Every result that crossed, in the order it crossed.
+   *
+   * Read by the sessions list, which since ADR-010 §5.1 reports a row per session
+   * this node holds: which session a result belongs to is the session its
+   * **exchange** belongs to (`SessionRecorders.forExchange`), so the caller joins
+   * the two rather than this service keeping a second answer to it.
+   */
+  get results(): readonly CrossedCohortResult[] {
+    return [...this.#results.values()];
+  }
+
   assessment(exchangeHash: string): CohortAssessment | null {
     return this.#assessments.get(exchangeHash) ?? null;
   }

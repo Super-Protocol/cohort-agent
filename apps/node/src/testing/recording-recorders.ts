@@ -34,7 +34,36 @@ export class RecordingRecorders {
   }
 
   get sessions(): readonly SessionReceipts[] {
-    return [this.default];
+    return [...new Set([...this.opened].reverse()), this.defaultSessionId].map((id) => this.#session(id));
+  }
+
+  /** The sessions no stop has been recorded for. */
+  get openSessions(): readonly SessionReceipts[] {
+    return this.sessions.filter((session) => !this.stops.has(session.sessionId));
+  }
+
+  /** Every session, because a stand-in opens no store a caller could have opened. */
+  get published(): readonly SessionReceipts[] {
+    return this.sessions;
+  }
+
+  /** What each session was started with, and which were stopped, for a spec to assert on. */
+  readonly parameterHashes = new Map<string, string>();
+  readonly stops = new Set<string>();
+
+  started(sessionId: string, parametersHash: string): void {
+    this.parameterHashes.set(sessionId, parametersHash);
+  }
+
+  stop(sessionId: string): boolean {
+    if (this.stops.has(sessionId)) return false;
+    this.stops.add(sessionId);
+    return true;
+  }
+
+  /** Whether an operator stopped this session — what the filing rule asks on every path. */
+  stopped(sessionId: string | undefined): boolean {
+    return sessionId !== undefined && this.stops.has(sessionId);
   }
 
   get(sessionId: string): SessionReceipts | undefined {
@@ -103,6 +132,8 @@ export class RecordingRecorders {
       bundle: this.bundle,
       projection: this.projection,
       startedAt: new Date(0),
+      ...(this.parameterHashes.has(sessionId) ? { parametersHash: this.parameterHashes.get(sessionId) as string } : {}),
+      ...(this.stops.has(sessionId) ? { stoppedAt: new Date(0) } : {}),
     };
   }
 

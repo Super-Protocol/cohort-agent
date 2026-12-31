@@ -166,11 +166,22 @@ node apps/verify/dist/cli.js verify --from host-1,host-2,host-3,host-4,host-5 \
   --trust <directory of the published anchor packs>
 ```
 
-`--from` resolves the session from the first host it is given, then asks the
-rest for a manifest under that id — so every deployment that takes part has to
-file its receipts under the same session id, which is why the listing version
-fixes it rather than the deployment form
-([`listing/README.md`](../listing/README.md)).
+`--from` resolves the session from the first host it is given — each node's
+index lists the sessions it holds, newest first — then asks the rest for a
+manifest under that id. Every deployment that takes part files its receipts
+under the **requester's** session id: the node that starts a session mints
+`s-<ulid>` and announces it in the handshake, and each responder files its half
+of the exchange under it (ADR-010 §5.1). So the no-argument form assembles the
+session that started most recently, and an older one is
+
+```bash
+node apps/verify/dist/cli.js verify --from host-1,host-2,host-3 --session s-<ulid> \
+  --trust <directory of the published anchor packs>
+```
+
+A deployment whose console nobody has used still records under the listing's
+`COHORT_SESSION_ID`, which is why the listing version fixes that value rather
+than the deployment form ([`listing/README.md`](../listing/README.md)).
 
 Nothing goes to the network during the checks themselves. Evidence is replayed
 from what the session archived rather than re-fetched: a second observation of a

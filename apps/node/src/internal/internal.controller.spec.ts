@@ -22,9 +22,12 @@ import type { NodeIdentityService } from '../identity/node-identity.service.js';
 import type { IdentifierSetProvider } from '../psi/identifier-set.provider.js';
 import type { PsiRunDecision, PsiRunGate } from '../psi/psi-run.gate.js';
 import { PsiSessionService } from '../psi/psi-session.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import type { SessionViewService } from '../session/session-view.service.js';
 import type { AppliedTrustService } from '../state/applied-trust.service.js';
+import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import { InternalController } from './internal.controller.js';
 
 const CLINIC = 'clinic.conf-apps.superprotocol.dev';
@@ -187,7 +190,12 @@ describe('the refusal reason a message is answered with', () => {
     } as unknown as PsiRunGate;
 
     psi = new PsiSessionService(
-      new RecordingReceipts(),
+      /* The registry rather than one transport since ADR-010 §5.1: this service
+         resolves the store by the exchange a round is on. The stand-in answers
+         every session with one recorder, so what a case asserts on is the spans
+         the service wrote, whichever session it filed them in. */
+      new RecordingRecorders(new RecordingReceipts(), new RecordingBundle().asService, new SessionProjection())
+        .asRecorders,
       {} as unknown as EgressService,
       admitted,
       {
