@@ -193,10 +193,21 @@ export class OutboundHandshakeService {
     // SVID that peer's own identity document publishes.
     const audience = svidOf(verdict.peer.identity);
 
-    // 2. The requester evaluates its own proposal first.
+    /* 2. The requester evaluates its own proposal first, against the engine this
+          round reads **once** and keeps to its archive below.
+
+          Kept rather than read again because the decision and the entity set a
+          reader replays it against are one fact about one set. An apply landing
+          between the two swaps the engine (ADR-010 §2.2), and the classes slot
+          moves the entity set without moving the meaning hash — so a second read
+          would archive, for this exchange, facts the decision was never taken
+          against. `verify` rebuilds the store from that file and compares its
+          hash to the one this evaluation's receipt names (`steps/cedar.ts`), so
+          an honest session would fail its Cedar step (SUP-1408). */
+    const engine = this.boundary.engine;
     let requesterEvaluation: BoundaryEvaluation;
     try {
-      requesterEvaluation = await this.boundary.engine.evaluate({
+      requesterEvaluation = await engine.evaluate({
         request,
         side: 'requester',
         round: 0,
@@ -208,7 +219,7 @@ export class OutboundHandshakeService {
     await session.bundle.recordExchange({
       exchangeHash: hash,
       request,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
     });
 
     if (requesterEvaluation.decision === 'deny') {
@@ -264,9 +275,14 @@ export class OutboundHandshakeService {
       return this.errorFrom(leg.session, cause, declined.exchangeHash, leg.hostname);
     }
 
+    // Round 1 reads the engine once and keeps it to its own archive, for the
+    // reason round 0 does (SUP-1408). Its own read: this round is a second
+    // decision over a second request, and an apply that landed between the two
+    // rounds decides it.
+    const engine = this.boundary.engine;
     let evaluation: BoundaryEvaluation;
     try {
-      evaluation = await this.boundary.engine.evaluate({
+      evaluation = await engine.evaluate({
         request: raised,
         side: 'requester',
         round: 1,
@@ -279,7 +295,7 @@ export class OutboundHandshakeService {
     await leg.session.bundle.recordExchange({
       exchangeHash: raisedHash,
       request: raised,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
       counterProposal,
     });
 

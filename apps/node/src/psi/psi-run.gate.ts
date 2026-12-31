@@ -61,16 +61,19 @@ export class PsiRunGate {
     }
 
     const request = runPsiRequestOf(basis);
-    let evaluation: Awaited<ReturnType<typeof this.boundary.engine.evaluate>>;
+    // The engine this decision is taken by, read once and kept to the archive below,
+    // for the reason the handshake reads it once (SUP-1408).
+    const engine = this.boundary.engine;
+    let evaluation: Awaited<ReturnType<typeof engine.evaluate>>;
     try {
-      evaluation = await this.boundary.engine.evaluate({
+      evaluation = await engine.evaluate({
         request,
         side: args.side,
         round: 0,
         receipts: session.receipts,
         // Named for what it decided, so it cannot be read as the handshake's own evaluation of the
         // same round — the engine's default id is `<org>:<side>:<round>` and the two would collide.
-        evaluationId: `${this.boundary.engine.policySet.organization}:run-psi:${args.side}`,
+        evaluationId: `${engine.policySet.organization}:run-psi:${args.side}`,
       });
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
@@ -84,7 +87,7 @@ export class PsiRunGate {
     await session.bundle.recordExchange({
       exchangeHash: evaluation.exchangeHash,
       request,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
     });
 
     if (evaluation.decision === 'deny') {

@@ -115,6 +115,19 @@ export class InboundHandshakeService {
       );
     }
 
+    /* The engine this exchange is decided by, read **once**, here, and kept to
+       every evaluation and archive below.
+
+       "the entity set it is about to be evaluated with" is only true of a set
+       this responder holds on to: the archive precedes the decision, an apply
+       lands between them (ADR-010 §2.2), and the classes slot moves the entity
+       set without moving the meaning hash. Reading the engine again at the
+       evaluation would decide against facts this file does not carry, and
+       `verify` — which rebuilds the store from it and compares its hash to the
+       one the receipt names (`steps/cedar.ts`) — would fail the Cedar step of a
+       session in which nobody did anything wrong (SUP-1408). */
+    const engine = this.boundary.engine;
+
     // Everything this side will be asked to justify, archived before it decides anything: the
     // canonical request and the entity set it is about to be evaluated with, the caller's identity
     // document as the gate fetched it, the proof the caller signed, and the chain it presented
@@ -123,7 +136,7 @@ export class InboundHandshakeService {
     await session.bundle.recordExchange({
       exchangeHash: hash,
       request: exchangeRequest,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
     });
     await session.bundle.recordCallerIdentity(caller.hostname, caller.identity);
     await session.bundle.recordProof(caller.hostname, caller.proofJws);
@@ -157,7 +170,7 @@ export class InboundHandshakeService {
     }
 
     try {
-      const evaluation = await this.boundary.engine.evaluate({
+      const evaluation = await engine.evaluate({
         request: exchangeRequest,
         side: 'responder',
         round: 0,
@@ -205,16 +218,18 @@ export class InboundHandshakeService {
       }
 
       const counterProposal = await proposeCounter({
-        engine: this.boundary.engine,
+        engine,
         request: exchangeRequest,
         receipts: session.receipts,
         // Each probe is a real evaluation with its own receipt and its own exchange hash, so each
-        // needs its own archived request or step 5 has a span it cannot replay.
+        // needs its own archived request or step 5 has a span it cannot replay. The probes run on
+        // the engine above and archive the entity set of that same engine: a probe is an
+        // evaluation like any other and is replayed like any other (SUP-1408).
         archive: (probe) =>
           session.bundle.recordExchange({
             exchangeHash: probe.exchangeHash,
             request: probe.request,
-            entities: this.boundary.engine.entityStore.entities,
+            entities: engine.entityStore.entities,
           }),
       });
 
