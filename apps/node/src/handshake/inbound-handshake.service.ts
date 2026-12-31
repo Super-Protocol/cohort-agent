@@ -74,6 +74,27 @@ export class InboundHandshakeService {
      * before: the id is the *caller's*, and this is the first thing on this node
      * that knows about it.
      */
+    if (this.recorders.stopped(caller.requesterSessionId)) {
+      /* A session an operator ended here is over, and the one thing that makes
+         that true is that nothing is filed under it afterwards (ADR-010 §5.1). A
+         caller may well handshake again — the controller's own answer says a peer
+         re-handshakes after a stop — but it gets a **new** session for it, because
+         admitting this one would record an agreement, a crossing and a result
+         under a session whose rail already has its one end.
+
+         Filed under the default store, like every refusal about a session this
+         node will not open: a span in the stopped store would be the very thing
+         the refusal exists to prevent. `error.pre-check` because nothing was
+         evaluated — no boundary decision was taken and nothing about the caller's
+         evidence is in question, which are the other two ways to refuse here. */
+      return this.finish(this.recorders.default, {
+        outcome: 'ERROR',
+        stage: 'error.pre-check',
+        reason: `session ${String(caller.requesterSessionId)} was stopped by an operator of this organization`,
+        exchangeHash: UNKNOWN_HASH,
+      });
+    }
+
     const session =
       caller.requesterSessionId === undefined
         ? this.recorders.default

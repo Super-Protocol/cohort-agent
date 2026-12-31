@@ -171,6 +171,16 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       const parameters = run?.parameters ?? this.pharma.parameters;
       for (const organization of parameters.peerOrganizations) {
         if (this.#stopped) break;
+        /* An operator who stops a session stops the run (ADR-010 §5.1). Checked
+           per peer rather than once, because a stop lands while this loop is on
+           laboratory two: asking laboratory three afterwards would write a
+           `handshake.outcome` into a store whose rail already has its one end,
+           and "a session is over" is only true if nothing is filed under it
+           after `session.stopped` (CTO review of SUP-1403). */
+        if (this.recorders.stopped(run?.sessionId)) {
+          this.#logger.log(`${String(run?.sessionId)} was stopped by an operator; ${organization} is not asked`);
+          break;
+        }
         try {
           outcomes.push(await this.open(organization, run));
         } catch (cause) {
@@ -387,6 +397,10 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
     const proposal = this.#laboratoryProposal(inbound, assessment);
     const requester = trustDomainOf(inbound.peerSpiffeId);
+    /* The session this arc is answering, which the laboratory legs below announce
+       and which an operator of **this** organization may have stopped. A stopped
+       session takes no more spans, so the pass stops with it (§5.1). */
+    const sessionId = this.recorders.forExchange(inbound.exchangeHash).sessionId;
 
     // One: ask every laboratory, and send none of them anything. Each outcome receipt is written by
     // the handshake itself, with this peer's hostname and this exchange's hash on it, which is what
@@ -408,6 +422,10 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // first does not complete its run. A transient allowed to stand as one peer's answer would
       // cost either of those. The pass is bounded by one window per peer, which is what the opening
       // act spends on a pack of the same size.
+      if (this.recorders.stopped(sessionId)) {
+        this.#logger.log(`${sessionId} was stopped by an operator; ${peer.organization} is not asked`);
+        break;
+      }
       const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
         {
@@ -420,7 +438,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
           // what puts every participant of one session in one bundle. The default
           // resolves to `COHORT_SESSION_ID`, which `exchange()` leaves out of the
           // hello — so a bootstrap arc announces nothing, as before.
-          requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+          requesterSessionId: sessionId,
         },
         peer.hostname,
         deadline,
@@ -612,6 +630,14 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const hostname = trustDomainOf(inbound.peerSpiffeId);
     if (organization === undefined) {
       this.#logger.warn(`no peer of this pack answers on ${hostname}; the result has nowhere to go`);
+      return;
+    }
+    /* And not into a session an operator ended here: the crossing would be an
+       `egress.message` after `session.stopped` (§5.1). The sponsor refuses the
+       handshake for it anyway — a responder will not open a stopped session — so
+       this is the same answer reached one round earlier and without a receipt. */
+    if (this.recorders.stopped(this.recorders.forExchange(inbound.exchangeHash).sessionId)) {
+      this.#logger.log(`the session of ${inbound.exchangeHash} was stopped by an operator; the result is not sent`);
       return;
     }
 

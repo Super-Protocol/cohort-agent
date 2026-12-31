@@ -9,7 +9,13 @@ import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
 import { CLINIC_DATASET, LAB_A_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { SessionRecorders } from '../receipts/session-recorders.service.js';
-import { Cohort, type FakeIdentityProvider, type Peer, startIdentityProvider } from '../testing/index.js';
+import {
+  CLINIC_PROPOSAL,
+  Cohort,
+  type FakeIdentityProvider,
+  type Peer,
+  startIdentityProvider,
+} from '../testing/index.js';
 
 /**
  * A session an operator started from the console — end to end (ADR-010 §5.1).
@@ -391,6 +397,69 @@ describe('a session started from the operator console', () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.not.toHaveProperty('receiptSpanId');
       expect(spansOf(pharma, started.sessionId).filter((name) => name === SPAN.sessionStopped)).toHaveLength(1);
+    });
+
+    /**
+     * The claim a stop rests on: **after `session.stopped`, nothing is filed under
+     * that session** (CTO review of SUP-1403).
+     *
+     * The Clinic here is doing exactly what a peer does after a stop closed its
+     * agreement — it handshakes again, and its hello still names the session it was
+     * answering. Admitting it would record an agreement, and then a crossing and a
+     * result, under a session whose rail already has its one end; so the sponsor
+     * refuses it and the Clinic gets a session of its own on the next attempt.
+     */
+    it('refuses a later hello that names the stopped session, and files nothing under it', async () => {
+      const before = spansOf(pharma, started.sessionId);
+
+      const decision = await clinic.handshake.initiate({
+        peerOrganization: 'pharma',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL, outputKind: 'range' },
+        requesterSessionId: started.sessionId,
+      });
+
+      expect(decision.outcome).not.toBe('ADMITTED');
+      // The sponsor's refusal names the session rather than the peer: nothing
+      // about the Clinic's evidence is in question.
+      expect(decision.reason).toContain('stopped by an operator');
+      // And the stopped store is untouched — which is the whole point.
+      expect(spansOf(pharma, started.sessionId)).toEqual(before);
+      // The refusal itself is filed under the deployment's own session, where
+      // every refusal about a session this node will not open belongs.
+      expect(spansOf(pharma, pharma.sessionId)).toContain(SPAN.handshakeOutcome);
+    }, 60_000);
+
+    /**
+     * The other half of the same claim, on the side that started the session: a run
+     * whose session was stopped asks nobody else.
+     *
+     * Driven by calling the act with an id that is already stopped, which is the
+     * loop's own check — it is made per peer, so a stop that lands while the act is
+     * on laboratory two stops it before laboratory three. The alternative, racing a
+     * real stop against a real act, would assert the same line and sometimes.
+     */
+    it('asks nobody else once the session it is running has been stopped', async () => {
+      const before = spansOf(pharma, started.sessionId);
+
+      const outcomes = await pharma.driver.openingAct({
+        sessionId: started.sessionId,
+        parameters: pharma.pharmaAgent.parameters,
+      });
+
+      expect(outcomes).toEqual([]);
+      expect(spansOf(pharma, started.sessionId)).toEqual(before);
+    }, 60_000);
+
+    it('refuses to stop the session this deployment falls back to', async () => {
+      const response = await post(pharma, `/internal/console/sessions/${pharma.sessionId}/stop`, {}, await operator());
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ status: 'bootstrap-session' });
+      // Still open on the public status, because everything unbound still files
+      // into it.
+      const status = await published<PublicNodeStatus>(pharma, '/public/status');
+      expect(status.sessions?.find((entry) => entry.id === pharma.sessionId)).not.toHaveProperty('stoppedAt');
     });
 
     it('refuses a stop against an id this node holds no store for', async () => {

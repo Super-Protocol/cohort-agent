@@ -538,6 +538,23 @@ second span would make the session's rail read as two ends to one session. A re-
 with parameters of its own, so there is no counterpart that reopens one. 404 for an id this node
 holds no store for.
 
+**A stop ends the session, and what makes that true is that nothing is filed under it afterwards.**
+A run still going stops at its next peer rather than handshaking another organization under a
+stopped id, and a caller whose hello names a stopped session is refused at `error.pre-check` with
+the refusal filed under the default store — it re-handshakes into a session of its own, which is
+what the peer was going to do anyway. Without both, a stop was a fifteen-minute hiccup: the
+agreements came back on the next handshake and the receipts kept arriving after `session.stopped`.
+
+409 for `COHORT_SESSION_ID` itself. The session this deployment falls back to cannot end: the
+bootstrap act files there, and so does every exchange no caller named a session for, every refusal
+of an envelope this node could not read, and the start-up `policy.loaded`. Stopping it would close
+those agreements, publish it as stopped and then go on writing into it.
+
+`closed.gateSessions` counts the **gate** sessions those agreements were being driven from, which is
+not the `sessionId` beside it: an agreement binds a gate session on its first message, so one nobody
+has sent a message on closes no run. `BoundaryApplied.closed.sessions` counts the same thing under
+the shorter name, where no `sessionId` sits beside it to be confused with.
+
 ## What the frontend reads somewhere else
 
 Two rows of the SUP-1309 hand-off table are not endpoints of this node, and

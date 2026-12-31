@@ -205,6 +205,20 @@ export class SessionRecorders implements OnModuleDestroy {
   }
 
   /**
+   * Whether an operator has stopped this session (ADR-010 §5.1).
+   *
+   * What the filing rule is enforced by: **after `session.stopped`, no span is
+   * written into that session's store.** A run that is still going stops at its
+   * next peer and a caller that names the id in a hello is refused, both by asking
+   * this. `false` for an id this node never held — a stop it has no store for is
+   * not an end it can claim.
+   */
+  stopped(sessionId: string | undefined): boolean {
+    if (sessionId === undefined) return false;
+    return this.#sessions.get(sessionId)?.stoppedAt !== undefined;
+  }
+
+  /**
    * Mark a session stopped, and answer whether it was open to begin with
    * (ADR-010 §5.1).
    *

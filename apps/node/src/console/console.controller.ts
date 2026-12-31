@@ -73,7 +73,12 @@ import {
 import { SettingsViewService } from '../settings/settings-view.service.js';
 import { PeersApplyService, StaleTrust } from '../trust/peers-apply.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
-import { ConsoleSessionsService, NoSuchSession, UncheckableParameter } from './console-sessions.service.js';
+import {
+  ConsoleSessionsService,
+  NoSuchSession,
+  SessionNotStoppable,
+  UncheckableParameter,
+} from './console-sessions.service.js';
 import { NodeFactsService } from './node-facts.service.js';
 
 /**
@@ -554,6 +559,16 @@ function asHttp(cause: unknown): unknown {
        has to re-read before the officer can apply anything (ADR-010 appendix). */
     return new HttpException(
       { status: 'stale-boundary', currentHash: cause.currentHash, reason: cause.message },
+      HttpStatus.CONFLICT,
+    );
+  }
+  if (cause instanceof SessionNotStoppable) {
+    /* 409 and not 422: the request is well formed and the id is one this node
+       holds — what is wrong is the state it asks for, which is the same shape of
+       answer a stale boundary gets. The default store cannot end while everything
+       unbound still files into it (ADR-010 §5.1). */
+    return new HttpException(
+      { status: 'bootstrap-session', sessionId: cause.sessionId, reason: cause.message },
       HttpStatus.CONFLICT,
     );
   }

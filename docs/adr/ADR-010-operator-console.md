@@ -520,7 +520,13 @@ Two further corrections, both outside §4, were forced by writing the suite:
    `handshakeDecisionSchema` already carries — so every participant files its receipts under the
    requester's id, which is what `verify --from` merges by (ADR-006 item 5). The responder
    validates it against `^s-[0-9A-HJKMNP-TV-Z]{26}$`, records it on the gate session together
-   with the caller's hostname, and refuses an id already in use for another caller; it is
+   with the caller's hostname, and refuses an id already in use for another caller. **One
+   consequence of that rule, until Q23 binds the id:** a session in which the requester asks a
+   laboratory *directly* and a second organization delegates to that same laboratory under the same
+   id has the second caller BLOCKED at `pre-check` on that laboratory's gate, because a responder
+   holding one id for one caller is what keeps two peers' receipts out of one session. No brief in
+   this application does that — the sponsor asks the Clinic and the Clinic delegates — and the
+   binding is what lets a responder tell the two callers apart (SUP-1403). It is
    caller-chosen by design and travels inside the pinned TLS channel, but it is **outside** the
    `HandshakeProve` JWS, whose binding covers `{nonce, calleeHost, callerHost, exchangeHash}`.
    Adding it to the binding changes the proof for every `0.1.8` responder, so that is a
@@ -530,7 +536,12 @@ Two further corrections, both outside §4, were forced by writing the suite:
    as the id of the bootstrap opening act, so the recording flow is unchanged. `POST
    …/sessions/<id>/stop` closes
    the agreements (4.2) and emits `session.stopped`; re-run is a new session with the same
-   parameters. The sessions list stops being one row.
+   parameters. **A stop ends the session**: after `session.stopped` no span is written into that
+   session's store, so a run still going stops at its next peer and a caller that names the id in a
+   later hello is refused — it re-handshakes into a new session rather than reopening the one whose
+   rail already has its one end. The session this deployment falls back to (`COHORT_SESSION_ID`)
+   cannot be stopped, because everything unbound keeps filing into it. The sessions list stops being
+   one row.
 2. **Agent settings.** The model endpoint, its pinned root and approved digest stay a trust
    decision: changing them is an officer change recorded as `settings.applied` with
    `settings.section: model.endpoint`. Sampling (`temperature`, `top_p`, `seed`) is an operator

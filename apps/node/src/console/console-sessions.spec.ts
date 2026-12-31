@@ -19,7 +19,12 @@ import type { SigningKeyService } from '../state/signing-key.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
 import { RecordingRecorders } from '../testing/recording-recorders.js';
-import { ConsoleSessionsService, NoSuchSession, UncheckableParameter } from './console-sessions.service.js';
+import {
+  ConsoleSessionsService,
+  NoSuchSession,
+  SessionNotStoppable,
+  UncheckableParameter,
+} from './console-sessions.service.js';
 
 /**
  * Sessions as signed state, on the node that starts them (ADR-010 §5.1).
@@ -339,6 +344,60 @@ describe('a session started from the console', () => {
 
     it('refuses an id this node holds no store for', async () => {
       await expect(serviceOver().stop('s-01JQ4Z8KPVZZZZZZZZZZZZZZZZ')).rejects.toBeInstanceOf(NoSuchSession);
+    });
+
+    /**
+     * The session this deployment falls back to cannot end. Everything unbound
+     * keeps filing into it — the bootstrap act, a `0.1.8` caller's exchange, the
+     * refusal of an envelope this node could not read — so a stop would close those
+     * agreements, publish it as stopped and then go on writing into it.
+     */
+    it('refuses to stop the session this deployment falls back to', async () => {
+      const service = serviceOver();
+
+      await expect(service.stop('s-spec')).rejects.toBeInstanceOf(SessionNotStoppable);
+      // Nothing was closed and nothing was written: the refusal is before the
+      // first of either.
+      expect(receipts.spans).toEqual([]);
+      expect(recorders.stopped('s-spec')).toBe(false);
+    });
+  });
+
+  /**
+   * One act at a time, across the window the minting opens (CTO review of
+   * SUP-1403).
+   *
+   * `driver.acting` is only true once the act is running, and a start awaits the
+   * store, the parameters' hash and the signature before it gets there. Two
+   * operators in that window — or one double-click — would each mint an id, each
+   * sign a document and each start an act, with one flag for two of them.
+   */
+  describe('two starts in one window', () => {
+    it('mints once and answers the second with already-running', async () => {
+      const service = serviceOver();
+
+      const [first, second] = await Promise.all([service.start({ actor }), service.start({ actor })]);
+
+      const accepted = [first, second].filter((answer) => answer.accepted);
+      const refused = [first, second].filter((answer) => !answer.accepted);
+      expect(accepted).toHaveLength(1);
+      expect(refused.at(0)).toMatchObject({ reason: 'already-running', sessionId: 's-spec' });
+      // One id minted, one document signed, one act started.
+      expect(recorders.opened).toEqual([accepted.at(0)?.sessionId]);
+      expect(bundle.kinds('session')).toHaveLength(1);
+      expect(startOpeningAct).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases the reservation when a start refuses, so the next one is not blocked', async () => {
+      const service = serviceOver();
+
+      await expect(
+        service.start({ parameters: { ...briefParameters(), peerOrganizations: ['lab-z'] }, actor }),
+      ).rejects.toBeInstanceOf(UncheckableParameter);
+
+      // A reservation that outlived the 422 would be a console answering
+      // `already-running` for the rest of the process's life.
+      await expect(service.start({ actor })).resolves.toMatchObject({ accepted: true });
     });
   });
 });

@@ -1345,8 +1345,18 @@ export const sessionStoppedSchema = z
   .object({
     sessionId: z.string().min(1),
     stoppedAt: z.iso.datetime(),
-    /** How many agreements this closed, and how many runs it stopped half-way. */
-    closed: z.object({ agreements: z.int().min(0), sessions: z.int().min(0) }).strict(),
+    /**
+     * How many agreements this closed, and how many runs it stopped half-way.
+     *
+     * `gateSessions` and not `sessions`, beside a `sessionId` that means the other
+     * thing entirely: an agreement binds a **gate** session on its first message
+     * (`AdmittedSession`, 15 minutes), while the id above is the cohort session a
+     * reader merges a bundle by. `BoundaryApplied.closed.sessions` counts the same
+     * gate sessions under the shorter name and keeps it — nothing named `sessionId`
+     * sits beside it there, and renaming a published field is a change of its own
+     * (CTO review of SUP-1403).
+     */
+    closed: z.object({ agreements: z.int().min(0), gateSessions: z.int().min(0) }).strict(),
     /**
      * The `session.stopped` this call wrote.
      *

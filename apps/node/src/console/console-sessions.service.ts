@@ -52,6 +52,24 @@ export class NoSuchSession extends Error {
 }
 
 /**
+ * A stop of the session this deployment falls back to (ADR-010 §5.1).
+ *
+ * `COHORT_SESSION_ID` is where the bootstrap act files and where everything not
+ * bound to an exchange keeps filing for the life of the Pod — a `0.1.8` caller's
+ * exchange, a malformed envelope's refusal, the start-up `policy.loaded`. Stopping
+ * it would close every agreement this node holds under it, publish it as stopped,
+ * and then go on writing into it: an end that is not an end, which is the one
+ * thing the stop exists to be. A session that can be ended is a session something
+ * minted.
+ */
+export class SessionNotStoppable extends Error {
+  constructor(readonly sessionId: string) {
+    super(`${sessionId} is this deployment's own session and cannot be stopped`);
+    this.name = 'SessionNotStoppable';
+  }
+}
+
+/**
  * Sessions as signed state: started, stopped, and filed under an id of their own
  * (ADR-010 §5.1).
  *
@@ -96,6 +114,15 @@ export class NoSuchSession extends Error {
 @Injectable()
 export class ConsoleSessionsService {
   readonly #log = new Logger(ConsoleSessionsService.name);
+  /**
+   * A start that has been reserved and has not reached the driver yet.
+   *
+   * `CohortDriverService.acting` is the flag for an act that is **running**; this
+   * is the window before it, in which the id is minted, the document is signed and
+   * the receipt is written. Both are consulted, because a second start must be
+   * refused in either.
+   */
+  #starting = false;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -145,10 +172,18 @@ export class ConsoleSessionsService {
         this.config.trust.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
     );
 
-    if (this.driver.acting) {
-      /* One act at a time, as before: a second start over a running one is not a
-         second session, and nothing has been minted — so the id in this answer is
-         the bootstrap one, which is a store a reader can actually fetch. */
+    /* One act at a time, **reserved in this tick**. `driver.acting` is only true
+       once the act is running, and the minting, the signing and the hashing below
+       are all awaited before it starts: two operators inside that window — or one
+       double-click — would each mint an id, each sign a document and each start an
+       act, with `acting` a single flag for two of them and the second
+       `startOpeningAct` overwriting the promise a shutdown waits on (CTO review of
+       SUP-1403). The reservation is taken before the first await and released on
+       every path out. */
+    if (this.driver.acting || this.#starting) {
+      /* A second start over a running one is not a second session, and nothing has
+         been minted — so the id in this answer is the bootstrap one, which is a
+         store a reader can actually fetch. */
       return sessionStartSchema.parse({
         accepted: false,
         sessionId: this.config.sessionId,
@@ -156,7 +191,31 @@ export class ConsoleSessionsService {
         reason: 'already-running',
       });
     }
+    this.#starting = true;
 
+    try {
+      return await this.#mint({ parameters, asking, now, ...(args.actor === undefined ? {} : { actor: args.actor }) });
+    } finally {
+      /* Released once the act is in flight and `driver.acting` has taken over, or
+         at once if anything above it failed: a reservation that outlived a failure
+         would be a console that refuses every later start with `already-running`. */
+      this.#starting = false;
+    }
+  }
+
+  /**
+   * Mint the session, sign its document, record its start and run the act.
+   *
+   * Split from {@link start} so that the reservation above is the first thing in a
+   * tick and the last thing out of it, with everything that awaits between them.
+   */
+  async #mint(args: {
+    parameters: SessionParameters;
+    asking: readonly string[];
+    now: Date;
+    actor?: ConsoleActor;
+  }): Promise<SessionStart> {
+    const { parameters, asking, now } = args;
     const sessionId = mintSessionId(now.getTime());
     const session = await this.recorders.open(sessionId);
     const parametersHash = await sha256OfJson(parameters as never);
@@ -197,6 +256,7 @@ export class ConsoleSessionsService {
    */
   async stop(sessionId: string, args: { actor?: ConsoleActor; now?: Date } = {}): Promise<SessionStopped> {
     const now = args.now ?? new Date();
+    if (sessionId === this.config.sessionId) throw new SessionNotStoppable(sessionId);
     const session = this.recorders.get(sessionId);
     if (session === undefined) throw new NoSuchSession(sessionId);
 
@@ -208,7 +268,7 @@ export class ConsoleSessionsService {
       return sessionStoppedSchema.parse({
         sessionId,
         stoppedAt: (session.stoppedAt ?? now).toISOString(),
-        closed: { agreements: 0, sessions: 0 },
+        closed: { agreements: 0, gateSessions: 0 },
       } satisfies SessionStopped);
     }
 
@@ -239,7 +299,7 @@ export class ConsoleSessionsService {
       attributes: {
         'session.id': sessionId,
         'session.closed_agreements': closing.length,
-        'session.closed_sessions': runs,
+        'session.closed_gate_sessions': runs,
         ...(args.actor === undefined ? {} : actorAttributes(args.actor, this.#idpEvidenceDigest)),
       },
     });
@@ -249,7 +309,7 @@ export class ConsoleSessionsService {
     return sessionStoppedSchema.parse({
       sessionId,
       stoppedAt: (session.stoppedAt ?? now).toISOString(),
-      closed: { agreements: closing.length, sessions: runs },
+      closed: { agreements: closing.length, gateSessions: runs },
       receiptSpanId: spanId,
     } satisfies SessionStopped);
   }
