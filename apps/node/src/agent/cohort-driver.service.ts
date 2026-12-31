@@ -740,25 +740,27 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
+   * The meaning hash this node's own engine evaluated an exchange under
+   * (ADR-010 §4.2).
+   *
+   * Falls back to the hash in force for an exchange the handshake service does not
+   * hold — one this node did not initiate. Every session this driver builds is
+   * built in the lines after the handshake that produced it, so the entry is the
+   * one just written; the fallback is the value a session built a moment after the
+   * evaluation would carry anyway, and the chain and this hash now live in one
+   * entry so they cannot go missing separately.
+   */
+  #requesterPolicyHash(decision: HandshakeDecision): string {
+    return this.handshake.requesterPolicyHash(decision.exchangeHash) ?? this.boundary.policyHash;
+  }
+
+  /**
    * The SPIFFE id in a peer's identity document, as this node's verifier observed it.
    *
    * Falls back to the trust domain alone when the verdict is not to hand — which is what the
    * session actually compares (`PsiSessionService` reads the trust domain out of it, and the trust
    * domain *is* the evidence hostname, architecture 1.2) — rather than inventing a digest.
    */
-  /**
-   * The meaning hash this node's own engine evaluated an exchange under.
-   *
-   * Falls back to the hash in force for an exchange the handshake service no
-   * longer holds — its cache is bounded — which is the right fallback and not a
-   * silent one: it is the same value a session built a moment after the
-   * evaluation would carry, and the window it leaves open is the window this
-   * lookup exists to close in the normal case.
-   */
-  #requesterPolicyHash(decision: HandshakeDecision): string {
-    return this.handshake.requesterPolicyHash(decision.exchangeHash) ?? this.boundary.policyHash;
-  }
-
   async #spiffeIdOf(hostname: string): Promise<string> {
     const verdict = await this.verifier.verifyPeer(hostname);
     if (verdict.outcome === 'VERIFIED') return verdict.peer.identity.spiffeId;

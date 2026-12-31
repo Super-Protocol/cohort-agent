@@ -59,5 +59,13 @@ describe("a requester whose boundary is not its peer's", () => {
     // with the *peer's* hash would have refused it as `boundary.changed`, and the
     // act would have stopped one step before this.
     expect(outcome?.stage).toBe('criteria-sent');
+
+    // And the hash the session was built on is the one Pharma's **own** engine
+    // evaluated this exchange under — read back from the handshake service, which
+    // is what closes the window an apply between the evaluation and the session
+    // would otherwise leave open (ADR-010 §4.2).
+    const own = pharma.handshake.requesterPolicyHash(outcome?.decision?.exchangeHash ?? '');
+    expect(own).toBe(pharma.node.get(BoundaryService).policyHash);
+    expect(own).not.toBe(outcome?.decision?.policyHash);
   }, 120_000);
 });

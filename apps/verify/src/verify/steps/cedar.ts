@@ -222,7 +222,7 @@ async function loadPolicySets(params: CedarCheckParams): Promise<Map<string, Pol
           );
           continue;
         }
-        if (await checkProvenance({ params, organization, set: signed, trust })) loaded.push(signed);
+        if (await checkProvenance({ params, organization, set: signed, trust, generation })) loaded.push(signed);
       }
     }
 
@@ -279,6 +279,8 @@ async function checkProvenance(args: {
   organization: string;
   set: PolicySet;
   trust: LoadedTrust;
+  /** The generation this archived directory is, from the name it is filed under. */
+  generation: number;
 }): Promise<boolean> {
   const { params, organization, set } = args;
   const { step } = params;
@@ -366,16 +368,26 @@ async function checkProvenance(args: {
   // generations, and this runs once per archived set: requiring the chain to end
   // at the set being checked would fail every generation but the newest, and the
   // decisions taken under those are exactly the ones the bundle carries them for.
-  // The **last** generation with this hash, not the first. A rollback is a new
-  // generation whose meaning hash equals an older one (ADR-010 §3.6), so a chain
-  // can carry the same hash twice — and the change a reader is owed is the one
-  // that put it in force, not the one it was rolled back to.
-  const link = records.findLast((signed) => signed.record.policyHash === set.hash);
+  /* By the **generation the directory is filed under**, not by the meaning hash.
+     A rollback is a new generation whose hash equals an older one (ADR-010 §3.6),
+     so a chain can carry one hash two or three times; matching on the hash reports
+     whichever of them the search happened to reach and names that change's officer
+     and issuer for a different change. The generation is in the directory name,
+     which `loadPolicySets` already has, so there is nothing to search for. */
+  const link = records.find((signed) => signed.record.generation === args.generation);
   if (link === undefined) {
     step.fail(
-      `${organization}: the chain carries ${records.map((signed) => signed.record.policyHash).join(', ')} and the archived set means ${set.hash}`,
+      `${organization}: ${key} carries generations ${records.map((signed) => signed.record.generation).join(', ')} and the bundle archives generation ${args.generation}`,
       undefined,
-      fit(`${name}: its chain of applied changes does not carry the set in the bundle`),
+      fit(`${name}: a generation in the bundle that its chain of applied changes does not carry`),
+    );
+    return false;
+  }
+  if (link.record.policyHash !== set.hash || link.record.signerKid !== set.signerKid) {
+    step.fail(
+      `${organization}: generation ${args.generation} is recorded as ${link.record.policyHash} signed by ${link.record.signerKid} and the archived directory means ${set.hash} signed by ${set.signerKid}`,
+      undefined,
+      fit(`${name}: a generation in the bundle is not the one its chain records`),
     );
     return false;
   }
@@ -383,15 +395,18 @@ async function checkProvenance(args: {
   const newest = link.record;
   const digest = document === undefined ? 'an unarchived deployment' : hexDigest(document.evidenceDigest).slice(0, 12);
   if (newest.actor === undefined) {
-    /* The hash in the bundle is generation 0's and no later generation carries it,
-       so this is the officer's own origin set, re-signed by the node — which a
-       re-anchor does (§3.4). Nobody authorized it through the console, and the
-       line must not say an officer did: the one sentence ADR-010 §2.6 forbids is
-       the console claiming an authorization that did not happen. */
-    step.pass(
-      `boundary ${set.hash}: generation ${newest.generation} of ${organization}, the set its officer signed, re-signed inside deployment ${digest}`,
+    /* A generation nobody authorized through the console: generation 0, which is
+       the pack's own set. Reaching this with a directory that does **not** verify
+       with the officer key is a bundle whose generation 0 was re-signed by the
+       node, which nothing in this design produces — the chain's origin carries the
+       officer's own bytes. So it is a failure, and it says which key signed what
+       rather than calling a node-signed set "the set its officer signed". */
+    step.fail(
+      `${organization}: generation ${newest.generation} is recorded as authorized by nobody and its archived directory is signed by ${set.signerKid} rather than by the officer`,
+      undefined,
+      fit(`${name}: a generation nobody authorized, signed by this node rather than by its officer`),
     );
-    return true;
+    return false;
   }
   step.headline(
     `boundary ${set.hash}: applied through the console by an officer, authorized by ${newest.actor.issuer} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,

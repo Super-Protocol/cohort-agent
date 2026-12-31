@@ -79,8 +79,6 @@ export class OutboundHandshakeService {
    * A2A message names, so a caller asks with the one it has (`admitted-session.ts`).
    */
   readonly #presented = new Map<string, PresentedExchange>();
-  /** The meaning hash this node's own engine evaluated each exchange under. */
-  readonly #requesterPolicyHashes = new Map<string, string>();
 
   // Every dependency is named explicitly rather than inferred from its type, the
   // same way the gate does it (SUP-1242): a container that resolves differently
@@ -166,7 +164,6 @@ export class OutboundHandshakeService {
       request,
       entities: this.boundary.engine.entityStore.entities,
     });
-    this.#rememberPolicyHash(hash, requesterEvaluation.policyHash);
 
     if (requesterEvaluation.decision === 'deny') {
       return this.finish(
@@ -184,7 +181,7 @@ export class OutboundHandshakeService {
 
     // 3. The hash crosses the boundary, then the body and the passport chain.
     const leg: Leg = { channel, hostname, audience, plan };
-    const decision = await this.exchange(leg, request, hash);
+    const decision = await this.exchange(leg, request, hash, requesterEvaluation.policyHash);
     if (decision.outcome !== 'DECLINED' || decision.counterProposal === undefined) {
       return this.finish(decision, hostname);
     }
@@ -233,7 +230,6 @@ export class OutboundHandshakeService {
       entities: this.boundary.engine.entityStore.entities,
       counterProposal,
     });
-    this.#rememberPolicyHash(raisedHash, evaluation.policyHash);
 
     if (evaluation.decision === 'deny') {
       return {
@@ -250,7 +246,7 @@ export class OutboundHandshakeService {
     // The requester accepts, so the raised request is put to the responder once.
     // Whatever comes back, this is the last round: a second counter-proposal is
     // not followed, so the protocol's length never depends on the peer.
-    const answer = await this.exchange(leg, raised, raisedHash);
+    const answer = await this.exchange(leg, raised, raisedHash, evaluation.policyHash);
     if (answer.outcome === 'DECLINED' && answer.counterProposal !== undefined) {
       const { counterProposal: _ignored, ...final } = answer;
       return {
@@ -293,6 +289,27 @@ export class OutboundHandshakeService {
   }
 
   /**
+   * The meaning hash **this node's own** engine evaluated an exchange under
+   * (ADR-010 §4.2).
+   *
+   * Kept per exchange rather than read when the session is built, because an apply
+   * can land in between — §2.2 swaps the engine — and a session that carried the
+   * new hash for a decision taken under the old one would let the egress gateway
+   * pass a message under a boundary the officer has already narrowed. The
+   * evaluation is the fact; the engine's current hash is a guess about it that is
+   * wrong exactly when it matters.
+   *
+   * In the **same entry** as the presented chain, so the two have one lifetime.
+   * Two bounded maps would have evicted at different moments, and the one that
+   * matters — this hash — is the one whose absence fails *open*, while a missing
+   * chain fails closed. One entry makes "this node initiated that exchange" one
+   * answer rather than two.
+   */
+  requesterPolicyHash(exchangeHash: string): string | undefined {
+    return this.#presented.get(hexDigest(exchangeHash))?.policyHash;
+  }
+
+  /**
    * Keep what was presented for one round, bounded.
    *
    * A node runs a handful of exchanges at a time and presents one chain per handshake round, so
@@ -300,37 +317,6 @@ export class OutboundHandshakeService {
    * again. Insertion order is eviction order; a re-admission of the same exchange replaces its
    * entry rather than adding one.
    */
-  /**
-   * The meaning hash **this node's own** engine evaluated an exchange under
-   * (ADR-010 §4.2).
-   *
-   * `undefined` for an exchange this node did not initiate, or one whose entry has
-   * been evicted. A caller then has nothing better than the hash in force, which
-   * is right for everything except the window this exists to close.
-   */
-  requesterPolicyHash(exchangeHash: string): string | undefined {
-    return this.#requesterPolicyHashes.get(hexDigest(exchangeHash));
-  }
-
-  /**
-   * Kept per exchange rather than read when the session is built, because an apply
-   * can land in between (ADR-010 §2.2 swaps the engine) — and a session that
-   * carried the new hash for a decision taken under the old one would let the
-   * egress gateway pass a message the officer has already narrowed the boundary
-   * under. The evaluation is the fact; the engine's current hash is a guess about
-   * it that is wrong exactly when it matters.
-   */
-  #rememberPolicyHash(exchangeHash: string, policyHash: string): void {
-    const key = hexDigest(exchangeHash);
-    this.#requesterPolicyHashes.delete(key);
-    this.#requesterPolicyHashes.set(key, policyHash);
-    while (this.#requesterPolicyHashes.size > PRESENTED_CHAIN_LIMIT) {
-      const oldest = this.#requesterPolicyHashes.keys().next();
-      if (oldest.done === true) break;
-      this.#requesterPolicyHashes.delete(oldest.value);
-    }
-  }
-
   #remember(exchangeHash: string, entry: PresentedExchange): void {
     const key = hexDigest(exchangeHash);
     this.#presented.delete(key);
@@ -351,7 +337,13 @@ export class OutboundHandshakeService {
    * binds. Issuing first keeps the ordering of 2.3: a node that cannot issue a
    * lawful passport for this leg sends nothing at all, not even a hello.
    */
-  private async exchange(leg: Leg, request: ExchangeRequest, hash: string): Promise<HandshakeDecision> {
+  private async exchange(
+    leg: Leg,
+    request: ExchangeRequest,
+    hash: string,
+    /** The meaning hash this node's own engine evaluated this request under. */
+    policyHash: string,
+  ): Promise<HandshakeDecision> {
     const { channel, hostname } = leg;
     let passportChain: PassportChain;
     try {
@@ -368,7 +360,7 @@ export class OutboundHandshakeService {
       // run is a second Cedar decision over this very request (`PsiRunGate`). Neither is put on
       // the decision — the decision is the *responder's* document and echoing a caller's own
       // request and tokens back into it would add a copy and no fact (`handshakeDecisionSchema`).
-      this.#remember(hash, { chain: passportChain, request });
+      this.#remember(hash, { chain: passportChain, request, policyHash });
     } catch (cause) {
       return this.errorFrom(cause, hash);
     }
@@ -574,6 +566,8 @@ export class OutboundHandshakeService {
 interface PresentedExchange {
   readonly chain: PassportChain;
   readonly request: ExchangeRequest;
+  /** The meaning hash this node's own engine evaluated the request under. */
+  readonly policyHash: string;
 }
 
 /** What a counter-proposal moved, as the outcome receipt records it. */

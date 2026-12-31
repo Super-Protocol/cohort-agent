@@ -237,6 +237,33 @@ describe('verify over a boundary an officer applied mid-session', () => {
     expect(without.verdict).not.toBe('VERIFIED');
   }, 60_000);
 
+  it('fails a generation the chain does not record, which is a forged set with a chain beside it', async () => {
+    const forged = await mkdtemp(join(tmpdir(), 'cohort-verify-gap-'));
+    await mkdir(forged, { recursive: true });
+    await copyTree(bundleDir, forged);
+    const path = join(forged, 'policies', 'lab-a', 'provenance.json');
+    const provenance = JSON.parse(await readFile(path, 'utf8')) as {
+      records: { record: { generation: number } }[];
+    };
+    // The chain keeps its origin and loses the record for the newest generation,
+    // which is the generation the set in the bundle *is*. Every signature that is
+    // left still checks; what is gone is the one thing that says this node ever
+    // applied the set it is serving.
+    const newest = Math.max(...provenance.records.map((entry) => entry.record.generation));
+    provenance.records = provenance.records.filter((entry) => entry.record.generation !== newest);
+    await writeFile(path, `${JSON.stringify(provenance)}\n`, 'utf8');
+    await rehash(forged);
+
+    const report = await verifyBundle(forged, { anchor });
+    const cedar = report.steps.find((step) => step.id === 'cedar');
+
+    expect(cedar?.status, renderText(report, { verbose: true })).toBe('failed');
+    expect(
+      cedar?.findings.some((finding) => finding.line.includes(`the bundle archives generation ${newest}`)),
+      renderText(report, { verbose: true }),
+    ).toBe(true);
+  }, 60_000);
+
   it('fails a chain whose origin the published officer key did not sign', async () => {
     const reanchored = await mkdtemp(join(tmpdir(), 'cohort-verify-reanchored-'));
     await mkdir(reanchored, { recursive: true });
