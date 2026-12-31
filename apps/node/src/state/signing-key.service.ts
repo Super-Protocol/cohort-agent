@@ -35,6 +35,7 @@ export class SigningKeyService {
   #retired: RetiredSigningKey[] = [];
   #rotation = 0;
   #opened: Promise<void> | null = null;
+  #state: SealedState | null = null;
 
   constructor(@Inject(NODE_CONFIG) private readonly config: NodeConfig) {}
 
@@ -60,9 +61,14 @@ export class SigningKeyService {
     await sealed.ensure(STATE_VERSION);
     const stored = await sealed.get<StoredKeys>(KEYS_PATH, 0);
     if (stored === undefined) {
-      this.#key = await generateSigningKey();
+      // The exported private JWK is a local, and it is sealed and dropped in the
+      // lines below: it is handed to `#persist` rather than kept on the key, so
+      // the only private half this process holds afterwards is the
+      // non-extractable handle.
+      const generated = await generateSigningKey();
+      this.#key = generated.key;
       this.#rotation = 0;
-      await this.#persist(sealed);
+      await this.#persist(sealed, generated.privateJwk);
       this.#log.log(`generated the organization signing key ${this.#key.kid} and sealed it into the state volume`);
       return;
     }
@@ -91,7 +97,11 @@ export class SigningKeyService {
   get sealed(): SealedState | null {
     const { identityProvider, stateKey, stateDirectory } = this.config;
     if (identityProvider === null || stateKey === null || stateDirectory === null) return null;
-    return new SealedState(stateDirectory, stateKey);
+    // One `SealedState`, so the HKDF runs once rather than on every read of this
+    // getter — and so there is one object holding the derived key rather than a
+    // fresh copy of it per call for the garbage collector to leave lying around.
+    this.#state ??= new SealedState(stateDirectory, stateKey);
+    return this.#state;
   }
 
   /** `true` on a deployment that holds applied state. */
@@ -142,11 +152,11 @@ export class SigningKeyService {
     return this.#retired.find((entry) => entry.kid === kid)?.publicKey;
   }
 
-  async #persist(sealed: SealedState): Promise<void> {
+  async #persist(sealed: SealedState, privateJwk: JWK): Promise<void> {
     const key = this.key;
     const stored: StoredKeys = {
       rotation: this.#rotation,
-      signing: { kid: key.kid, publicJwk: key.publicJwk, privateJwk: key.privateJwk },
+      signing: { kid: key.kid, publicJwk: key.publicJwk, privateJwk },
       retired: this.#retired.map((entry) => ({
         kid: entry.kid,
         publicJwk: entry.publicJwk,
@@ -163,11 +173,19 @@ export class SigningKeyService {
 export const STATE_VERSION = 'v1';
 const KEYS_PATH = `${STATE_VERSION}/keys.json`;
 
+/**
+ * The signing key as this process holds it.
+ *
+ * **No private JWK.** The private half is a non-extractable `CryptoKey` handle and
+ * nothing else: the exported JWK exists as a local for the few lines between
+ * `generateKey` and `sealed.put` and is then out of scope, so a heap this process
+ * leaks, dumps or logs carries no key material. Rotation (§5.5) generates its own
+ * key and seals *that* key's JWK at its own generation time, and a retired key is
+ * a public half, so nothing ever needs this back.
+ */
 export interface SigningKey {
   readonly kid: string;
   readonly publicJwk: JWK;
-  /** Kept only to re-seal `keys.json`; never served and never logged. */
-  readonly privateJwk: JWK;
   readonly privateKey: webcrypto.CryptoKey;
   readonly publicKey: webcrypto.CryptoKey;
 }
@@ -191,13 +209,13 @@ interface StoredKeys {
  * The other two node keys are generated non-extractable, which is the stronger
  * rule and the right one for a key that dies with the process. This one has to
  * reach the sealed state, so it is exported here and **re-imported
- * non-extractable** at every later start: the window in which the private half
- * is a value in this process is the few lines between `generateKey` and
- * `sealed.put`, inside the TEE, and what lands on the volume is inside an
- * AES-256-GCM envelope keyed by a Secret the platform delivers only into the
- * enclave (§3.2).
+ * non-extractable** immediately. The exported JWK is returned *beside* the key
+ * rather than on it, so the window in which the private half is a value in this
+ * process really is the few lines between here and `sealed.put`, inside the TEE;
+ * what lands on the volume is inside an AES-256-GCM envelope keyed by a Secret
+ * the platform delivers only into the enclave (§3.2).
  */
-async function generateSigningKey(): Promise<SigningKey> {
+async function generateSigningKey(): Promise<{ key: SigningKey; privateJwk: JWK }> {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const publicJwk = (await exportJWK(pair.publicKey)) as JWK;
   publicJwk.alg = 'ES256';
@@ -207,13 +225,15 @@ async function generateSigningKey(): Promise<SigningKey> {
   const privateJwk = (await exportJWK(pair.privateKey)) as JWK;
 
   return {
-    kid,
-    publicJwk,
+    key: {
+      kid,
+      publicJwk,
+      // Re-imported immediately, so the handle this process signs with is a
+      // non-extractable one even on the start that generated the key.
+      privateKey: (await importJWK({ ...privateJwk, ext: false }, 'ES256')) as webcrypto.CryptoKey,
+      publicKey: (await importJWK({ ...publicJwk, kid: undefined }, 'ES256')) as webcrypto.CryptoKey,
+    },
     privateJwk,
-    // Re-imported immediately, so the handle this process signs with is a
-    // non-extractable one even on the start that generated the key.
-    privateKey: (await importJWK({ ...privateJwk, ext: false }, 'ES256')) as webcrypto.CryptoKey,
-    publicKey: (await importJWK({ ...publicJwk, kid: undefined }, 'ES256')) as webcrypto.CryptoKey,
   };
 }
 
@@ -227,7 +247,9 @@ async function importSigningKey(stored: StoredKeys['signing']): Promise<SigningK
   return {
     kid: stored.kid,
     publicJwk: stored.publicJwk,
-    privateJwk: stored.privateJwk,
+    // Imported and not retained: `stored` goes out of scope with this call, so the
+    // sealed JWK is in memory for the length of one import and the handle is what
+    // is left.
     privateKey: (await importJWK({ ...stored.privateJwk, ext: false }, 'ES256')) as webcrypto.CryptoKey,
     publicKey: await importVerifyKey(stored.publicJwk, stored.kid),
   };

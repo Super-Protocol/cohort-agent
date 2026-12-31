@@ -8,10 +8,9 @@ import { basename, dirname, join } from 'node:path';
  * The platform delivers a Secret only into the TEE. A volume is outside it: a
  * host operator can read what is on the claim and can rewrite it. Everything this
  * node writes there is therefore an AES-256-GCM envelope under a key that exists
- * only inside the pack Secret — `HKDF(stateKey, "cohort-agent/state/v1")` — and
- * the envelope's additional authenticated data is **the file's own path and its
- * generation number**, so an envelope cannot be moved into another slot or
- * replayed as an older generation of the same slot.
+ * only inside the pack Secret — `HKDF(stateKey, "cohort-agent/state/v1")` — with
+ * **the file's own path** as the envelope's additional authenticated data, so an
+ * envelope cannot be moved into another slot.
  *
  * Two rules the rest of the node depends on:
  *
@@ -26,10 +25,20 @@ import { basename, dirname, join } from 'node:path';
  *   `console.initialised` (§3.6). Only bytes that are there and do not open are
  *   a tamper.
  *
- * What this does *not* claim: a host operator can still **delete** the volume,
- * and the platform itself wipes it on a VM boot (§6). Confidentiality and
- * integrity, not availability — which is what `export` and the published ledger
- * are for.
+ * ## What this does not defend, said plainly
+ *
+ * A host operator can **delete** the volume, and the platform itself wipes it on
+ * a VM boot (§6) — confidentiality and integrity, never availability.
+ *
+ * And a host operator can **truncate the chain**: remove the newest
+ * `applied/<N>.json`, or restore yesterday's copy of the volume, and the node
+ * finds a contiguous chain 0..N-1 in which every envelope opens and every
+ * signature and link verifies, and starts on the earlier — wider — boundary.
+ * Nothing on the claim records "the head is N" in a way the node could check, and
+ * without a trusted monotonic counter outside the volume nothing here can. This
+ * is not a hole the envelope closes and it must not read as one: **detection is
+ * external** — the published ledger, the `policy.hash` each peer recorded in its
+ * own signed span at the last handshake, and the officer's export (ADR-010 §6).
  */
 
 /** The HKDF info string. Versioned, so a future envelope format is a new key. */
@@ -237,13 +246,20 @@ export class SealedState {
 }
 
 /**
- * The additional authenticated data: the path and the generation.
+ * The additional authenticated data: the path, and the generation beside it.
  *
- * Both, and this is the whole of the replay defence. The path stops an envelope
- * being moved from `applied/3.json` to `applied/4.json`; the generation stops the
- * *same* path being served an older envelope of itself — which a host operator
- * with a copy of yesterday's volume can otherwise do, and which would roll a
- * tightened boundary back to a wider one with every signature still checking out.
+ * **The path is what defends anything here.** It stops an envelope being moved
+ * from `applied/3.json` to `applied/4.json`, which is the one relocation a host
+ * operator can perform on bytes it cannot read.
+ *
+ * The generation is in the AAD and is deliberately *not* claimed to add to that:
+ * in every slot of this layout it is already in the path (`applied/<N>.json`,
+ * `tokens/<jti>.json` read with the generation that authorized it,
+ * `superseded/<stamp>/<N>.json`) or it is a constant 0 (`keys.json`,
+ * `private/actors.json`). It is kept because it costs nothing and because a slot
+ * a later version reuses across generations would need it — not because it stops
+ * a replay the path does not already stop. Truncation, which the path does not
+ * stop either, is in the class comment.
  */
 function aadOf(relativePath: string, generation: number): Buffer {
   if (!Number.isInteger(generation) || generation < 0) {

@@ -75,8 +75,19 @@ export class OrganizationStateService implements OnModuleInit {
   #reasons = new Map<number, string>();
   #found = false;
   readonly #slotsByGeneration = new Map<number, readonly BoundarySlot[]>();
-  /** The bytes of each generation this process appended, for `attachReceipt`. */
-  readonly #generations = new Map<number, { files: ReadonlyMap<string, Buffer>; reason?: string }>();
+  /**
+   * Everything `attachReceipt` has to re-seal a generation with, kept per
+   * generation rather than read off whatever is in force at the time.
+   *
+   * Identical today, because applies are serialised — but a re-seal that read the
+   * summaries off `inForce` would be reading them off a *later* generation the
+   * moment that stops being true, and the summaries are inside the hashed AST: the
+   * officer's own reading of the rule would silently become somebody else's.
+   */
+  readonly #generations = new Map<
+    number,
+    { files: ReadonlyMap<string, Buffer>; summaries: Readonly<Record<string, string>>; reason?: string }
+  >();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -259,7 +270,11 @@ export class OrganizationStateService implements OnModuleInit {
     }
 
     this.#records.push(signed);
-    this.#generations.set(generation, { files: new Map(args.files), reason: args.reason });
+    this.#generations.set(generation, {
+      files: new Map(args.files),
+      summaries: { ...args.summaries },
+      reason: args.reason,
+    });
     // The sentence this generation is, so the change history can say what moved
     // between it and the one before it. Kept here as well as on a load, because a
     // generation applied in this process is never re-read off the volume.
@@ -305,7 +320,7 @@ export class OrganizationStateService implements OnModuleInit {
       files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
       signed,
       slots: [...(this.#slotsByGeneration.get(generation) ?? [])],
-      summaries: { ...this.inForce.summaries },
+      summaries: { ...stored.summaries },
       reason: stored.reason,
     } satisfies StoredGeneration);
 
@@ -365,7 +380,17 @@ export class OrganizationStateService implements OnModuleInit {
   }
 
   async #putToken(sealed: SealedState, jti: string, generation: number, token: string): Promise<void> {
-    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(jti)) return;
+    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(jti)) {
+      /* The `jti` becomes a file name, so a token whose provider spells it with
+         anything else is not filed. Said out loud rather than dropped: the private
+         store is what an organization produces to an auditor who asks, and an
+         auditor finding one generation with no token beside it is owed the reason
+         here rather than a gap. */
+      this.#log.warn(
+        `generation ${generation} was authorized by a token whose jti is not a file name; it is recorded in the chain and the token itself is not kept`,
+      );
+      return;
+    }
     await sealed.put(tokenPath(jti), generation, { token });
   }
 

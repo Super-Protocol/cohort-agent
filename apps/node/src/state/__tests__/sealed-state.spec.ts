@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,15 +18,24 @@ import { SealedState, SealedStateError } from '../sealed-state.js';
  * 1. **Confidentiality.** Nothing readable is on the volume — not a hash, not a
  *    generation number, not a policy id.
  * 2. **Integrity, bound to the slot.** The envelope's additional authenticated
- *    data is the file's own path and its generation, so an envelope cannot be
- *    moved into another slot and the *same* slot cannot be served an older
- *    envelope of itself. The second is the replay a host operator with yesterday's
- *    volume can otherwise do, and it would roll a tightened boundary back with
- *    every signature still checking out.
+ *    data carries the file's own path, so an envelope cannot be moved into
+ *    another slot. That is the whole of what the AAD buys: in every slot of this
+ *    layout the generation is already in the path or is a constant 0, so the
+ *    generation beside it in the AAD is kept for a future layout and claims
+ *    nothing here.
  * 3. **No degraded mode.** Bytes that are there and do not open are a refusal, and
  *    they are told apart from a claim that is simply empty — a first start, a
  *    listing version move and a VM boot all leave an empty claim, and the node
  *    rebuilds generation 0 from the pack and says so.
+ *
+ * What is deliberately **not** under test here, because the envelope does not do
+ * it: a host operator removing the newest `applied/<N>.json`, or restoring
+ * yesterday's volume, leaves a chain whose every envelope opens and whose every
+ * signature checks — and the node starts on the earlier, wider boundary. Nothing
+ * on the claim records where the head is, and detection is external: the
+ * published ledger, the `policy.hash` peers recorded at the last handshake, and
+ * the officer's export (ADR-010 §6). The last case below pins that behaviour so
+ * nobody reads the suite as proving the opposite.
  */
 describe('the sealed state', () => {
   let root: string;
@@ -65,15 +74,32 @@ describe('the sealed state', () => {
     await expect(state.get('v1/applied/4.json', 4)).rejects.toThrow(/does not open with this deployment's state key/);
   });
 
-  it('refuses an older envelope of the same slot, which is the replay that matters', async () => {
+  it("refuses yesterday's envelope put back under another generation's name", async () => {
     await state.put('v1/applied/3.json', 3, { generation: 3, minimum: 10 });
     const yesterday = await readFile(join(root, 'v1', 'applied', '3.json'));
     // The officer tightened the boundary; a host operator with a copy of the old
-    // volume puts the old generation back under the new number.
+    // volume puts the old generation back under the new number. This is the path
+    // binding doing the work, not the generation: the bytes are being read under
+    // a path they were not sealed for.
     await state.put('v1/applied/4.json', 4, { generation: 4, minimum: 15 });
     await writeFile(join(root, 'v1', 'applied', '4.json'), yesterday);
 
     await expect(state.get('v1/applied/4.json', 4)).rejects.toThrow(/does not open with this deployment's state key/);
+  });
+
+  it('opens a truncated chain, because the envelope is not what would stop one', async () => {
+    await state.put('v1/applied/0.json', 0, { generation: 0, minimum: 10 });
+    await state.put('v1/applied/1.json', 1, { generation: 1, minimum: 15 });
+
+    // A host operator removes the newest generation. What is left is a chain whose
+    // envelope opens and whose signature and link will verify, and the node starts
+    // on the earlier — wider — boundary. Asserted rather than left unsaid: the
+    // envelope defends the slot, and rolling the head back is detected from
+    // outside the volume (ADR-010 §6).
+    await rm(join(root, 'v1', 'applied', '1.json'));
+
+    expect(await state.list('v1/applied')).toEqual(['0.json']);
+    expect(await state.get('v1/applied/0.json', 0)).toEqual({ generation: 0, minimum: 10 });
   });
 
   it('refuses a flipped bit', async () => {

@@ -211,8 +211,11 @@ export const packCredentialsSchema = z
      * the TEE; a `PersistentVolumeClaim` is outside it and a host operator can
      * read and rewrite what is on it. So everything the node writes to the claim
      * is an AES-256-GCM envelope keyed by `HKDF(stateKey, "cohort-agent/state/v1")`,
-     * with the file's own path and generation number as additional authenticated
-     * data — an envelope cannot be moved or replayed into another slot.
+     * with the file's own path as additional authenticated data — an envelope
+     * cannot be moved into another slot. What it does **not** stop is a host
+     * operator truncating the chain to an earlier applied generation, which every
+     * signature then still checks out for; that one is detected from outside the
+     * volume and is written down as such (ADR-010 §6).
      *
      * A node that finds a claim it cannot open with this key **refuses to start**,
      * the same no-degraded-mode rule as a bad pack signature. A credential and so
