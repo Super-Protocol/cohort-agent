@@ -11,7 +11,7 @@ import {
   startIdentityProvider,
 } from '@cohort-agent/node/testing';
 import { hashTree, MANIFEST_FILE } from '@cohort-agent/receipts';
-import type { ConsoleBoundary } from '@cohort-agent/schemas';
+import type { ConsoleBoundary, ConsoleExport } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { anchorPackFrom, loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
@@ -288,6 +288,138 @@ describe('verify over a boundary an officer applied mid-session', () => {
       renderText(report, { verbose: true }),
     ).toBe(true);
   }, 60_000);
+});
+
+/**
+ * `verify` over a boundary an officer **imported** rather than applied
+ * (ADR-010 §3.7, SUP-1404).
+ *
+ * A generation whose set was signed inside *another* deployment — the one the
+ * archive was exported from — and put in force here by this officer. Both halves
+ * of that have to reach the report, because a headline saying "signed inside
+ * deployment <this digest>" would be a claim about the wrong enclave: the key
+ * that signed the set is one this deployment holds as a **retired** key, which is
+ * exactly what the import adopted it as, and which is what step 5a resolves the
+ * signer through.
+ *
+ * The archive is imported back into the deployment it came from, which is a
+ * legitimate import and the cheapest way to produce the record: the officer is
+ * the same, so the anchor holds; the chain is this node's own; and it still takes
+ * a generation of its own with a `set.imported` record, because history is never
+ * rewound.
+ */
+describe('verify over a boundary an officer imported', () => {
+  const SESSION_ID = 's-cohort-imported';
+
+  let cohort: Cohort;
+  let clinic: Peer;
+  let lab: Peer;
+  let idp: FakeIdentityProvider;
+  let report: VerifyReport;
+  let importedHash: string;
+  let sourceDigest: string;
+  let sourceGeneration: number;
+
+  beforeAll(async () => {
+    idp = await startIdentityProvider({ displayName: 'Laboratory A identity' });
+    cohort = await Cohort.start(['clinic', 'lab-a'], {
+      identityProviders: { 'lab-a': idp.pack },
+      oidcClientSecrets: { 'lab-a': 'the-dashboards-secret' },
+      stateDirectories: { 'lab-a': await mkdtemp(join(tmpdir(), 'cohort-state-lab-a-imported-')) },
+      stateKeys: { 'lab-a': randomBytes(32).toString('base64') },
+      sessionId: SESSION_ID,
+      signedReceipts: true,
+    });
+    clinic = cohort.peer('clinic');
+    lab = cohort.peer('lab-a');
+
+    const officer = async (): Promise<string> =>
+      await idp.token({ roles: ['officer'], preferredUsername: 'a.officer' });
+    const call = async (path: string, init?: RequestInit): Promise<Response> =>
+      await fetch(`${lab.nodeOrigin}${path}`, {
+        ...init,
+        headers: { ...(init?.headers ?? {}), authorization: `Bearer ${await officer()}` },
+      });
+
+    // One applied generation, so the archive carries a set signed by this node's
+    // signing key rather than only the officer's own generation 0.
+    const page = (await (await call('/internal/console/boundary')).json()) as ConsoleBoundary;
+    const applied = await call('/internal/console/boundary/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        slots: page.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
+        summaries: summariesOf(page),
+        basePolicyHash: page.policy.hash,
+        reason: 'the ethics board raised the floor',
+      }),
+    });
+    expect(applied.status).toBe(200);
+    importedHash = ((await applied.json()) as { policyHash: string }).policyHash;
+
+    const archive = (await (await call('/internal/console/export')).json()) as ConsoleExport;
+    sourceDigest = archive.source.evidenceDigest;
+    sourceGeneration = archive.source.generation;
+    const imported = await call('/internal/console/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(archive),
+    });
+    expect(imported.status).toBe(200);
+
+    // A handshake under the imported generation, so the session's own receipts
+    // name the set this report is about.
+    const decision = await clinic.handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      proposal: { ...CLINIC_PROPOSAL, minSampleSize: 15 },
+    });
+    expect(decision.outcome).toBe('ADMITTED');
+    for (const peer of [clinic, lab]) await peer.receipts.flush();
+
+    const bundleDir = await mkdtemp(join(tmpdir(), 'cohort-verify-imported-'));
+    const assembled = await assembleBundle({
+      hosts: [clinic.hostname, lab.hostname],
+      sessionId: SESSION_ID,
+      out: bundleDir,
+      fetcher: gateFetcher([clinic, lab]),
+    });
+    expect(assembled.problems).toEqual([]);
+
+    const anchorDir = await mkdtemp(join(tmpdir(), 'cohort-anchor-imported-'));
+    for (const peer of [clinic, lab]) {
+      await mkdir(join(anchorDir, peer.organization), { recursive: true });
+      await writeFile(
+        join(anchorDir, peer.organization, 'pack.json'),
+        `${JSON.stringify(anchorPackFrom(peer.packDocument), null, 2)}\n`,
+        'utf8',
+      );
+    }
+    report = await verifyBundle(bundleDir, { anchor: await loadTrustAnchor(anchorDir) });
+  }, 300_000);
+
+  afterAll(async () => {
+    await cohort?.stop();
+    await idp?.close();
+  });
+
+  it('says the boundary was restored from an export, and names the deployment it was signed in', () => {
+    const lines = report.steps.find((step) => step.id === 'cedar')?.findings.map((finding) => finding.line) ?? [];
+    const headline = lines.find((line) => line.startsWith(`boundary ${importedHash}:`) && line.includes('restored'));
+
+    expect(headline, renderText(report, { verbose: true })).toBeDefined();
+    expect(headline).toContain(`generation ${sourceGeneration}`);
+    expect(headline).toContain(sourceDigest.slice(0, 12));
+    // And it does **not** claim the set was signed inside the deployment serving
+    // this bundle, which is the sentence an applied generation gets.
+    expect(headline).not.toContain('signed inside deployment');
+  });
+
+  it('still passes step 5a: an imported generation has an unbroken chain to its officer', () => {
+    const cedar = report.steps.find((step) => step.id === 'cedar');
+
+    expect(cedar?.status, renderText(report, { verbose: true })).not.toBe('failed');
+  });
 });
 
 /** The `@summary` of each policy, as the officer wrote it in the set in force. */

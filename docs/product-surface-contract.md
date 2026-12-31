@@ -328,6 +328,44 @@ whoever held it authorized being succeeded — which is why its receipt span id 
 either signature is made: the retiring key's private half is dropped the moment it is retired, so the
 record cannot be re-signed afterwards the way a boundary generation's is.
 
+### `GET /internal/console/export` and `POST /internal/console/import`
+
+The archive of everything this organization has applied, and the way it comes back. Both officer,
+because the archive is every document this deployment holds in one file.
+
+The export carries both chains whole — every generation's signed policy set, every trust section with
+its signature — plus the public halves of the signing keys those signatures resolve against, the two
+published provenance documents and the ledger bundle as it is served. `?includePrivate=true` adds the
+private store: the access tokens that authorized each change, and the display names behind the
+subject hashes. That is a file of bearer credentials, so it needs an authentication inside ten minutes
+— the same step-up an officer write needs — while the published half does not. No private key
+material is in either: a retired key verifies what it signed and signs nothing ever again, so the
+public half is all an import needs and the schema refuses a JWK carrying a `d`.
+
+**One JSON document and not a zip.** Everything in it is already JSON whose signatures are checked
+over canonical text, and an import has to parse officer-supplied bytes inside the enclave, where
+`JSON.parse` behind a Zod schema is a narrower surface than an archive extractor. The node's JSON body
+limit is 16 MB for this one route's sake; Express's own 100 kB is smaller than a four-generation
+archive.
+
+The import is anchored on **the officer, not on a signing-key id**: generation 0 of the archive has to
+verify against the officer key of the pack this node runs with. Then every key is held to its own
+thumbprint, every record's signature checked, every link of both chains walked, and every generation's
+set loaded through the same loader a start uses and held to the meaning hash its record names — all
+before anything is in force. The archive's signing keys are then adopted as **retired** keys of this
+node and `identity.json` republished, and the newest generation of each chain is applied as a new
+generation here with a `set.imported` record naming the source deployment and its last generation. The
+boundary set crosses verbatim, signed by the source's key; the trust section is re-signed by the key in
+force, because it is a value this node applies rather than a document an officer signed.
+
+An archive whose generation 0 another officer signed is a 422 with `field: officer`, and the reason
+says why: changing officers is a re-signed pack, which wins by archiving the chain and re-anchoring,
+and that is a different act from an import.
+
+Why any of it matters more than it reads: the state claim survives a Pod restart and does **not**
+survive a listing version move or a boot of the confidential VM, whose state disk the platform wipes.
+The export is the only way the applied boundary, the peers and the history come back after either.
+
 ### `GET /internal/console/ledger` and `/.well-known/cohort-agent/ledger/`
 
 Every applied change, with the signature of the organization signing key over it. The first is the

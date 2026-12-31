@@ -412,6 +412,29 @@ export const settingsSectionSchema = z.enum(SETTINGS_SECTIONS);
 export type SettingsSection = z.infer<typeof settingsSectionSchema>;
 
 /**
+ * The deployment an imported generation came from (ADR-010 §3.7).
+ *
+ * On the record of a `set.imported` generation, so the chain says where the state
+ * in force came back from rather than leaving a reader to infer it from a
+ * generation whose set is signed by a key this node has only ever had as retired.
+ *
+ * `organization` is this organization — an import is a deployment of it reading
+ * its own export — and `generation` is the last generation the archive carried,
+ * which is the number the source deployment stopped at and the one an officer
+ * lines this node's history up against. The host and the digest are the source's
+ * own and are absent on an archive that named none: they identify a deployment and
+ * are not what the import is anchored on, which is the officer key (§3.7).
+ */
+export const importedSourceSchema = z
+  .object({
+    organization: tokenSchema,
+    generation: z.int().min(0),
+    hostname: hostnameSchema.optional(),
+    evidenceDigest: evidenceDigestSchema.optional(),
+  })
+  .strict();
+
+/**
  * One generation's durable record — the signed half of a `*.applied` receipt.
  *
  * Signed by the organization signing key and kept in the node's sealed state, so
@@ -481,6 +504,8 @@ export const appliedRecordSchema = z
      * across retired keys would be resolving it against a list with no history.
      */
     previousKid: keyIdSchema.optional(),
+    /** The deployment this generation was imported from, on a `set.imported` record. */
+    importedFrom: importedSourceSchema.optional(),
   })
   .strict();
 
@@ -989,6 +1014,16 @@ export const trustRecordSchema = z
     revoked: peerRevokeSchema.optional(),
     /** Why generation 0 was rebuilt, on a re-anchored chain (§3.4). */
     reason: z.enum(['pack.superseded', 'state.absent']).optional(),
+    /**
+     * The deployment this generation was imported from, on a `set.imported`
+     * record (ADR-010 §3.7).
+     *
+     * Here as well as on the boundary chain's record, because the two chains are
+     * read separately: a reader walking `trust-provenance.json` alone has to be
+     * able to tell a peers list this node's officer applied from one that came
+     * back out of an archive, and the two carry the same hostnames either way.
+     */
+    importedFrom: importedSourceSchema.optional(),
   })
   .strict();
 
@@ -1029,6 +1064,29 @@ export const closedAgreementSchema = z
   .strict();
 
 /**
+ * The applied trust section itself, in the shape `TrustStore` loads.
+ *
+ * Loose for the reason the pack's own trust section is: a pinned root is an
+ * opaque document whose fingerprint and quote verdict `TrustStore` re-checks at
+ * load, and a second description of it here would be a second answer about what a
+ * root is.
+ *
+ * Named rather than inlined because two documents carry the same section — what
+ * the gate pulls ({@link appliedTrustSchema}) and what an export archive carries
+ * per trust generation ({@link exportedTrustGenerationSchema}) — and two copies
+ * of a loose shape are two shapes the moment one of them gains a field.
+ */
+export const appliedTrustSectionSchema = z.looseObject({
+  version: z.literal('1'),
+  organization: tokenSchema,
+  roots: z.array(z.looseObject({})),
+  peers: z.array(packPeerSchema),
+  approvedDigests: z.array(approvedDigestSchema),
+  /** Hostnames whose every approval an officer withdrew; the entries stay. */
+  revoked: z.array(hostnameSchema).optional(),
+});
+
+/**
  * `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
  * (ADR-010 §4.4).
  *
@@ -1038,11 +1096,6 @@ export const closedAgreementSchema = z
  * dropping another peer's sessions. So the node serves and the gate asks, on every
  * hello and every `/a2a` request, cached for a second and revalidated by
  * `generation`.
- *
- * `trust` is loose for the reason the pack's own trust section is: a pinned root
- * is an opaque document whose fingerprint and quote verdict `TrustStore` re-checks
- * at load, and a second description of it here would be a second answer about what
- * a root is.
  */
 export const appliedTrustSchema = z
   .object({
@@ -1050,15 +1103,7 @@ export const appliedTrustSchema = z
     organization: tokenSchema,
     generation: z.int().min(0),
     /** The trust section in force, in the shape `TrustStore` loads. */
-    trust: z.looseObject({
-      version: z.literal('1'),
-      organization: tokenSchema,
-      roots: z.array(z.looseObject({})),
-      peers: z.array(packPeerSchema),
-      approvedDigests: z.array(approvedDigestSchema),
-      /** Hostnames whose every approval an officer withdrew; the entries stay. */
-      revoked: z.array(hostnameSchema).optional(),
-    }),
+    trust: appliedTrustSectionSchema,
     /** `sha256/<base64url>` over the canonical form of `trust`. */
     trustHash: sha256Schema,
     /**
@@ -2069,3 +2114,224 @@ export type SettingsApplied = z.infer<typeof settingsAppliedSchema>;
 export type ConsoleDataSources = z.infer<typeof consoleDataSourcesSchema>;
 export type KeyRotationRequest = z.infer<typeof keyRotationRequestSchema>;
 export type KeyRotated = z.infer<typeof keyRotatedSchema>;
+
+/* ----------------------------------------------- console: export and import */
+
+/**
+ * One signing key as an archive carries it: the **public half only**.
+ *
+ * A retired key verifies what it signed and signs nothing ever again, so the
+ * private half has no use on the far side of an import and would be signing
+ * material in a file an officer downloads. ADR-010 §3.7 says "`keys.json` public
+ * halves" and then, in a parenthesis, that the keys travel sealed under
+ * `stateKey`; the first is what is built and the second is answered differently —
+ * see §3.7a.
+ *
+ * `d` is refused rather than stripped. An archive that carries a private half is
+ * an archive somebody built by hand out of a `keys.json`, and quietly accepting
+ * it would make "no signing material crosses this surface" a claim with an
+ * exception nobody can see.
+ */
+export const exportedSigningKeySchema = z
+  .object({
+    kid: keyIdSchema,
+    publicJwk: z
+      .looseObject({
+        kty: z.literal('EC'),
+        crv: z.literal('P-256'),
+        x: z.string().min(1),
+        y: z.string().min(1),
+      })
+      .refine((jwk) => !('d' in jwk), { message: 'carries a private half, which an archive never does' }),
+    /** When it was retired. Absent on the key that was in force at export time. */
+    retiredAt: z.iso.datetime().optional(),
+  })
+  .strict();
+
+/**
+ * One boundary generation, as the archive carries it.
+ *
+ * The same five fields the sealed `applied/<g>.json` slot holds, with the policy
+ * set's own bytes base64 where that generation moved the boundary — so the
+ * document the officer signed crosses verbatim and keeps verifying on the far
+ * side, which is the whole of "documents the adopted keys signed still verify".
+ *
+ * `signedSettings` is the `settings/<g>.json` of the generations that moved the
+ * settings, carried beside the document itself so a reader of the archive can
+ * check one signature over it rather than taking the node's word for it.
+ */
+export const exportedGenerationSchema = z
+  .object({
+    generation: z.int().min(0),
+    signed: signedRecordSchema,
+    /** The policy set's files, base64. Absent where the generation moved no boundary. */
+    files: z.record(z.string().min(1), z.string()).optional(),
+    slots: z.array(boundarySlotSchema),
+    summaries: z.record(z.string().min(1), z.string()),
+    /** The settings in force at this generation, moved or carried forward. */
+    settings: settingsDocumentSchema.optional(),
+    /** The signed document of a generation that moved the settings. */
+    signedSettings: signedSettingsSchema.optional(),
+    /** The officer's own words. Present only in an archive that carries the private store. */
+    reason: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+
+/** One applied **trust** generation, as the archive carries it. */
+export const exportedTrustGenerationSchema = z
+  .object({
+    generation: z.int().min(0),
+    trust: appliedTrustSectionSchema,
+    trustHash: sha256Schema,
+    signature: z.string().min(1),
+    signerKid: keyIdSchema,
+    signed: signedTrustRecordSchema,
+    reason: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+
+/**
+ * The private store, carried only with `?includePrivate=true` (ADR-010 §3.3,
+ * §3.7).
+ *
+ * The access tokens that authorized each change and the display names behind the
+ * subject hashes — the two things the node keeps for the organization's own
+ * auditor and publishes nowhere. An archive without this section is the one an
+ * officer can hand to anybody; an archive with it is a bearer-credential file,
+ * which is why asking for it is a separate query parameter and a fresh
+ * authentication.
+ *
+ * The tokens carry the generation they authorized beside them because that is
+ * what binds them: `private/tokens/<jti>.json` has no generation in its name, so
+ * the sealed envelope's additional authenticated data is the only thing pairing
+ * the two, and an archive that dropped the number would be an archive nothing
+ * could file back.
+ */
+export const exportedPrivateStoreSchema = z
+  .object({
+    actors: z.record(sha256Schema, z.object({ displayName: z.string().min(1).max(200) }).strict()),
+    tokens: z.array(
+      z
+        .object({
+          jti: z.string().min(1).max(200),
+          generation: z.int().min(0),
+          token: z.string().min(1),
+        })
+        .strict(),
+    ),
+    /** The tokens that authorized a **trust** change, which number their generations apart. */
+    trustTokens: z.array(
+      z
+        .object({
+          jti: z.string().min(1).max(200),
+          generation: z.int().min(0),
+          token: z.string().min(1),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+/**
+ * `GET /internal/console/export` — the archive, and what `POST
+ * /internal/console/import` takes back (ADR-010 §3.7).
+ *
+ * **One JSON document and not a zip** (§3.7a). Everything in it is already JSON
+ * whose signatures are checked over canonical text, so a container would be a
+ * wrapper around documents that are their own evidence; and an import has to
+ * parse officer-supplied bytes *inside the enclave*, where `JSON.parse` behind a
+ * Zod schema is a surface this repository already reasons about and an archive
+ * extractor is not.
+ *
+ * What it holds is everything the claim does except the key material: the whole
+ * boundary chain with each generation's signed set, the whole trust chain, the
+ * public halves of every signing key the chain's signatures resolve against, the
+ * two published provenance documents, the ledger bundle as served, and — only on
+ * request — the private store.
+ *
+ * `source` is the deployment it came from, for the `set.imported` record. It is
+ * **not** what an import is anchored on: the anchor is the officer key of the pack
+ * the importing node runs with, which is checked against generation 0's own
+ * signature, so an archive whose origin set another officer signed is refused
+ * whatever this section claims.
+ */
+export const consoleExportSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    exportedAt: z.iso.datetime(),
+    /** The deployment this archive was taken from. */
+    source: z
+      .object({
+        hostname: hostnameSchema,
+        evidenceDigest: evidenceDigestSchema,
+        /** The boundary generation in force at export time. */
+        generation: z.int().min(0),
+        /** The applied trust generation in force, which moves independently. */
+        trustGeneration: z.int().min(0),
+      })
+      .strict(),
+    /** The officer key of the pack that deployment ran with, for a reader's own check. */
+    officerKid: keyIdSchema,
+    keys: z
+      .object({
+        /** The key in force at export time. Absent on a deployment that holds none. */
+        signing: exportedSigningKeySchema.optional(),
+        retiredSigning: z.array(exportedSigningKeySchema),
+      })
+      .strict(),
+    /** Generation 0 first, contiguous, as the chain is walked. */
+    generations: z.array(exportedGenerationSchema).min(1),
+    trust: z.array(exportedTrustGenerationSchema).min(1),
+    /** The chain as the ledger and every session bundle publish it. */
+    provenance: provenanceSchema,
+    trustProvenance: z
+      .object({
+        version: z.literal('1'),
+        organization: tokenSchema,
+        records: z.array(signedTrustRecordSchema),
+      })
+      .strict(),
+    /** The published ledger bundle — `manifest.json`, `spans/`, `signatures/`, `identity/` — base64. */
+    ledger: z.record(z.string().min(1), z.string()),
+    /** `true` where {@link consoleExportSchema.shape.private} is present, said rather than inferred. */
+    includesPrivate: z.boolean(),
+    private: exportedPrivateStoreSchema.optional(),
+  })
+  .strict()
+  .refine((archive) => archive.includesPrivate === (archive.private !== undefined), {
+    message: 'includesPrivate does not describe whether the private store is here',
+    path: ['includesPrivate'],
+  });
+
+/**
+ * What an import answers with (ADR-010 §3.7).
+ *
+ * Both generations, because an import moves both chains and they number
+ * independently; the keys it adopted, so an officer can line `identity.json`'s
+ * `keys.retiredSigning[]` up with what came back; and the span, so the
+ * `set.imported` receipt is findable in the published ledger.
+ */
+export const setImportedSchema = z
+  .object({
+    generation: z.int().min(1),
+    previousGeneration: z.int().min(0),
+    trustGeneration: z.int().min(1),
+    previousTrustGeneration: z.int().min(0),
+    policyHash: sha256Schema,
+    previousHash: sha256Schema,
+    source: importedSourceSchema,
+    /** The signing keys this node adopted as retired, newest-known first. */
+    adoptedKeys: z.array(keyIdSchema),
+    receiptSpanId: z.string().min(1).max(64),
+  })
+  .strict();
+
+export type ImportedSource = z.infer<typeof importedSourceSchema>;
+export type ExportedSigningKey = z.infer<typeof exportedSigningKeySchema>;
+export type ExportedGeneration = z.infer<typeof exportedGenerationSchema>;
+export type ExportedTrustGeneration = z.infer<typeof exportedTrustGenerationSchema>;
+export type ExportedPrivateStore = z.infer<typeof exportedPrivateStoreSchema>;
+export type ConsoleExport = z.infer<typeof consoleExportSchema>;
+export type SetImported = z.infer<typeof setImportedSchema>;
+export type AppliedTrustSection = z.infer<typeof appliedTrustSectionSchema>;

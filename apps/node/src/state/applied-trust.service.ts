@@ -4,12 +4,19 @@ import { SPAN } from '@cohort-agent/receipts';
 import type {
   AppliedTrust,
   ClosedAgreement,
+  ExportedPrivateStore,
+  ExportedTrustGeneration,
   PeersApply,
   SignedTrustRecord,
   TrustChange,
   TrustRecord,
 } from '@cohort-agent/schemas';
-import { appliedTrustSchema, signedTrustRecordSchema, trustRecordSchema } from '@cohort-agent/schemas';
+import {
+  appliedTrustSchema,
+  exportedTrustGenerationSchema,
+  signedTrustRecordSchema,
+  trustRecordSchema,
+} from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { compactVerify } from 'jose';
 
@@ -266,7 +273,7 @@ export class AppliedTrustService implements OnModuleInit {
   async append(args: {
     trust: PackTrust;
     change: Pick<PeersApply, 'add' | 'approve' | 'revoke'>;
-    record: Pick<TrustRecord, 'name' | 'at' | 'actor' | 'reasonHash'>;
+    record: Pick<TrustRecord, 'name' | 'at' | 'actor' | 'reasonHash' | 'importedFrom'>;
     /** The officer's own words, kept in the private store and never published. */
     reason?: string;
     /** The access token that authorized it, for the organization's auditor (§3.3). */
@@ -387,6 +394,69 @@ export class AppliedTrustService implements OnModuleInit {
     const sealed = this.keys.sealed;
     if (sealed === null) return undefined;
     return (await sealed.get<{ token: string }>(trustTokenPath(jti), generation))?.token;
+  }
+
+  /**
+   * Every generation of the trust chain, as an archive carries it
+   * (ADR-010 §3.7).
+   *
+   * Read off the claim for the reason the boundary chain's export is: a start
+   * loads the chain into `#records` and keeps only the section in force, so an
+   * export assembled from memory would carry one trust section and a list of
+   * records about sections it had dropped.
+   */
+  async exportGenerations(options: { includePrivate: boolean }): Promise<ExportedTrustGeneration[]> {
+    const sealed = this.#sealed();
+    const exported: ExportedTrustGeneration[] = [];
+    for (const signed of this.#records) {
+      const generation = signed.record.generation;
+      const stored = await sealed.get<StoredTrustGeneration>(trustPath(generation), generation);
+      if (stored === undefined) {
+        throw new Error(`trust generation ${generation} is in this chain and the state volume will not open it`);
+      }
+      exported.push(
+        exportedTrustGenerationSchema.parse({
+          generation,
+          trust: stored.trust,
+          trustHash: stored.trustHash,
+          signature: stored.signature,
+          signerKid: stored.signerKid,
+          signed: stored.signed,
+          ...(options.includePrivate && stored.reason !== undefined ? { reason: stored.reason } : {}),
+          /* No `satisfies`: `trust` is a `PackTrust`, an interface whose fields are
+             wider than the schema's loose object, and a second description of it
+             here would be one more thing to keep in step. The `parse` is the check. */
+        }),
+      );
+    }
+    return exported;
+  }
+
+  /**
+   * The tokens that authorized a trust change, for `?includePrivate=true`.
+   *
+   * Walked off the chain rather than listed, for the reason the boundary chain's
+   * are: the record is what pairs a `jti` with the generation its envelope is
+   * bound to.
+   */
+  async exportTokens(): Promise<ExportedPrivateStore['trustTokens']> {
+    const tokens: ExportedPrivateStore['trustTokens'] = [];
+    for (const signed of this.#records) {
+      const { generation, actor } = signed.record;
+      if (actor?.tokenJti === undefined) continue;
+      const token = await this.tokenOf(actor.tokenJti, generation);
+      if (token === undefined) continue;
+      tokens.push({ jti: actor.tokenJti, generation, token });
+    }
+    return tokens;
+  }
+
+  /** Put the trust half of an imported private store back (ADR-010 §3.7). */
+  async importTokens(tokens: ExportedPrivateStore['trustTokens']): Promise<void> {
+    const sealed = this.#sealed();
+    for (const entry of tokens) {
+      await this.#putToken(sealed, entry.jti, entry.generation, entry.token);
+    }
   }
 
   /**

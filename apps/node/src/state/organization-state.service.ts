@@ -19,6 +19,9 @@ import type {
   AppliedRecord,
   BoundaryChange,
   BoundarySlot,
+  ExportedGeneration,
+  ExportedPrivateStore,
+  ImportedSource,
   SettingsChange,
   SettingsDocument,
   SettingsSection,
@@ -27,6 +30,7 @@ import type {
 } from '@cohort-agent/schemas';
 import {
   appliedRecordSchema,
+  exportedGenerationSchema,
   settingsDocumentSchema,
   signedRecordSchema,
   signedSettingsSchema,
@@ -132,6 +136,18 @@ export class OrganizationStateService implements OnModuleInit {
     number,
     { files: ReadonlyMap<string, Buffer>; summaries: Readonly<Record<string, string>>; reason?: string }
   >();
+  /**
+   * The generations whose own `applied/<g>.json` slot carries a policy set, so
+   * {@link attachReceipt} re-seals the slot it was actually written as.
+   *
+   * Recorded rather than derived from `policyHash !== previousHash`, which is a
+   * good approximation and not the fact: an import (§3.7) writes the archive's own
+   * bytes at a generation whose meaning hash can equal the one already in force —
+   * the same sentence, signed by the source deployment's key — and a re-seal that
+   * inferred "no files" from the two equal hashes would drop the document the
+   * record names its `signerKid` for.
+   */
+  readonly #storedSet = new Set<number>();
   /**
    * The settings document in force, carried forward across generations that did
    * not move it (ADR-010 §3.3).
@@ -360,6 +376,7 @@ export class OrganizationStateService implements OnModuleInit {
         slots: [...built.slots],
         summaries: { ...built.summaries },
         reason: args.reason,
+        storedSet: true,
         inForce: {
           generation,
           durable: true,
@@ -587,6 +604,275 @@ export class OrganizationStateService implements OnModuleInit {
   }
 
   /**
+   * Append the newest generation of an import as a generation of this chain
+   * (ADR-010 §3.7).
+   *
+   * **The imported set is not recompiled and not re-signed.** Its own files cross
+   * verbatim and the record names the archive's `policyHash`, `policyVersion` and
+   * `signerKid` — the signing key of the source deployment, which the caller has
+   * adopted as a retired key of this node before calling. That is what makes
+   * "documents the adopted keys signed still verify" true rather than asserted:
+   * the bytes on this claim are the bytes the source signed, `#materialise`
+   * re-checks that signature at every later start, and `signingJwkOf` resolves
+   * the `kid` because the key is in `keys.json`.
+   *
+   * Re-signing would have been easier and would have thrown the proof away: a set
+   * this node signed is a set this node applied, and an import is the one change
+   * where that is not what happened.
+   *
+   * The link is this node's own. `previousHash` is the set in force **here**, not
+   * the archive's second-newest, so the chain stays one contiguous chain that
+   * `verify` step 5a walks — the import is a generation of this deployment's
+   * history that happens to carry somebody else's document, not a splice of two
+   * chains.
+   *
+   * The settings are re-stamped at the new generation and signed by the key in
+   * force, unlike the set. A settings document is this node's own state and its
+   * `generation` is what `#verifiedSettings` looks the slot up by; carrying the
+   * source's number across would file it at a generation this claim may already
+   * hold. What the import preserves there is the **values**, which is what the
+   * organization is getting back.
+   *
+   * Serialised with every other append, and the compare-and-swap is the caller's
+   * `baseGeneration` checked inside the lock — the same counter a boundary apply,
+   * a settings apply and a peers apply move (§3.3).
+   */
+  async appendImport(args: {
+    baseGeneration: number;
+    /** The archive's newest set, already verified against the key it names. */
+    imported: {
+      files: ReadonlyMap<string, Buffer>;
+      set: PolicySet;
+      entities: EntityStore;
+      slots: readonly BoundarySlot[];
+      summaries: Readonly<Record<string, string>>;
+    };
+    /** The settings the archive carried at its newest generation, where it carried any. */
+    settings?: SettingsDocument;
+    source: ImportedSource;
+    record: AppendedRecordFields;
+    reason?: string;
+    displayName?: string;
+    token?: string;
+  }): Promise<{ generation: number; signed: SignedRecord; document?: SignedSettings }> {
+    return await this.#serialise(async () => {
+      const sealed = this.#sealed();
+      const previous = this.inForce;
+      if (args.baseGeneration !== previous.generation) throw new StaleGeneration(previous.generation);
+      const generation = previous.generation + 1;
+      const { imported } = args;
+
+      const record = appliedRecordSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        generation,
+        policyHash: imported.set.hash,
+        previousHash: previous.set.hash,
+        policyVersion: imported.set.manifest.version,
+        // The source deployment's key, adopted as retired here. The one record in
+        // the chain whose `signerKid` is a key this node has never signed with.
+        signerKid: imported.set.signerKid,
+        importedFrom: args.source,
+        ...args.record,
+      } satisfies AppliedRecord);
+      const signed = signedRecordSchema.parse({
+        record,
+        signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+      });
+
+      // The settings document first, for the reason `appendSettings` writes it
+      // first: a chain record naming a generation whose settings slot is missing
+      // would be a record of a change nobody can read.
+      let document: SignedSettings | undefined;
+      let settings: SettingsDocument | undefined;
+      if (args.settings !== undefined) {
+        settings = settingsDocumentSchema.parse({ ...args.settings, generation } satisfies SettingsDocument);
+        document = signedSettingsSchema.parse({
+          settings,
+          signature: await this.keys.sign(jcs(settings as unknown as JsonValue)),
+        } satisfies SignedSettings);
+        await sealed.put(settingsPath(generation), generation, document);
+      }
+
+      await sealed.put(appliedPath(generation), generation, {
+        generation,
+        files: Object.fromEntries([...imported.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
+        signed,
+        slots: [...imported.slots],
+        summaries: { ...imported.summaries },
+        reason: args.reason,
+        ...(settings === undefined ? {} : { settings }),
+      } satisfies StoredGeneration);
+      await this.#private(sealed, record, args);
+
+      await this.#commit({
+        generation,
+        signed,
+        files: new Map(imported.files),
+        slots: [...imported.slots],
+        summaries: { ...imported.summaries },
+        reason: args.reason,
+        storedSet: true,
+        ...(settings === undefined ? {} : { settings }),
+        inForce: {
+          generation,
+          durable: true,
+          set: imported.set,
+          entities: imported.entities,
+          slots: [...imported.slots],
+          summaries: { ...imported.summaries },
+        },
+      });
+      return { generation, signed, ...(document === undefined ? {} : { document }) };
+    });
+  }
+
+  /**
+   * Every generation of the boundary chain, as an archive carries it
+   * (ADR-010 §3.7).
+   *
+   * Read **off the claim** and not out of this object's bookkeeping. A start that
+   * loaded a chain fills `#records` and the slot maps and deliberately does not
+   * re-materialise every generation's files, so an export built from memory would
+   * be an export of whatever this process happened to apply — complete on a node
+   * that has been running since generation 0 and silently thin on one that
+   * restarted. The claim is the authority and this re-reads it.
+   *
+   * The signed `settings/<g>.json` travels beside the document for the
+   * generations that moved the settings, so a reader of the archive checks one
+   * signature over it rather than trusting the copy inside the generation slot.
+   *
+   * The officer's own words are the one field gated on `includePrivate`: a reason
+   * is free text a person wrote, which is why the chain publishes its hash and
+   * never it (§2.3).
+   */
+  async exportGenerations(options: { includePrivate: boolean }): Promise<ExportedGeneration[]> {
+    const sealed = this.#sealed();
+    const exported: ExportedGeneration[] = [];
+    for (const signed of this.#records) {
+      const generation = signed.record.generation;
+      const stored = await sealed.get<StoredGeneration>(appliedPath(generation), generation);
+      if (stored === undefined) {
+        throw new Error(`generation ${generation} is in this chain and the state volume will not open it`);
+      }
+      const settings = stored.settings;
+      const signedSettings =
+        settings === undefined || settings.generation === 0
+          ? undefined
+          : await sealed.get<SignedSettings>(settingsPath(settings.generation), settings.generation);
+      exported.push(
+        exportedGenerationSchema.parse({
+          generation,
+          signed: stored.signed,
+          ...(stored.files === undefined ? {} : { files: stored.files }),
+          slots: stored.slots,
+          summaries: stored.summaries,
+          ...(settings === undefined ? {} : { settings }),
+          ...(signedSettings === undefined ? {} : { signedSettings }),
+          ...(options.includePrivate && stored.reason !== undefined ? { reason: stored.reason } : {}),
+        } satisfies ExportedGeneration),
+      );
+    }
+    return exported;
+  }
+
+  /**
+   * The private store: the display names, and the tokens that authorized each
+   * generation (ADR-010 §3.3, §3.7).
+   *
+   * Only ever reached through `?includePrivate=true`. The tokens are found by
+   * walking the chain rather than by listing the directory, because what pairs a
+   * token with a generation is the record that names its `jti` — the file name
+   * carries no generation, and the sealed envelope's additional authenticated
+   * data is keyed on the pair, so a listing alone could not open one.
+   *
+   * A `jti` the chain names and the store does not hold is skipped and not an
+   * error: `#putToken` declines a `jti` that is not a file name and says so, and
+   * an archive is not the place to turn that into a failed export.
+   */
+  async exportPrivateStore(): Promise<Pick<ExportedPrivateStore, 'actors' | 'tokens'>> {
+    const tokens: ExportedPrivateStore['tokens'] = [];
+    for (const signed of this.#records) {
+      const { generation, actor } = signed.record;
+      if (actor?.tokenJti === undefined) continue;
+      const token = await this.tokenOf(actor.tokenJti, generation);
+      if (token === undefined) continue;
+      tokens.push({ jti: actor.tokenJti, generation, token });
+    }
+    return {
+      actors: Object.fromEntries([...this.#actors].map(([subjectHash, entry]) => [subjectHash, { ...entry }])),
+      tokens,
+    };
+  }
+
+  /**
+   * Put a private store back after an import (ADR-010 §3.7).
+   *
+   * The display names are what the change history draws `appliedBy` from, and an
+   * import that recovered the chain and not the names would hand the officer a
+   * history of subject hashes — the published half of their own records, which is
+   * the half they already had. The tokens go back under the generation they
+   * authorized, which is the pairing the envelope binds.
+   *
+   * Merged and never replaced: this node has a private store of its own, and an
+   * archive is older than it by construction. A name this node already knows wins,
+   * because it was read off a token this deployment verified.
+   */
+  async importPrivateStore(store: ExportedPrivateStore): Promise<void> {
+    const sealed = this.#sealed();
+    for (const [subjectHash, actor] of Object.entries(store.actors)) {
+      if (this.#actors.has(subjectHash)) continue;
+      await this.#rememberActor(sealed, subjectHash, actor.displayName);
+    }
+    for (const entry of store.tokens) {
+      await this.#putToken(sealed, entry.jti, entry.generation, entry.token);
+    }
+  }
+
+  /**
+   * Re-load one generation of an archive through the loader, and verify it
+   * against the key the archive says signed it (ADR-010 §3.7).
+   *
+   * The same routine a start uses on the claim ({@link #materialise}), reached
+   * from the import path so there is **one** way a stored policy set becomes a
+   * loaded one. A second copy of it would be a second answer to "is this the set
+   * the record names", and the import's whole job is to ask that question.
+   *
+   * `officer` is the pack's officer key at generation 0 and a signing key
+   * otherwise, and the caller supplies both: an archive's generation 0 is checked
+   * against **this** node's officer, which is where an archive another officer
+   * signed is refused.
+   */
+  async materialiseImported(args: {
+    generation: number;
+    policyHash: string;
+    files: ReadonlyMap<string, Buffer>;
+    key: { kid: string; jwk: Record<string, unknown> };
+    slots: readonly BoundarySlot[];
+    summaries: Readonly<Record<string, string>>;
+  }): Promise<GenerationInForce> {
+    return await this.#load1(`generation ${args.generation} of the imported archive`, args);
+  }
+
+  /**
+   * The public half of a signing key this node holds or has retired, for
+   * verifying a policy set it signed.
+   *
+   * Exported for the import, which has to resolve the `kid` of every set an
+   * archive carries after its keys have been adopted — and which must resolve it
+   * through the same list a later start will, rather than against the archive's
+   * own copy. An archive that agreed only with itself would prove nothing.
+   */
+  signingKeyFor(kid: string, label: string): { kid: string; jwk: Record<string, unknown> } {
+    return signingJwkOf(this.keys, kid, label);
+  }
+
+  /** The pack's officer key, as `verifyPolicySet` takes it. */
+  get officerKey(): { kid: string; jwk: Record<string, unknown> } {
+    return { kid: this.config.officer.kid, jwk: this.config.officer.jwk as Record<string, unknown> };
+  }
+
+  /**
    * Name the receipt a generation was emitted as, once it has been.
    *
    * Re-signs and re-seals the same slot: the record is the signed half of a
@@ -620,10 +906,11 @@ export class OrganizationStateService implements OnModuleInit {
       });
       await this.#sealed().put(appliedPath(generation), generation, {
         generation,
-        // Absent on a generation that moved no boundary: the files of its set are
-        // the previous generation's, and writing this one's copy of them back would
-        // turn a settings change into a second archived set on every re-seal.
-        ...(this.#movedTheBoundary(generation)
+        // Absent on a generation whose slot carries no set of its own: the files
+        // are the previous generation's, and writing this one's copy of them back
+        // would turn a settings change into a second archived set on every
+        // re-seal. Read off what the append actually wrote — see {@link #storedSet}.
+        ...(this.#storedSet.has(generation)
           ? { files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])) }
           : {}),
         signed,
@@ -704,6 +991,8 @@ export class OrganizationStateService implements OnModuleInit {
     summaries: Readonly<Record<string, string>>;
     reason?: string;
     settings?: SettingsDocument;
+    /** Whether this generation's own slot carries the policy set — see {@link #storedSet}. */
+    storedSet?: boolean;
     inForce: GenerationInForce;
   }): Promise<void> {
     this.#records.push(args.signed);
@@ -712,6 +1001,7 @@ export class OrganizationStateService implements OnModuleInit {
       summaries: { ...args.summaries },
       reason: args.reason,
     });
+    if (args.storedSet === true) this.#storedSet.add(args.generation);
     this.#filesInForce = args.files;
     // The sentence this generation is, so the change history can say what moved
     // between it and the one before it. Kept here as well as on a load, because a
@@ -1002,41 +1292,63 @@ export class OrganizationStateService implements OnModuleInit {
     const files = new Map(
       Object.entries(entry.files ?? {}).map(([name, encoded]) => [name, Buffer.from(encoded, 'base64')]),
     );
-    const label = `generation ${generation} of ${this.config.organization}`;
-    const unverified = await loadPolicySetFiles({
-      organization: this.config.organization,
-      files: inMemoryPolicySet(files, label),
+    const label = `generation ${generation} of ${this.config.organization} on the state volume`;
+    return await this.#load1(label, {
+      generation,
+      policyHash: entry.signed.record.policyHash,
+      files,
+      key: setKeyOf({
+        config: this.config,
+        anchor,
+        generation,
+        signerKid: entry.signed.record.signerKid,
+        keys: this.keys,
+        label,
+      }),
+      slots: entry.slots,
+      summaries: entry.summaries,
     });
-    if (unverified.hash !== entry.signed.record.policyHash) {
-      throw new Error(
-        `${label} on the state volume means ${unverified.hash} and its record names ${entry.signed.record.policyHash}`,
-      );
-    }
-
-    const signerKid = entry.signed.record.signerKid;
-    const key =
-      generation === 0
-        ? { kid: anchor.signerKid, jwk: this.config.officer.jwk }
-        : signingJwkOf(this.keys, signerKid, label);
-    const set = await verifyPolicySet(unverified, key);
-
-    const entities = await buildStore(
-      JSON.parse((files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as CedarEntities,
-    );
-    return { generation, durable: true, set, entities, slots: entry.slots, summaries: entry.summaries };
   }
 
   /**
-   * Whether a generation moved the boundary, as the chain records it.
+   * Load a policy set out of stored bytes, hold it to the hash its record names,
+   * and verify its signature with the key given.
    *
-   * The record and not the stored files: a boundary apply names a new meaning
-   * hash, a settings change and a rotation name the one already in force. Used by
-   * the re-seal, which must not turn the second kind into the first.
+   * The one routine, reached from the claim ({@link #materialise}) and from an
+   * import ({@link materialiseImported}). A second copy of it would be a second
+   * answer to "is this the set the record names", which is the only question
+   * either path is asking.
    */
-  #movedTheBoundary(generation: number): boolean {
-    const record = this.#records.find((entry) => entry.record.generation === generation)?.record;
-    if (record === undefined) return false;
-    return record.generation === 0 || record.policyHash !== record.previousHash;
+  async #load1(
+    label: string,
+    args: {
+      generation: number;
+      policyHash: string;
+      files: ReadonlyMap<string, Buffer>;
+      key: { kid: string; jwk: Record<string, unknown> };
+      slots: readonly BoundarySlot[];
+      summaries: Readonly<Record<string, string>>;
+    },
+  ): Promise<GenerationInForce> {
+    const unverified = await loadPolicySetFiles({
+      organization: this.config.organization,
+      files: inMemoryPolicySet(new Map(args.files), label),
+    });
+    if (unverified.hash !== args.policyHash) {
+      throw new Error(`${label} means ${unverified.hash} and its record names ${args.policyHash}`);
+    }
+    const set = await verifyPolicySet(unverified, args.key);
+    const entities = await buildStore(
+      JSON.parse((args.files.get(POLICY_SET_FILE.entities) as Buffer).toString('utf8')) as CedarEntities,
+    );
+    return {
+      generation: args.generation,
+      durable: true,
+      set,
+      entities,
+      slots: args.slots,
+      summaries: args.summaries,
+    };
   }
 
   /**
@@ -1327,6 +1639,47 @@ export function diffOf(
     moved.push({ id, ...optional('from', from), ...optional('to', to) });
   }
   return moved;
+}
+
+/**
+ * The key a stored generation's policy set is verified against — the officer's or
+ * a signing key's, decided by the `kid` the record names and not by the
+ * generation number.
+ *
+ * **Generation 0 is not the only generation an officer can have signed the set
+ * of** (SUP-1404, CTO review of #112). An import writes the archive's newest set
+ * verbatim at a generation above 0, and a deployment that configured itself and
+ * never edited its boundary — settings, peers, a rotation — has generation 0's
+ * own set as the newest set there is. Importing it lands an officer-signed set at
+ * generation N, and a selector keyed on `generation === 0` then resolved the
+ * officer's `kid` through the signing keys, which it is not one of: the import
+ * answered 200 and the next start refused the claim it had just recovered.
+ *
+ * Deciding on the `kid` is not a weakening. `verifyPolicySet` holds the
+ * signature's own JWS header to the key id it is given *and* verifies against
+ * that key's public half, so naming the officer here admits only a set the
+ * officer really signed; and the record carrying the `kid` is itself signed by
+ * this node's signing key, which is what a host operator rewriting the volume
+ * does not have.
+ */
+function setKeyOf(args: {
+  config: NodeConfig;
+  anchor: PolicySet;
+  generation: number;
+  signerKid: string;
+  keys: SigningKeyService;
+  label: string;
+}): { kid: string; jwk: Record<string, unknown> } {
+  const { anchor, generation, signerKid } = args;
+  /* `generation === 0` is kept beside the `kid` test and is not redundant to
+     read: generation 0 **is** the pack, and `#load` has already re-anchored a
+     chain whose origin names another officer before anything reaches here, so
+     this arm says out loud what that comparison guarantees rather than leaving
+     the origin's key to be inferred from a `kid` match. */
+  if (generation === 0 || signerKid === anchor.signerKid) {
+    return { kid: anchor.signerKid, jwk: args.config.officer.jwk as Record<string, unknown> };
+  }
+  return signingJwkOf(args.keys, signerKid, args.label);
 }
 
 function signingJwkOf(

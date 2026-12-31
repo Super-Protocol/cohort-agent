@@ -46,6 +46,7 @@ import { SessionStateService } from '../agent/session-state.service.js';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
+import { JSON_BODY_LIMIT } from '../config/body-limit.js';
 import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
@@ -696,7 +697,7 @@ async function startNode(args: {
   if (args.modelPort !== undefined) builder = builder.overrideProvider(MODEL).useValue(args.modelPort);
   const moduleRef = await builder.compile();
 
-  const app = moduleRef.createNestApplication();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
   // Counting what reached the node is the only way to assert that a BLOCKED peer
   // caused nothing to answer: the gate refuses before it forwards, so the proof
   // is that nothing arrived here at all.
@@ -712,6 +713,10 @@ async function startNode(args: {
     if (!GATE_HOUSEKEEPING.includes(url)) args.nodeRequests.push(url);
     next();
   });
+  // The same limit `main.ts` gives the deployment, so a suite cannot pass on a
+  // body a real node would answer 413 to — which is exactly what an import
+  // archive is (ADR-010 §3.7).
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   await app.init();
   await app.listen(0, '127.0.0.1');
   return app;

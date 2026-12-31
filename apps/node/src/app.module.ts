@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 
 import { AgentModule } from './agent/agent.module.js';
 import { CohortDriverService } from './agent/cohort-driver.service.js';
+import { ExportScheduleService } from './archive/export-schedule.service.js';
+import { StateArchiveService } from './archive/state-archive.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { BoundaryModule } from './boundary/boundary.module.js';
 import { BoundaryApplyService } from './boundary/boundary-apply.service.js';
@@ -48,6 +50,12 @@ import { TrustModule } from './trust/trust.module.js';
  * `CohortDriverService` is last for the same reason: it is what starts the first
  * handshake on a real deployment, and it cannot run before any of the above.
  *
+ * `StateArchiveService` and `ExportScheduleService` are providers of this module
+ * rather than of `StateModule`, for the reason `SettingsApplyService` and
+ * `BoundaryApplyService` are: they are the things that can put a whole boundary
+ * and a whole peers list in force out of a file, and a global provider that could
+ * do that would be reachable from every module in the node (ADR-010 §3.7).
+ *
  * `AuthModule` is second, right after the pack it reads the identity provider out
  * of: it registers the global guard in front of `/internal/console` and
  * `/internal/session` (ADR-010 §1.2), and a guard registered after the routes it
@@ -85,6 +93,8 @@ import { TrustModule } from './trust/trust.module.js';
   ],
   providers: [
     BoundaryApplyService,
+    StateArchiveService,
+    ExportScheduleService,
     SettingsApplyService,
     SettingsViewService,
     PeersApplyService,
@@ -107,6 +117,8 @@ import { TrustModule } from './trust/trust.module.js';
   exports: [
     BoundaryModule,
     BoundaryApplyService,
+    StateArchiveService,
+    ExportScheduleService,
     SettingsModule,
     SettingsApplyService,
     SettingsViewService,
