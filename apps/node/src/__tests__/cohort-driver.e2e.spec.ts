@@ -172,18 +172,27 @@ describe('the node starts its own session', () => {
     const clinic = cohort.peer('clinic');
     clinic.fake.forwardTo(null);
 
-    const opening = pharma.driver.openingAct();
-    const arrival = setTimeout(() => clinic.fake.forwardTo(clinic.gateOrigin), 300);
-    try {
-      const [outcome] = await opening;
-      expect(outcome?.stage).toBe('criteria-sent');
-      expect(pharma.driver.handshakeAttempts).toBeGreaterThan(1);
-      // One criteria message for the attempt that was ADMITTED, and none for the refused ones.
-      expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toHaveLength(1);
-      await clinic.sessionState.quiet();
-    } finally {
-      clearTimeout(arrival);
-    }
+    let settled = false;
+    const opening = pharma.driver.openingAct().finally(() => {
+      settled = true;
+    });
+    // The Clinic's application arriving behind its gateway. Driven off the refusal the node
+    // actually got rather than a wall-clock timer: a timer races the first attempt, and an arrival
+    // that landed before it would admit that attempt and leave the retry path untested (SUP-1413).
+    const arrival = (async () => {
+      while (!settled && pharma.driver.handshakeAttempts < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      clinic.fake.forwardTo(clinic.gateOrigin);
+    })();
+
+    const [outcome] = await opening;
+    await arrival;
+    expect(outcome?.stage).toBe('criteria-sent');
+    expect(pharma.driver.handshakeAttempts).toBeGreaterThan(1);
+    // One criteria message for the attempt that was ADMITTED, and none for the refused ones.
+    expect((pharma.receipts as RecordingReceipts).named(SPAN.egressMessage)).toHaveLength(1);
+    await clinic.sessionState.quiet();
   }, 120_000);
 
   /**

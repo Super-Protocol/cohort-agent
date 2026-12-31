@@ -4,7 +4,27 @@ Produce the two documents a Cohort Agent node needs: the **Cedar policy set**
 your privacy officer signs, and the **organization pack** that carries it into a
 deployment. You need a clone of this repository, Node 22 and pnpm.
 
-This page describes `main` at `6925e5b3`.
+This page describes `main` at `7e5dd0a`.
+
+## Two paths, and this page is the first one
+
+Since the operator console there are two ways a boundary changes, and they are
+not alternatives: one is the anchor of the other.
+
+- **Here, out of band.** The officer signs the policy set and the pack with their
+  own key, and the deployment is rolled onto it. That set is **generation 0** —
+  the origin of every chain, the one document a verifier holds every later
+  generation against, and the only way to change which officer key or which
+  identity provider an organization answers to.
+- **Through the console, at runtime.** An officer signed in through the
+  organization's identity provider edits the sentence and applies it; the node
+  signs the new set inside the enclave and records the change
+  ([Operate your organization](operate-your-organization.md)). That is the
+  day-to-day path, and it can only ever move forward from the set signed here.
+
+So this page is still where an organization starts, where it goes when it needs
+a rule the console cannot express, and where it goes to recover. A deployment whose
+pack names no identity provider has this page and nothing else.
 
 One organization is one directory. The five under
 [`policies/`](../policies/README.md) are the demonstration organizations; copy
@@ -225,6 +245,42 @@ would be one that nothing downstream could strip. A spec keeps the key beside
 the rest of the model, because that is where a human writing one looks for it;
 the split happens in the assembler. The pack it writes reports
 `router key  in credentials (unsigned)` and never prints the key itself.
+
+### What else travels in `credentials`
+
+Three fields beside the Router key, and the split is the same one: a credential
+never goes under the officer's signature, because the signed section is copied
+verbatim into published bundles.
+
+| Field | What it is | Required |
+| --- | --- | --- |
+| `modelApiKey` | The Confidential Router API key | With a `trust.model` |
+| `oidcClientSecret` | The secret the dashboard presents at the provider's token endpoint | No — a provider whose client is public, with PKCE and no secret, is a shape the pack does not refuse |
+| `stateKey` | 32 random bytes, base64. The node derives the key its state volume is sealed with from exactly these | **Yes**, wherever `trust.identityProvider` is present |
+
+The schema refuses each of the mismatches by name: a `stateKey` or an
+`oidcClientSecret` in a pack that names no identity provider, and a pack that
+names one and carries no `stateKey`. `tools/make-pack.mjs` generates the state
+key when your spec names a provider, so there is nothing to invent.
+
+**Put it in the spec once you have one.** Re-running the assembler without a
+`stateKey` in the spec generates a *fresh* one, and a node handed a fresh key
+cannot open the claim the previous deployment wrote — which is a refused start,
+not a silent reset. The assembler says which it did, and never which key it is:
+
+```text
+  state key     generated, in credentials (unsigned) — a node with an existing claim will not open it
+```
+
+### The rules the officer signs for the local agent
+
+A spec may also carry `guardrails` — a directory of NeMo Guardrails configuration
+and the library version — beside its `model`. The assembler hashes every regular
+file in that directory and writes the hash into `trust.model.guardrails`, under
+the signature; the files themselves travel in a `guardrails` sibling that the
+chart renders into the sidecar's own Secret. The node refuses to start when what
+is mounted does not hash to what the officer signed. Rails beside no model are
+refused outright: there is nothing for them to run around.
 
 ## What a node refuses at start-up
 
