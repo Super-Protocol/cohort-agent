@@ -177,7 +177,7 @@ export class ConsoleService {
         throw new ConsoleRejection(`"${kind}" is not an output kind this application produces`);
       }
     }
-    const declared = new Set(this.config.attributeClasses);
+    const declared = new Set(this.boundary.attributeClasses);
     for (const attributeClass of request.attributeClasses ?? []) {
       if (!declared.has(attributeClass)) {
         throw new ConsoleRejection(

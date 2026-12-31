@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
 import type { Provenance, SignedRecord } from '@cohort-agent/schemas';
@@ -195,8 +195,15 @@ export const LEDGER_DIRECTORY = 'ledger';
 export const LEDGER_SESSION_ID = 'ledger';
 export const PROVENANCE_FILE = 'provenance.json';
 
+/**
+ * One file of the exported bundle, or `undefined` where it is gone.
+ *
+ * Read off disk rather than held in memory, and absent rather than thrown: what
+ * `exportBundle` wrote is what a reader hashes, and a file that vanished between
+ * the manifest being written and this read is a 404 on one path rather than a
+ * failed export of the whole ledger.
+ */
 async function readFileOf(dir: string, key: string): Promise<Buffer | undefined> {
-  const { readFile } = await import('node:fs/promises');
   try {
     return await readFile(join(dir, ...key.split('/')));
   } catch {

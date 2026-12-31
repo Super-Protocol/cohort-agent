@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { AgentModule } from './agent/agent.module.js';
 import { CohortDriverService } from './agent/cohort-driver.service.js';
 import { AuthModule } from './auth/auth.module.js';
-import { BoundaryService } from './boundary/boundary.service.js';
+import { BoundaryModule } from './boundary/boundary.module.js';
 import { BoundaryApplyService } from './boundary/boundary-apply.service.js';
 import { ConfigModule } from './config/config.module.js';
 import { ConsoleController } from './console/console.controller.js';
@@ -50,10 +50,12 @@ import { TrustModule } from './trust/trust.module.js';
  *
  * `StateModule` comes after the receipts and before the trust it bounds: it opens
  * the sealed state, loads the generation in force and publishes the ledger
- * (ADR-010 §3), and `BoundaryService` builds its engine on what it found.
+ * (ADR-010 §3), and `BoundaryModule` builds its engine on what it found. Both are
+ * global, because which boundary is in force is one answer and it now moves at
+ * runtime.
  */
 @Module({
-  imports: [ConfigModule, AuthModule, ReceiptsModule, StateModule, TrustModule, AgentModule],
+  imports: [ConfigModule, AuthModule, ReceiptsModule, StateModule, BoundaryModule, TrustModule, AgentModule],
   controllers: [
     HealthController,
     InternalController,
@@ -63,7 +65,6 @@ import { TrustModule } from './trust/trust.module.js';
     ConsoleController,
   ],
   providers: [
-    BoundaryService,
     BoundaryApplyService,
     NodeIdentityService,
     PassportStore,
@@ -81,7 +82,7 @@ import { TrustModule } from './trust/trust.module.js';
     NodeFactsService,
   ],
   exports: [
-    BoundaryService,
+    BoundaryModule,
     BoundaryApplyService,
     NodeIdentityService,
     PassportService,

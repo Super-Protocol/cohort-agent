@@ -75,6 +75,8 @@ export class OrganizationStateService implements OnModuleInit {
   #reasons = new Map<number, string>();
   #found = false;
   readonly #slotsByGeneration = new Map<number, readonly BoundarySlot[]>();
+  /** The bytes of each generation this process appended, for `attachReceipt`. */
+  readonly #generations = new Map<number, { files: ReadonlyMap<string, Buffer>; reason?: string }>();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -197,6 +199,12 @@ export class OrganizationStateService implements OnModuleInit {
    * again. The reverse order costs nothing: a generation on the claim that the
    * caller then fails to switch to is loaded at the next start, which is the set
    * the officer asked for.
+   *
+   * The record carries no receipt span id yet, and {@link attachReceipt} is what
+   * fills it in. That order is ADR-010 §2.2's "the receipt is written only for a
+   * set that is in force": the span is emitted after this returns, so a sealed
+   * write that fails leaves the previous set in force and **no** published receipt
+   * for a change that did not happen.
    */
   async append(args: {
     files: ReadonlyMap<string, Buffer>;
@@ -251,6 +259,7 @@ export class OrganizationStateService implements OnModuleInit {
     }
 
     this.#records.push(signed);
+    this.#generations.set(generation, { files: new Map(args.files), reason: args.reason });
     // The sentence this generation is, so the change history can say what moved
     // between it and the one before it. Kept here as well as on a load, because a
     // generation applied in this process is never re-read off the volume.
@@ -266,6 +275,43 @@ export class OrganizationStateService implements OnModuleInit {
     };
     await this.ledger.publish(this.#records);
     return { generation, signed };
+  }
+
+  /**
+   * Name the receipt a generation was emitted as, once it has been.
+   *
+   * Re-signs and re-seals the same slot: the record is the signed half of a
+   * receipt, so a record that names the span is a record whose signature covers
+   * the link. A failure here leaves the generation in force with a record that
+   * names no span — the ledger still carries the span, and the console's "this
+   * change is receipt `<span id>`" is the one thing missing, which is the right
+   * thing to lose if anything has to be lost.
+   */
+  async attachReceipt(generation: number, receiptSpanId: string): Promise<SignedRecord> {
+    const index = this.#records.findIndex((entry) => entry.record.generation === generation);
+    const existing = this.#records[index];
+    const stored = this.#generations.get(generation);
+    if (existing === undefined || stored === undefined) {
+      throw new Error(`generation ${generation} is not one this process appended`);
+    }
+
+    const record = appliedRecordSchema.parse({ ...existing.record, receiptSpanId });
+    const signed = signedRecordSchema.parse({
+      record,
+      signature: await this.keys.sign(jcs(record as unknown as JsonValue)),
+    });
+    await this.#sealed().put(appliedPath(generation), generation, {
+      generation,
+      files: Object.fromEntries([...stored.files].map(([name, bytes]) => [name, bytes.toString('base64')])),
+      signed,
+      slots: [...(this.#slotsByGeneration.get(generation) ?? [])],
+      summaries: { ...this.inForce.summaries },
+      reason: stored.reason,
+    } satisfies StoredGeneration);
+
+    this.#records[index] = signed;
+    await this.ledger.publish(this.#records);
+    return signed;
   }
 
   /**

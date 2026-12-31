@@ -2,6 +2,7 @@ import { BoundaryEngine, type EntityStore, type PolicySet } from '@cohort-agent/
 import { SPAN } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
+import { attributeClassesOf } from '../agent/vocabulary.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
@@ -79,6 +80,20 @@ export class BoundaryService implements OnModuleInit {
    */
   get signerKid(): string {
     return this.engine.policySet.signerKid;
+  }
+
+  /**
+   * The attribute classes the set **in force** declares.
+   *
+   * Read off the engine's entity store rather than off the configuration, which
+   * was read from the mounted set at start-up: the classes slot of the console's
+   * sentence is an attribute of the signed `Cohort::Dataset` entity, so an
+   * officer who narrows it moves this (ADR-010 §5.3). A caller that kept the
+   * start-up value would be checking a proposal, or prompting a model, against a
+   * boundary this node stopped evaluating.
+   */
+  get attributeClasses(): readonly string[] {
+    return attributeClassesOf(this.engine.entityStore.entities as readonly unknown[]);
   }
 
   /**

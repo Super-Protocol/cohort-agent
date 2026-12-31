@@ -3,6 +3,7 @@ import { SPAN } from '@cohort-agent/receipts';
 import type { CohortCriteria, LabRequest } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { identifiersForReferences } from '../psi/cohort-identifiers.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
@@ -85,6 +86,7 @@ export class ClinicAgentService {
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
     @Inject(MODEL) private readonly model: ModelPort,
     @Inject(RECORDS) private readonly records: RecordsPort,
+    @Inject(BoundaryService) private readonly boundary: BoundaryService,
   ) {}
 
   /**
@@ -362,7 +364,12 @@ export class ClinicAgentService {
   }
 
   async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
-    const attributeClasses = this.config.attributeClasses;
+    // The classes the boundary in force declares, not the ones the pack was
+    // mounted with: an officer who narrowed them through the console narrowed
+    // what this organization will answer about, and a prompt listing the wider
+    // set would be asking the model for a class the next Cedar decision refuses
+    // (ADR-010 §5.3).
+    const attributeClasses = this.boundary.attributeClasses;
     let plan = fallbackPlan(criteria);
     let source: 'model' | 'fallback' = 'fallback';
 

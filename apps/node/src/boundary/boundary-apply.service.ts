@@ -165,13 +165,20 @@ export class BoundaryApplyService {
 
   async #apply(args: { request: BoundaryApply; actor: ConsoleActor; token?: string }): Promise<BoundaryApplied> {
     const { request, actor } = args;
-    const compiled = await this.#compile(request.slots, request.summaries, request.basePolicyHash);
+    // Compiled before the compare-and-swap, because the answer to "has this very
+    // request already been applied?" needs the hash it compiles to and nothing
+    // else: the shape is the anchor's, so compilation does not depend on which
+    // generation is in force.
+    const probe = await this.#compile(request.slots, request.summaries, request.basePolicyHash, {
+      compareAndSwap: false,
+    });
 
-    // A retried request, not a second change. The compare-and-swap already
-    // refuses the second *distinct* apply a stolen token could make; this is what
-    // keeps a client that retried a timed-out request from being recorded as two
-    // generations with one `jti` behind them (ADR-010 §6, replay).
-    const duplicate = this.state.alreadyApplied({ tokenJti: actor.jti, policyHash: compiled.set.hash });
+    // A retried request, not a second change. A client whose first attempt timed
+    // out after the generation landed sends the same body with the same token, and
+    // the base it names has moved because that attempt succeeded — so this is
+    // answered with what it did rather than with the 409 a genuinely stale screen
+    // gets (ADR-010 §6, replay).
+    const duplicate = this.state.alreadyApplied({ tokenJti: actor.jti, policyHash: probe.set.hash });
     if (duplicate !== undefined) {
       const { previousHash, receiptSpanId } = duplicate.record;
       if (previousHash === undefined || receiptSpanId === undefined) {
@@ -189,6 +196,9 @@ export class BoundaryApplyService {
         closed: { agreements: 0, sessions: 0 },
       } satisfies BoundaryApplied);
     }
+
+    // Not a retry, so the base has to be the boundary in force.
+    const compiled = await this.#compile(request.slots, request.summaries, request.basePolicyHash);
 
     const signed = await signPolicySet({
       assembled: compiled.assembled,
@@ -208,18 +218,6 @@ export class BoundaryApplyService {
 
     const previousHash = this.state.inForce.set.hash;
     const reasonHash = await sha256OfText(request.reason);
-    const spanId = this.ledger.emit({
-      name: SPAN.boundaryApplied,
-      attributes: {
-        'policy.previous_hash': previousHash,
-        'policy.hash': set.hash,
-        'policy.version': set.manifest.version,
-        'policy.signer_kid': set.signerKid,
-        'change.generation': this.state.inForce.generation + 1,
-        'change.reason_hash': reasonHash,
-        ...attributesOf(actor, this.#idpEvidenceDigest),
-      },
-    });
 
     const { generation } = await this.state.append({
       files: signed.files,
@@ -232,12 +230,28 @@ export class BoundaryApplyService {
         at: new Date().toISOString(),
         actor: changeActorOf(actor, this.#idpEvidenceDigest),
         reasonHash,
-        receiptSpanId: spanId,
       },
       reason: request.reason,
       ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }),
       ...(args.token === undefined ? {} : { token: args.token }),
     });
+
+    // Only now: the generation is on the claim, so this receipt is a receipt of a
+    // set that **is** in force (§2.2). The record is then re-sealed naming the
+    // span, so a reader of the chain can find the very receipt in the ledger.
+    const spanId = this.ledger.emit({
+      name: SPAN.boundaryApplied,
+      attributes: {
+        'policy.previous_hash': previousHash,
+        'policy.hash': set.hash,
+        'policy.version': set.manifest.version,
+        'policy.signer_kid': set.signerKid,
+        'change.generation': generation,
+        'change.reason_hash': reasonHash,
+        ...attributesOf(actor, this.#idpEvidenceDigest),
+      },
+    });
+    await this.state.attachReceipt(generation, spanId);
 
     // Apply closes what was agreed under the old set (§4.2). Before the engine is
     // swapped, so there is no instant in which an agreement admitted under the old
@@ -285,13 +299,21 @@ export class BoundaryApplyService {
     slots: readonly BoundarySlot[],
     summaries: Readonly<Record<string, string>>,
     basePolicyHash: string,
+    options: { compareAndSwap?: boolean } = {},
   ): Promise<CompiledGeneration> {
     if (!this.state.durable) throw new ApplyUnavailable('no-identity-provider');
     const shape = this.state.shape;
     if (shape === undefined) throw new ApplyUnavailable('not-editable');
 
     const inForce = this.state.inForce;
-    if (basePolicyHash !== inForce.set.hash) throw new StaleBoundary(inForce.set.hash);
+    /* The compare-and-swap, which `apply` defers by one step. A retried request
+       carries the base its first attempt did, and that base has moved precisely
+       *because* the first attempt succeeded; refusing it with a 409 would tell a
+       client its change did not happen when it did. So the duplicate is answered
+       first, and this is what every other stale screen meets. */
+    if (options.compareAndSwap !== false && basePolicyHash !== inForce.set.hash) {
+      throw new StaleBoundary(inForce.set.hash);
+    }
 
     const generation = inForce.generation + 1;
     const label = `generation ${generation} of ${this.config.organization}`;

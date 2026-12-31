@@ -271,10 +271,33 @@ describe('a boundary an officer applied', () => {
         await officer({ jti: 'the-apply' }),
       );
 
-      // The compare-and-swap would refuse it anyway — the base has moved — and
-      // that is the 409 a *different* change gets. A retry of the same one is
-      // answered with what it did (ADR-010 §6, replay).
-      expect([200, 409]).toContain(response.status);
+      // Answered with what it did, and not with the 409 a genuinely stale screen
+      // gets: the base this request names has moved precisely because its first
+      // attempt succeeded, and telling a client its change did not happen when it
+      // did is the one wrong answer here (ADR-010 §6, replay).
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        generation: applied.generation,
+        policyHash: applied.policyHash,
+        receiptSpanId: applied.receiptSpanId,
+      });
+      expect(lab.node.get(BoundaryService).policyHash).toBe(applied.policyHash);
+    });
+  });
+
+  describe('a different change against the same stale base', () => {
+    it('is still a 409, because nothing of it has been applied', async () => {
+      const response = await post(
+        '/internal/console/boundary/apply',
+        {
+          ...(await raisedTo('25')),
+          basePolicyHash: generation0Hash,
+          reason: 'a second change from the same stale screen',
+        },
+        await officer({ jti: 'a-second-change' }),
+      );
+
+      expect(response.status).toBe(409);
       expect(lab.node.get(BoundaryService).policyHash).toBe(applied.policyHash);
     });
   });
