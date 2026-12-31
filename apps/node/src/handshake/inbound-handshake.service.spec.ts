@@ -227,6 +227,10 @@ describe('the responder-side handshake', () => {
     expect(recorded?.callerHost).toBe('clinic.conf-apps.superprotocol.dev');
     expect(recorded?.proposal.minSampleSize).toBe(request.context.minSampleSize);
     expect(recorded?.proposal.attributeClasses).toEqual(request.context.attributeClasses);
+    // And the chain the caller presented, which a `LabRequest` on this agreement is held to
+    // (SUP-1401): the message declares the credential its data leg runs under, and the only one
+    // this exchange may run under is this.
+    expect(recorded?.passportChain).toEqual(['a.root.token']);
     // And it is only findable for the caller it was admitted for, on a session the gate issued.
     const hash = hexDigest(decision.exchangeHash);
     expect(admitted.find(hash, 'pharma.conf-apps.superprotocol.dev', 's-1')).toBeNull();

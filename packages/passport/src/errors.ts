@@ -17,7 +17,11 @@ export type PassportStage =
   | 'signature'
   /** Times, audience and the shape of the claims. */
   | 'claims'
-  /** Binding to the holder's key and to the exchange request. */
+  /**
+   * Binding to the holder's key, to the exchange request, and — for a later
+   * message on an admitted session — to the chain the receiver admitted at
+   * prove time.
+   */
   | 'binding'
   /** The narrowing rule between two adjacent links. */
   | 'narrowing'
@@ -43,7 +47,14 @@ export type PassportReason =
   | 'passport.chain-broken'
   | 'passport.scope-widened'
   | 'passport.scope-empty'
-  | 'passport.request-outside-scope';
+  | 'passport.request-outside-scope'
+  /**
+   * A message declared a chain other than the one its receiver admitted for this
+   * caller and session (SUP-1401). Not a verification failure of the chain
+   * itself: the tokens are never read, because the only chain this exchange may
+   * be driven under is the one already verified at prove time.
+   */
+  | 'passport.chain-not-admitted';
 
 export interface PassportRefusal {
   ok: false;

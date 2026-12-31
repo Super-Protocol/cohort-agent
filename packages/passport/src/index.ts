@@ -59,6 +59,7 @@ export {
 } from './spiffe.js';
 export {
   type ChainVerdict,
+  declaredChainRefusal,
   type IssuerKey,
   type IssuerResolution,
   type ResolveIssuer,
