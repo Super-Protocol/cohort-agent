@@ -230,7 +230,8 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    through import.
 8. **The ledger is published.** Organization-level receipts — `policy.loaded`,
    `console.initialised`, `boundary.applied`, `peers.applied`, `settings.applied`, `key.rotated`,
-   `state.restored`, `set.imported` — are filed under the session id `ledger` and served like a session bundle at
+   `state.restored`, `set.imported` — are filed under the session id `ledger` and served like a
+   session bundle at
    `/.well-known/cohort-agent/ledger/` (`manifest.json`, `spans/`, `signatures/`, `identity/`),
    unauthenticated, because "every change is a receipt" is a claim a peer must be able to check.
    They carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
