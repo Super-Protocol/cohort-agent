@@ -1,139 +1,249 @@
-import { Identifier } from '@/components/primitives/Identifier';
 import { operator } from '@/copy/operator';
-import { cn } from '@/lib/cn';
-import { type Identity, may, type AgentSettings as Settings } from '@/lib/operator';
-import { Action, RoleNote } from './Action';
+import {
+  type EditableBy,
+  type EndpointSettings,
+  type Identity,
+  mayChange,
+  type SamplingSettings,
+  type AgentSettings as Settings,
+} from '@/lib/operator';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { Field, ReadOnlyDeployment, type SectionState, SettingsControl, sectionProps } from './SettingsControl';
 import { SessionBanner } from './SignedInAs';
 
 /**
- * The agent's own settings — one card, two owners.
+ * The agent's own settings — one page, two owners.
  *
  * ADR-010 §5.2 splits them and the split is the design: **the endpoint the agent
- * calls is a trust decision** (it has a pinned root and an approved digest, and
- * changing it changes what the node will talk to), so it is an officer's; **what
- * it samples with** is an operator's. A screen that drew them as one block of
- * fields with one Save button would hide the only thing about them worth knowing.
+ * calls is a trust decision** — it is verified over a pinned channel against the
+ * roots the officer pinned and the digests the pack approves, so moving it
+ * changes what the node will talk to — and **what it samples with** is an
+ * operator's. A screen that drew them as one block of fields with one Apply
+ * would hide the only thing about them worth knowing.
  *
- * So they are two sections, each with the control the reader's own role allows
- * and, where it does not, the sentence that says whose it is. An operator sees
- * the endpoint — reading it is their job — and sees no field for it.
+ * So they are two sections, each drawing its control from `editableBy` on the
+ * settings document rather than from a table this screen keeps, with the step-up
+ * an officer section needs and the receipt line every applied change gets
+ * ({@link SettingsControl}). An operator sees the endpoint — reading it is their
+ * job — and sees no field for it.
+ *
+ * ## This component holds no state
+ *
+ * Every control takes its handler as a prop and a handler that is absent is a
+ * frame rather than a control, which is why the stories mount every stage with
+ * none. The conversation with the node is `LiveAgentSettings`.
  *
  * ## The credential
  *
- * Set, or not set. Never its value, at any role, in any state. It lives with the
- * organization's other credentials inside the perimeter and is in no receipt, and
- * a console that could reveal it would make "inside the perimeter" a figure of
- * speech.
+ * Never its value, at any role, in any state — and, since SUP-1405, not even
+ * *whether one is set*: `modelEndpointSettingsSchema` deliberately carries no
+ * field for it, because a settings document is signed and kept and a credential
+ * lives in the pack's unsigned `credentials` sibling (SUP-1296). The design frame
+ * drew a `Set` / `Not set` badge; the node serves nothing behind it, and a badge
+ * with nothing behind it on a screen about honesty is the one thing this surface
+ * may not do. The card says what is true instead.
  */
 export function AgentSettingsPage({
   identity,
   settings,
+  editableBy,
+  editable = true,
+  endpointDraft,
+  samplingDraft,
+  endpointState,
+  samplingState,
+  onEndpointField,
+  onSamplingField,
+  onEndpointReason,
+  onSamplingReason,
+  onApplyEndpoint,
+  onApplySampling,
+  onDiscardEndpoint,
+  onDiscardSampling,
+  onReload,
+  signInHref,
   className,
 }: {
   identity: Identity;
+  /** The settings in force, which is what the fields fall back to. */
   settings: Settings;
+  /** `editableBy` off `GET /internal/console/settings`. The node's own answer. */
+  editableBy: EditableBy;
+  editable?: boolean;
+  /** What is in the fields now. Absent means: what is applied. */
+  endpointDraft?: EndpointSettings;
+  samplingDraft?: SamplingSettings;
+  endpointState?: SectionState;
+  samplingState?: SectionState;
+  onEndpointField?: (field: keyof EndpointSettings, value: string) => void;
+  onSamplingField?: (field: keyof SamplingSettings, value: string) => void;
+  onEndpointReason?: (text: string) => void;
+  onSamplingReason?: (text: string) => void;
+  onApplyEndpoint?: () => void;
+  onApplySampling?: () => void;
+  onDiscardEndpoint?: () => void;
+  onDiscardSampling?: () => void;
+  onReload?: () => void;
+  signInHref?: string;
   className?: string;
 }) {
   const copy = operator.sessions;
-  const officer = may(identity.role, 'model.endpoint');
-  const operatorMay = may(identity.role, 'model.sampling');
+  const endpoint = endpointDraft ?? settings.endpoint;
+  const sampling = samplingDraft ?? settings.sampling;
+  const officerMay = editable && mayChange(identity.role, 'model.endpoint', editableBy);
+  const operatorMay = editable && mayChange(identity.role, 'model.sampling', editableBy);
 
   return (
     <ConsoleMain className={className}>
-      <SessionBanner identity={identity} />
+      <SessionBanner identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} />
       <PageHead title={copy.agentTitle} lede={copy.agentNote} />
 
-      <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.endpoint}>
-        <h2 className="text-xl leading-tight font-semibold">{copy.endpoint}</h2>
-        <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.endpointNote}</p>
+      {editable ? null : <ReadOnlyDeployment />}
 
-        <dl className="mt-5 grid grid-cols-2 gap-5 *:min-w-0">
-          <Field label={copy.endpoint}>
-            <span className="font-mono text-sm break-all">{settings.endpoint}</span>
-          </Field>
-          <Field label={copy.endpointVersion}>
-            <Identifier value={settings.endpointDigest} kind="digest" size="sm" />
-          </Field>
-          <Field label={copy.model}>
-            <span className="font-mono text-sm">{settings.model}</span>
-          </Field>
-          <Field label={copy.apiKey}>
-            <span className="flex flex-wrap items-center gap-2">
-              <span
-                className={cn(
-                  'inline-flex h-6 items-center rounded-full border px-2 text-xs font-semibold',
-                  settings.apiKeySet
-                    ? 'border-border-strong bg-surface-2 text-foreground'
-                    : 'border-dashed border-border-strong bg-surface-2 text-muted-foreground',
-                )}
-              >
-                {settings.apiKeySet ? copy.apiKeySet : copy.apiKeyUnset}
-              </span>
-            </span>
-            <span className="mt-1.5 block max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
-              {copy.apiKeyNote}
-            </span>
-          </Field>
-        </dl>
+      {/* A pack with no model dependency has neither half, and that is a
+          deployment rather than an empty form: every laboratory of the cohort
+          answers from its own records and reasons over nothing. */}
+      {settings.endpoint === undefined && settings.sampling === undefined ? (
+        <section
+          className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6"
+          aria-label={copy.noModel}
+        >
+          <h2 className="text-xl leading-tight font-semibold">{copy.noModel}</h2>
+          <p className="mt-2 max-w-[80ch] text-sm leading-relaxed text-muted-foreground">{copy.noModelNote}</p>
+        </section>
+      ) : null}
 
-        {officer ? (
-          <Action tone="signing" className="mt-5">
-            {copy.saveEndpoint}
-          </Action>
-        ) : (
-          <RoleNote className="mt-5" note={copy.endpointRole} role={identity.role} />
-        )}
-      </section>
+      {endpoint === undefined ? null : (
+        <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.endpoint}>
+          <h2 className="text-xl leading-tight font-semibold">{copy.endpoint}</h2>
+          <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.endpointNote}</p>
 
-      <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.sampling}>
-        <h2 className="text-xl leading-tight font-semibold">{copy.sampling}</h2>
-        <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.samplingNote}</p>
-
-        <div className="mt-5 grid grid-cols-3 gap-5 *:min-w-0">
-          {(
-            [
-              ['temperature', copy.temperature, settings.temperature],
-              ['top-p', copy.topP, settings.topP],
-              ['seed', copy.seed, settings.seed],
-            ] as const
-          ).map(([id, label, value]) => (
-            <div key={id}>
-              <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor={`sampling-${id}`}>
-                {label}
-              </label>
-              <input
-                id={`sampling-${id}`}
-                type="text"
-                inputMode="decimal"
-                defaultValue={value}
-                readOnly={!operatorMay}
-                className={cn(
-                  'mt-2 block h-9 w-full rounded-[0.5625rem] border border-border px-3 font-mono text-sm tabular-nums text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                  operatorMay ? 'bg-surface-2' : 'bg-surface-1 text-muted-foreground',
-                )}
-              />
+          <div className="mt-5 grid grid-cols-2 gap-5 *:min-w-0">
+            <Field
+              id="endpoint-hostname"
+              label={copy.hostname}
+              value={endpoint.hostname}
+              applied={settings.endpoint?.hostname}
+              editable={officerMay}
+              mono
+              {...(onEndpointField === undefined ? {} : { onChange: (value) => onEndpointField('hostname', value) })}
+            />
+            <Field
+              id="endpoint-model"
+              label={copy.model}
+              value={endpoint.model}
+              applied={settings.endpoint?.model}
+              editable={officerMay}
+              mono
+              {...(onEndpointField === undefined ? {} : { onChange: (value) => onEndpointField('model', value) })}
+            />
+            <Field
+              id="endpoint-cloud"
+              label={copy.cloud}
+              value={endpoint.cloud}
+              applied={settings.endpoint?.cloud}
+              editable={officerMay}
+              note={copy.cloudNote}
+              mono
+              {...(onEndpointField === undefined ? {} : { onChange: (value) => onEndpointField('cloud', value) })}
+            />
+            <Field
+              id="endpoint-cloud-build"
+              label={copy.cloudBuild}
+              value={endpoint.cloudBuild}
+              applied={settings.endpoint?.cloudBuild}
+              editable={officerMay}
+              mono
+              {...(onEndpointField === undefined ? {} : { onChange: (value) => onEndpointField('cloudBuild', value) })}
+            />
+            <Field
+              id="endpoint-base-path"
+              label={copy.basePath}
+              value={endpoint.basePath}
+              applied={settings.endpoint?.basePath}
+              editable={officerMay}
+              note={copy.basePathNote}
+              mono
+              {...(onEndpointField === undefined ? {} : { onChange: (value) => onEndpointField('basePath', value) })}
+            />
+            <div className="min-w-0">
+              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.apiKey}</p>
+              <p className="mt-1.5 max-w-[60ch] text-sm leading-relaxed text-muted-foreground">{copy.apiKeyNote}</p>
             </div>
-          ))}
-        </div>
+          </div>
 
-        {operatorMay ? (
-          <Action tone="signing" className="mt-5">
-            {copy.saveSampling}
-          </Action>
-        ) : (
-          <RoleNote className="mt-5" note={copy.samplingRole} role={identity.role} />
-        )}
-      </section>
+          <SettingsControl
+            className="mt-5"
+            identity={identity}
+            section="model.endpoint"
+            editableBy={editableBy}
+            editable={editable}
+            changed={changedEndpoint(settings.endpoint, endpoint)}
+            applyLabel={copy.saveEndpoint}
+            {...sectionProps(endpointState)}
+            {...(onEndpointReason === undefined ? {} : { onReason: onEndpointReason })}
+            {...(onApplyEndpoint === undefined ? {} : { onApply: onApplyEndpoint })}
+            {...(onDiscardEndpoint === undefined ? {} : { onDiscard: onDiscardEndpoint })}
+            {...(onReload === undefined ? {} : { onReload })}
+            {...(signInHref === undefined ? {} : { signInHref })}
+          />
+        </section>
+      )}
+
+      {sampling === undefined ? null : (
+        <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.sampling}>
+          <h2 className="text-xl leading-tight font-semibold">{copy.sampling}</h2>
+          <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.samplingNote}</p>
+
+          <div className="mt-5 grid grid-cols-4 gap-5 *:min-w-0">
+            {(
+              [
+                ['temperature', copy.temperature],
+                ['topP', copy.topP],
+                ['seed', copy.seed],
+                ['maxOutputTokens', copy.maxOutputTokens],
+              ] as const
+            ).map(([field, label]) => (
+              <Field
+                key={field}
+                id={`sampling-${field}`}
+                label={label}
+                value={sampling[field]}
+                applied={settings.sampling?.[field]}
+                editable={operatorMay}
+                numeric
+                {...(onSamplingField === undefined ? {} : { onChange: (value) => onSamplingField(field, value) })}
+              />
+            ))}
+          </div>
+
+          <SettingsControl
+            className="mt-5"
+            identity={identity}
+            section="model.sampling"
+            editableBy={editableBy}
+            editable={editable}
+            changed={changedSampling(settings.sampling, sampling)}
+            applyLabel={copy.saveSampling}
+            {...sectionProps(samplingState)}
+            {...(onSamplingReason === undefined ? {} : { onReason: onSamplingReason })}
+            {...(onApplySampling === undefined ? {} : { onApply: onApplySampling })}
+            {...(onDiscardSampling === undefined ? {} : { onDiscard: onDiscardSampling })}
+            {...(onReload === undefined ? {} : { onReload })}
+            {...(signInHref === undefined ? {} : { signInHref })}
+          />
+        </section>
+      )}
     </ConsoleMain>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{label}</dt>
-      <dd className="mt-1.5 min-w-0 text-sm">{children}</dd>
-    </div>
-  );
+function changedEndpoint(applied: EndpointSettings | undefined, draft: EndpointSettings): boolean {
+  if (applied === undefined) return false;
+  return (Object.keys(applied) as (keyof EndpointSettings)[]).some((field) => applied[field] !== draft[field]);
+}
+
+function changedSampling(applied: SamplingSettings | undefined, draft: SamplingSettings): boolean {
+  if (applied === undefined) return false;
+  return (Object.keys(applied) as (keyof SamplingSettings)[]).some((field) => applied[field] !== draft[field]);
 }

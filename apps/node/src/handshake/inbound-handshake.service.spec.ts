@@ -19,6 +19,7 @@ import type { PassportCheck, PassportService } from '../passport/passport.servic
 import { SessionProjection } from '../session/session-projection.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import { ADMITTED_EXCHANGE_TTL_MS, AdmittedExchangeStore } from './admitted-exchange.store.js';
 import { InboundHandshakeService } from './inbound-handshake.service.js';
 
@@ -156,6 +157,7 @@ describe('the responder-side handshake', () => {
   let bundle: RecordingBundle;
   let admitted: AdmittedExchangeStore;
   let projection: SessionProjection;
+  let recorders: RecordingRecorders;
   /** The engine port itself, so a case can say the engine never ran. */
   let evaluate: MockInstance<BoundaryEngine['evaluate']>;
   /** What the passport check answers. The chain itself is `@cohort-agent/passport`'s suite. */
@@ -177,13 +179,12 @@ describe('the responder-side handshake', () => {
     admitted = new AdmittedExchangeStore();
     bundle = new RecordingBundle();
     projection = new SessionProjection();
+    recorders = new RecordingRecorders(receipts, bundle.asService, projection);
     service = new InboundHandshakeService(
-      receipts,
+      recorders.asRecorders,
       { engine } as unknown as BoundaryService,
       passports,
       admitted,
-      bundle.asService,
-      projection,
     );
   });
 
@@ -227,6 +228,10 @@ describe('the responder-side handshake', () => {
     expect(recorded?.callerHost).toBe('clinic.conf-apps.superprotocol.dev');
     expect(recorded?.proposal.minSampleSize).toBe(request.context.minSampleSize);
     expect(recorded?.proposal.attributeClasses).toEqual(request.context.attributeClasses);
+    // And the chain the caller presented, which a `LabRequest` on this agreement is held to
+    // (SUP-1401): the message declares the credential its data leg runs under, and the only one
+    // this exchange may run under is this.
+    expect(recorded?.passportChain).toEqual(['a.root.token']);
     // And it is only findable for the caller it was admitted for, on a session the gate issued.
     const hash = hexDigest(decision.exchangeHash);
     expect(admitted.find(hash, 'pharma.conf-apps.superprotocol.dev', 's-1')).toBeNull();

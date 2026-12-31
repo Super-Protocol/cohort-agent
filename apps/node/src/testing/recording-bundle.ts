@@ -1,4 +1,5 @@
 import type { SessionBundleService } from '../receipts/session-bundle.service.js';
+import type { SessionRecorders } from '../receipts/session-recorders.service.js';
 
 /** One call the session bundle was asked to file, for a suite to assert on. */
 export interface RecordedArtifact {
@@ -13,7 +14,9 @@ export interface RecordedArtifact {
     | 'model-endpoint'
     | 'exchange'
     | 'proof'
-    | 'passports';
+    | 'passports'
+    | 'provenance'
+    | 'settings';
   /** The peer, the organization or the exchange the call was about, where there is one. */
   subject?: string;
 }
@@ -73,9 +76,29 @@ export class RecordingBundle {
     this.artifacts.push({ kind: 'passports', subject: String(chain.length) });
   }
 
+  async recordProvenance(records: readonly { record: { generation: number } }[] = []): Promise<void> {
+    this.artifacts.push({ kind: 'provenance', subject: String(records.length) });
+  }
+
+  async recordSettings(settings: { generation: number }): Promise<void> {
+    this.artifacts.push({ kind: 'settings', subject: String(settings.generation) });
+  }
+
   /** `SessionBundleService` carries private fields, so the cast is the only way to pass this. */
   get asService(): SessionBundleService {
     return this as unknown as SessionBundleService;
+  }
+
+  /**
+   * The same object where a service takes the **registry** instead of one bundle.
+   *
+   * The node-level document methods have the same names on both — deliberately,
+   * so that `BoundaryService` still reads "the set in force is archived" — so one
+   * stand-in serves both seams and a suite asserts on the same `artifacts` list
+   * whichever a service was given.
+   */
+  get asRecorders(): SessionRecorders {
+    return this as unknown as SessionRecorders;
   }
 
   kinds(kind: RecordedArtifact['kind']): RecordedArtifact[] {

@@ -102,12 +102,28 @@ export interface Peer {
   readonly sessions: SessionStore;
   readonly passports: PassportService;
   readonly passportStore: PassportStore;
+  /**
+   * The generation in force, and the engine that holds it.
+   *
+   * Exposed because a suite that opens the window ADR-010 §2.2 leaves between a
+   * decision and what states it has to hook the evaluation itself, and the engine
+   * is the only object that is the set a decision was taken under (SUP-1408).
+   */
+  readonly boundary: BoundaryService;
   /** This workload's SVID — what a passport addressed to it carries as `aud`. */
   readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
   readonly nodeRequests: string[];
   /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
   readonly receiptsDirectory: string;
+  /**
+   * The bootstrap session id of this node — `COHORT_SESSION_ID`.
+   *
+   * Exposed because since ADR-010 §5.1 it is one store among several: a suite that
+   * asserts "this span is in the session's store and not in the deployment's own"
+   * needs to name both.
+   */
+  readonly sessionId: string;
   /** This node's part of the session bundle: what `verify` is run over (SUP-1250). */
   readonly bundle: SessionBundleService;
   /**
@@ -384,9 +400,11 @@ export class Cohort {
         sessions: gate.get(SessionStore),
         passports: node.get(PassportService),
         passportStore: node.get(PassportStore),
+        boundary: node.get(BoundaryService),
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
         receiptsDirectory,
+        sessionId: options.sessionId ?? `s-${organization}`,
         bundle: node.get(SessionBundleService),
         packDocument,
         records,

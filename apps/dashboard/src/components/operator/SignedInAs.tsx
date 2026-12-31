@@ -173,11 +173,13 @@ export function SessionBanner({
  */
 export function StepUpNote({ identity, href, className }: { identity: Identity; href?: string; className?: string }) {
   const copy = operator.session;
+  /* A `div` and not a `section`: a `section` with an accessible name is a
+     `region` landmark, and the settings screens put one of these under every
+     officer section — two on the organization screen, which axe fails as
+     `landmark-unique` and a screen-reader user meets as two identically named
+     regions. The heading inside is what makes it navigable (SUP-1405). */
   return (
-    <section
-      aria-label={copy.stepUpTitle}
-      className={cn('rounded-xl border border-primary-border bg-surface-1 p-5', className)}
-    >
+    <div className={cn('rounded-xl border border-primary-border bg-surface-1 p-5', className)}>
       <h3 className="text-base font-semibold">{copy.stepUpTitle}</h3>
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
         {fill(copy.stepUpNote, {
@@ -193,6 +195,6 @@ export function StepUpNote({ identity, href, className }: { identity: Identity; 
           {copy.stepUpAction}
         </ActionLink>
       )}
-    </section>
+    </div>
   );
 }

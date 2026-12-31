@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import type { AdmittedSession, BudgetState, DraftCohortResult, EgressSendResult } from '@cohort-agent/egress';
+import { declaredChainRefusal, type PassportRefusal, refusedAttributes } from '@cohort-agent/passport';
 import {
   createPsiClient,
   createPsiServer,
@@ -16,7 +17,7 @@ import { admittedSessionOf } from '../egress/admitted-session.js';
 
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { IdentifierSetProvider } from './identifier-set.provider.js';
 import { dataEnvelope, payloadOf, psiRoundMessage, readPsiRound } from './psi-round.js';
 import { PsiRunGate } from './psi-run.gate.js';
@@ -56,7 +57,7 @@ export class PsiSessionService implements OnModuleDestroy {
   readonly #preparing = new Set<string>();
 
   constructor(
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(EgressService) private readonly egress: EgressService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(IdentifierSetProvider) private readonly identifiers: IdentifierSetProvider,
@@ -75,6 +76,13 @@ export class PsiSessionService implements OnModuleDestroy {
    * hash, and the scope comes out of the proposal this node's own Cedar engine permitted. A
    * cohort handle and an exchange hash are both in the published session bundle, so neither is a
    * capability (SUP-1248's store, written for the same reason).
+   *
+   * The message's own `passportChain` is then held to that agreement rather than passed through.
+   * It declares the credential the data leg runs under, and a declared binding nothing compares is
+   * a fail-open on the message's integrity even where authorization is untouched: before SUP-1401
+   * a `LabRequest` carrying another laboratory's passport reached a laboratory whose caller,
+   * exchange and session were all legitimately its own, and the one wrong field was the one
+   * nobody read (SUP-1399 is how that message came to be built).
    */
   async answerLabRequest(args: LabRequestArgs): Promise<PsiSessionFacts> {
     const request = args.labRequest;
@@ -82,6 +90,15 @@ export class PsiSessionService implements OnModuleDestroy {
     if (admitted === null) {
       throw new PsiSessionError(BINDING_REFUSAL, 'no admitted exchange matches this lab request');
     }
+
+    // The credential before the scope, the order the handshake itself checks them in: until the
+    // chain is the one this node admitted, what the message says about its scope is a claim the
+    // caller made about itself (`InboundHandshakeService`, ADR-005 item 4).
+    const unadmitted = declaredChainRefusal(request.passportChain, admitted.passportChain);
+    if (unadmitted !== undefined) {
+      this.#refuseChain(unadmitted, admitted);
+    }
+
     if (!admitted.proposal.attributeClasses.includes(request.attributeClass)) {
       this.#logger.warn(`a lab request named an attribute class outside the admitted scope`);
       throw new PsiSessionError(BINDING_REFUSAL, 'the attribute class is outside the admitted scope');
@@ -92,7 +109,7 @@ export class PsiSessionService implements OnModuleDestroy {
       // A role statement, not a refusal of the caller: this organization holds notes rather than
       // identifiers, so there is nothing here to intersect. Said plainly, because a Clinic that
       // received a lab request is a misconfigured pack and not an attack.
-      throw new PsiSessionError('this organization holds no identifier set to intersect');
+      throw new NoIdentifierSetError();
     }
 
     const session = admittedSessionOf({
@@ -104,6 +121,11 @@ export class PsiSessionService implements OnModuleDestroy {
       peerSpiffeId: admitted.callerSpiffeId,
       cohortHandle: request.cohortHandle,
       policyHash: admitted.decision.policyHash ?? '',
+      // The chain this node admitted, never the one the message declared — the two are equal by
+      // the refusal above, and taking it from the agreement is what keeps that true. It puts the
+      // responder's half of the leg on the same footing as the requester's: both sides' egress
+      // gateways now hold a session whose chain came from their own handshake (`request-basis`).
+      passportChain: admitted.passportChain,
     });
 
     // The responder's own boundary decides the run before its half stands up, because standing it
@@ -229,7 +251,14 @@ export class PsiSessionService implements OnModuleDestroy {
     } catch (cause) {
       // The step failed, so the receipt says so; a refusal would be a normal outcome and this is
       // not one (ADR-006).
-      this.#receipt({ facts, inputSize, resultHash: '', side: 'server', status: 'error' });
+      this.#receipt({
+        facts,
+        exchangeHash: prepared.session.exchangeHash,
+        inputSize,
+        resultHash: '',
+        side: 'server',
+        status: 'error',
+      });
       throw cause;
     } finally {
       // One request per session, so the key is spent either way — the library marks the party
@@ -240,6 +269,7 @@ export class PsiSessionService implements OnModuleDestroy {
 
     this.#receipt({
       facts,
+      exchangeHash: prepared.session.exchangeHash,
       inputSize,
       // The responder learns no cardinality in this mode, so it has no result to hash. The
       // attribute is present and empty rather than absent: a reader of the bundle is told that
@@ -249,6 +279,7 @@ export class PsiSessionService implements OnModuleDestroy {
     });
 
     const sent = await this.egress.answerCaller({
+      receipts: this.recorders.forExchange(prepared.session.exchangeHash).receipts,
       request: {
         schema: 'PsiRound',
         envelope: dataEnvelope(
@@ -289,6 +320,7 @@ export class PsiSessionService implements OnModuleDestroy {
     try {
       const sent = await this.egress.sendToPeer({
         hostname: args.hostname,
+        receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
         request: {
           schema: 'PsiRound',
           envelope: dataEnvelope(
@@ -328,6 +360,7 @@ export class PsiSessionService implements OnModuleDestroy {
       });
       const receiptSpanId = this.#receipt({
         facts: party.facts,
+        exchangeHash: args.session.exchangeHash,
         inputSize: party.inputSize,
         resultHash,
         side: 'client',
@@ -368,6 +401,7 @@ export class PsiSessionService implements OnModuleDestroy {
     const vocabulary = { criterionIds: args.criterionIds ?? [] };
     return args.hostname === undefined
       ? await this.egress.answerCaller({
+          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
@@ -378,6 +412,7 @@ export class PsiSessionService implements OnModuleDestroy {
         })
       : await this.egress.sendToPeer({
           hostname: args.hostname,
+          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
@@ -388,6 +423,43 @@ export class PsiSessionService implements OnModuleDestroy {
         });
   }
 
+  /**
+   * A `LabRequest` whose declared chain is not the chain this node admitted: a receipt, then a
+   * refusal. Never returns.
+   *
+   * A `passport.verify` span and not a binding refusal's silence, because this is the one outcome
+   * SUP-1401 exists to make visible: the chain was declared, it was read, and it was not accepted
+   * — which is exactly what `refusedAttributes` writes, down to `narrowing.ok: false`. A reader of
+   * the bundle finds it where every other refused chain of this node is, keyed by the same
+   * exchange hash as the `handshake.outcome` that admitted the agreement, so the two sit together.
+   *
+   * It also gets its own text rather than {@link BINDING_REFUSAL}. That constant is one sentence
+   * for four facts because four texts would let an admitted peer probe which cohorts are prepared
+   * here; this fact is not of that kind. The caller, the gate session and the exchange all matched
+   * — so the refusal names no session the caller does not already hold — and the chain in question
+   * is the caller's own credential, presented by it at prove time. The log and the suites get the
+   * distinction; what crosses the boundary is `InternalController`'s enum either way.
+   */
+  #refuseChain(refusal: PassportRefusal, admitted: { exchangeHash: string; callerHost: string }): never {
+    this.#logger.warn(`a LabRequest declared an unadmitted passport chain: ${refusal.detail}`);
+    // Filed where this exchange files: a refused chain belongs to the session the
+    // agreement it was presented against belongs to (ADR-010 §5.1), which is the
+    // same store the `handshake.outcome` that admitted it is in.
+    this.recorders.forExchange(admitted.exchangeHash).receipts.emit({
+      name: SPAN.passportVerify,
+      attributes: {
+        ...refusedAttributes(refusal, admitted.exchangeHash),
+        // Whose refusal it is. The handshake's own refusals are paired with a `handshake.outcome`
+        // that names the peer; this one answers a message and has no such pair, so it carries the
+        // caller itself or a reader cannot attribute it.
+        'peer.hostname': admitted.callerHost,
+      },
+      // A refused message is a normal outcome, not a step that failed (ADR-006).
+      status: 'ok',
+    });
+    throw new PsiSessionError(CHAIN_REFUSAL, refusal.detail);
+  }
+
   /** One text out, the distinction in the log and on the error. Never returns. */
   #refuseBinding(detail: string): never {
     this.#logger.warn(`a PsiRound was refused: ${detail}`);
@@ -396,12 +468,16 @@ export class PsiSessionService implements OnModuleDestroy {
 
   #receipt(args: {
     facts: PsiSessionFacts;
+    /** The exchange this run was agreed under: which session it files under (§5.1). */
+    exchangeHash: string;
     inputSize: number;
     resultHash: string;
     side: 'client' | 'server';
     status?: 'ok' | 'error';
   }): string {
-    return this.receipts.emit({
+    // The run belongs to the exchange it was agreed under, so its receipt is filed
+    // where that exchange's handshake was (ADR-010 §5.1).
+    return this.recorders.forExchange(args.exchangeHash).receipts.emit({
       name: SPAN.psiRun,
       ...(args.status === undefined ? {} : { status: args.status }),
       attributes: {
@@ -463,14 +539,40 @@ export class PsiSessionError extends Error {
 /**
  * The boundary declined the run itself, as opposed to refusing the message that asked for it.
  *
- * Its own class because the two travel differently: a binding refusal says only that this node has
- * no matching session, while a DECLINED is a policy decision the asking organization is entitled to
- * hear (`InternalController` answers it as `not-admitted`, architecture 2.5).
+ * Its own class because the gate's reason is worth keeping apart from a binding refusal's one
+ * sentence in the log and in the suites: a binding refusal says only that this node has no
+ * matching session, while a DECLINED is a policy decision this organization's own engine reached
+ * (architecture 2.5). What crosses the boundary is the same `not-admitted` either way — nothing a
+ * caller may be told distinguishes "no agreement of mine covers this" from "mine declined it".
  */
 export class PsiRunDeclinedError extends PsiSessionError {
   constructor(reason: string) {
     super(reason);
     this.name = 'PsiRunDeclinedError';
+  }
+}
+
+/**
+ * This organization holds notes rather than identifiers, so there is nothing here to intersect
+ * (SUP-1409).
+ *
+ * Its own class for the same reason {@link PsiRunDeclinedError} is: what crosses the boundary is
+ * an enum, and this is the one refusal of a `LabRequest` that is a statement about **this
+ * organization's role** rather than a fact about the message. Every other refusal on that path is
+ * a binding failure — no agreement matches, the declared chain is not the admitted one, the
+ * attribute class is outside the admitted scope — and those are what `not-admitted` is one answer
+ * for. Before this class existed the `instanceof` ladder in `InternalController` had the split
+ * the other way round and answered all of them `not-accepted-by-this-role`, telling a caller this
+ * node is the wrong kind of organization when the truth was that its message matched nothing.
+ *
+ * A Clinic that received a lab request is a misconfigured pack rather than an attack, which is
+ * why the role may be said at all: it is reached only after the binding checks have passed, so
+ * the caller already holds the agreement the answer is about.
+ */
+export class NoIdentifierSetError extends PsiSessionError {
+  constructor() {
+    super('this organization holds no identifier set to intersect');
+    this.name = 'NoIdentifierSetError';
   }
 }
 
@@ -498,6 +600,15 @@ function requireAdmittedRun(session: AdmittedSession): void {
  * already public. The caller gets one sentence; the log gets which of the four it was.
  */
 const BINDING_REFUSAL = 'no PSI session of this node matches this round';
+
+/**
+ * The answer to a `LabRequest` that declared a chain this node did not admit (SUP-1401).
+ *
+ * Its own sentence, for the reason `#refuseChain` gives: the caller, the gate session and the
+ * exchange all matched, so naming the field that did not tells the caller nothing about this node
+ * that it did not itself send.
+ */
+const CHAIN_REFUSAL = 'the passport chain is not the chain this node admitted for this exchange';
 
 interface PreparedResponder {
   readonly party: PsiServerParty;

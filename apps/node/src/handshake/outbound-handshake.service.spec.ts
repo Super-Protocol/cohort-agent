@@ -7,8 +7,10 @@ import type { BoundaryService } from '../boundary/boundary.service.js';
 import type { NodeConfig } from '../config/node-config.js';
 import type { NodeIdentityService } from '../identity/node-identity.service.js';
 import type { PassportPlan, PassportService } from '../passport/passport.service.js';
+import { SessionProjection } from '../session/session-projection.service.js';
 import { RecordingBundle } from '../testing/recording-bundle.js';
 import { RecordingReceipts } from '../testing/recording-receipts.js';
+import { RecordingRecorders } from '../testing/recording-recorders.js';
 import { OutboundHandshakeService } from './outbound-handshake.service.js';
 
 const hostnameOf = (organization: string): string => `${organization}.conf-apps.superprotocol.dev`;
@@ -70,9 +72,13 @@ interface Proven {
 describe('the requester-side handshake, over a pass of three laboratories', () => {
   let service: OutboundHandshakeService;
   let proven: Proven[];
+  /** Every hello this service sent, which is where the session id travels. */
+  let helloes: Record<string, unknown>[];
+  let recorders: RecordingRecorders;
 
   beforeEach(() => {
     proven = [];
+    helloes = [];
 
     const answer = (payload: unknown) => ({ ok: true, status: 200, json: async () => payload }) as unknown as Response;
 
@@ -81,6 +87,7 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
       fetch: async (url: URL, init: { body: string }) => {
         const body = JSON.parse(init.body) as Record<string, unknown>;
         if (url.pathname === '/a2a/handshake/hello') {
+          helloes.push(body);
           return answer({
             outcome: 'CHALLENGED',
             challenge: { nonce: 'n'.repeat(32), calleeHost: hostname, expiresAt: '2026-12-31T12:15:00.000Z' },
@@ -104,6 +111,10 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
       organization: 'clinic',
       hostname: CLINIC,
       instance: 'i-01',
+      /* `COHORT_SESSION_ID`: the bootstrap session of this deployment, which the
+         hello never announces (ADR-010 §5.1). The cases at the bottom of this
+         file are about exactly that filter. */
+      sessionId: 's-clinic',
       officer: { kid: 'officer-key-1' },
       // The peers of the trust in force, which is where every reader goes since
       // ADR-010 §4.4 put an applied generation behind that question.
@@ -139,15 +150,13 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
       present: async (args: { audience: string }) => ({ chain: [`passport.for.${args.audience}`], claims: {} }),
     } as unknown as PassportService;
 
-    service = new OutboundHandshakeService(
-      config,
+    recorders = new RecordingRecorders(
       new RecordingReceipts(),
-      verifier,
-      boundary,
-      identity,
-      passports,
       new RecordingBundle().asService,
+      new SessionProjection(),
+      's-clinic',
     );
+    service = new OutboundHandshakeService(config, verifier, boundary, identity, passports, recorders.asRecorders);
   });
 
   /** The pass the driver makes: the same proposal to every laboratory the pack names, in order. */
@@ -232,5 +241,55 @@ describe('the requester-side handshake, over a pass of three laboratories', () =
     const hostname = hostnameOf('lab-a');
     expect(service.presentedChain(hex, hostname)).toEqual(service.presentedChain(hash, hostname));
     expect(service.presentedChain(hex, hostname)).toBeDefined();
+  });
+
+  /**
+   * The session a leg announces, and the store its exchange is filed in
+   * (ADR-010 §5.1).
+   *
+   * These two cases are the contract the driver's **mid-arc** legs rest on. The
+   * Clinic delegating to a laboratory, and the result travelling back to the
+   * sponsor, each pass `forExchange(inbound).sessionId` unconditionally — the
+   * session they are answering, whatever it is — and it is this service that
+   * decides what reaches the wire: a session this node is running is announced, and
+   * the bootstrap session is not, because `COHORT_SESSION_ID` is a chart value like
+   * `s-clinic` rather than an id a responder would file under. Deciding it here
+   * rather than at each leg is what keeps the two legs one line each.
+   */
+  describe('the session a leg announces', () => {
+    it('is the one it is running, and the exchange is filed under it', async () => {
+      const session = `s-${'01JQ4Z8KPV'.padEnd(26, 'Z')}`;
+
+      const decision = await service.initiate({
+        peerOrganization: 'lab-a',
+        datasetId: 'clinic-records',
+        proposal: PROPOSAL,
+        requesterSessionId: session,
+      });
+
+      expect(decision.outcome).toBe('ADMITTED');
+      expect(helloes.at(0)).toMatchObject({ requesterSessionId: session });
+      // And the interior of this arc files where the handshake did: the criteria
+      // that follow resolve the store by this hash.
+      expect(recorders.bound.get(decision.exchangeHash)).toBe(session);
+      expect(recorders.opened).toEqual([session]);
+    });
+
+    it("is nothing at all when it is the deployment's own bootstrap session", async () => {
+      const decision = await service.initiate({
+        peerOrganization: 'lab-a',
+        datasetId: 'clinic-records',
+        proposal: PROPOSAL,
+        // What `forExchange` answers for an arc nobody named a session for — every
+        // `0.1.8` caller and the bootstrap act.
+        requesterSessionId: 's-clinic',
+      });
+
+      expect(decision.outcome).toBe('ADMITTED');
+      expect(helloes.at(0)).not.toHaveProperty('requesterSessionId');
+      // No store was opened for it either: the bootstrap session is the one the
+      // module already built.
+      expect(recorders.opened).toEqual(['s-clinic']);
+    });
   });
 });

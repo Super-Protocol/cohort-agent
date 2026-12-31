@@ -6,7 +6,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { identifiersForReferences } from '../psi/cohort-identifiers.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
+import type { NodeReceipts } from '../receipts/receipts.port.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { assembleCohort, countBand } from './cohort.js';
 import {
   type CohortAssessment,
@@ -83,7 +84,7 @@ export class ClinicAgentService {
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(MODEL) private readonly model: ModelPort,
     @Inject(RECORDS) private readonly records: RecordsPort,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
@@ -106,12 +107,17 @@ export class ClinicAgentService {
   }
 
   async assess(criteria: CohortCriteria): Promise<CohortAssessment> {
+    /* The store every receipt of this run is filed in, resolved once from the
+       exchange this run is about (ADR-010 §5.1). A field would be the last
+       caller's: one Clinic assesses for two sponsors, and a node that answered
+       both would file one run's notes under the other's session. */
+    const receipts = this.recorders.forExchange(criteria.exchangeHash).receipts;
     const datasetId = this.config.boundary.datasetId;
     if (datasetId === null) {
       throw new Error('this organization holds no dataset; there is nothing for a local agent to read');
     }
 
-    const plan = await this.#plan(criteria);
+    const plan = await this.#plan(criteria, receipts);
 
     // 1. Probe for every requested attribute class, over the whole corpus. A class
     //    with no hit anywhere is one this dataset does not record — and that is a
@@ -125,7 +131,7 @@ export class ClinicAgentService {
     // it through to the decision rather than reading a short list as the whole corpus.
     let truncated = false;
     for (const [attributeClass, terms] of Object.entries(plan.probeTerms)) {
-      const result = await this.#tool('list_cohort_candidates', { terms, limit: TOOL_LIMIT }, () =>
+      const result = await this.#tool(receipts, 'list_cohort_candidates', { terms, limit: TOOL_LIMIT }, () =>
         this.records.listCohortCandidates(terms, TOOL_LIMIT),
       );
       probeMatches.set(
@@ -163,8 +169,11 @@ export class ClinicAgentService {
             [...Object.values(plan.narrowingTerms), ...Object.values(fallbackPlan(criteria).narrowingTerms)].flat(),
           ),
         ];
-    const candidates = await this.#tool('list_cohort_candidates', { terms: narrowingTerms, limit: TOOL_LIMIT }, () =>
-      this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
+    const candidates = await this.#tool(
+      receipts,
+      'list_cohort_candidates',
+      { terms: narrowingTerms, limit: TOOL_LIMIT },
+      () => this.records.listCohortCandidates(narrowingTerms, TOOL_LIMIT),
     );
     this.#logger.log(
       wholeCorpus
@@ -176,7 +185,7 @@ export class ClinicAgentService {
 
     const notes: { noteId: string; text: string }[] = [];
     for (const candidate of candidates.candidates) {
-      const note = await this.#tool('read_note', { noteId: candidate.noteId }, () =>
+      const note = await this.#tool(receipts, 'read_note', { noteId: candidate.noteId }, () =>
         this.records.readNote(candidate.noteId),
       );
       if (note.found && note.text !== undefined) notes.push({ noteId: candidate.noteId, text: note.text });
@@ -187,7 +196,7 @@ export class ClinicAgentService {
     const findings: NoteFinding[] = [];
     let refused = 0;
     for (const batch of chunk(notes, EXTRACTION_BATCH)) {
-      const extracted = await this.#extract(batch, criterionIds, criteria.attributeClasses);
+      const extracted = await this.#extract(batch, criterionIds, criteria.attributeClasses, receipts);
       findings.push(...extracted.findings);
       refused += extracted.refused;
     }
@@ -209,7 +218,7 @@ export class ClinicAgentService {
     }
 
     const { kMin } = this.config.boundary.passportScope;
-    const conclusionSpanId = this.receipts.emit({
+    const conclusionSpanId = receipts.emit({
       name: SPAN.agentConclusion,
       attributes: {
         'agent.dataset_id': datasetId,
@@ -291,7 +300,7 @@ export class ClinicAgentService {
    * said (ADR-006 decision 4, architecture 5.3). The waived signer binding is
    * recorded here as what was observed, so `verify` can print it.
    */
-  async #complete(request: { system: string; user: string }): Promise<string> {
+  async #complete(request: { system: string; user: string }, receipts: NodeReceipts): Promise<string> {
     const facts = await this.model.endpoint();
     const endpoint = {
       'model.endpoint_host': facts.host,
@@ -308,7 +317,7 @@ export class ClinicAgentService {
       // prompt nobody sent look the same (ADR-010 §8.3). The span carries the prompt
       // hash and no completion hash, because there was no completion.
       if (!(cause instanceof ModelBlockedError)) throw cause;
-      this.receipts.emit({
+      receipts.emit({
         name: SPAN.agentModelCall,
         attributes: {
           ...endpoint,
@@ -318,7 +327,7 @@ export class ClinicAgentService {
       });
       throw cause;
     }
-    this.receipts.emit({
+    receipts.emit({
       name: SPAN.agentModelCall,
       attributes: {
         ...endpoint,
@@ -340,19 +349,28 @@ export class ClinicAgentService {
    * retry, with the identical request so the prompt hash is the same, and both calls recorded —
    * the bundle should show that the endpoint was asked twice, not hide it.
    */
-  async #completeOnce(request: { system: string; user: string }, what: string): Promise<string> {
+  async #completeOnce(
+    request: { system: string; user: string },
+    what: string,
+    receipts: NodeReceipts,
+  ): Promise<string> {
     try {
-      return await this.#complete(request);
+      return await this.#complete(request, receipts);
     } catch (cause) {
       if (!(cause instanceof ModelUnavailableError)) throw cause;
       this.#logger.warn(`${what} could not be asked for (${messageOf(cause)}); asking once more`);
-      return await this.#complete(request);
+      return await this.#complete(request, receipts);
     }
   }
 
-  async #tool<T>(tool: string, args: Record<string, unknown>, call: () => Promise<T>): Promise<T> {
+  async #tool<T>(
+    receipts: NodeReceipts,
+    tool: string,
+    args: Record<string, unknown>,
+    call: () => Promise<T>,
+  ): Promise<T> {
     const result = await call();
-    this.receipts.emit({
+    receipts.emit({
       name: SPAN.agentToolCall,
       attributes: {
         'agent.tool': tool,
@@ -363,7 +381,7 @@ export class ClinicAgentService {
     return result;
   }
 
-  async #plan(criteria: CohortCriteria): Promise<CohortPlan> {
+  async #plan(criteria: CohortCriteria, receipts: NodeReceipts): Promise<CohortPlan> {
     // The classes the boundary in force declares, not the ones the pack was
     // mounted with: an officer who narrowed them through the console narrowed
     // what this organization will answer about, and a prompt listing the wider
@@ -377,6 +395,7 @@ export class ClinicAgentService {
       const completion = await this.#completeOnce(
         { system: PLANNING_SYSTEM_PROMPT, user: planningUserPrompt(criteria, attributeClasses) },
         'a plan',
+        receipts,
       );
       const parsed = cohortPlanSchema.safeParse(parseJsonObject(completion));
       if (parsed.success && coversRequest(parsed.data, criteria)) {
@@ -395,7 +414,7 @@ export class ClinicAgentService {
       this.#logger.warn(`the model could not be asked for a plan (${messageOf(cause)}); using the fallback`);
     }
 
-    this.receipts.emit({
+    receipts.emit({
       name: SPAN.agentPlan,
       attributes: {
         'agent.plan_source': source,
@@ -411,12 +430,14 @@ export class ClinicAgentService {
     notes: readonly { noteId: string; text: string }[],
     criterionIds: readonly string[],
     attributeClasses: readonly string[],
+    receipts: NodeReceipts,
   ): Promise<{ findings: NoteFinding[]; refused: number }> {
     let text: string;
     try {
       text = await this.#completeOnce(
         { system: EXTRACTION_SYSTEM_PROMPT, user: extractionUserPrompt({ criterionIds, attributeClasses, notes }) },
         `a batch of ${notes.length} notes`,
+        receipts,
       );
     } catch (cause) {
       // A batch the model could not read is a batch of refused notes, not a batch

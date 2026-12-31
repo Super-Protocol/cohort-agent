@@ -1,3 +1,4 @@
+import { sessionIdSchema } from '@cohort-agent/schemas';
 import { BadRequestException, Body, Controller, HttpCode, Inject, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { HandshakeHello, HandshakeProve } from './handshake.contract.js';
@@ -45,7 +46,30 @@ function parseHello(body: unknown): HandshakeHello {
     callerPolicyHash: text(value, 'callerPolicyHash'),
     callerPolicySigner: text(value, 'callerPolicySigner'),
     exchangeHash: text(value, 'exchangeHash'),
+    // Optional, so a hello without it parses: a caller running no session of its
+    // own is the normal case and was the only case before ADR-010 §5.1. Held to
+    // the shape here rather than trusted — it becomes a directory name on the
+    // responder, and `requesterSessionIdOf` refuses anything else.
+    ...requesterSessionIdOf(value),
   };
+}
+
+/**
+ * The caller's session id, where it sent one this gate will carry.
+ *
+ * A value that is not `s-<ULID>` is **dropped rather than refused**, and the
+ * choice is deliberate: the field is a filing hint outside the proof's binding
+ * (see {@link HandshakeHello.requesterSessionId}), so a caller that sends
+ * nonsense gets the behaviour of a caller that sent nothing — admitted, filed
+ * under this node's own session — instead of a handshake refused over something
+ * no decision depends on. A refusal here would also be a way for a caller to tell
+ * a `0.2.0` responder from a `0.1.8` one by sending a bad id, which is a
+ * fingerprint nobody needs to hand out.
+ */
+function requesterSessionIdOf(value: Record<string, unknown>): { requesterSessionId?: string } {
+  const raw = value.requesterSessionId;
+  if (typeof raw !== 'string') return {};
+  return sessionIdSchema.safeParse(raw).success ? { requesterSessionId: raw } : {};
 }
 
 function parseProve(body: unknown): HandshakeProve {

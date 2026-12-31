@@ -13,10 +13,11 @@ import { Injectable, Logger } from '@nestjs/common';
  * may send *this*".
  *
  * So the responder keeps what it agreed to: the caller the gate attested, the proposal its own
- * Cedar engine permitted, and the decision that carries the passport. An inbound `CohortCriteria`
- * is then bound to it the same way `PsiSessionService.answerRound1` binds a round — caller host,
- * gate session id and exchange hash, all three from the gate's envelope and the message, compared
- * against something this node decided itself.
+ * Cedar engine permitted, the decision that carries the passport, and the chain that passport was
+ * presented on. An inbound `CohortCriteria` is then bound to it the same way
+ * `PsiSessionService.answerRound1` binds a round — caller host, gate session id and exchange hash,
+ * all three from the gate's envelope and the message, compared against something this node decided
+ * itself — and a `LabRequest`'s declared chain against the chain above (SUP-1401).
  *
  * Entries expire with the gate's own session lifetime; nothing here is a capability a peer can
  * present, so there is no revocation path beyond that.
@@ -40,6 +41,22 @@ export interface AdmittedExchange {
    * the scope is the chain's to state.
    */
   readonly request: ExchangeRequest;
+  /**
+   * The passport chain the caller presented with its `HandshakeProve`, root first — the chain
+   * `PassportService.verify` admitted for this exchange, held as presented (SUP-1401).
+   *
+   * Kept because a `LabRequest` declares the chain its data leg is driven under, and the only
+   * chain this exchange may be driven under is this one: without it the responder compared the
+   * caller, the exchange and the session against something it decided itself and took the one
+   * credential field on the message's word (`PsiSessionService.answerLabRequest`). It is also what
+   * the responder's own session carries, so the egress gateway reads the same chain on both sides
+   * of the leg (`admittedSessionOf`, `request-basis`).
+   *
+   * The tokens themselves, not their hashes: the comparison is against what a message declares,
+   * and a message declares tokens. They are the caller's own credential and expire with the
+   * agreement, so holding them adds no secret this node did not already receive.
+   */
+  readonly passportChain: readonly string[];
   /**
    * The gate session this exchange has been used on, once one has.
    *
@@ -133,6 +150,7 @@ export class AdmittedExchangeStore {
         purpose: context.purpose,
       },
       request: args.request,
+      passportChain: [...args.caller.passportChain],
       decision: args.decision,
       policyHash: hexDigest(args.policyHash),
       callerDigest: hexDigest(args.caller.evidenceDigest),

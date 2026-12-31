@@ -12,7 +12,7 @@ import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { RECEIPT_RECORDER } from '../receipts/receipts.port.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
 
@@ -46,7 +46,7 @@ export class NodeIdentityService implements OnModuleInit {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(SigningKeyService) private readonly signing: SigningKeyService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
   ) {}
@@ -106,8 +106,8 @@ export class NodeIdentityService implements OnModuleInit {
     // decision 5). Written here rather than at export time because `identity.json` and the
     // officer-signed trust section are what every later check is anchored to, and a bundle
     // exported from a node that fell over mid-session should still carry them.
-    await this.bundle.recordIdentity(this.#document);
-    await this.bundle.recordTrust();
+    await this.recorders.recordIdentity(this.#document);
+    await this.recorders.recordTrust();
     // And into the published ledger, whose own span signatures are checked
     // against the receipt key this document lists and whose chain is checked
     // against the signing key beside it (ADR-010 §3.8).

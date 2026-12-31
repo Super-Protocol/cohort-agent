@@ -51,6 +51,16 @@ export class EgressService {
     request: EgressRequest;
     hostname: string;
     vocabulary?: Partial<PolicyVocabulary>;
+    /**
+     * The session this crossing is filed under (ADR-010 §5.1).
+     *
+     * Passed by the caller that holds the agreement — the driver for its own act,
+     * the PSI party for the exchange it is answering — because a crossing belongs
+     * to the session the exchange belongs to, and this service answers several at
+     * once. The default where none is given, which is every deployment that never
+     * touches the console.
+     */
+    receipts?: NodeReceipts;
   }): Promise<EgressSendResult> {
     const channel = this.verifier.channelFor(args.hostname);
     if (channel === null) {
@@ -59,21 +69,26 @@ export class EgressService {
       throw new Error(`there is no pinned channel to ${args.hostname}; the peer was not verified`);
     }
     const sessionId = args.request.session.sessionId;
-    return await this.#send(args.request, args.vocabulary, async (sealed: SealedEnvelope) => {
-      const response = await channel.fetch(new URL('/a2a', channel.origin), {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-          [SESSION_HEADER]: sessionId,
-        },
-        body: JSON.stringify(sealed.envelope),
-      });
-      if (!response.ok) {
-        throw new Error(`${args.hostname} answered ${response.status} for a ${sealed.schema}`);
-      }
-      return await response.json();
-    });
+    return await this.#send(
+      args.request,
+      args.vocabulary,
+      async (sealed: SealedEnvelope) => {
+        const response = await channel.fetch(new URL('/a2a', channel.origin), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            [SESSION_HEADER]: sessionId,
+          },
+          body: JSON.stringify(sealed.envelope),
+        });
+        if (!response.ok) {
+          throw new Error(`${args.hostname} answered ${response.status} for a ${sealed.schema}`);
+        }
+        return await response.json();
+      },
+      args.receipts,
+    );
   }
 
   /**
@@ -83,8 +98,14 @@ export class EgressService {
   async answerCaller(args: {
     request: EgressRequest;
     vocabulary?: Partial<PolicyVocabulary>;
+    receipts?: NodeReceipts;
   }): Promise<EgressSendResult> {
-    return await this.#send(args.request, args.vocabulary, async (sealed: SealedEnvelope) => sealed.envelope);
+    return await this.#send(
+      args.request,
+      args.vocabulary,
+      async (sealed: SealedEnvelope) => sealed.envelope,
+      args.receipts,
+    );
   }
 
   /**
@@ -97,13 +118,17 @@ export class EgressService {
    * crossing, and `verify` step 7 re-hashes a stored message against exactly that span — so
    * writing one here would assert a crossing that never happened.
    */
-  async evaluate(args: { request: EgressRequest; vocabulary?: Partial<PolicyVocabulary> }): Promise<EgressEvaluation> {
+  async evaluate(args: {
+    request: EgressRequest;
+    vocabulary?: Partial<PolicyVocabulary>;
+    receipts?: NodeReceipts;
+  }): Promise<EgressEvaluation> {
     const decision = evaluateEgress(args.request, {
       vocabulary: EgressService.vocabularyOf(args.request.session, args.vocabulary ?? {}),
       policyHashInForce: this.#policyHashInForce(),
     });
     if (decision.decision === 'reject') {
-      this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+      (args.receipts ?? this.receipts).emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
       this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
       return { decision: 'reject', rule: decision.rule, reason: decision.reason, receipt: decision.receipt };
     }
@@ -131,6 +156,7 @@ export class EgressService {
     request: EgressRequest,
     vocabulary: Partial<PolicyVocabulary> | undefined,
     dispatch: (sealed: SealedEnvelope) => Promise<unknown>,
+    receipts: NodeReceipts = this.receipts,
   ): Promise<EgressSendResult> {
     // Built per send: the vocabulary is the admitted scope of *this* session, and the gateway
     // keeps no state between sends — the session and the budget travel in the request.
@@ -140,7 +166,7 @@ export class EgressService {
         vocabulary: EgressService.vocabularyOf(request.session, vocabulary ?? {}),
         policyHashInForce: this.#policyHashInForce(),
       },
-      onDecision: (decision) => this.#record(decision),
+      onDecision: (decision) => this.#record(decision, receipts),
     });
     return await gateway.send(request);
   }
@@ -160,8 +186,8 @@ export class EgressService {
     return hexDigest(this.boundary.policyHash);
   }
 
-  async #record(decision: EgressDecision): Promise<void> {
-    this.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+  async #record(decision: EgressDecision, receipts: NodeReceipts = this.receipts): Promise<void> {
+    receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
     if (decision.decision === 'reject') {
       this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
       // A refused message is not stored: it may hold exactly what was refused, and the bundle is

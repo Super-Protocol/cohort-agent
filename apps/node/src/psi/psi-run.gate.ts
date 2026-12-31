@@ -6,8 +6,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 
 /**
  * Whether this node's own boundary permits running the protocol on an admitted exchange
@@ -36,10 +35,9 @@ export class PsiRunGate {
 
   constructor(
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(OutboundHandshakeService) private readonly outbound: OutboundHandshakeService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
   /**
@@ -49,6 +47,10 @@ export class PsiRunGate {
    * declined run cannot leave a widened session behind for a later caller to send a round on.
    */
   async admit(args: PsiRunRequest): Promise<PsiRunDecision> {
+    /* The run is decided over the agreement it rests on, so its evaluation and its
+       archived document are filed where that exchange's handshake was
+       (ADR-010 §5.1). */
+    const session = this.recorders.forExchange(args.session.exchangeHash);
     const basis = this.#basisOf(args);
     if (basis === undefined) {
       // Not a refusal of a peer: this node cannot find the agreement the run would rest on, so
@@ -59,16 +61,19 @@ export class PsiRunGate {
     }
 
     const request = runPsiRequestOf(basis);
-    let evaluation: Awaited<ReturnType<typeof this.boundary.engine.evaluate>>;
+    // The engine this decision is taken by, read once and kept to the archive below,
+    // for the reason the handshake reads it once (SUP-1408).
+    const engine = this.boundary.engine;
+    let evaluation: Awaited<ReturnType<typeof engine.evaluate>>;
     try {
-      evaluation = await this.boundary.engine.evaluate({
+      evaluation = await engine.evaluate({
         request,
         side: args.side,
         round: 0,
-        receipts: this.receipts,
+        receipts: session.receipts,
         // Named for what it decided, so it cannot be read as the handshake's own evaluation of the
         // same round — the engine's default id is `<org>:<side>:<round>` and the two would collide.
-        evaluationId: `${this.boundary.engine.policySet.organization}:run-psi:${args.side}`,
+        evaluationId: `${engine.policySet.organization}:run-psi:${args.side}`,
       });
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
@@ -79,10 +84,10 @@ export class PsiRunGate {
     // The derived document, archived under its own exchange hash. It is not the handshake's
     // request — the action and the output kind moved — so without this the `run-psi` span names a
     // document no reader has, and `verify` step 5 has an evaluation it cannot replay (SUP-1250).
-    await this.bundle.recordExchange({
+    await session.bundle.recordExchange({
       exchangeHash: evaluation.exchangeHash,
       request,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
     });
 
     if (evaluation.decision === 'deny') {

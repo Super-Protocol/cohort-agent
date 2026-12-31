@@ -3,7 +3,7 @@ import type { ModelEndpointSettings, ModelSamplingSettings } from '@cohort-agent
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
-import { SessionBundleService } from '../../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../../receipts/session-recorders.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
 import { GuardrailsService } from './guardrails.service.js';
 import {
@@ -48,7 +48,7 @@ export class RouterModelClient implements ModelPort {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(GuardrailsService) private readonly guardrails: GuardrailsService,
     @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
@@ -74,7 +74,7 @@ export class RouterModelClient implements ModelPort {
 
     // The endpoint's own evidence, archived so `verify` step 9 can re-check it rather than take
     // the `agent.model.call` receipt's word for the digest it names.
-    await this.bundle.recordModelEndpoint(verdict.endpoint);
+    await this.recorders.recordModelEndpoint(verdict.endpoint);
 
     const facts: ModelEndpointFacts = {
       host: verdict.endpoint.hostname,

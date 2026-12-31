@@ -35,7 +35,7 @@ import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { PsiRunDeclinedError, PsiSessionService } from '../psi/psi-session.service.js';
+import { NoIdentifierSetError, PsiSessionService } from '../psi/psi-session.service.js';
 import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 
@@ -53,6 +53,13 @@ import { AppliedTrustService } from '../state/applied-trust.service.js';
  * different facts about this node, and three texts would let any admitted organization probe
  * which exchanges are live here (the same reasoning as `PsiSessionService`'s single binding
  * refusal). The log says which it was.
+ *
+ * `not-accepted-by-this-role` is the other kind of answer and is **only** that kind: a statement
+ * about what this organization is, not about the message. It is reached once the message has been
+ * held to an agreement and the answer is that this organization holds notes rather than
+ * identifiers, or no study brief — nothing a caller learns from it is about which exchanges or
+ * cohorts are live here. Every refusal that is a binding failure is `not-admitted`, including the
+ * ones a role would be a false answer to (SUP-1409).
  */
 export const A2A_REFUSALS = [
   'envelope-data-parts-only',
@@ -382,13 +389,24 @@ export class InternalController {
       return { accepted: true, exchangeHash: request.exchangeHash, schema: 'LabRequest' };
     } catch (cause) {
       this.#logger.warn(`a LabRequest was refused: ${messageOf(cause)}`);
-      // A boundary that declined the run is a privacy decision and not a statement about this
-      // organization's role, so the two do not get the same answer (SUP-1274). `not-admitted` is
-      // the one this node already uses for "no agreement of mine covers this", which is what a
-      // declined `RunPsi` leaves the caller with.
+      // One refusal of a `LabRequest` is a statement about this organization's role — it holds
+      // notes rather than identifiers, so there is nothing here to intersect — and it is the only
+      // one. Everything else `answerLabRequest` raises is a fact about the message or about a
+      // session this node is not running: no agreement matches it, the declared passport chain is
+      // not the chain this node admitted (SUP-1401), the attribute class is outside the admitted
+      // scope, this organization's boundary declined the run (SUP-1274). Those are what
+      // `not-admitted` is deliberately one answer for, and answering any of them with the role
+      // would tell the caller it reached the wrong kind of organization, which is a different and
+      // false fact (SUP-1409).
+      //
+      // The internal failures land here too — "a PSI session is already prepared for this cohort
+      // handle", "no PSI run is admitted on this session" — and they get `not-admitted` rather
+      // than the `agent-error` an unreadable `CohortResult` gets, because each of them is a fact
+      // about which cohorts are prepared on this node, which is exactly what one binding answer
+      // exists not to reveal.
       return refuse(
         request.exchangeHash,
-        cause instanceof PsiRunDeclinedError ? 'not-admitted' : 'not-accepted-by-this-role',
+        cause instanceof NoIdentifierSetError ? 'not-accepted-by-this-role' : 'not-admitted',
       );
     }
   }
@@ -411,16 +429,25 @@ export class InternalController {
     }
   }
 
+  /**
+   * A `CohortResult` pushed on a session this node admitted.
+   *
+   * The binding before the role, the order `#onLabRequest` reads them in and for the same reason
+   * (SUP-1409): until the message is held to an agreement, "this organization holds no study
+   * brief" is a fact about this node answered to a caller that has shown no agreement it may ask
+   * about. An admitted peer still hears the role — it is the honest answer to a result pushed at
+   * an organization that asked nothing — and anybody else hears the one binding answer.
+   */
   #onResult(result: CohortResult, session: GateSession): A2aAcknowledgement {
-    if (!this.pharma.hasBrief) {
-      return refuse(result.exchangeHash, 'not-accepted-by-this-role');
-    }
     // Pharma is the requester, so the result arrives as the answer to its own request and not as
     // an inbound one; this path is for a result pushed on a session Pharma admitted. Bound the
     // same way as criteria are.
     const admitted = this.admitted.find(result.exchangeHash, session.callerHost ?? '', session.id ?? '');
     if (admitted === null) {
       return refuse(result.exchangeHash, 'not-admitted');
+    }
+    if (!this.pharma.hasBrief) {
+      return refuse(result.exchangeHash, 'not-accepted-by-this-role');
     }
     try {
       this.agentSessions.recordVerdict(this.pharma.consume(result));

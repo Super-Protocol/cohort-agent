@@ -188,7 +188,17 @@ export class PassportService {
     caller: AdmittedCaller;
     request: ExchangeRequest;
     exchangeHash: string;
+    /**
+     * The session this check's receipt is filed under (ADR-010 §5.1).
+     *
+     * Passed by the inbound handshake, which decided it once for the whole
+     * exchange; the default where a caller named none. A parameter and not a
+     * field, because one process answers several callers and a field would be the
+     * last one's.
+     */
+    receipts?: NodeReceipts;
   }): Promise<PassportCheck> {
+    const receipts = args.receipts ?? this.receipts;
     const verdict: ChainVerdict = await verifyPassportChain({
       chain: args.caller.passportChain,
       audience: this.identity.svid,
@@ -200,7 +210,7 @@ export class PassportService {
       maxDepth: this.config.boundary.passportScope.depth,
     });
 
-    if (!verdict.ok) return this.#refused(verdict, args.exchangeHash);
+    if (!verdict.ok) return this.#refused(verdict, args.exchangeHash, receipts);
 
     const outside = requestViolations(verdict.chain.leaf.claims, args.request.context);
     if (outside.length > 0) {
@@ -213,10 +223,11 @@ export class PassportService {
           link: verdict.chain.links.length - 1,
         },
         args.exchangeHash,
+        receipts,
       );
     }
 
-    this.receipts.emit({ name: SPAN.passportVerify, attributes: verifiedAttributes(verdict.chain) });
+    receipts.emit({ name: SPAN.passportVerify, attributes: verifiedAttributes(verdict.chain) });
     this.store.remember({
       chain: [...args.caller.passportChain],
       leaf: verdict.chain.leaf.claims,
@@ -227,9 +238,9 @@ export class PassportService {
     return { ok: true, chain: verdict.chain, admitted: summarise(verdict.chain) };
   }
 
-  #refused(refusal: PassportRefusal, exchangeHash: string): PassportRefusal {
+  #refused(refusal: PassportRefusal, exchangeHash: string, receipts: NodeReceipts = this.receipts): PassportRefusal {
     this.#logger.warn(`passport refused at ${refusal.stage}: ${refusal.reason} — ${refusal.detail}`);
-    this.receipts.emit({
+    receipts.emit({
       name: SPAN.passportVerify,
       attributes: refusedAttributes(refusal, exchangeHash),
       status: 'ok',
