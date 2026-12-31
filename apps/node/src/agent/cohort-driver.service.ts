@@ -486,6 +486,9 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization}: the chain presented for this exchange is no longer held`);
       return null;
     }
+    // The same entry the chain came out of, so this cannot be absent while the
+    // chain is present: it is here because the value is needed and TypeScript
+    // narrows one lookup at a time, not because it is a second condition.
     const ownPolicyHash = this.#requesterPolicyHash(decision, organization);
     if (ownPolicyHash === undefined) return null;
 

@@ -67,5 +67,11 @@ describe("a requester whose boundary is not its peer's", () => {
     const own = pharma.handshake.requesterPolicyHash(outcome?.decision?.exchangeHash ?? '');
     expect(own).toBe(pharma.node.get(BoundaryService).policyHash);
     expect(own).not.toBe(outcome?.decision?.policyHash);
+
+    // And nothing at all for an exchange this node did not initiate, which is the
+    // premise the three fail-closed guards rest on: the key is a digest the
+    // *responder* echoed back, so a peer echoing another one gets no session
+    // rather than one whose boundary can never have changed (ADR-010 §4.2).
+    expect(pharma.handshake.requesterPolicyHash(`sha256/${'A'.repeat(43)}`)).toBeUndefined();
   }, 120_000);
 });
