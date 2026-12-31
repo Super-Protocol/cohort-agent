@@ -215,7 +215,10 @@ export function OrganizationConsole({
                   <ElsewhereNote title={product.console.changeTitle} note={proposeNote} />
                 )}
 
-                <PeerTable peers={peers} />
+                {/* `#peers`: the Overview's `IETF RATS` row is labelled *Peers*
+                    and opens this console, which starts at the boundary with this
+                    table below the fold. */}
+                <PeerTable peers={peers} id="peers" />
               </main>
 
               <aside className="flex min-h-0 flex-col gap-4 border-l border-border bg-surface-1 p-6">

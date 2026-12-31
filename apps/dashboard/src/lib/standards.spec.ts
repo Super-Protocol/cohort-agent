@@ -198,7 +198,13 @@ describe('the standards table, as the node feeds it', () => {
       const rows = standardFactsOf(CLINIC, NOW);
       const linked = Object.fromEntries(rows.filter((row) => row.href !== undefined).map((row) => [row.id, row.href]));
 
-      expect(linked).toEqual({ cedar: '/console', rats: '/console', a2a: '/sessions', otel: '/receipts' });
+      expect(linked).toEqual({
+        cedar: '/console',
+        // The fragment is the label keeping its word: *Peers* lands on the peers.
+        rats: '/console#peers',
+        a2a: '/sessions',
+        otel: '/receipts',
+      });
       // The rest have nowhere to go yet (SUP-1381, SUP-1382) and draw no link
       // rather than a control that does nothing (SUP-1344).
       for (const row of rows.filter((candidate) => candidate.href === undefined)) {

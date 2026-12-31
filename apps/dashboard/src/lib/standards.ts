@@ -1,4 +1,4 @@
-import { type NodeFacts, STANDARD_IDS, type StandardId } from '@cohort-agent/schemas';
+import type { NodeFacts, StandardId } from '@cohort-agent/schemas';
 import { operator } from '@/copy/operator';
 import { shorten } from '@/lib/identifiers';
 import { countOf, type StandardFact } from '@/lib/operator';
@@ -32,10 +32,18 @@ import { fill } from '@/lib/product/compose';
  * In the projection rather than in the document: an order is presentation, and
  * the node has no business deciding which standard a reader meets first.
  *
- * A position **per id** rather than a list of ids, so it is exhaustive where it
- * matters: a standard added to the contract and forgotten here is a type error
- * rather than a row missing from the one canonical place. The rows themselves
- * come from `STANDARD_IDS`, which is the document's own set.
+ * A position **per id**, and the rows are its own keys: `Record<StandardId, …>`
+ * is exhaustive, so a standard added to the contract and forgotten here is a type
+ * error rather than a row missing from the one canonical place — the same
+ * guarantee iterating the document's `STANDARD_IDS` would give, without the
+ * value import.
+ *
+ * **Type-only imports, and that is load-bearing.** `@cohort-agent/schemas`'s
+ * barrel re-exports `registry.js`, which reads `node:fs`, `node:path` and
+ * `node:url`; every other value import of this package in the dashboard is under
+ * `server/`. `lib/` is the layer the stories reach, so a value import here fails
+ * `pnpm run build-review` the moment a story renders the projection — which is
+ * exactly the story the shipped table needed (Design Engineer, 2026-12-31).
  */
 const POSITION: Record<StandardId, number> = {
   mcp: 0,
@@ -59,8 +67,13 @@ const POSITION: Record<StandardId, number> = {
 const WHERE: Partial<Record<StandardId, { href: string; where: StandardFact['where'] }>> = {
   /** The boundary sentence and the Cedar beside it, read-only until SUP-1380. */
   cedar: { href: '/console', where: 'boundary' },
-  /** The approved peers and the digests approved for them, on the same screen. */
-  rats: { href: '/console', where: 'peers' },
+  /**
+   * The approved peers and the digests approved for them, on the same screen as
+   * the boundary — so the link carries the fragment the peer table answers to
+   * (`PeerTable id="peers"`). A link labelled *Peers* that lands on the boundary
+   * with the table below the fold is a label the page does not keep.
+   */
+  rats: { href: '/console#peers', where: 'peers' },
   /** Every envelope that crossed, by schema, on the sessions this node took part in. */
   a2a: { href: '/sessions', where: 'sessions' },
   /** The receipts themselves, and what `verify` concluded over them. */
@@ -68,7 +81,7 @@ const WHERE: Partial<Record<StandardId, { href: string; where: StandardFact['whe
 };
 
 export function standardFactsOf(document: NodeFacts, now: Date = new Date()): StandardFact[] {
-  return [...STANDARD_IDS]
+  return (Object.keys(POSITION) as StandardId[])
     .sort((left, right) => POSITION[left] - POSITION[right])
     .map((id) => ({ id, facts: linesOf(document, id, now), ...WHERE[id] }));
 }

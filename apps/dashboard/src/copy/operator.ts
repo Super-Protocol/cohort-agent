@@ -704,8 +704,18 @@ export const operator = {
     sessions: 'Sessions recorded',
     evidence: 'Evidence digest',
     standardsTitle: 'Standards in this node',
+    /**
+     * The second sentence is about **this** release, and that is the point.
+     *
+     * It used to read *"Each links to where that standard does its work"*, which
+     * was true of the approved frame — the fixture linked all eight — and false
+     * of the page that ships, where four rows draw a dash because the console has
+     * no screen for them yet (SUP-1381, SUP-1382). A false sentence in the one
+     * place the product promises it is not making claims is the worst place to
+     * have one (Design Engineer, 2026-12-31; wording decided by the CTO).
+     */
     standardsLede:
-      'Every row is a fact this node serves about itself, not a claim of this screen. Each links to where that standard does its work.',
+      'Every row is a fact this node serves about itself, not a claim of this screen. Where this release already has the screen a standard acts on, the row links to it.',
     columns: {
       standard: 'Standard',
       what: 'What it does here',

@@ -130,6 +130,22 @@ describe('the standards a reader can see', () => {
     }
   });
 
+  it('lands the Peers label on the peers, not on the top of the console', async () => {
+    await signIn('/console/overview');
+    const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: standardLabel('rats') }) });
+
+    await row.getByRole('link', { name: operator.nav.peers }).click();
+    await page.waitForURL((url) => url.pathname === '/console', { timeout: 30_000 });
+
+    /* The peer table is below the fold of the console's own scroll pane, so the
+       fragment is the label keeping its word: without `#peers` the reader arrives
+       at the boundary and has to go looking for what the link named. */
+    expect(new URL(page.url()).hash).toBe('#peers');
+    const peers = page.locator('#peers');
+    await peers.waitFor({ timeout: 30_000 });
+    await expect.poll(() => peers.evaluate((node) => node.getBoundingClientRect().top < window.innerHeight)).toBe(true);
+  });
+
   it('is behind the login, like every other screen of the console', async () => {
     await page.goto(`${stand.url}/auth/logout`, { waitUntil: 'domcontentloaded' });
     await context.clearCookies();
