@@ -5,6 +5,7 @@ import { type Dataset, type Identity, may } from '@/lib/operator';
 import { Action, ActionLink, RoleNote } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { SessionBanner } from './SignedInAs';
+import { StandardChip } from './StandardChip';
 
 /**
  * Where the records come from, and the one thing on this screen that is a choice.
@@ -56,7 +57,12 @@ export function SourcesPage({
       <PageHead title={copy.title} lede={copy.lede} />
 
       <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.server}>
-        <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.server}</h2>
+        <h2 className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+          <span>{copy.server}</span>
+          {/* How the agent asks it, which is the one thing about this card that
+              is a protocol rather than an address. */}
+          <StandardChip id="mcp" />
+        </h2>
         <p className="mt-2 font-mono text-sm break-all">{server}</p>
         <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.serverNote}</p>
       </section>

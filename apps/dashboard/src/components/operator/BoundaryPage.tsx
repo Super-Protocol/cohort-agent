@@ -8,11 +8,12 @@ import { cn } from '@/lib/cn';
 import { type BoundaryPreview, type DraftSlot, type Identity, may, stepUpNeeded } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import type { BoundarySlot } from '@/lib/room';
-import { Action, ActionLink, RoleNote } from './Action';
+import { Action, ActionLink, RoleNote, SigningNote } from './Action';
 import { CedarPreview, HashChange, ValidationFailure } from './CedarPreview';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { DraftSentence } from './DraftSentence';
 import { SessionBanner, StepUpNote } from './SignedInAs';
+import { StandardChip } from './StandardChip';
 
 /**
  * The boundary page, through the one flow this release exists for: a sentence an
@@ -21,9 +22,10 @@ import { SessionBanner, StepUpNote } from './SignedInAs';
  * ## The stages, and no two of them look alike
  *
  * `applied` — what the node is running and signed. `draft` — what this person has
- * typed and nobody has compiled. `review` — what the node compiled out of the
- * draft, validated, with the hash it would have. `invalid` — it compiled and the
- * schema check refused it. `signing` — the node is signing, inside the perimeter,
+ * typed, compiled by the node as they type and recorded by nobody. `review` —
+ * the same compiled set with what applying it would do, beside it. `review` is
+ * the stage the apply lives in; `invalid` — it compiled and the schema check
+ * refused it. `signing` — the node is signing, inside the perimeter,
  * on this person's authorization. `signed` — it did, and here is the receipt.
  * `refused` — it did not, nothing changed, and here is why. `advanced` — the same
  * flow with the Cedar text as the thing being edited. `unrecognised` — the set
@@ -110,6 +112,9 @@ export function BoundaryPage({
   const copy = operator.boundary;
   const drafting = stage === 'draft' || stage === 'review' || stage === 'invalid' || stage === 'signing';
   const changed = draft !== undefined && isChanged(draft);
+  /* The three stages where a set really is in force. Everything else is a draft
+     of one, and the header may not say `Applied` over it (concept-gate note 1). */
+  const inForce = stage === 'applied' || stage === 'signed' || stage === 'unrecognised';
 
   return (
     <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
@@ -117,11 +122,21 @@ export function BoundaryPage({
         <SessionBanner identity={identity} />
 
         <PageHead title={copy.title} lede={copy.lede}>
-          <span className="flex h-7 items-center rounded-full border border-admitted-border bg-admitted-surface px-2.5 text-xs font-semibold text-admitted">
-            {copy.applied}
+          {/* The chip is the stage, not a constant. A green `Applied` above a
+              block reading `Draft — not signed, not recorded` put two states on
+              one screen and one of them was untrue for the thing being edited. */}
+          <span
+            className={cn(
+              'flex h-7 items-center rounded-full border px-2.5 text-xs font-semibold',
+              inForce
+                ? 'border-admitted-border bg-admitted-surface text-admitted'
+                : 'border-border-strong bg-surface-2 text-foreground',
+            )}
+          >
+            {copy.stageChip[stage] ?? copy.applied}
           </span>
           <span className="flex h-7 items-center rounded-full border border-border bg-surface-2 px-2.5 text-xs font-medium tabular-nums text-muted-foreground">
-            {fill(copy.generation, { generation })}
+            {fill(inForce ? copy.generation : copy.changingGeneration, { generation })}
           </span>
           {/* The one control this console was missing. It is drawn for the role
               that has it and for no other; everybody else gets the sentence that
@@ -191,25 +206,41 @@ export function BoundaryPage({
 
         {stage === 'refused' ? <Refused reason={refusal} /> : null}
 
-        <div className="grid grid-cols-2 gap-5 *:min-w-0">
-          <div className="rounded-xl border border-border bg-surface-1 p-4">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.approvedBy}</p>
-            <p className="mt-2 text-base font-semibold">{appliedBy}</p>
-            <p className="mt-1.5 text-sm text-muted-foreground">{product.console.signatureNote}</p>
+        {/* The applied facts, and only where something is applied.
+            Under `Draft — not signed`, a card headed `APPROVED BY · M. Halvorsen`
+            reads as the draft's approval. While a draft is open the running set's
+            hash is in the aside, under `Running now`, which is where a reader
+            looking for it will be anyway. */}
+        {drafting || stage === 'advanced' ? null : (
+          <div className="grid grid-cols-2 gap-5 *:min-w-0">
+            <div className="rounded-xl border border-border bg-surface-1 p-4">
+              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.approvedBy}</p>
+              <p className="mt-2 text-base font-semibold">{appliedBy}</p>
+              <p className="mt-1.5 text-sm text-muted-foreground">{product.console.signatureNote}</p>
+            </div>
+            <div className="rounded-xl border border-border bg-surface-1 p-4">
+              <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                {product.console.meaningHash}
+              </p>
+              <p className="mt-2">
+                <Identifier value={appliedHash} kind="policyHash" />
+              </p>
+              <p className="mt-1.5 text-sm text-muted-foreground">{product.console.meaningHashNote}</p>
+            </div>
           </div>
-          <div className="rounded-xl border border-border bg-surface-1 p-4">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.meaningHash}</p>
-            <p className="mt-2">
-              <Identifier value={appliedHash} kind="policyHash" />
-            </p>
-            <p className="mt-1.5 text-sm text-muted-foreground">{product.console.meaningHashNote}</p>
-          </div>
-        </div>
+        )}
       </ConsoleMain>
 
       <aside className="flex min-h-0 flex-col gap-4 border-l border-border bg-surface-1 p-6">
         {preview === undefined || stage === 'applied' || stage === 'signed' || stage === 'unrecognised' ? (
-          <PolicySource files={source} className="min-h-0 flex-1" />
+          /* The chip rides above `PolicySource` rather than inside it: that
+             component is the read-only console's, which ships today, and a
+             standard chip on it would be a visible change to a screen nobody
+             asked about. */
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
+            <StandardChip id="cedar" className="self-start" />
+            <PolicySource files={source} className="min-h-0 flex-1" />
+          </div>
         ) : (
           <>
             <CedarPreview lines={preview.lines} className="min-h-0 flex-1" />
@@ -341,6 +372,7 @@ function ReviewAndSign({
         </Action>
         {signing ? null : <Action tone="quiet">{review.cancel}</Action>}
       </div>
+      <SigningNote className="mt-2.5">{review.applyNote}</SigningNote>
     </section>
   );
 }

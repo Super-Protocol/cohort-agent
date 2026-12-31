@@ -108,6 +108,7 @@ export function Confirm({
   title,
   note,
   confirm,
+  confirmNote,
   cancel,
   busy,
   busyLabel,
@@ -116,6 +117,8 @@ export function Confirm({
   title: string;
   note: string;
   confirm: string;
+  /** Who signs what the button does. See {@link SigningNote}. */
+  confirmNote?: string;
   cancel: string;
   busy?: boolean;
   /** What the filled button says while the node is signing. */
@@ -132,6 +135,22 @@ export function Confirm({
         </Action>
         {busy ? null : <Action tone="quiet">{cancel}</Action>}
       </div>
+      {confirmNote === undefined ? null : <SigningNote className="mt-2.5">{confirmNote}</SigningNote>}
     </section>
   );
+}
+
+/**
+ * Who signs what the button above it does.
+ *
+ * The buttons on this surface used to read `Apply and sign`, `Revoke and sign`,
+ * `Rotate and sign` — which is the one claim ADR-010 §2.6 forbids, in the
+ * imperative, in the last place a person reads before they act. The officer
+ * applies; the node signs, inside the perimeter, on their authorized request.
+ * A button and a line under it is the smallest change that says both halves, and
+ * `wording.spec.ts` now fails the build on `… and sign` so the shorter version
+ * cannot come back.
+ */
+export function SigningNote({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <p className={cn('text-sm text-muted-foreground', className)}>{children}</p>;
 }

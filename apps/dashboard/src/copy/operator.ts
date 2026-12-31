@@ -195,6 +195,30 @@ export const operator = {
     /** The applied version, as the badge beside the sentence. */
     applied: 'Applied',
     generation: 'Generation {generation}',
+    /**
+     * What the header chip says, by stage (SUP-1389 review, concept-gate note 1).
+     *
+     * The green `Applied` chip used to stay on the header through the draft, the
+     * review and the refusal, directly above a block reading `Draft — not signed,
+     * not recorded`: two states on one screen and one of them untrue for the
+     * thing the reader is editing. The chip is now the stage, and only the three
+     * stages where a set really is in force keep the applied tone.
+     */
+    stageChip: {
+      applied: 'Applied',
+      signed: 'Applied',
+      unrecognised: 'Applied',
+      draft: 'Draft',
+      advanced: 'Draft',
+      invalid: 'Draft',
+      review: 'Review',
+      signing: 'Applying',
+      refused: 'Not applied',
+    } as Record<string, string>,
+    /** The generation chip while a draft is open: it is the one being changed. */
+    changingGeneration: 'Changing generation {generation}',
+    /** The heading the applied facts take, so a draft never borrows them. */
+    runningNow: 'Running now',
     /** ADR-010 §2.6, word for word. The node signs; the officer authorizes. */
     appliedBy: 'Applied by {who} · signed by the node',
     authorizedThrough: 'Authorized through {issuer}',
@@ -202,11 +226,20 @@ export const operator = {
     anchored: 'Signed out of band with the organization’s own key and mounted with the pack',
     /** The draft, and the heading is the honesty: nothing about it is recorded. */
     draftTitle: 'Draft — not signed, not recorded',
+    /**
+     * What a draft is, now that the preview beside it is live.
+     *
+     * It used to say the node knew nothing about the draft — beside an aside
+     * showing the node's own compiled set, its own line counts and the hash the
+     * node would give it. The issue asks for the live preview, so the preview
+     * stays and the sentence tells the truth about it: the node compiles, and
+     * compiling is not recording.
+     */
     draftNote:
-      'Nothing on this screen has left the browser. The node knows nothing about this draft until you send it to be compiled.',
+      'Not saved, not signed. The preview on the right comes from your node; nothing is recorded until you apply.',
     draftUnchanged: 'Nothing has moved yet. Change a value in the sentence and the compiled rule appears beside it.',
     draftDiscard: 'Discard the draft',
-    draftReview: 'Compile and review',
+    draftReview: 'Review the change',
     /**
      * The word for each slot of the sentence, for the lines that have to refer
      * to one — the change line, the choice list's own heading, the history.
@@ -255,7 +288,16 @@ export const operator = {
       recordedAs: 'Recorded as',
       recordedNote:
         'The receipt carries your role, a hash of your account, a hash of the token this request came with, the issuer that authorized it and both meaning hashes. It carries no name and no free text, because it is published.',
-      apply: 'Apply and sign',
+      apply: 'Apply',
+      /**
+       * Under the button, because the button is an imperative and the officer is
+       * not the one who signs (ADR-010 §2.6).
+       *
+       * `Apply and sign` said the one thing the record forbids, in the one place
+       * a person reads before they act. The split is the whole chain of custody
+       * in six words: they apply, their node signs and records it.
+       */
+      applyNote: 'Your node signs and records it.',
       cancel: 'Back to the draft',
     },
     /**
@@ -310,7 +352,7 @@ export const operator = {
       title: 'The set, as the officer writes it',
       note: 'The same compile, the same schema check, the same hash and the same apply. The sentence above is read back out of whatever this produces, and a rule the sentence has no slot for simply does not appear in it.',
       label: 'The policy set',
-      validate: 'Compile and review',
+      validate: 'Review the change',
     },
     /**
      * The set this node loaded is not one the slot reader recognises (ADR-010 Q19).
@@ -347,6 +389,7 @@ export const operator = {
       moved: 'What moved',
       hash: 'Meaning hash',
       receipt: 'Receipt',
+      rollback: 'Roll back',
     },
     /** ADR-010 §2.6's line, for the places that render it as one string. */
     line: '{when} · {who} · {moved} · meaning hash {previous} → {hash}',
@@ -382,7 +425,17 @@ export const operator = {
     /** The card, and the sentence that keeps it honest. */
     evidenceTitle: 'What {hostname} says it is',
     answeredNow: 'Answered by the evidence',
-    decidedLater: 'Decided at the handshake',
+    /**
+     * The sub-label under each of the two grey bars (SUP-1389 review, item 7).
+     *
+     * The paragraph under the strip has always explained them, but a reader
+     * giving the screen ten seconds sees two full bars and two empty ones and
+     * reads *two of four failed*. A word under each bar is what turns "not
+     * passed" into "not yet", and it is the only part of this card that has to
+     * survive being glanced at.
+     */
+    decidedByYou: 'Your decision',
+    decidedLater: 'At handshake',
     decidedLaterNote:
       'Two of the four checks cannot be answered here: nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake. Neither is drawn as passed.',
     cloud: 'Cloud',
@@ -390,6 +443,7 @@ export const operator = {
     boundaryHash: 'Its boundary',
     identity: 'Identity it published',
     rootPinned: 'Chains to a root we pinned',
+    rootPinnedAt: 'pinned {when}',
     rootMissing: 'Chains to a root we have not pinned',
     rootMissingNote:
       'This console cannot pin a cloud root: pinning one is a decision taken outside, with the command-line tool, and imported here as a signed document. Until the root is pinned, a version of this host cannot be approved.',
@@ -405,7 +459,8 @@ export const operator = {
     revokeTitle: 'Revoke {name}',
     revokeNote:
       'The next handshake stops at the third check. Anything already agreed with this peer is closed when the revocation is applied, and it learns why by re-handshaking.',
-    revokeConfirm: 'Revoke and sign',
+    revokeConfirm: 'Revoke',
+    revokeConfirmNote: 'Your node signs and records it.',
     revokeCancel: 'Keep the approval',
     notApproved: 'Not approved',
     columns: {
@@ -456,7 +511,8 @@ export const operator = {
     stopTitle: 'Stop this session',
     stopNote:
       'Stopping closes what was agreed and writes a receipt saying so. Everything that already crossed stays recorded, and nothing is undone.',
-    stopConfirm: 'Stop and sign',
+    stopConfirm: 'Stop the session',
+    stopConfirmNote: 'Your node signs and records it.',
     stopCancel: 'Let it run',
     rerun: 'Run again',
     rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
@@ -556,7 +612,8 @@ export const operator = {
     rotateTitle: 'Rotate the signing key',
     rotateNote:
       'A new key is generated inside the perimeter, the succession is signed with both the old key and the new one, and everything from then on is signed with the new one. Nothing already signed stops verifying.',
-    rotateConfirm: 'Rotate and sign',
+    rotateConfirm: 'Rotate the key',
+    rotateConfirmNote: 'Your node signs the succession with both keys and records it.',
     rotateCancel: 'Keep the key',
     exports: 'Exports',
     exportsNote:
@@ -573,7 +630,8 @@ export const operator = {
     importNote:
       'An archive this organization produced, here or on another deployment whose signing keys this node already knows. The node verifies every signature and the whole chain before it applies the newest generation as a new one here.',
     importAction: 'Choose the archive',
-    importSubmit: 'Import and sign',
+    importSubmit: 'Import',
+    importSubmitNote: 'Your node verifies every signature and the whole chain before it applies anything.',
     importRefused:
       'That archive is signed by keys this node does not know. Moving an organization to a new deployment goes through a re-signed pack, not through an import.',
     /**
@@ -587,6 +645,34 @@ export const operator = {
     recoveryTitle: 'What survives a restart',
     recoveryNote:
       'Every generation this organization applies is written, sealed, to a volume of its own and verified back on the next start: a restart loads the newest generation and the chain behind it, and the boundary that was in force is in force again. The volume is sealed with a key that exists only inside the perimeter, so a host operator can destroy it but cannot rewrite it — and a destroyed one is why the state archive above exists. If the pack is ever re-signed with a different officer key, that pack wins: the node archives the old chain and starts again from it, which is the officer’s way back in when everything else is lost.',
+  },
+
+  /**
+   * The open standards this product is built on, as a chip where each one acts.
+   *
+   * Denis asked on 2026-12-31 for the CEO's eight to be visible in the UI, "but
+   * reasonably". Reasonably is the CTO's ruling and it is two things: **one
+   * canonical place** — an Overview table with a live fact per row, which is
+   * SUP-1387's to build — and **a contextual chip only where the standard
+   * actually acts**, small, secondary, one per element, never in a headline. The
+   * ten-second rule still wins: a chip is the last thing on its card a reader
+   * should notice, and it should still be the thing that answers "what is this
+   * built on" when they go looking.
+   *
+   * All eight are named here rather than the five this surface places, because
+   * the set is the thing SUP-1387 reuses and a second list over there would
+   * drift from this one. `what` is the tooltip and the accessible name — a chip
+   * reading `RATS` with nothing behind it is an acronym, not a fact.
+   */
+  standards: {
+    cedar: { label: 'Cedar', what: 'Cedar — the policy language both enclaves evaluate this rule in' },
+    rats: { label: 'IETF RATS', what: 'IETF RATS — the remote attestation this proof is checked under' },
+    oauth: { label: 'OAuth 2.1 · OIDC', what: 'OAuth 2.1 and OpenID Connect — how your token was issued and checked' },
+    otel: { label: 'OpenTelemetry', what: 'OpenTelemetry — the span format every receipt is written in' },
+    mcp: { label: 'MCP', what: 'Model Context Protocol — how the agent asks the records server' },
+    a2a: { label: 'A2A', what: 'A2A — the agent-to-agent protocol every envelope crosses on' },
+    spiffe: { label: 'SPIFFE', what: 'SPIFFE — the workload identity each agent acts under' },
+    guardrails: { label: 'NeMo Guardrails', what: 'NeMo Guardrails — the rails around the local agent’s model calls' },
   },
 
   /** Where something happens that is deliberately not on this screen. */

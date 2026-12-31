@@ -112,6 +112,22 @@ export const preview: BoundaryPreview = {
   validation: 'ok',
 };
 
+/**
+ * The preview of a draft that has moved nothing.
+ *
+ * It exists because the `Draft` frame used to pair "Nothing has moved yet" with
+ * an aside showing four added and four removed lines — the preview of a
+ * *different* draft, carried over because there was only one preview fixture.
+ * The node compiles whatever is in the sentence, so a sentence nobody has
+ * touched compiles to the set already running, and the aside says so.
+ */
+export const previewUnchanged: BoundaryPreview = {
+  lines: cedarDiffOf(cedarSource, cedarSource),
+  hashNow: HASH_NOW,
+  hashNext: HASH_NOW,
+  validation: 'ok',
+};
+
 /** The same draft, refused by the schema check. No hash, because there is none. */
 export const previewInvalid: BoundaryPreview = {
   lines: cedarDiffOf(cedarSource, compiledCedar),
@@ -204,6 +220,9 @@ export const fetchedPeer: PeerEvidence = {
   evidenceFresh: true,
   hardwareGenuine: true,
   rootPinned: true,
+  rootName: 'Confidential cloud root, eu-west',
+  rootKid: 'f10c7a2e93b4d85601af7c2e94d8b350',
+  rootPinnedAt: '02 Dec 2026',
 };
 
 /** The same host, with evidence older than the maximum age. */
@@ -216,6 +235,9 @@ export const unpinnedPeer: PeerEvidence = {
   name: 'Lab E',
   cloud: 'Confidential cloud, ap-south',
   rootPinned: false,
+  rootName: undefined,
+  rootKid: undefined,
+  rootPinnedAt: undefined,
 };
 
 export const approvedPeers: ApprovedPeer[] = [

@@ -78,7 +78,13 @@ export function SessionsPage({
       ) : null}
 
       {stage === 'stopping' ? (
-        <Confirm title={copy.stopTitle} note={copy.stopNote} confirm={copy.stopConfirm} cancel={copy.stopCancel} />
+        <Confirm
+          title={copy.stopTitle}
+          note={copy.stopNote}
+          confirm={copy.stopConfirm}
+          confirmNote={copy.stopConfirmNote}
+          cancel={copy.stopCancel}
+        />
       ) : null}
 
       <SessionsList sessions={sessions} hrefs={sessionHrefs} />

@@ -13,6 +13,7 @@ import {
   policyFiles,
   preview,
   previewInvalid,
+  previewUnchanged,
   staleAuthOfficer,
   viewer,
 } from '../../fixtures/operator';
@@ -91,6 +92,8 @@ export const Applied: Story = {
   play: async (context) => {
     /* ADR-010 §2.6's wording, on the screen, in those words. */
     await expect(context.canvas.getByText(/Applied by M\. Halvorsen · signed by the node/)).toBeInTheDocument();
+    /* The applied stages are the only ones that keep the applied chip. */
+    await expect(context.canvas.getByText(operator.boundary.applied)).toBeInTheDocument();
     await expect(context.canvas.getByText(`Authorized through ${PROVIDER}`)).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
@@ -119,9 +122,16 @@ export const Anchored: Story = {
   ),
 };
 
-/** Nothing moved yet: the review button is there and does nothing to press. */
+/**
+ * Nothing moved yet, and the aside says the same thing the sentence does.
+ *
+ * The preview is `previewUnchanged`: the node compiles whatever is in the
+ * sentence, so a sentence nobody has touched compiles to the set already
+ * running. Pairing "Nothing has moved yet" with a four-line diff was the frame
+ * contradicting itself (review item 2).
+ */
 export const Draft: Story = {
-  args: { stage: 'draft', draft: draftUnchanged, preview },
+  args: { stage: 'draft', draft: draftUnchanged, preview: previewUnchanged },
   render: (args) => (
     <Stage>
       <BoundaryPage {...args} />
@@ -130,6 +140,12 @@ export const Draft: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('button', { name: operator.boundary.draftReview })).toBeDisabled();
     await expect(canvas.getByText(operator.boundary.draftUnchanged)).toBeInTheDocument();
+    await expect(canvas.getByText(operator.boundary.review.unchanged)).toBeInTheDocument();
+    /* The header says what the reader is looking at, and it is not `Applied`. */
+    await expect(canvas.getByText(operator.boundary.stageChip.draft ?? '')).toBeInTheDocument();
+    await expect(canvas.queryByText(operator.boundary.applied)).toBeNull();
+    /* And nothing on the frame claims the draft was approved by anybody. */
+    await expect(canvas.queryByText('M. Halvorsen')).toBeNull();
   },
 };
 
@@ -179,6 +195,10 @@ export const Review: Story = {
   play: async (context) => {
     await expect(context.canvas.getByText(operator.boundary.review.peersNote)).toBeInTheDocument();
     await expect(context.canvas.getByText(operator.boundary.review.closesNote)).toBeInTheDocument();
+    /* The officer applies; the node signs. The button may only say the first. */
+    await expect(context.canvas.getByRole('button', { name: operator.boundary.review.apply })).toBeInTheDocument();
+    await expect(context.canvas.getByText(operator.boundary.review.applyNote)).toBeInTheDocument();
+    await expect(context.canvas.queryByText(operator.boundary.applied)).toBeNull();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
 };

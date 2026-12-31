@@ -5,6 +5,7 @@ import { may } from '@/lib/operator';
 import { Action, ActionLink } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { RoleBadge, SessionBanner } from './SignedInAs';
+import { StandardChip } from './StandardChip';
 
 /**
  * Every generation of the boundary this node has served, read from its own
@@ -63,7 +64,14 @@ export function HistoryPage({
                   <th className="px-4 py-3 text-left font-semibold">{copy.columns.who}</th>
                   <th className="px-4 py-3 text-left font-semibold">{copy.columns.moved}</th>
                   <th className="px-4 py-3 text-left font-semibold">{copy.columns.hash}</th>
-                  <th className="px-4 py-3 text-left font-semibold">{copy.columns.receipt}</th>
+                  <th className="px-4 py-3 text-left font-semibold">
+                    <span className="flex items-center gap-2">
+                      <span>{copy.columns.receipt}</span>
+                      {/* The format every one of these rows is written in. */}
+                      <StandardChip id="otel" />
+                    </span>
+                  </th>
+                  {officer ? <th className="px-4 py-3 text-left font-semibold">{copy.columns.rollback}</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -109,16 +117,27 @@ export function HistoryPage({
                           <Identifier value={entry.hash} kind="policyHash" size="sm" />
                         </span>
                       </td>
+                      {/* The receipt itself, because these rows *are* receipts:
+                          a `—` here said a generation had none, which would mean
+                          this table was reading something else. Generation 0 is
+                          the only row with nothing to show — nobody applied it
+                          through a console. The span id is the receipt; `Open` is
+                          there when this deployment serves a way into it. */}
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          {href === undefined ? (
-                            <span className="text-muted-foreground">&mdash;</span>
-                          ) : (
-                            <ActionLink href={href}>{copy.receipt}</ActionLink>
-                          )}
-                          {officer && entry.current !== true ? <Action>{copy.rollback}</Action> : null}
-                        </div>
+                        {entry.receiptSpanId === undefined ? (
+                          <span className="text-muted-foreground">&mdash;</span>
+                        ) : (
+                          <span className="flex flex-wrap items-center gap-2">
+                            <Identifier value={entry.receiptSpanId} kind="spanId" size="sm" tone="muted" />
+                            {href === undefined ? null : <ActionLink href={href}>{copy.receipt}</ActionLink>}
+                          </span>
+                        )}
                       </td>
+                      {officer ? (
+                        <td className="px-4 py-3">
+                          {entry.current === true || entry.anchored === true ? null : <Action>{copy.rollback}</Action>}
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

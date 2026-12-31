@@ -226,6 +226,17 @@ export interface PeerEvidence {
   hardwareGenuine: boolean;
   /** Whether this node already has the cloud root its evidence chains to. */
   rootPinned: boolean;
+  /**
+   * Which root, when there is one.
+   *
+   * The pinned fact without the root it names is a label with nothing under it,
+   * and "which root" is exactly what an auditor asks: it was pinned out of band,
+   * with the collateral cached at pin time, by somebody who is answerable for it.
+   * Absent when `rootPinned` is false, because then there is no root to name.
+   */
+  rootName?: string;
+  rootKid?: string;
+  rootPinnedAt?: string;
 }
 
 /**

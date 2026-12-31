@@ -573,3 +573,39 @@ The logic, and it is tested rather than reviewed:
 - **No new tokens.** Every surface here is composed from the set `globals.css` already has; the
   contrast gate still reports 130 pairs passing, and there was no colour to add that would not have
   been a second meaning for one of the three outcomes.
+
+### What the CTO's review changed (SUP-1389, round 2)
+
+Eight items, and four of them were one fault in four places: **two states on one screen**. A screen
+that says both "Applied" and "Draft — not signed" is a screen a reader has to decide between, and
+on a console whose whole claim is that it shows what is in force, that decision is the product
+failing.
+
+| Was | Is | Why |
+|---|---|---|
+| The green `Applied · Generation 4` chip stayed in the header through draft, review, invalid, signing and refused | The chip **is** the stage (`Draft`, `Review`, `Applying`, `Not applied`), and only `applied`, `signed` and `unrecognised` keep the applied tone; the generation chip reads `Changing generation 4` while a draft is open | A reader editing a sentence was told, above it, that it was applied |
+| `Nothing on this screen has left the browser. The node knows nothing about this draft` — beside the node's own compiled set, its line counts and its hash | `Not saved, not signed. The preview on the right comes from your node; nothing is recorded until you apply.`, and the unchanged draft gets a preview with no changes in it | The issue asks for a live preview, so the preview stays and the sentence tells the truth about it. Compiling is not recording |
+| `Apply and sign`, `Revoke and sign`, `Rotate and sign`, `Stop and sign`, `Import and sign` | `Apply`, `Revoke`, `Rotate the key`, `Stop the session`, `Import` — each with `Your node signs and records it.` under it (`SigningNote`) | The officer applies; the node signs. The imperative said the one thing §2.6 forbids, in the place a person reads last before acting. `wording.spec.ts` now fails the build on `… and sign` and on `about to sign` |
+| No standards chips | `StandardChip`, five placements: `Cedar` on the rule panel, `IETF RATS` on the four-check row, `OAuth 2.1 · OIDC` on the provider fact in who-am-I, `OpenTelemetry` on the history's receipt column, `MCP` on the records server | Denis asked for the CEO's eight to be visible "but reasonably": one canonical place (SUP-1387's Overview table) and a chip only where the standard acts |
+| `APPROVED BY · M. Halvorsen` under `Draft — not signed` | The applied pair is drawn only where something is applied; while a draft is open the running hash is in the aside, under `Running now` | A card headed "approved by" under a draft reads as the draft's approval |
+| `CHAINS TO A ROOT WE PINNED` with nothing under it | The root's name, its `kid` and when it was pinned | A label with no value is a hole, on the densest screen |
+| Two grey bars that read as *two of four failed* | `Your decision` and `At handshake` under them, aligned to the strip's own columns | The paragraph below always explained it; a reader giving the card ten seconds does not reach the paragraph |
+| Generations 1–3 showed `—` for their receipt, and the rollback sat in the receipt column | Every generation ≥ 1 shows its span id and `Open`; the rollback has a column of its own | The rows **are** receipts — a `—` said a generation had none, which would mean the table was reading something else |
+
+Two things the frames showed once the chips were in, fixed in the same round: the Cedar panel's
+heading was being truncated to `THE RULE BOTH EN…` to fit the chip and the count on one row (it
+wraps now), and a draft that had moved nothing drew `b907e4c1 → b907e4c1`, which is change notation
+over an absence of one (the arrow is drawn only when the two differ).
+
+And one the CTO raised as non-blocking: the Organization page put the key, the exports and *what
+survives a restart* below the fold at 1920. It is two columns above a container width of 88rem —
+chosen so the column folds back to one at 1440 both inside the console's nav and in a story, which
+are 256px apart — and the recovery paragraph is now the second card rather than the last.
+
+#### Where the standards chips are not
+
+`SPIFFE` on the passport and `A2A` on a crossed envelope belong on the Session Room and the passport
+view, which ship today and are filmed; the Overview table is SUP-1387's. `StandardChip` carries all
+eight names so that issue reuses the one definition rather than drawing a second. The chip asserts
+nothing the node did: it names the protocol the element beside it is *implemented with*, which is
+why it never sits on an outcome, a verdict or a receipt's seal.

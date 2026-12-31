@@ -50,6 +50,22 @@ const BANNED: { pattern: RegExp; why: string }[] = [
     why: 'ADR-010 §6: the deployment is attested; the console is a screen on it',
   },
   {
+    /**
+     * The imperative form of the same claim, and the one a reader meets last.
+     *
+     * `Apply and sign` / `Revoke and sign` tell the officer that pressing the
+     * button is them signing. It is not: the node signs, inside the perimeter,
+     * on their authorized request. The button says what they do and the line
+     * under it says who signs (`SigningNote`).
+     */
+    pattern: /\b(apply|revoke|rotate|stop|import|approve) and sign\b/i,
+    why: 'ADR-010 §2.6: the officer applies; the node signs, on their authorized request',
+  },
+  {
+    pattern: /about to sign/i,
+    why: 'ADR-010 §2.6: a person is about to apply something; the node is what signs it',
+  },
+  {
     pattern: /\bimmediately\b/i,
     why: 'ADR-010 §4.1: a changed set reaches a peer at its next handshake, and no earlier',
   },
@@ -124,5 +140,26 @@ describe('the wording ADR-010 §2.6 fixes', () => {
 
   it('says a peer compares the hash at its next handshake', () => {
     expect(operator.boundary.review.peersNote).toContain('next handshake');
+  });
+
+  /**
+   * The buttons, and the line that carries the half they cannot.
+   *
+   * A banned-phrase list stops `Apply and sign` coming back; it does not make
+   * the screen say who signs. These two assertions are the positive half.
+   */
+  it('gives the apply its own note about who signs', () => {
+    expect(operator.boundary.review.apply).toBe('Apply');
+    expect(operator.boundary.review.applyNote).toBe('Your node signs and records it.');
+  });
+
+  it('gives every two-step confirmation the same note', () => {
+    for (const note of [
+      operator.peers.revokeConfirmNote,
+      operator.sessions.stopConfirmNote,
+      operator.organization.rotateConfirmNote,
+    ]) {
+      expect(note).toMatch(/^Your node signs/);
+    }
   });
 });

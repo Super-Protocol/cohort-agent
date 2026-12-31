@@ -5,9 +5,11 @@ import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { type ApprovedPeer, checksOfEvidence, type Identity, may, type PeerEvidence } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
+import { CHECK_ORDER } from '@/lib/room';
 import { Action, Confirm, RoleNote } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { SessionBanner } from './SignedInAs';
+import { StandardChip } from './StandardChip';
 
 /**
  * Who may ask this organization anything — **applied**, not proposed.
@@ -116,6 +118,7 @@ export function PeersPage({
           title={fill(copy.revokeTitle, { name: revoking.name })}
           note={copy.revokeNote}
           confirm={copy.revokeConfirm}
+          confirmNote={copy.revokeConfirmNote}
           cancel={copy.revokeCancel}
         />
       ) : null}
@@ -170,14 +173,51 @@ function EvidenceCard({ evidence, approving }: { evidence: PeerEvidence; approvi
         <Fact label={copy.boundaryHash}>
           <Identifier value={evidence.boundaryHash} kind="policyHash" size="sm" />
         </Fact>
+        {/* A label with no value under it is a hole, and this was one: when the
+            root *was* pinned the card drew `CHAINS TO A ROOT WE PINNED` and
+            nothing at all. The fact a reader needs is **which** root, because
+            that is the thing somebody pinned out of band and the thing an
+            auditor asks about. */}
         <Fact label={evidence.rootPinned ? copy.rootPinned : copy.rootMissing} className="col-span-2">
-          <span className="text-muted-foreground">{evidence.rootPinned ? '' : copy.rootMissingNote}</span>
+          {evidence.rootPinned ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{evidence.rootName ?? '—'}</span>
+              {evidence.rootKid === undefined ? null : (
+                <Identifier value={evidence.rootKid} kind="policyHash" size="sm" tone="muted" />
+              )}
+              {evidence.rootPinnedAt === undefined ? null : (
+                <span className="text-xs text-muted-foreground">
+                  {fill(copy.rootPinnedAt, { when: evidence.rootPinnedAt })}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">{copy.rootMissingNote}</span>
+          )}
         </Fact>
       </dl>
 
       <div className="mt-5 border-t border-border pt-5">
-        <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.answeredNow}</p>
+        <p className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+          <span>{copy.answeredNow}</span>
+          {/* The attestation this evidence was checked under. On the strip,
+              because the strip is the thing it is about. */}
+          <StandardChip id="rats" />
+        </p>
         <FourChecks states={checks} className="mt-3" />
+        {/* A word under each of the two bars a fetch cannot fill.
+            The paragraph below has always explained them, but a reader giving
+            this card ten seconds sees two full bars and two empty ones and reads
+            *two of four failed*. The sub-labels are what turn "not passed" into
+            "not yet", and they are aligned to the strip's own four columns so
+            each one sits under the bar it belongs to. */}
+        <ul className="@max-[17rem]/checks:grid-cols-2 mt-1.5 grid grid-cols-4 gap-x-2.5 gap-y-1">
+          {[undefined, undefined, copy.decidedByYou, copy.decidedLater].map((label, index) => (
+            <li key={CHECK_ORDER[index] ?? index} className="truncate text-[0.6875rem] leading-4 text-faint-foreground">
+              {label ?? ''}
+            </li>
+          ))}
+        </ul>
         <p className="mt-3 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.decidedLaterNote}</p>
       </div>
 

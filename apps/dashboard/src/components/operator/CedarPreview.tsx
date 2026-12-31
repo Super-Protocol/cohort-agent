@@ -4,6 +4,7 @@ import { diffCountOf } from '@/lib/boundary-draft';
 import { cn } from '@/lib/cn';
 import type { CedarLine } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
+import { StandardChip } from './StandardChip';
 
 /**
  * The compiled set, with the lines this draft changes marked.
@@ -35,8 +36,15 @@ export function CedarPreview({ lines, className }: { lines: readonly CedarLine[]
 
   return (
     <section className={cn('flex min-h-0 flex-col rounded-xl border border-border bg-surface-1', className)}>
-      <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <h2 className="text-eyebrow font-semibold uppercase text-faint-foreground">{review.cedar}</h2>
+      {/* Wrapping, not truncating. The heading is the one line on this panel
+          that says what the panel is, and squeezing it to fit a chip and a count
+          on one row turned it into `THE RULE BOTH EN…`. A second row costs
+          nothing on a pane this tall. */}
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border px-4 py-3">
+        <h2 className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+          <span>{review.cedar}</span>
+          <StandardChip id="cedar" />
+        </h2>
         <p className="text-xs tabular-nums text-muted-foreground">
           {counts.added === 0 && counts.removed === 0
             ? review.unchanged
@@ -101,7 +109,10 @@ export function HashChange({ now, next, className }: { now: string; next?: strin
           <span className="text-xs text-muted-foreground">{review.hashNow}</span>
           <Identifier value={now} kind="policyHash" size="sm" tone="muted" />
         </span>
-        {next === undefined ? null : (
+        {/* Nothing after the arrow when there is nothing after the arrow. A
+            draft that has moved nothing compiles to the set already running, and
+            `b907e4c1 → b907e4c1` is a change notation over an absence of one. */}
+        {next === undefined || next === now ? null : (
           <>
             <span aria-hidden="true" className="text-faint-foreground">
               &rarr;

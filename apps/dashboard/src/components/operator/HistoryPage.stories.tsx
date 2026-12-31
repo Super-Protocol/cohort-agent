@@ -28,7 +28,16 @@ const meta = {
       },
     },
   },
-  args: { identity: officer, generations, receiptHrefs: { '0f2a91c4': '/receipts' } },
+  /* Every generation ≥ 1 has a receipt and this deployment serves a way into
+     each of them, which is the state a reader of a real node is in: the rows
+     *are* receipts (review item 8). */
+  args: {
+    identity: officer,
+    generations,
+    receiptHrefs: Object.fromEntries(
+      generations.flatMap((entry) => (entry.receiptSpanId === undefined ? [] : [[entry.receiptSpanId, '/receipts']])),
+    ),
+  },
 } satisfies Meta<typeof HistoryPage>;
 
 export default meta;
@@ -42,6 +51,12 @@ export const Rows: Story = {
   ),
   play: async (context) => {
     await expect(context.canvas.getByText(operator.history.anchored)).toBeInTheDocument();
+    /* One `Open` per generation that has a receipt — four of the five rows.
+       Generation 0 is the one with none: nobody applied it through a console. */
+    await expect(context.canvas.getAllByRole('link', { name: operator.history.receipt })).toHaveLength(4);
+    /* The rollback is its own column and never offered on the running set or
+       on the anchor, so it is three of the five rows. */
+    await expect(context.canvas.getAllByRole('button', { name: operator.history.rollback })).toHaveLength(3);
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
 };

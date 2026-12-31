@@ -104,6 +104,12 @@ export const Fetched: Story = {
   ),
   play: async (context) => {
     await expect(context.canvas.getByText(operator.peers.decidedLaterNote)).toBeInTheDocument();
+    /* The two bars a fetch cannot fill say which is which, so the strip reads
+       as "not yet" rather than "two of four failed" (review item 7). */
+    await expect(context.canvas.getByText(operator.peers.decidedByYou)).toBeInTheDocument();
+    await expect(context.canvas.getByText(operator.peers.decidedLater)).toBeInTheDocument();
+    /* And the pinned root is named, rather than a label over nothing (item 6). */
+    await expect(context.canvas.getByText(fetchedPeer.rootName ?? '')).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
 };

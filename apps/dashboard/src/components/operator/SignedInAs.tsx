@@ -5,6 +5,7 @@ import { cn } from '@/lib/cn';
 import { type Identity, type Role, sessionStateOf } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action } from './Action';
+import { StandardChip } from './StandardChip';
 
 /**
  * Who is signed in, and what that lets them do — the one thing every screen of
@@ -76,7 +77,12 @@ export function WhoAmI({ identity, className }: { identity: Identity; className?
           </dd>
         </div>
         <div>
-          <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{header.provider}</dt>
+          <dt className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+            <span className="truncate">{header.provider}</span>
+            {/* The standard this whole panel exists because of: the token was
+                issued and checked under it. One chip, on the fact it is about. */}
+            <StandardChip id="oauth" />
+          </dt>
           <dd className="mt-1.5 truncate text-sm">{identity.provider}</dd>
         </div>
         <div>
