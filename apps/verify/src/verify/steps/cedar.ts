@@ -355,16 +355,21 @@ async function checkProvenance(args: {
     previousHash = record.policyHash;
   }
 
-  if (previousHash !== set.hash) {
+  // **Contains**, not ends at. A session that saw two applies carries three
+  // generations, and this runs once per archived set: requiring the chain to end
+  // at the set being checked would fail every generation but the newest, and the
+  // decisions taken under those are exactly the ones the bundle carries them for.
+  const link = records.find((signed) => signed.record.policyHash === set.hash);
+  if (link === undefined) {
     step.fail(
-      `${organization}: the chain ends at ${String(previousHash)} and the archived set means ${set.hash}`,
+      `${organization}: the chain carries ${records.map((signed) => signed.record.policyHash).join(', ')} and the archived set means ${set.hash}`,
       undefined,
-      fit(`${name}: its chain of applied changes does not end at the set in the bundle`),
+      fit(`${name}: its chain of applied changes does not carry the set in the bundle`),
     );
     return false;
   }
 
-  const newest = (records.at(-1) as SignedRecord).record;
+  const newest = link.record;
   const digest = document === undefined ? 'an unarchived deployment' : hexDigest(document.evidenceDigest).slice(0, 12);
   step.headline(
     `boundary ${set.hash}: applied through the console by an officer, authorized by ${String(newest.actor?.issuer)} (identity attested by the identity provider, not by hardware); signed inside deployment ${digest}`,

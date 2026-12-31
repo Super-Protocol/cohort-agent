@@ -389,6 +389,39 @@ describe('a boundary an officer applied', () => {
     });
   });
 
+  describe('a token that already authorized a change, used for another one', () => {
+    it('is not swallowed as a retry when the change it made is no longer in force', async () => {
+      // 15 → 20 → 15, all inside one token's five minutes. Matching a retry on the
+      // `jti` and the resulting hash alone would read the last of these as a repeat
+      // of the first and answer it with the older generation as a success, leaving
+      // the boundary at 20 while the officer was told it was back at 15.
+      const token = await officer({ jti: 'one-token-three-changes' });
+      const raised = await post(
+        '/internal/console/boundary/apply',
+        { ...(await raisedTo('20')), basePolicyHash: applied.policyHash, reason: 'higher still' },
+        token,
+      );
+      expect(raised.status).toBe(200);
+      const atTwenty = (await raised.json()) as BoundaryApplied;
+
+      const back = await post(
+        '/internal/console/boundary/apply',
+        { ...(await raisedTo('15')), basePolicyHash: atTwenty.policyHash, reason: 'back again' },
+        token,
+      );
+
+      expect(back.status).toBe(200);
+      const reverted = (await back.json()) as BoundaryApplied;
+      expect(reverted.generation).toBe(atTwenty.generation + 1);
+      // A rollback is a new generation whose meaning hash equals an older one
+      // (ADR-010 §3.6); history is never rewound.
+      expect(reverted.policyHash).toBe(applied.policyHash);
+      expect(lab.node.get(BoundaryService).policyHash).toBe(applied.policyHash);
+      const page = await boundaryPage();
+      expect(page.history?.map((entry) => entry.generation)).toEqual([3, 2, 1, 0]);
+    });
+  });
+
   describe('a restart, and a volume somebody rewrote', () => {
     it('loads the generation in force back off the claim', async () => {
       await cohort.stop();

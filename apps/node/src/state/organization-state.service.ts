@@ -315,17 +315,26 @@ export class OrganizationStateService implements OnModuleInit {
   }
 
   /**
-   * Whether a token has already authorized this very change (§6, replay row).
+   * Whether a token has already authorized this very change, and that change is
+   * still the one in force (§6, replay row).
    *
    * The compare-and-swap on the base hash is what stops a replay that would
-   * matter; this is what stops a retried request being recorded twice as two
-   * generations with one `jti` behind them.
+   * matter; this is what stops a retried request being recorded twice, or — which
+   * is worse — answered with a 409 that tells a client its change did not happen
+   * when it did.
+   *
+   * "And still in force" is the part that is easy to leave out. Without it an
+   * officer who moved the floor 10 → 15 → 20 and then back to 15 inside one
+   * token's five minutes would have the last change swallowed as a retry of the
+   * first: nothing would apply, and the answer would report the older generation
+   * as a success. A retry is a request whose effect is already the present state;
+   * anything else is a change and goes through the compare-and-swap.
    */
   alreadyApplied(args: { tokenJti?: string; policyHash: string }): SignedRecord | undefined {
     if (args.tokenJti === undefined) return undefined;
-    return this.#records.find(
-      (signed) => signed.record.actor?.tokenJti === args.tokenJti && signed.record.policyHash === args.policyHash,
-    );
+    const newest = this.#records.at(-1);
+    if (newest?.record.policyHash !== args.policyHash) return undefined;
+    return newest.record.actor?.tokenJti === args.tokenJti ? newest : undefined;
   }
 
   /** The access token a generation was authorized by, for the organization's auditor. */

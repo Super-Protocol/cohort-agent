@@ -4,7 +4,7 @@ import type { BoundarySlot } from '@cohort-agent/schemas';
 import { boundarySlotsOf, FORBID_SLOTS, MIN_SAMPLE_SIZE, OUTPUT_KIND } from './boundary-slots.js';
 import { CEDAR_ENTITY_TYPES } from './cedar-schema.js';
 import { BoundaryError } from './errors.js';
-import { comparesContext, equalities, flags, scopeEntity } from './policy-ast.js';
+import { atLeasts, comparesContext, equalities, flags, scopeEntity } from './policy-ast.js';
 import type { LoadedPolicy, UnverifiedPolicySet } from './policy-set.js';
 
 /**
@@ -132,6 +132,20 @@ export function boundaryShapeOf(args: {
   }
   if (policyIds.exchange === '') return undefined;
 
+  /* One number in the sentence means one floor in the set. `boundarySlotsOf`
+     reports the **lowest** `minSampleSize >= n` of any permit, and `boundaryOf`
+     writes the slot's value into every permit it writes — so a set whose PSI run
+     carries a stricter floor than its exchange would be silently widened to the
+     lower one on any apply, with nothing in the diff, the preview or the history
+     to show it. Such a set is outside the shapes the sentence can describe and is
+     shown read-only, which is Q19's answer for every other shape too. */
+  const floors = new Set(
+    args.set.policies
+      .filter((policy) => policy.effect === 'permit')
+      .flatMap((policy) => atLeasts(policy, MIN_SAMPLE_SIZE)),
+  );
+  if (floors.size > 1) return undefined;
+
   return {
     organization: args.set.organization,
     datasetId,
@@ -245,7 +259,19 @@ export function boundaryOf(args: {
     { id: 'free-text', attribute: 'freeText', policyId: shape.policyIds.freeText },
   ] as const) {
     if (policyId === undefined) continue;
-    if (slot(id) === undefined) continue;
+    /* A `forbid` the officer signed is never dropped by a slot going missing.
+       Leaving these two out of the sentence would compile to a set that permits
+       raw records and free text to leave the perimeter — the one widening this
+       whole application exists to make impossible, arrived at by *omission*, with
+       no diff line and nothing on the review screen to see. Narrowing is an
+       officer's change; removing a `forbid` is a set they write and sign out of
+       band. */
+    if (slot(id) === undefined) {
+      throw new BoundaryError(
+        'boundary-compile',
+        `the sentence leaves out ${id}, and ${policyId} forbids context.${attribute} in the set this organization's officer signed: a boundary that stops forbidding something is a set the officer writes and signs out of band, not a slot the console drops`,
+      );
+    }
     statements.push(forbidStatement(policyId, summaryOf(args.summaries, policyId), `context.${attribute}`));
   }
   // The passport rules carry no slot and are never moved: the scope a passport

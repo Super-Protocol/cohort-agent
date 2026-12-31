@@ -1,6 +1,7 @@
 import { Controller, Get, Header, HttpException, HttpStatus, Inject, Param } from '@nestjs/common';
 
 import { NodeClient } from '../node/node-client.service.js';
+import { relayPath } from './relay-path.js';
 
 /**
  * The organization ledger, served unauthenticated (ADR-010 §3.8).
@@ -32,11 +33,11 @@ export class LedgerBundleController {
   @Header('cache-control', 'no-store')
   @Header('content-type', 'application/octet-stream')
   file(@Param('path') path: string | string[]): Promise<unknown> {
-    const key = (Array.isArray(path) ? path : [path]).join('/');
-    return this.#relay(key.split('/').map(encodeURIComponent).join('/'));
+    return this.#relay(relayPath(path));
   }
 
-  async #relay(path: string): Promise<unknown> {
+  async #relay(path: string | null): Promise<unknown> {
+    if (path === null) throw new HttpException({ status: 'not-found' }, HttpStatus.NOT_FOUND);
     const answer = await this.node.ledger(path);
     if (answer === null) throw new HttpException({ status: 'not-found' }, HttpStatus.NOT_FOUND);
     return answer;

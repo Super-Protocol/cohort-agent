@@ -11,6 +11,7 @@ import {
 import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
@@ -70,6 +71,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
+    @Inject(BoundaryService) private readonly boundary: BoundaryService,
   ) {}
 
   /**
@@ -228,7 +230,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // like a fact and is not. The verdict is inside its cache window, so this costs no network.
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // This node's own boundary, not the hash the peer's decision answered with:
+      // the session's `policyHash` is what *this* node evaluated under, and the
+      // egress gateway refuses a message on a session whose boundary has since
+      // moved here (ADR-010 §4.2).
+      policyHash: this.boundary.policyHash,
     });
 
     const criteria = this.pharma.criteriaFor(session.exchangeHash);
@@ -482,7 +488,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       proposal,
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // This node's own boundary, not the hash the peer's decision answered with:
+      // the session's `policyHash` is what *this* node evaluated under, and the
+      // egress gateway refuses a message on a session whose boundary has since
+      // moved here (ADR-010 §4.2).
+      policyHash: this.boundary.policyHash,
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
@@ -585,7 +595,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       proposal,
       peerSpiffeId: inbound.peerSpiffeId,
       cohortHandle: inbound.cohortHandle ?? cohortHandleFor(inbound.exchangeHash),
-      policyHash: decision.policyHash ?? '',
+      // This node's own boundary, not the hash the peer's decision answered with:
+      // the session's `policyHash` is what *this* node evaluated under, and the
+      // egress gateway refuses a message on a session whose boundary has since
+      // moved here (ADR-010 §4.2).
+      policyHash: this.boundary.policyHash,
     });
     const draft: DraftCohortResult = {
       messageType: 'CohortResult',

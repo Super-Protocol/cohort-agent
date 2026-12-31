@@ -27,6 +27,7 @@ describe('the boundary compiler', () => {
   const read = async (organization: string) => {
     const directory = join(policiesDir, organization);
     const set = await loadPolicySet({ organization, directory });
+
     const entities = JSON.parse(readFileSync(join(directory, 'entities.json'), 'utf8')) as Entities;
     const shape = boundaryShapeOf({ set, entities });
     if (shape === undefined) throw new Error(`${organization} has no recognised boundary shape`);
@@ -158,6 +159,38 @@ describe('the boundary compiler', () => {
     expect(rebuilt.set.policies.map((policy) => policy.id)).toContain('within-passport-floor');
   });
 
+  it('refuses to drop a forbid the officer signed, whatever the sentence leaves out', async () => {
+    const { set, shape, slots } = await read('clinic');
+
+    for (const id of ['raw', 'free-text']) {
+      const without = slots.filter((slot) => slot.id !== id);
+
+      // The one widening this application exists to make impossible, arrived at by
+      // omission: a compiler that skipped the policy would have produced a set
+      // permitting raw records or free text out of the perimeter, with nothing in
+      // the diff and nothing on the review screen to see.
+      await expect(assemble('clinic', shape, without, summariesOf(set))).rejects.toThrow(
+        /signs out of band, not a slot the console drops/,
+      );
+    }
+  });
+
+  it('shows a set whose permits disagree about the floor as read-only', async () => {
+    const { set, entities } = await read('lab-a');
+
+    // `boundarySlotsOf` reports the lowest floor of any permit and `boundaryOf`
+    // writes the slot into every permit, so a PSI run with a stricter floor than
+    // the exchange would be widened to the lower one on any apply — invisibly.
+    const split = {
+      ...set,
+      policies: set.policies.map((policy) =>
+        policy.id === 'clinic-psi-run' ? { ...policy, ast: astWithFloor(policy.ast, 50) } : policy,
+      ),
+    };
+
+    expect(boundaryShapeOf({ set: split, entities })).toBeUndefined();
+  });
+
   it('refuses to recognise a set that carries a rule the sentence has no place for', async () => {
     const { set, entities } = await read('clinic');
 
@@ -189,3 +222,22 @@ describe('the boundary compiler', () => {
     expect(boundaryShapeOf({ set: extra, entities })).toBeUndefined();
   });
 });
+
+/**
+ * One policy's AST with every `context.minSampleSize >= n` moved to another
+ * number.
+ *
+ * Over the AST and not over the `.cedar` text, because the AST is what
+ * `boundaryShapeOf` reads and what the meaning hash covers: a fixture that edited
+ * the text would be testing the parser rather than the shape reader.
+ */
+function astWithFloor(ast: unknown, floor: number): unknown {
+  if (Array.isArray(ast)) return ast.map((entry) => astWithFloor(entry, floor));
+  if (ast === null || typeof ast !== 'object') return ast;
+  const node = ast as Record<string, unknown>;
+  const atLeast = node['>='] as { left?: unknown; right?: unknown } | undefined;
+  if (atLeast !== undefined && (atLeast.right as { Value?: unknown } | undefined)?.Value !== undefined) {
+    return { '>=': { left: atLeast.left, right: { Value: floor } } };
+  }
+  return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, astWithFloor(value, floor)]));
+}
