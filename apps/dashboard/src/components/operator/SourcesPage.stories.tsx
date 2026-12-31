@@ -1,21 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
-import { boundSource, operatorIdentity, unreachableSource, viewer } from '../../fixtures/operator';
+import { boundSource, consoleHrefs, operatorIdentity, unreachableSource, viewer } from '../../fixtures/operator';
 import { clinic } from '../../fixtures/session';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { ConsoleShell } from './ConsoleShell';
 import { SourcesPage } from './SourcesPage';
-
-const HREFS = {
-  home: '/',
-  boundary: '/console',
-  peers: '/console/peers',
-  sources: '/console/sources',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
 
 const meta = {
   title: 'Operator console/6 — Data sources',
@@ -54,7 +45,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active="sources"
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>

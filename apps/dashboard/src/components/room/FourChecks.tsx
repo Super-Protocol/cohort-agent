@@ -2,6 +2,7 @@ import { cva } from 'class-variance-authority';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { CHECK_ORDER, type CheckState } from '@/lib/room';
+import type { HandshakeStepId } from '@/lib/session';
 
 /**
  * The handshake, as four checks in the order they run.
@@ -42,10 +43,20 @@ export interface FourChecksProps {
   states: CheckState[];
   /** `labelled` carries the four names; `bare` is the same row without them. */
   variant?: 'labelled' | 'bare';
+  /**
+   * A second line under a check's name, by check id.
+   *
+   * For the row that is not a handshake: on the operator console's peer card
+   * two of the four are grey because nobody has answered them yet, and two
+   * green bars out of four read as "half of it failed" unless the grey ones say
+   * what they are waiting for — `Your decision`, `At handshake` (CEO review,
+   * 2026-12-31). A row with no notes is the row every other screen draws.
+   */
+  notes?: Partial<Record<HandshakeStepId, string>>;
   className?: string;
 }
 
-export function FourChecks({ states, variant = 'labelled', className }: FourChecksProps) {
+export function FourChecks({ states, variant = 'labelled', notes, className }: FourChecksProps) {
   const resolved = CHECK_ORDER.map((_, index) => states[index] ?? 'pending');
   if (variant === 'bare') {
     return (
@@ -82,6 +93,9 @@ export function FourChecks({ states, variant = 'labelled', className }: FourChec
             >
               {product.checks.labels[id]}
             </span>
+            {notes?.[id] === undefined ? null : (
+              <span className="text-xs leading-snug font-medium text-faint-foreground">{notes[id]}</span>
+            )}
             <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
           </li>
         ))}

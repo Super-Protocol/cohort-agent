@@ -2,7 +2,16 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import { product } from '../../copy/product';
-import { approvedPeers, fetchedPeer, officer, stalePeer, viewer } from '../../fixtures/operator';
+import {
+  approvedPeers,
+  consoleHrefs,
+  fetchedPeer,
+  impact,
+  impactNone,
+  officer,
+  stalePeer,
+  viewer,
+} from '../../fixtures/operator';
 import { clinic } from '../../fixtures/session';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
@@ -11,23 +20,25 @@ import { PeersPage } from './PeersPage';
 
 const SCROLLS = ['main'];
 
-const HREFS = {
-  home: '/',
-  boundary: '/console',
-  versions: '/console/versions',
-  peers: '/console/peers',
-  sources: '/console/sources',
-  settings: '/console/settings',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
-
 const meta = {
   title: 'Operator console/3 — Peers',
   component: PeersPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Idle', 'Fetching', 'Evidence', 'StaleEvidence', 'Approving', 'Failed', 'Viewer', 'Laptop1440'] },
+    review: {
+      order: [
+        'Idle',
+        'Fetching',
+        'Evidence',
+        'StaleEvidence',
+        'Approving',
+        'Revoking',
+        'RevokingQuiet',
+        'Failed',
+        'Viewer',
+        'Laptop1440',
+      ],
+    },
     docs: {
       description: {
         component:
@@ -35,7 +46,7 @@ const meta = {
       },
     },
   },
-  args: { identity: officer, peers: approvedPeers },
+  args: { identity: officer, peers: approvedPeers, impact },
 } satisfies Meta<typeof PeersPage>;
 
 export default meta;
@@ -59,7 +70,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active="peers"
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>
@@ -96,11 +107,14 @@ export const Evidence: Story = {
     const { canvas } = context;
     // The four names are on the frame, and the two that cannot be answered here
     // are named as such rather than left to the colour of a bar.
-    await expect(canvas.getByText(operator.peers.decidedLater, { exact: false })).toBeInTheDocument();
+    // The two grey bars say what they are waiting for, under the bar itself.
+    await expect(canvas.getByText(operator.peers.barNotes.digest)).toBeInTheDocument();
+    await expect(canvas.getByText(operator.peers.barNotes.boundary)).toBeInTheDocument();
     // Twice on the frame on purpose: under the bar it belongs to, and in the
     // line that says this is one of the two nobody has answered.
     await expect(canvas.getAllByText(new RegExp(product.checks.labels.digest)).length).toBeGreaterThan(1);
-    await expect(canvas.getByRole('button', { name: operator.peers.approve })).toBeEnabled();
+    // The consequence is the first line of the approval panel, with the counts.
+    await expect(canvas.getByRole('button', { name: operator.peers.approveAction })).toBeEnabled();
     await expectNothingCropped({ ...context, scrolls: SCROLLS });
   },
   render: (args) => (
@@ -126,6 +140,38 @@ export const Approving: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('button', { name: operator.peers.approving })).toBeDisabled();
   },
+  render: (args) => (
+    <Frame>
+      <PeersPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * Revoking, as a page of its own (CTO review, 2026-12-31).
+ *
+ * It was a button in a table with a note under it, and it is the second most
+ * consequential thing in this console: it closes what is open with that peer and
+ * stops a run in flight. Same panel as an apply, consequence first, with the
+ * node's counts.
+ */
+export const Revoking: Story = {
+  args: { stage: 'revoking', revoking: approvedPeers[0], impact },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByRole('button', { name: operator.peers.revokeAction })).toBeEnabled();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+  render: (args) => (
+    <Frame>
+      <PeersPage {...args} />
+    </Frame>
+  ),
+};
+
+/** The same page when nothing is open with that peer: a count of none is a sentence. */
+export const RevokingQuiet: Story = {
+  args: { stage: 'revoking', revoking: approvedPeers[0], impact: impactNone },
   render: (args) => (
     <Frame>
       <PeersPage {...args} />

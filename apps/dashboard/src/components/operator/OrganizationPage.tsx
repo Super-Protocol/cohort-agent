@@ -1,3 +1,6 @@
+'use client';
+
+import { useId } from 'react';
 import { ElsewhereNote } from '@/components/primitives/ElsewhereNote';
 import { Identifier } from '@/components/primitives/Identifier';
 import { operator } from '@/copy/operator';
@@ -5,6 +8,7 @@ import type { Identity, OrganizationState } from '@/lib/operator';
 import { may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action } from './Action';
+import { ApplyPanel } from './ApplyPanel';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { RoleBadge } from './SignedInAs';
 
@@ -30,14 +34,22 @@ export function OrganizationPage({
   organization,
   importStage = 'idle',
   importedVersion,
+  settingStage = 'idle',
 }: {
   identity: Identity;
   organization: OrganizationState;
   importStage?: ImportStage;
   /** The version the archive's newest generation was applied here as. */
   importedVersion?: string;
+  /**
+   * Which officer setting is being changed, if any — the organization's name or
+   * its identity provider (ADR-010 §1.3, §5.4). Same panel as a boundary
+   * change, because it is the same act on different signed state.
+   */
+  settingStage?: 'idle' | 'name' | 'provider';
 }) {
   const officer = may(identity.role, 'settings');
+  const settingField = useId();
 
   return (
     <ConsoleMain>
@@ -47,6 +59,9 @@ export function OrganizationPage({
         <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.organization.name}</p>
         <p className="mt-2 text-xl font-semibold">{organization.name}</p>
         <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">{operator.organization.nameNote}</p>
+        {may(identity.role, 'organization') ? (
+          <Action className="mt-4">{operator.organization.changeAction}</Action>
+        ) : null}
       </section>
 
       <div className="grid grid-cols-2 gap-5 *:min-w-0">
@@ -81,7 +96,12 @@ export function OrganizationPage({
               <dd className="mt-1 font-mono text-sm">{organization.provider.clientId}</dd>
             </div>
           </dl>
-          {officer ? <Action className="mt-4">{operator.organization.test}</Action> : null}
+          {may(identity.role, 'identityProvider') ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Action>{operator.organization.changeAction}</Action>
+              <Action>{operator.organization.test}</Action>
+            </div>
+          ) : null}
         </section>
       </div>
 
@@ -156,6 +176,31 @@ export function OrganizationPage({
           </div>
         ) : null}
       </section>
+
+      {settingStage === 'idle' ? null : (
+        <ApplyPanel
+          identity={identity}
+          title={settingStage === 'name' ? operator.organization.changeName : operator.organization.changeProvider}
+          note={
+            settingStage === 'name' ? operator.organization.changeNameNote : operator.organization.changeProviderNote
+          }
+          impact={settingStage === 'name' ? operator.organization.nameImpact : operator.organization.providerImpact}
+          action={operator.organization.changeAction}
+        >
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={settingField} className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              {settingStage === 'name' ? operator.organization.name : operator.organization.issuer}
+            </label>
+            <input
+              id={settingField}
+              type="text"
+              readOnly
+              defaultValue={settingStage === 'name' ? organization.name : organization.provider.issuer}
+              className="h-11 max-w-[60ch] rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            />
+          </div>
+        </ApplyPanel>
+      )}
 
       {officer ? null : <ElsewhereNote title={operator.organization.title} note={operator.organization.settingsNote} />}
     </ConsoleMain>

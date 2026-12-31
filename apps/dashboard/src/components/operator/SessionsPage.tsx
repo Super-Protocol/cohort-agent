@@ -10,6 +10,7 @@ import { may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import type { SessionSummary } from '@/lib/room';
 import { Action, ActionLink } from './Action';
+import { ApplyPanel } from './ApplyPanel';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { StandardChip } from './StandardChip';
 
@@ -37,6 +38,7 @@ export function SessionsPage({
   running,
   roomHref,
   stage = 'start',
+  settingStage = 'idle',
 }: {
   identity: Identity;
   parameters: SessionParameters;
@@ -48,8 +50,17 @@ export function SessionsPage({
   running?: { when: string };
   roomHref?: string;
   stage?: 'start' | 'running' | 'finished';
+  /**
+   * Which agent setting is being changed, if any.
+   *
+   * Sampling is the operator's and the model endpoint is the officer's
+   * (ADR-010 §5.2), and both go the way a boundary change goes: review, apply,
+   * the node signs, a receipt. Same panel, so it is the same act.
+   */
+  settingStage?: 'idle' | 'sampling' | 'model';
 }) {
   const operates = may(identity.role, 'sessions');
+  const settingField = useId();
 
   return (
     <ConsoleMain>
@@ -99,6 +110,8 @@ export function SessionsPage({
             model this agent may talk to is a trust decision and the officer's,
             how it samples is the operator's, and the rails are config the
             officer signs (ADR-010 §5.2, §8.2). */}
+        {/* The control sits on the fact it changes, and only for the role that
+            owns that fact — never a disabled button (SUP-1344). */}
         <dl className="mt-4 grid grid-cols-3 gap-5 *:min-w-0">
           <div>
             <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
@@ -106,6 +119,13 @@ export function SessionsPage({
               <span className="ml-2 font-medium normal-case text-muted-foreground">{operator.sessions.modelOwner}</span>
             </dt>
             <dd className="mt-1.5 font-mono text-sm break-all">{agent.model}</dd>
+            {may(identity.role, 'model') ? (
+              <dd className="mt-2">
+                <Action>{operator.sessions.change}</Action>
+              </dd>
+            ) : identity.role === 'operator' ? (
+              <dd className="mt-2 text-sm text-muted-foreground">{operator.sessions.modelNoteOperator}</dd>
+            ) : null}
           </div>
           <div>
             <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
@@ -115,6 +135,11 @@ export function SessionsPage({
               </span>
             </dt>
             <dd className="mt-1.5 font-mono text-sm">{agent.sampling}</dd>
+            {may(identity.role, 'sampling') ? (
+              <dd className="mt-2">
+                <Action>{operator.sessions.change}</Action>
+              </dd>
+            ) : null}
           </div>
           <div>
             <dt className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
@@ -131,6 +156,29 @@ export function SessionsPage({
           </div>
         </dl>
       </section>
+
+      {settingStage === 'idle' ? null : (
+        <ApplyPanel
+          identity={identity}
+          title={settingStage === 'sampling' ? operator.sessions.changeSampling : operator.sessions.changeModel}
+          note={settingStage === 'sampling' ? operator.sessions.changeSamplingNote : operator.sessions.changeModelNote}
+          impact={settingStage === 'sampling' ? operator.sessions.samplingImpact : operator.sessions.modelImpact}
+          action={operator.sessions.change}
+        >
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={settingField} className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              {settingStage === 'sampling' ? operator.sessions.sampling : operator.sessions.model}
+            </label>
+            <input
+              id={settingField}
+              type="text"
+              readOnly
+              defaultValue={settingStage === 'sampling' ? agent.sampling : agent.model}
+              className="h-11 max-w-[60ch] rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3.5 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            />
+          </div>
+        </ApplyPanel>
+      )}
 
       <SessionsList sessions={sessions} hrefs={sessionHrefs} />
     </ConsoleMain>

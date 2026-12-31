@@ -7,10 +7,11 @@ import { FourChecks } from '@/components/room/FourChecks';
 import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import type { ApprovedPeer, Identity, PeerEvidence } from '@/lib/operator';
+import type { ApprovedPeer, Identity, Impact, PeerEvidence } from '@/lib/operator';
 import { checksOfEvidence, may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action } from './Action';
+import { ApplyPanel, impactSentence } from './ApplyPanel';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { StandardChip } from './StandardChip';
 
@@ -34,7 +35,7 @@ import { StandardChip } from './StandardChip';
  * old rule was that a check which never ran is never red; this screen adds the
  * other half — it is never green either.
  */
-export type PeerStage = 'idle' | 'fetching' | 'evidence' | 'failed' | 'approving' | 'approved';
+export type PeerStage = 'idle' | 'fetching' | 'evidence' | 'failed' | 'approving' | 'approved' | 'revoking';
 
 export function PeersPage({
   identity,
@@ -42,6 +43,8 @@ export function PeersPage({
   hostname,
   evidence,
   stage = 'idle',
+  revoking,
+  impact,
 }: {
   identity: Identity;
   /** Who may already ask, out of the signed approvals. */
@@ -51,6 +54,10 @@ export function PeersPage({
   /** What came back from the fetch, for the stages that have it. */
   evidence?: PeerEvidence;
   stage?: PeerStage;
+  /** The approved peer whose revocation is being confirmed. */
+  revoking?: ApprovedPeer;
+  /** What this change would close, as the node counts it (ADR-010 §4.2). */
+  impact?: Impact;
 }) {
   const officer = may(identity.role, 'peers');
   const field = useId();
@@ -101,7 +108,57 @@ export function PeersPage({
       ) : null}
 
       {evidence !== undefined && (stage === 'evidence' || stage === 'approving') ? (
-        <EvidenceCard identity={identity} evidence={evidence} approving={stage === 'approving'} />
+        <>
+          <EvidenceCard evidence={evidence} />
+          {/* The same shape as applying a boundary, because it is the same act:
+              a change to signed state, with its consequence first. */}
+          <ApplyPanel
+            identity={identity}
+            title={operator.peers.approveTitle}
+            note={fill(operator.peers.approveNote, { name: evidence.name })}
+            impact={impactSentence(impact, operator.peers.revokeImpact, operator.peers.approveImpactNone, {
+              name: evidence.name,
+            })}
+            action={operator.peers.approveAction}
+            busy={stage === 'approving'}
+            busyLabel={operator.peers.approving}
+          />
+        </>
+      ) : null}
+
+      {revoking !== undefined && stage === 'revoking' ? (
+        <ApplyPanel
+          identity={identity}
+          tone="undo"
+          title={fill(operator.peers.revokeTitle, { name: revoking.name })}
+          note={operator.peers.revokeNote}
+          impact={impactSentence(impact, operator.peers.revokeImpact, operator.peers.revokeImpactNone, {
+            name: revoking.name,
+          })}
+          action={operator.peers.revokeAction}
+        >
+          <dl className="grid grid-cols-3 gap-5 *:min-w-0">
+            <div>
+              <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                {product.console.peerColumns.organization}
+              </dt>
+              <dd className="mt-1.5 text-sm font-medium">{revoking.name}</dd>
+              <dd className="font-mono text-xs text-muted-foreground">{revoking.hostname}</dd>
+            </div>
+            <div>
+              <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.peers.cloud}</dt>
+              <dd className="mt-1.5 text-sm">{revoking.cloud}</dd>
+            </div>
+            <div>
+              <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                {product.console.peerColumns.version}
+              </dt>
+              <dd className="mt-1.5">
+                <Identifier value={revoking.versionDigest} kind="digest" size="sm" />
+              </dd>
+            </div>
+          </dl>
+        </ApplyPanel>
       ) : null}
 
       <ApprovedPeers peers={peers} officer={officer} />
@@ -110,17 +167,7 @@ export function PeersPage({
 }
 
 /** What a host said about itself, and what approving it would sign. */
-function EvidenceCard({
-  identity,
-  evidence,
-  approving,
-  className,
-}: {
-  identity: Identity;
-  evidence: PeerEvidence;
-  approving: boolean;
-  className?: string;
-}) {
+function EvidenceCard({ evidence, className }: { evidence: PeerEvidence; className?: string }) {
   const states = checksOfEvidence(evidence);
 
   return (
@@ -159,7 +206,7 @@ function EvidenceCard({
         </div>
       </dl>
 
-      <div className="mt-6 grid grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-6">
+      <div className="mt-6 grid grid-cols-[minmax(0,26rem)_minmax(0,1fr)] gap-6">
         <div>
           <p className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
             {product.checks.title}
@@ -167,33 +214,14 @@ function EvidenceCard({
                 are where a person meets it. */}
             <StandardChip id="rats" />
           </p>
-          <FourChecks states={states} className="mt-3" />
+          {/* The two grey bars say what they are waiting for, under the bar
+              itself: two green out of four read as "half of it failed" when the
+              grey ones are unexplained (CEO, 2026-12-31). */}
+          <FourChecks states={states} notes={operator.peers.barNotes} className="mt-3" />
         </div>
-        <div className="grid content-start gap-1.5">
-          <p className="text-sm">
-            <span className="font-semibold">{operator.peers.answeredNow}:</span>{' '}
-            <span className="text-muted-foreground">
-              {product.checks.labels.evidence}, {product.checks.labels.chain}
-            </span>
-          </p>
-          <p className="text-sm">
-            <span className="font-semibold">{operator.peers.decidedLater}:</span>{' '}
-            <span className="text-muted-foreground">
-              {product.checks.labels.digest}, {product.checks.labels.boundary}
-            </span>
-          </p>
-          <p className="mt-1 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
-            {operator.peers.decidedLaterNote}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-6 border-t border-border pt-5">
-        <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.peers.approveTitle}</p>
-        <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{operator.peers.approveNote}</p>
-        <Action tone="signing" size="lg" className="mt-4" disabled={approving} aria-busy={approving || undefined}>
-          {approving ? operator.peers.approving : operator.peers.approve}
-        </Action>
+        <p className="max-w-[72ch] self-end text-sm leading-relaxed text-muted-foreground">
+          {operator.peers.decidedLaterNote}
+        </p>
       </div>
     </section>
   );

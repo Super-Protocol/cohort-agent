@@ -1,25 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
-import { deployment, officer, standardFacts, standardFactsNoModel, viewer } from '../../fixtures/operator';
+import {
+  consoleHrefs,
+  deployment,
+  officer,
+  standardFacts,
+  standardFactsNoModel,
+  viewer,
+} from '../../fixtures/operator';
 import { clinic } from '../../fixtures/session';
 import { STANDARD_ORDER } from '../../lib/operator';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { ConsoleShell } from './ConsoleShell';
 import { OverviewPage } from './OverviewPage';
-
-const HREFS = {
-  home: '/',
-  overview: '/console/overview',
-  boundary: '/console',
-  versions: '/console/versions',
-  peers: '/console/peers',
-  sources: '/console/sources',
-  settings: '/console/settings',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
 
 const meta = {
   title: 'Operator console/0 — Overview and standards',
@@ -58,7 +53,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active="overview"
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>

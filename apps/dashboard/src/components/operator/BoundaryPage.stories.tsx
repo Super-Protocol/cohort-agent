@@ -4,6 +4,7 @@ import { operator } from '../../copy/operator';
 import { product } from '../../copy/product';
 import {
   changedSlots,
+  consoleHrefs,
   draftSlots,
   HASH_NEXT,
   HASH_NOW,
@@ -23,17 +24,6 @@ import { Pending } from './Pending';
 
 /** The panes whose length is the data's and not the design's. */
 const SCROLLS = ['main', product.console.sourceTitle, operator.boundary.review.cedar];
-
-const HREFS = {
-  home: '/',
-  boundary: '/console',
-  versions: '/console/versions',
-  peers: '/console/peers',
-  sources: '/console/sources',
-  settings: '/console/settings',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
 
 const meta = {
   title: 'Operator console/2 — Boundary',
@@ -97,7 +87,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active={active}
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>

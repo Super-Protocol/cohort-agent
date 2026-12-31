@@ -1,6 +1,3 @@
-'use client';
-
-import { useId } from 'react';
 import { BoundarySentence } from '@/components/console/BoundarySentence';
 import { PolicySource } from '@/components/console/PolicySource';
 import { ElsewhereNote } from '@/components/primitives/ElsewhereNote';
@@ -8,11 +5,12 @@ import { Identifier } from '@/components/primitives/Identifier';
 import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
-import type { BoundaryPreview, DraftSlot, Identity } from '@/lib/operator';
+import type { BoundaryPreview, DraftSlot, Identity, Impact } from '@/lib/operator';
 import { may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import type { BoundarySlot } from '@/lib/room';
 import { Action, ActionLink } from './Action';
+import { ApplyPanel, impactSentence } from './ApplyPanel';
 import { CedarPreview, HashChange } from './CedarPreview';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { DraftSentence } from './DraftSentence';
@@ -44,7 +42,7 @@ import { StandardChip } from './StandardChip';
  * compiled set beside it, both hashes, who it will be recorded as — and one
  * filled button under all of it.
  */
-export type BoundaryStage = 'applied' | 'draft' | 'review' | 'signing' | 'signed' | 'refused';
+export type BoundaryStage = 'applied' | 'draft' | 'review' | 'signing' | 'signed' | 'refused' | 'custom';
 
 /**
  * Why an apply did not happen.
@@ -69,6 +67,7 @@ export function BoundaryPage({
   newVersion,
   openSlot,
   stage = 'applied',
+  impact,
   refused = 'expired',
   receiptHref,
   historyHref,
@@ -90,13 +89,22 @@ export function BoundaryPage({
   newVersion?: string;
   openSlot?: string;
   stage?: BoundaryStage;
+  /** What applying would close, as the node counts it (ADR-010 §4.2). */
+  impact?: Impact;
   refused?: RefusedReason;
   receiptHref?: string;
   historyHref?: string;
 }) {
   const officer = may(identity.role, 'boundary');
   const sentence =
-    stage === 'applied' || stage === 'signed' ? (
+    stage === 'custom' ? (
+      <section className="rounded-xl border border-border-strong bg-surface-2 p-6">
+        <h2 className="text-xl leading-tight font-semibold">{operator.boundary.custom.title}</h2>
+        <p className="mt-2 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">
+          {operator.boundary.custom.note}
+        </p>
+      </section>
+    ) : stage === 'applied' || stage === 'signed' ? (
       <AppliedSentence slots={slots} approvedBy={approvedBy} when={appliedWhen} provider={identity.provider} />
     ) : (
       <DraftSentence
@@ -110,7 +118,7 @@ export function BoundaryPage({
     <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
       <ConsoleMain>
         <PageHead title={operator.boundary.title} lede={operator.boundary.lede}>
-          <StageChip stage={stage} />
+          <StageChip stage={stage} appliedHash={appliedHash} />
           {/* The one control this console was missing. It is drawn for the role
               that has it and for no other; a viewer gets the sentence that says
               whose it is, under the sentence it is about (SUP-1344). */}
@@ -135,7 +143,28 @@ export function BoundaryPage({
         ) : null}
 
         {stage === 'review' || stage === 'signing' ? (
-          <ReviewAndSign identity={identity} preview={preview} signing={stage === 'signing'} />
+          <ApplyPanel
+            identity={identity}
+            title={stage === 'signing' ? operator.boundary.signing.title : operator.boundary.review.title}
+            note={stage === 'signing' ? operator.boundary.signing.note : operator.boundary.review.note}
+            impact={impactSentence(impact, operator.boundary.review.impact, operator.boundary.review.impactNone)}
+            action={operator.boundary.review.apply}
+            busy={stage === 'signing'}
+            busyLabel={operator.boundary.signing.step}
+            cancel={operator.boundary.review.cancel}
+          >
+            {preview === undefined ? null : (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+                <span className="text-muted-foreground">{operator.boundary.review.hash}</span>
+                <Identifier value={preview.hashNow} kind="policyHash" size="sm" tone="muted" />
+                <span aria-hidden="true" className="text-faint-foreground">
+                  &rarr;
+                </span>
+                <Identifier value={preview.hashNext} kind="policyHash" size="sm" />
+                <span className="w-full text-muted-foreground">{operator.boundary.review.peersNote}</span>
+              </p>
+            )}
+          </ApplyPanel>
         ) : null}
 
         {stage === 'signed' ? (
@@ -169,13 +198,23 @@ export function BoundaryPage({
         ) : null}
 
         <div className="grid grid-cols-2 gap-5 *:min-w-0">
+          {/* Both cards are about the set in force. Under a draft they read as
+              "this draft is approved" unless they say which set they mean, and
+              that is exactly how the concept frames read (CEO, 2026-12-31). */}
           <div className="rounded-xl border border-border bg-surface-1 p-4">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.approvedBy}</p>
-            <p className="mt-2 text-base font-semibold">{approvedBy}</p>
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              {operator.boundary.currentlyApplied}
+            </p>
+            <p className="mt-2 text-base font-semibold">
+              <span className="font-normal text-muted-foreground">{operator.boundary.approvedBy} </span>
+              {approvedBy}
+            </p>
             <p className="mt-1.5 text-sm text-muted-foreground">{product.console.signatureNote}</p>
           </div>
           <div className="rounded-xl border border-border bg-surface-1 p-4">
-            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.console.meaningHash}</p>
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              {operator.boundary.currentlyApplied} &middot; {product.console.meaningHash}
+            </p>
             <p className="mt-2">
               <Identifier value={appliedHash} kind="policyHash" />
             </p>
@@ -216,25 +255,29 @@ export function BoundaryPage({
  * node is running; a draft and a review are the product's primary blue, which is
  * the colour of something in hand.
  */
-function StageChip({ stage }: { stage: BoundaryStage }) {
+function StageChip({ stage, appliedHash }: { stage: BoundaryStage; appliedHash: string }) {
+  if (stage === 'custom') {
+    return (
+      <span className="flex h-7 items-center rounded-full border border-border-strong bg-surface-2 px-2.5 text-xs font-semibold text-muted-foreground">
+        {operator.boundary.stage.handWritten}
+      </span>
+    );
+  }
   const applied = stage === 'applied' || stage === 'signed' || stage === 'refused';
-  const label = applied
-    ? operator.boundary.stage.applied
-    : stage === 'signing'
-      ? operator.boundary.stage.signing
-      : stage === 'review'
-        ? operator.boundary.stage.review
-        : operator.boundary.stage.draft;
+  if (applied) {
+    return (
+      <span className="flex h-7 items-center rounded-full border border-admitted-border bg-admitted-surface px-2.5 text-xs font-semibold text-admitted">
+        {operator.boundary.stage.applied}
+      </span>
+    );
+  }
+  /* Editing: the chip stops talking about the page — the block below already
+     says it is a draft — and says which rule is being served meanwhile, with
+     its hash. */
   return (
-    <span
-      className={cn(
-        'flex h-7 items-center rounded-full border px-2.5 text-xs font-semibold',
-        applied
-          ? 'border-admitted-border bg-admitted-surface text-admitted'
-          : 'border-primary-border bg-primary-surface text-primary',
-      )}
-    >
-      {label}
+    <span className="flex h-7 items-center gap-2 rounded-full border border-border-strong bg-surface-2 px-2.5 text-xs font-semibold text-muted-foreground">
+      {operator.boundary.stage.runningNow}
+      <code className="font-mono tracking-tight">{appliedHash.slice(0, 8)}</code>
     </span>
   );
 }
@@ -268,90 +311,6 @@ function AppliedSentence({
           )}
         </p>
       )}
-    </section>
-  );
-}
-
-/**
- * What the officer is about to sign, and the one button that signs it.
- *
- * Four facts, in the order the question is asked: what it will say, what hash
- * peers will see, what that means for them, and whose name the receipt will
- * carry. The button is last because it is the answer, not the question.
- */
-function ReviewAndSign({
-  identity,
-  preview,
-  signing,
-}: {
-  identity: Identity;
-  preview?: BoundaryPreview;
-  signing: boolean;
-}) {
-  const review = operator.boundary.review;
-  const reasonField = useId();
-  return (
-    <section className="rounded-xl border border-primary-border bg-surface-1 p-6" aria-label={review.title}>
-      <h2 className="text-xl leading-tight font-semibold">
-        {signing ? operator.boundary.signing.title : review.title}
-      </h2>
-      <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
-        {signing ? operator.boundary.signing.note : review.note}
-      </p>
-
-      {signing ? null : (
-        <div className="mt-5 flex flex-col gap-1.5">
-          <label htmlFor={reasonField} className="text-eyebrow font-semibold uppercase text-faint-foreground">
-            {review.reason}
-          </label>
-          <input
-            id={reasonField}
-            type="text"
-            readOnly
-            placeholder={review.reasonPlaceholder}
-            className="h-11 rounded-[0.5625rem] border border-border-strong bg-surface-2 px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          />
-          <p className="text-sm text-muted-foreground">{review.reasonNote}</p>
-        </div>
-      )}
-
-      <dl className="mt-5 grid grid-cols-2 gap-5 *:min-w-0">
-        <div>
-          <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{review.peers}</dt>
-          <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">{review.peersNote}</dd>
-        </div>
-        <div>
-          <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{review.recordedAs}</dt>
-          <dd className="mt-2 text-sm">
-            <span className="font-semibold">{identity.name}</span>
-            <span className="text-muted-foreground">
-              {' · '}
-              {operator.roles[identity.role].label}
-              {' · '}
-              {fill(operator.header.via, { provider: identity.provider })}
-            </span>
-            <span className="mt-1.5 block leading-relaxed text-muted-foreground">{review.recordedNote}</span>
-          </dd>
-        </div>
-      </dl>
-
-      {preview === undefined ? null : (
-        <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
-          <span className="text-muted-foreground">{review.hash}</span>
-          <Identifier value={preview.hashNow} kind="policyHash" size="sm" tone="muted" />
-          <span aria-hidden="true" className="text-faint-foreground">
-            &rarr;
-          </span>
-          <Identifier value={preview.hashNext} kind="policyHash" size="sm" />
-        </p>
-      )}
-
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Action tone="signing" size="lg" disabled={signing} aria-busy={signing || undefined}>
-          {signing ? operator.boundary.signing.step : review.apply}
-        </Action>
-        {signing ? null : <Action tone="quiet">{review.cancel}</Action>}
-      </div>
     </section>
   );
 }

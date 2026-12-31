@@ -1,21 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
-import { officer, versions, viewer } from '../../fixtures/operator';
+import { consoleHrefs, officer, versions, viewer } from '../../fixtures/operator';
 import { clinic } from '../../fixtures/session';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { ConsoleShell } from './ConsoleShell';
 import { VersionsPage } from './VersionsPage';
-
-const HREFS = {
-  home: '/',
-  boundary: '/console',
-  versions: '/console/versions',
-  peers: '/console/peers',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
 
 const meta = {
   title: 'Operator console/4 — Change history',
@@ -58,7 +49,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active="versions"
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>

@@ -95,6 +95,33 @@ export const operator = {
     note: 'The console holds no copy of any of this. Every value on these screens comes from the node.',
   },
 
+  /**
+   * The words every "you are about to change something" panel shares.
+   *
+   * ADR-010 §2.6 is explicit and the CEO's review of the concept caught where
+   * the frames broke it: **the officer applies, the node signs.** A button
+   * addressed to a person that says "and sign" makes that person the signer, so
+   * the button is `Apply` and the line under it says who does the signing.
+   *
+   * The consequence comes first, with the node's own numbers. Applying does not
+   * merely change a sentence: it closes every agreement made under the old one
+   * and stops every run under those (§4.2). That was third and grey on the
+   * concept frames; the CEO put it first, and it is first.
+   */
+  apply: {
+    signsIt: 'Your node signs and records it',
+    reason: 'Why you are changing it',
+    reasonPlaceholder: 'The sentence the next reader of the history will see',
+    receipt: 'Public receipt: hashes only — no name, no email. Your name stays in this organization’s history.',
+    details: 'Details',
+    detailsBody:
+      'The receipt carries your account as a hash, the hash of the token this request came with, its id, whether a second factor was used, and both meaning hashes. The token itself is never published; this organization keeps it for its own auditor.',
+    recordedAs: 'Recorded as',
+    /** `{agreements}` and `{sessions}` are counted words, not numbers. */
+    openAgreements: { none: 'no open agreement', one: '1 open agreement', many: '{n} open agreements' },
+    runningSessions: { none: 'no run in flight', one: '1 running session', many: '{n} running sessions' },
+  },
+
   /** The three roles, and the one sentence each of them is. */
   roles: {
     officer: { label: 'Privacy officer', may: 'Changes the boundary, approvals and organization settings.' },
@@ -208,10 +235,21 @@ export const operator = {
      */
     stage: {
       applied: 'Applied',
-      draft: 'Draft',
-      review: 'Review',
-      signing: 'Signing',
+      /**
+       * What the chip says while something *else* is on the page.
+       *
+       * Not `Draft` — the block under it already says that, in its own heading.
+       * The thing a reader cannot see from an editing screen is which rule the
+       * node is serving meanwhile, so the chip says that and carries its hash
+       * (the CEO's second option, 2026-12-31).
+       */
+      runningNow: 'Running now',
+      /** A set the console did not write and will not rewrite (Q19). */
+      handWritten: 'Hand-written set',
     },
+    /** The heading of the two cards under the sentence (CEO, 2026-12-31). */
+    currentlyApplied: 'Currently applied',
+    approvedBy: 'Approved by',
     applied: 'Applied',
     /**
      * The one sentence ADR-010 §2.6 allows about who did this. The node signed
@@ -222,10 +260,18 @@ export const operator = {
     authorizedThrough: 'Authorized through {provider}',
     /** The draft, and the heading is the honesty: nothing about it is recorded. */
     draftTitle: 'Draft — not signed, not recorded',
+    /**
+     * Two things that cannot both be true on one screen, resolved (CEO, 2026-12-31).
+     *
+     * The first draft of this line said the node knew nothing about the draft,
+     * while the pane beside it showed Cedar and a hash that — by this design's
+     * own decision — the node compiled. What is true is that nothing is *kept*:
+     * the preview is an answer, not a record.
+     */
     draftNote:
-      'Nothing on this screen has left the browser. The node knows nothing about this draft until you send it to be compiled.',
+      'Not saved, not signed. The preview on the right comes from your node; nothing is recorded until you apply.',
     draftDiscard: 'Discard the draft',
-    draftReview: 'Review and sign',
+    draftReview: 'Review changes',
     /**
      * The word for each slot of the sentence, for the lines that have to refer
      * to one — the change line, the choice list's own heading.
@@ -245,10 +291,15 @@ export const operator = {
     choiceNote: 'These are the values this policy template defines. Anything else is a new template, not an edit.',
     changedSlot: 'changed',
     review: {
-      title: 'What you are about to sign',
-      note: 'The node compiled this set and computed the hash below. Nothing is signed until you apply.',
+      title: 'What applying does',
+      note: 'The node compiled this set and computed the hash below. Nothing is recorded until you apply.',
+      /** The consequence, first, with the node's own counts. */
+      impact:
+        'Applying closes {agreements} and stops {sessions}. Each gets a receipt saying why. Peers pick up the new rule at their next handshake.',
+      impactNone:
+        'Nothing is open with any peer right now, so applying closes nothing. Peers pick up the new rule at their next handshake.',
       sentence: 'The sentence, as it will read',
-      cedar: 'The rule both engines will evaluate',
+      cedar: 'The exact rule both sides enforce',
       added: 'added',
       removed: 'removed',
       hash: 'Meaning hash',
@@ -256,16 +307,14 @@ export const operator = {
       hashNow: 'Running now',
       hashNext: 'After you apply',
       peers: 'What your peers will see',
-      peersNote:
-        'Every peer re-checks this hash at its next handshake — not before. What was already agreed under the old sentence is closed, and a run in flight stops with a receipt that says why.',
+      peersNote: 'Every peer re-checks this hash at its next handshake — not before.',
       reason: 'Why you are changing it',
       reasonPlaceholder: 'The sentence the next reader of the history will see',
       reasonNote:
         'It goes into this organization’s own history. The published receipt carries only its hash, because the receipt is public and a reason is not.',
       recordedAs: 'Recorded as',
-      recordedNote:
-        'The published receipt carries your account as a hash, the token this request came with, both meaning hashes and whether a second factor was used — no name and no e-mail. Your name is in this organization’s own history, which is where this line comes from.',
-      apply: 'Apply and sign',
+      recordedNote: 'Applied by you; signed and recorded by your node.',
+      apply: 'Apply',
       cancel: 'Back to the draft',
     },
     signing: {
@@ -278,6 +327,22 @@ export const operator = {
       note: 'Version {version} is what this node now serves, and what every peer checks at its next handshake.',
       receipt: 'Open the receipt',
       history: 'See the change history',
+    },
+    /**
+     * A signed set outside the five shapes the console compiles (Q19 of ADR-010).
+     *
+     * The sentence is a rendering of five policy shapes. A set an officer wrote
+     * by hand can say things those shapes cannot, and a console that offered to
+     * "edit" it would either rewrite it into something else or lie about what it
+     * had kept. So it is shown as it was signed, nobody gets an edit control,
+     * and the screen says where a change to it happens.
+     */
+    custom: {
+      title: 'This set was written by hand',
+      note: 'The console edits five shapes of policy, and this set is not one of them. It is shown exactly as it was signed, and nothing here rewrites it.',
+      changeTitle: 'How this set is changed',
+      changeNote:
+        'An officer edits the files, signs the set with the organization’s officer key, and the deployment is rolled onto it — the way this one arrived. The console will not re-shape a set it did not write.',
     },
     refused: {
       title: 'The node did not sign it',
@@ -321,7 +386,7 @@ export const operator = {
   /** Adding a peer: the flow where only half the four checks can be answered. */
   peers: {
     title: 'Who may ask, and under which version',
-    lede: 'A peer may ask this organization something because an officer approved a version of it. Nothing else admits one.',
+    lede: 'A peer may ask this organization something because an officer approved a version of it. Nothing else lets one in.',
     add: 'Add a peer',
     addNoteViewer: 'Approving a peer is the privacy officer’s. You are signed in as a viewer.',
     hostname: 'Its hostname',
@@ -334,24 +399,37 @@ export const operator = {
       'No evidence came back, so there is nothing to approve. Check the hostname; a node that is up answers this without any credential.',
     /** The card, and the sentence that keeps it honest. */
     evidenceTitle: 'What {hostname} says it is',
-    answeredNow: 'Answered by the evidence',
-    decidedLater: 'Decided at the handshake',
+    /**
+     * The two unanswerable checks, named under the bars they belong to rather
+     * than in a paragraph beside them (CEO, 2026-12-31: two green bars out of
+     * four read as "50% done" at a glance, and the grey ones have to say what
+     * they are waiting for).
+     */
+    barNotes: { digest: 'Your decision', boundary: 'At handshake' },
     decidedLaterNote:
-      'Two of the four checks cannot be answered here: nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake. Neither is drawn as passed.',
+      'Nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake.',
     cloud: 'Cloud',
     version: 'Version it is running',
     boundaryHash: 'Its boundary',
     approve: 'Approve this version',
-    approveTitle: 'What you are about to sign',
+    approveTitle: 'What approving does',
     approveNote:
-      'Approving writes this host, this cloud and this version digest into the organization’s approvals, and the node signs the new set. A peer running anything else stops at the third check.',
+      'Approving writes this host, this cloud and this version digest into the organization’s approvals, and your node signs the new set. If {name} later runs a different version, it’s refused until someone approves it again.',
+    /** The filled button of the confirmation page, as against the trigger above. */
+    approveAction: 'Approve',
+    revokeAction: 'Revoke',
     approving: 'The node is signing the approval',
     approved: 'Approved',
     approvedBy: 'Approved {when} by {who}',
     revoke: 'Revoke',
-    revokeTitle: 'Revoke {name}',
-    revokeNote:
-      'Its next handshake stops at the third check, and what is already agreed with it is closed: a run in flight stops at its next message with a receipt saying why. Nothing is pushed to the peer — it learns when it next asks.',
+    revokeTitle: 'What revoking {name} does',
+    approveImpactNone:
+      'Nothing changes for anybody already talking to this organization. {name} is let in from its next handshake, if it is still running this version.',
+    revokeImpact:
+      'Revoking closes {agreements} with {name} and stops {sessions}. Each gets a receipt saying why. Its next handshake is refused at the third check.',
+    revokeImpactNone:
+      'Nothing is open with {name} right now. Its next handshake is refused at the third check, and nothing is pushed to it — it learns when it next asks.',
+    revokeNote: 'Nothing is pushed to the peer. It learns when it next asks.',
     notApproved: 'Not approved',
   },
 
@@ -380,6 +458,18 @@ export const operator = {
     finishedNote: 'Ended {when}. Its receipts are complete and the bundle can be verified by anybody.',
     rerun: 'Run again',
     rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
+    change: 'Change',
+    samplingImpact:
+      'Nothing open is affected: the next session this agent starts runs under the new numbers, and every session already recorded keeps the ones it ran under.',
+    modelImpact:
+      'Nothing open is affected. From the next session, the agent talks to the new endpoint and to no other — a model outside the approved one is refused the way an unapproved peer is.',
+    changeSampling: 'What changing the sampling does',
+    changeSamplingNote:
+      'The agent’s next session runs under these numbers, and the settings a session ran under are archived into its bundle — which is what the determinism claim is about. Nothing already recorded changes.',
+    changeModel: 'What changing the model endpoint does',
+    changeModelNote:
+      'Which model this agent may talk to is a trust decision: the endpoint, its pinned root and its approved version travel together, and a model outside them is refused the way an unapproved peer is.',
+    modelNoteOperator: 'Changing the model endpoint is the privacy officer’s. You are signed in as an operator.',
     agentTitle: 'Agent settings',
     agentNote:
       'Both are signed state, changed the way the boundary is: review, apply, sign, receipt. They have different owners — which model this agent may talk to is a trust decision and the privacy officer’s; how it samples is the operator’s.',
@@ -426,6 +516,17 @@ export const operator = {
     lede: 'Who runs this deployment, under which identity provider, and with which key it signs.',
     name: 'Name',
     nameNote: 'The name every peer sees in a handshake and every receipt carries.',
+    changeName: 'What renaming this organization does',
+    changeNameNote:
+      'The new name travels in the next handshake and into every receipt written after it. Receipts already written keep the name they were written with, which is why a rename is a change with a record of its own.',
+    changeProvider: 'What changing the identity provider does',
+    changeProviderNote:
+      'It decides who can authorize anything here at all. The node checks the new issuer’s keys before it signs the change, and a sign-in against the old provider stops working the moment it is applied — including yours.',
+    changeAction: 'Change',
+    nameImpact:
+      'Nothing open is affected. The next handshake and every receipt written after this one carry the new name; the ones already written keep the name they were written with.',
+    providerImpact:
+      'Every sign-in against the old provider stops working the moment this is applied, including yours. Nothing already signed changes, and no agreement with a peer is touched.',
     people: 'People and roles',
     peopleNote:
       'Roles come from {provider}. They are granted and revoked there, not here, so this list is what the node was told at your sign-in.',

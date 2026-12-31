@@ -4,6 +4,7 @@ import { operator } from '../../copy/operator';
 import {
   agentSettings,
   agentSettingsNoModel,
+  consoleHrefs,
   officer,
   operatorIdentity,
   sessionParameters,
@@ -15,16 +16,6 @@ import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { ConsoleShell } from './ConsoleShell';
 import { SessionsPage } from './SessionsPage';
-
-const HREFS = {
-  home: '/',
-  boundary: '/console',
-  versions: '/console/versions',
-  peers: '/console/peers',
-  sources: '/console/sources',
-  sessions: '/sessions',
-  receipts: '/receipts',
-};
 
 const meta = {
   title: 'Operator console/5 — Sessions',
@@ -69,7 +60,7 @@ function Frame({
         organizationName={clinic.name}
         evidenceDigest={clinic.evidenceDigest}
         active="sessions"
-        hrefs={HREFS}
+        hrefs={consoleHrefs}
       >
         {children}
       </ConsoleShell>

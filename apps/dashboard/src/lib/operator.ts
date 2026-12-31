@@ -30,15 +30,80 @@ export interface Identity {
  * it is when it is `false` — never a disabled button (SUP-1344).
  */
 export const PERMISSIONS = {
-  officer: { boundary: true, peers: true, sessions: true, sources: true, settings: true },
-  operator: { boundary: false, peers: false, sessions: true, sources: true, settings: false },
-  viewer: { boundary: false, peers: false, sessions: false, sources: false, settings: false },
+  officer: {
+    boundary: true,
+    peers: true,
+    sessions: true,
+    sources: true,
+    settings: true,
+    /** Which model this agent may talk to: a trust decision (ADR-010 §5.2). */
+    model: true,
+    /** How it samples: the operator's, and the officer may do it too. */
+    sampling: true,
+    /** Which dataset it answers from (ADR-010 §5.3). */
+    dataSource: true,
+    /** The organization's own name, which every peer and receipt carries. */
+    organization: true,
+    /** Who may authorize a change at all (ADR-010 §1.3). */
+    identityProvider: true,
+  },
+  operator: {
+    boundary: false,
+    peers: false,
+    sessions: true,
+    sources: true,
+    settings: false,
+    model: false,
+    sampling: true,
+    dataSource: true,
+    organization: false,
+    identityProvider: false,
+  },
+  viewer: {
+    boundary: false,
+    peers: false,
+    sessions: false,
+    sources: false,
+    settings: false,
+    model: false,
+    sampling: false,
+    dataSource: false,
+    organization: false,
+    identityProvider: false,
+  },
 } as const satisfies Record<Role, Record<string, boolean>>;
 
 export type Capability = keyof (typeof PERMISSIONS)['officer'];
 
 export function may(role: Role, capability: Capability): boolean {
   return PERMISSIONS[role][capability];
+}
+
+/**
+ * What applying a change closes, as the node counts it.
+ *
+ * The consequence of an apply is not that a sentence changes — it is that every
+ * agreement made under the old sentence is closed and every run under one stops
+ * (ADR-010 §4.2). The CEO's review of the concept put it first on the screen and
+ * asked for the numbers; these are those numbers, and they come from the node
+ * (the open agreements of `AdmittedExchangeStore`, the sessions in flight).
+ */
+export interface Impact {
+  agreements: number;
+  sessions: number;
+}
+
+/**
+ * `2 open agreements`, `1 open agreement`, or the none-word.
+ *
+ * In the copy rather than in the component: a count that reads as a sentence has
+ * to be written as one, and the sentence is different in each place the count
+ * appears.
+ */
+export function plural(count: number, forms: { none: string; one: string; many: string }): string {
+  if (count === 0) return forms.none;
+  if (count === 1) return forms.one;
+  return forms.many.replace('{n}', String(count));
 }
 
 /** One slot of the sentence while it is being edited. */

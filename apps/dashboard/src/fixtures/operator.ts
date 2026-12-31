@@ -24,6 +24,31 @@ import type {
 
 export const PROVIDER = 'Clinic ID';
 
+/**
+ * The nav of a deployment that serves every page.
+ *
+ * One map for every story, because the nav does not change with the role or the
+ * page and the frames have to show that: a shell drawn from a different map per
+ * story made the nav look like it moved (CTO review, 2026-12-31).
+ */
+export const consoleHrefs = {
+  home: '/',
+  overview: '/console/overview',
+  boundary: '/console',
+  versions: '/console/versions',
+  peers: '/console/peers',
+  sources: '/console/sources',
+  settings: '/console/settings',
+  sessions: '/sessions',
+  receipts: '/receipts',
+  passports: '/console/passports',
+} as const;
+
+/** What the node counts as open while a change is being reviewed. */
+export const impact = { agreements: 2, sessions: 1 };
+/** A quiet node: nothing agreed, nothing running. */
+export const impactNone = { agreements: 0, sessions: 0 };
+
 export const officer: Identity = { name: 'M. Halvorsen', role: 'officer', provider: PROVIDER };
 export const operatorIdentity: Identity = { name: 'J. Okonkwo', role: 'operator', provider: PROVIDER };
 export const viewer: Identity = { name: 'A. Ferreira', role: 'viewer', provider: PROVIDER };
@@ -281,10 +306,17 @@ export const standardFacts: StandardFact[] = [
     href: '/sessions',
     where: 'sessions',
   },
-  { id: 'spiffe', facts: ['spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01'] },
+  {
+    id: 'spiffe',
+    facts: ['spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01'],
+    href: '/console/passports',
+    where: 'passports',
+  },
   {
     id: 'oauth21',
     facts: ['Task-bound JWT, holder-of-key', 'id.clinic.conf-apps.superprotocol.dev/realms/clinic'],
+    href: '/console/settings',
+    where: 'settings',
   },
   {
     id: 'cedar',
@@ -296,6 +328,8 @@ export const standardFacts: StandardFact[] = [
   {
     id: 'rats',
     facts: ['tdx-azure', 'evidence 7f3a0b1c2d3e', 'last observed by sponsor.conf-apps.superprotocol.dev, 2 h ago'],
+    href: '/console/peers',
+    where: 'peers',
   },
   {
     id: 'otel',
@@ -316,3 +350,34 @@ export const deployment = {
   peers: '3',
   sessions: '12',
 };
+
+/**
+ * A set an officer wrote by hand, outside the five shapes the console compiles
+ * (Q19 of ADR-010). It is signed, it is in force, and no screen offers to edit it.
+ */
+export const handWrittenSource = [
+  {
+    file: 'boundary.cedar',
+    text: `// Boundary of clinic, approved by its privacy officer.
+// Hand-written: this set carries a rule the console's five shapes cannot say,
+// so the console shows it and never rewrites it.
+
+@id("clinic-aggregates-weekday")
+@summary("Release aggregates and ranges when the sample is at least 10 people, on weekdays only.")
+permit (
+  principal,
+  action == Cohort::Action::"Exchange",
+  resource == Cohort::Dataset::"clinic-records"
+) when {
+  context.outputKind == "aggregate" || context.outputKind == "range"
+} when {
+  context.minSampleSize >= 10 &&
+  resource.attributeClasses.containsAll(context.attributeClasses) &&
+  context.dayOfWeek >= 1 && context.dayOfWeek <= 5
+};
+
+@id("clinic-no-raw-records")
+@summary("Never release a raw record.")
+forbid (principal, action, resource) when { context.rawRecords };`,
+  },
+];
