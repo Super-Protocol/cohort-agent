@@ -62,6 +62,31 @@ every publish (`app-publishing.service.ts:200`) and read on deployment creation
    summary prints the digest table that the listing copies. Packages become public together with
    the repository (SUP-1260); until then stand deployments use a temporary pull secret outside the
    listing.
+
+   Two consequences of attesting after the push rather than inside it, both found when the
+   catalog's `Verify pins` went red on `main` for three days (SUP-1396):
+
+   *There is a floor, and it is `6e1bbad`.* An image pushed before SUP-1305 landed carries no
+   provenance attestation and no later run can give it one — an attestation is signed over the
+   digest by the workflow that produced those bytes, and that run is gone. So a listing version
+   pinned to digests built before `6e1bbad` can never pass the catalog gate, whatever else is
+   right about it. Versions 0.1.6 and 0.1.7 are such versions: 0.1.6 was mirrored to the public
+   catalog and kept its trunk red until the mirror moved to 0.1.8. Any version mirrored from here
+   on has to be pinned to a run at or after that commit, which every run since 2026-12-29 is.
+
+   *A listing-only commit re-attests whichever images reproduce.* `listing/` and `docs/` are in
+   `.dockerignore` and the Images workflow runs on every push to `main`, so the commit that
+   re-pins the listing rebuilds the images it has just pinned from a byte-identical build
+   context. Whichever of them come out byte for byte the same keep their digest and are attested
+   a second time, under that commit: 0.1.8's `gate` and `node` carry attestations from both
+   `a262f388` (the run the listing pins) and `f9daf045` (the commit that pinned it), while
+   `records-mcp` and `dashboard` do not, because one embeds pnpm timestamps and the other a fresh
+   Next.js `BUILD_ID` per build. Nothing here is wrong — the bytes and both statements about them
+   are true — but one digest then has more than one source revision, and a reader of the catalog's
+   summary sees both. The catalog resolves it by asking whether a *listing's* pins share a
+   revision rather than whether each digest has exactly one; the alternative, narrowing this
+   workflow's trigger to the paths the build context actually contains, was not taken, because a
+   push to `main` that builds nothing is a hole in the record of what `main` builds.
 5. **Listing** (`listing/app.yaml`, `swarm.cloud/v1alpha1 AppDefinition`): one component from the
    chart with every image declared by digest; parameters `hostname` (widget `hostname`; chosen
    explicitly at deploy time, never generated, frozen for the recording window because the packs
