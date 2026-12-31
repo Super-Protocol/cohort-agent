@@ -173,10 +173,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
         if (this.#stopped) break;
         /* An operator who stops a session stops the run (ADR-010 §5.1). Checked
            per peer rather than once, because a stop lands while this loop is on
-           laboratory two: asking laboratory three afterwards would write a
-           `handshake.outcome` into a store whose rail already has its one end,
-           and "a session is over" is only true if nothing is filed under it
-           after `session.stopped` (CTO review of SUP-1403). */
+           laboratory two: asking laboratory three afterwards would open a *new*
+           exchange under a session whose rail already has its one end, which is
+           what the stop closes. The tail of a step already running still files
+           where it was bound, and that is the rule's own limit rather than a hole
+           in it (CTO review of SUP-1403). */
         if (this.recorders.stopped(run?.sessionId)) {
           this.#logger.log(`${String(run?.sessionId)} was stopped by an operator; ${organization} is not asked`);
           break;
@@ -399,7 +400,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const requester = trustDomainOf(inbound.peerSpiffeId);
     /* The session this arc is answering, which the laboratory legs below announce
        and which an operator of **this** organization may have stopped. A stopped
-       session takes no more spans, so the pass stops with it (§5.1). */
+       session admits nothing new, so the pass stops with it (§5.1). */
     const sessionId = this.recorders.forExchange(inbound.exchangeHash).sessionId;
 
     // One: ask every laboratory, and send none of them anything. Each outcome receipt is written by

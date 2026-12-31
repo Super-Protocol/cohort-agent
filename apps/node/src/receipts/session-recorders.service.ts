@@ -207,11 +207,19 @@ export class SessionRecorders implements OnModuleDestroy {
   /**
    * Whether an operator has stopped this session (ADR-010 §5.1).
    *
-   * What the filing rule is enforced by: **after `session.stopped`, no span is
-   * written into that session's store.** A run that is still going stops at its
-   * next peer and a caller that names the id in a hello is refused, both by asking
-   * this. `false` for an id this node never held — a stop it has no store for is
-   * not an end it can claim.
+   * What the boundary rule is enforced by: **after `session.stopped`, nothing new
+   * is admitted or sent under it.** A run that is still going asks no further
+   * peer, no result crosses, and a caller that names the id in a hello is refused,
+   * all three by asking this.
+   *
+   * It is deliberately **not** a gate on writing: a step already running finishes
+   * its receipts where it was bound — an agent half-way through a corpus, a PSI
+   * party mid-round — because a receipt is evidence of something that happened and
+   * a bundle whose spans stop mid-step with nothing saying why is worse than one
+   * with the tail in it (CTO review of SUP-1403).
+   *
+   * `false` for an id this node never held — a stop it has no store for is not an
+   * end it can claim.
    */
   stopped(sessionId: string | undefined): boolean {
     if (sessionId === undefined) return false;

@@ -75,8 +75,7 @@ export class InboundHandshakeService {
      * that knows about it.
      */
     if (this.recorders.stopped(caller.requesterSessionId)) {
-      /* A session an operator ended here is over, and the one thing that makes
-         that true is that nothing is filed under it afterwards (ADR-010 §5.1). A
+      /* A session an operator ended here admits nothing new (ADR-010 §5.1). A
          caller may well handshake again — the controller's own answer says a peer
          re-handshakes after a stop — but it gets a **new** session for it, because
          admitting this one would record an agreement, a crossing and a result

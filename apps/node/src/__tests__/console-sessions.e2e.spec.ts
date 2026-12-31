@@ -400,16 +400,21 @@ describe('a session started from the operator console', () => {
     });
 
     /**
-     * The claim a stop rests on: **after `session.stopped`, nothing is filed under
-     * that session** (CTO review of SUP-1403).
+     * The claim a stop rests on: **after `session.stopped`, nothing new is admitted
+     * under that session** (CTO review of SUP-1403).
      *
      * The Clinic here is doing exactly what a peer does after a stop closed its
      * agreement — it handshakes again, and its hello still names the session it was
      * answering. Admitting it would record an agreement, and then a crossing and a
      * result, under a session whose rail already has its one end; so the sponsor
      * refuses it and the Clinic gets a session of its own on the next attempt.
+     *
+     * The store is unchanged here because nothing of this session was in flight by
+     * the time it was stopped — this run's arc had settled. What the case asserts
+     * is the admission, not a gate on writing: a step already running finishes its
+     * receipts where it was bound, which is the rule's own limit.
      */
-    it('refuses a later hello that names the stopped session, and files nothing under it', async () => {
+    it('refuses a later hello that names the stopped session, and admits nothing under it', async () => {
       const before = spansOf(pharma, started.sessionId);
 
       const decision = await clinic.handshake.initiate({
@@ -423,7 +428,8 @@ describe('a session started from the operator console', () => {
       // The sponsor's refusal names the session rather than the peer: nothing
       // about the Clinic's evidence is in question.
       expect(decision.reason).toContain('stopped by an operator');
-      // And the stopped store is untouched — which is the whole point.
+      // And nothing was filed under the stopped session for it: no agreement, no
+      // crossing, no outcome of this handshake.
       expect(spansOf(pharma, started.sessionId)).toEqual(before);
       // The refusal itself is filed under the deployment's own session, where
       // every refusal about a session this node will not open belongs.
@@ -432,7 +438,8 @@ describe('a session started from the operator console', () => {
 
     /**
      * The other half of the same claim, on the side that started the session: a run
-     * whose session was stopped asks nobody else.
+     * whose session was stopped asks nobody else — the boundary the stop closes,
+     * not a gate on what a step already running may still write.
      *
      * Driven by calling the act with an id that is already stopped, which is the
      * loop's own check — it is made per peer, so a stop that lands while the act is
