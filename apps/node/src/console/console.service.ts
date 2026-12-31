@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 
-import { boundarySlotsOf } from '@cohort-agent/boundary';
+import { compiledSlotsOf } from '@cohort-agent/boundary';
 import {
   type BoundaryChangeRequest,
   type BoundaryProposal,
@@ -11,21 +9,23 @@ import {
   type ConsolePeers,
   consoleBoundarySchema,
   consolePeersSchema,
+  type Ledger,
+  ledgerSchema,
   OUTPUT_KINDS,
   type PeerApprovalChangeRequest,
   type PeerApprovalProposal,
   type PolicySourceFile,
-  type SessionStart,
-  sessionStartSchema,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
-import { CohortDriverService } from '../agent/cohort-driver.service.js';
-import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
-import { SessionProjection } from '../session/session-projection.service.js';
+import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SessionViewService } from '../session/session-view.service.js';
+import { AppliedTrustService } from '../state/applied-trust.service.js';
+import { OrganizationStateService } from '../state/organization-state.service.js';
+import { SigningKeyService } from '../state/signing-key.service.js';
 
 /** A console write this node will not record, with the reason a person reads. */
 export class ConsoleRejection extends Error {
@@ -66,24 +66,28 @@ export class NoPolicyLoaded extends Error {
  * would be keeping organizational state outside anything the officer signed.
  *
  * The one console write that changes something now is starting a session, and it
- * changes nothing about what may happen — it runs the opening act the node already
- * runs at bootstrap, whose every step is still decided by the signed pack, the
- * boundary and the egress gateway.
+ * is {@link ConsoleSessionsService}'s: a session is signed state of its own
+ * (ADR-010 §5.1), and it changes nothing about what may happen — every step of the
+ * act it runs is still decided by the signed pack, the boundary and the egress
+ * gateway.
  */
 @Injectable()
 export class ConsoleService {
   readonly #logger = new Logger(ConsoleService.name);
   readonly #boundaryProposals: BoundaryProposal[] = [];
   readonly #peerProposals: PeerApprovalProposal[] = [];
-  #opening: Promise<unknown> | null = null;
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
-    @Inject(SessionProjection) private readonly projection: SessionProjection,
-    @Inject(CohortDriverService) private readonly driver: CohortDriverService,
-    @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
+    // Every session this node holds: the peers page reads what it observed about
+    // a peer across all of them (ADR-010 §5.1).
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
+    @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
+    @Inject(SigningKeyService) private readonly keys: SigningKeyService,
+    @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
   ) {}
 
   /**
@@ -99,16 +103,60 @@ export class ConsoleService {
   async boundaryPage(now: Date = new Date()): Promise<ConsoleBoundary> {
     const policy = this.sessions.policyView();
     if (policy === undefined) throw new NoPolicyLoaded();
-    const set = this.boundary.engine.policySet;
+    const engine = this.boundary.engine;
+    const set = engine.policySet;
+    const durable = this.state.durable;
     return consoleBoundarySchema.parse({
       version: '1',
       observedAt: now.toISOString(),
       policy,
-      slots: boundarySlotsOf({ set, attributeClasses: this.config.attributeClasses }),
+      // Read off the entity store **in force** rather than off the configuration,
+      // which was read from the mounted set at start: the classes slot is an
+      // attribute of the signed `Cohort::Dataset` entity, so an applied narrowing
+      // moves it and a page that read the start-up value would show a boundary
+      // this node stopped evaluating (ADR-010 §5.3).
+      slots: compiledSlotsOf({ set, entities: engine.entityStore.entities as never }),
       source: await this.#policySource(),
       // Newest first: the console shows what is pending above what is older, and a
       // reader of a change history reads backwards from now.
       proposals: [...this.#boundaryProposals].reverse(),
+      generation: this.state.inForce.generation,
+      signerKid: set.signerKid,
+      /* Whether this boundary is one the compiler can reproduce — Q19's answer.
+         A set an officer hand-wrote outside the shapes the sentence has slots for
+         is shown read-only with "edit the files and re-sign", never silently
+         rewritten. `false` too on a node that applies nothing at all, which is
+         the read-only product of ADR-009. */
+      editable: durable && this.state.shape !== undefined,
+      ...(durable ? { history: this.state.history() } : {}),
+      ...optional('appliedBy', durable ? this.state.appliedBy : undefined),
+    });
+  }
+
+  /**
+   * The organization ledger as the console reads it (ADR-010 §3.8).
+   *
+   * The durable chain and the keys it is checked against: every record signed by
+   * the organization signing key, the key in force, and the keys this node has
+   * retired — because documents a retired key signed keep verifying and a reader
+   * resolves a signer by `kid` across all of them.
+   */
+  ledgerPage(now: Date = new Date()): Ledger {
+    return ledgerSchema.parse({
+      version: '1',
+      organization: this.config.organization,
+      observedAt: now.toISOString(),
+      signingKid: this.keys.kid ?? this.config.officer.kid,
+      retiredSigningKids: this.keys.retired.map((key) => key.kid),
+      generation: this.state.inForce.generation,
+      records: [...this.state.records],
+      // The applied **trust** chain, beside the boundary's rather than merged
+      // into it: the two are checked against different documents, and `verify`
+      // step 5a walks the boundary chain link by link over policy hashes
+      // (ADR-010 §3.3). Absent on a deployment that applies nothing.
+      ...(this.applied.durable
+        ? { trustRecords: [...this.applied.records], trustGeneration: this.applied.generation }
+        : {}),
     });
   }
 
@@ -136,7 +184,7 @@ export class ConsoleService {
         throw new ConsoleRejection(`"${kind}" is not an output kind this application produces`);
       }
     }
-    const declared = new Set(this.config.attributeClasses);
+    const declared = new Set(this.boundary.attributeClasses);
     for (const attributeClass of request.attributeClasses ?? []) {
       if (!declared.has(attributeClass)) {
         throw new ConsoleRejection(
@@ -165,26 +213,56 @@ export class ConsoleService {
   }
 
   /**
-   * Who may ask this organization anything, and under which version.
+   * Who may ask this organization anything, and under which version
+   * (ADR-010 §4.4).
    *
-   * Both halves are the officer-signed pack's: a peer is here because the officer
-   * approved it, and the digests beside it are the ones approved for it on the
-   * build that collects its evidence. What the session added is this node's own
-   * observation — the digest it saw, the decision the last handshake reached, and
-   * the proposal it admitted — and each of those is absent until there is one.
+   * Both halves come from the **trust in force**: the officer-signed pack's
+   * section at generation 0, and the generation an officer applied through this
+   * console after that. A page that read the section the pack was mounted with
+   * would show a list this node stopped verifying against the moment a version
+   * was approved — which is the same mistake the boundary page made before
+   * SUP-1380 read its classes off the entity store in force.
    *
-   * All three are read from the session projection, which keeps what this node
-   * did for as long as the session. The last request used to be read from
-   * `AdmittedExchangeStore` instead, and that store expires an agreement with
-   * the gate's session lifetime — so the column was populated for fifteen minutes
-   * after an exchange and empty for the rest of the deployment's life, which is
-   * when a person actually opens the console (SUP-1347).
+   * What the session added is this node's own observation — the digest it saw,
+   * the decision the last handshake reached, and the proposal it admitted — and
+   * each of those is absent until there is one. All three are read from the
+   * session projection, which keeps what this node did for as long as the
+   * session. The last request used to be read from `AdmittedExchangeStore`
+   * instead, and that store expires an agreement with the gate's session lifetime
+   * — so the column was populated for fifteen minutes after an exchange and empty
+   * for the rest of the deployment's life, which is when a person actually opens
+   * the console (SUP-1347).
+   *
+   * `open` is what a revoke of each peer would close, counted by the very store
+   * the revoke will empty, so the confirmation screen and the apply cannot
+   * disagree about how many runs stop.
    */
   peersPage(now: Date = new Date()): ConsolePeers {
-    const peers: ConsolePeer[] = this.config.peers.map((peer) => {
-      const observed = this.projection.peers.find((candidate) => candidate.hostname === peer.hostname);
-      // The last decision about this peer, in the order the receipts were written.
-      const outcome = [...this.projection.outcomes].reverse().find((entry) => entry.hostname === peer.hostname);
+    const durable = this.applied.durable;
+    /* What this node observed is read across every session it holds, newest first
+       (ADR-010 §5.1). This page is about a **peer** and not about a session: what
+       it saw of an organization it exchanged with last week is still what it saw,
+       and a page that read only the session in force would go blank for a peer the
+       moment an operator started something else — the same way it used to go blank
+       fifteen minutes after an exchange, before SUP-1347 moved it off the expiring
+       store. */
+    const projections = this.recorders.sessions.map((session) => session.projection);
+    const peers: ConsolePeer[] = this.config.trust.peers.map((peer) => {
+      const observed = projections
+        .flatMap((projection) => projection.peers)
+        .find((candidate) => candidate.hostname === peer.hostname);
+      // The last decision about this peer, by the order the receipts were written
+      // rather than by the order the sessions opened: two sessions run against one
+      // peer and the latest decision is the one on the screen.
+      const outcome = projections
+        .flatMap((projection) => projection.outcomes)
+        .filter((entry) => entry.hostname === peer.hostname)
+        .sort((left, right) => left.at.getTime() - right.at.getTime())
+        .at(-1);
+      const lastRequest = projections
+        .map((projection) => projection.lastRequestOf(peer.hostname))
+        .find((request) => request !== undefined);
+      const approval = durable ? this.applied.approvalOf(peer.hostname) : undefined;
       return {
         organization: peer.organization,
         displayName: peer.displayName,
@@ -192,9 +270,21 @@ export class ConsoleService {
         cloud: peer.cloud,
         cloudBuild: peer.cloudBuild,
         approvedDigests: this.config.trust.approvedDigests(peer.hostname, peer.cloudBuild),
+        open: this.admitted.openFor(peer.hostname),
+        // Which document this peer came in on, which is not the same question as
+        // which generation approved a version for it: `applied` only where a
+        // generation of this console's own **added** the peer. A peer the pack
+        // carried stays `pack` however many of its builds have been approved
+        // since, because the officer's out-of-band decision is what put it there
+        // and the screen says so differently.
+        source:
+          durable && this.applied.additionOf(peer.hostname) !== undefined ? ('applied' as const) : ('pack' as const),
+        ...optional('approvedAt', approval?.record.at),
+        ...optional('approvedBy', this.state.displayNameOf(approval?.record.actor?.subjectHash ?? '')),
+        ...optional('receiptSpanId', approval?.record.receiptSpanId),
         ...optional('observedDigest', observed?.observedDigest),
         ...optional('outcome', outcomeOf(outcome?.outcome)),
-        ...optional('lastRequest', this.projection.lastRequestOf(peer.hostname)),
+        ...optional('lastRequest', lastRequest),
       };
     });
 
@@ -204,6 +294,13 @@ export class ConsoleService {
       officerKid: this.config.officer.kid,
       peers,
       proposals: [...this.#peerProposals].reverse(),
+      generation: this.applied.generation,
+      /* Whether an officer of this organization can apply a change to this list
+         at all. `false` on a deployment whose pack names no identity provider:
+         it holds no signing key and no state, so the writes below record
+         proposals a human applies out of band (ADR-010 §7.4). */
+      editable: durable,
+      ...(durable ? { history: this.applied.history((subject) => this.state.displayNameOf(subject)) } : {}),
     });
   }
 
@@ -217,7 +314,7 @@ export class ConsoleService {
    * whose proposal nobody could sign.
    */
   proposePeerApproval(request: PeerApprovalChangeRequest, now: Date = new Date()): PeerApprovalProposal {
-    const peer = this.config.peers.find((candidate) => candidate.organization === request.organization);
+    const peer = this.config.trust.peers.find((candidate) => candidate.organization === request.organization);
     if (peer === undefined) {
       throw new ConsoleRejection(`"${request.organization}" is not a peer this organization's pack approves`);
     }
@@ -240,66 +337,14 @@ export class ConsoleService {
   }
 
   /**
-   * Start the session this deployment's study brief asks for.
-   *
-   * The opening act, which the node already runs at bootstrap: it handshakes each
-   * organization the signed brief addresses and, on ADMITTED, sends it the
-   * criteria. Nothing here chooses any of that — whom to ask is the brief's, where
-   * they are is the pack's, and what may be asked is the boundary's.
-   *
-   * It runs off the request, like an inbound `CohortCriteria` does, because a
-   * handshake per laboratory plus a model call per note is minutes of work and a
-   * console must not hold a connection open for it; the console reads what happened
-   * off the receipt stream. One act at a time: a second start while one is running
-   * is not a second session, and answering it with `already-running` is the honest
-   * thing to say rather than driving the same brief twice.
-   */
-  startSession(now: Date = new Date()): SessionStart {
-    if (!this.pharma.hasBrief) {
-      return sessionStartSchema.parse({
-        accepted: false,
-        sessionId: this.config.sessionId,
-        asking: [],
-        reason: 'no-study-brief',
-      });
-    }
-
-    const asking = this.pharma.brief.peerOrganizations.map(
-      (organization) =>
-        this.config.peers.find((peer) => peer.organization === organization)?.displayName ?? organization,
-    );
-
-    if (this.driver.acting) {
-      return sessionStartSchema.parse({
-        accepted: false,
-        sessionId: this.config.sessionId,
-        asking,
-        reason: 'already-running',
-      });
-    }
-
-    // Started through the driver, which keeps the promise: a session this object
-    // held on its own would be abandoned mid-handshake when the Pod goes down,
-    // and its last receipts would never reach the signed bundle.
-    this.#opening = this.driver.startOpeningAct();
-    this.#logger.log(`the console started the opening act at ${now.toISOString()}`);
-    return sessionStartSchema.parse({ accepted: true, sessionId: this.config.sessionId, asking });
-  }
-
-  /** The act this console started, which is also the one the driver holds. */
-  get opening(): Promise<unknown> | null {
-    return this.#opening;
-  }
-
-  /**
    * The signed set as the officer wrote it, file by file.
    *
-   * Read from the directory the node loaded, with the same discipline
-   * `SessionBundleService.recordPolicySet` needs: in a deployment the set is a
-   * Kubernetes Secret volume, which is a directory of symbolic links into
-   * `..data/<timestamp>/`, so entries are resolved with `stat` — which follows a
-   * link — and the `..`-prefixed entries Kubernetes lays the volume out with are
-   * skipped (SUP-1298).
+   * Read through the set's own `files`, which is a mounted Kubernetes Secret
+   * volume on a deployment running generation 0 and this process's memory on one
+   * running a generation the console applied (ADR-010 §2.2). The Secret volume's
+   * symlink discipline — entries resolved through a link, `..`-prefixed entries
+   * skipped (SUP-1298) — lives in `directoryPolicySet`, so there is one reader of
+   * a mounted set rather than one per screen.
    *
    * The file text rather than the parsed policies, because the officer's comments
    * are part of what a reviewer reads on that screen, and they are not in the AST.
@@ -308,15 +353,13 @@ export class ConsoleService {
    * reconstruction.
    */
   async #policySource(): Promise<PolicySourceFile[]> {
-    const directory = this.boundary.engine.policySet.directory;
+    const set = this.boundary.engine.policySet;
     const files: PolicySourceFile[] = [];
     try {
-      for (const name of (await readdir(directory)).sort()) {
-        if (name.startsWith('..') || !name.endsWith('.cedar')) continue;
-        const path = join(directory, name);
-        if (!(await stat(path)).isFile()) continue;
-        const text = await readFile(path, 'utf8');
-        if (text.trim() !== '') files.push({ file: name, text });
+      for (const name of set.files.list().sort()) {
+        if (!name.endsWith('.cedar')) continue;
+        const text = set.files.read(name)?.toString('utf8');
+        if (text !== undefined && text.trim() !== '') files.push({ file: name, text });
       }
     } catch (cause) {
       this.#logger.warn(`the policy set could not be read for the console: ${messageOf(cause)}`);

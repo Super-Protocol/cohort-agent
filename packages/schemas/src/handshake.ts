@@ -6,6 +6,7 @@ import {
   evidenceDigestSchema,
   hostnameSchema,
   keyIdSchema,
+  sessionIdSchema,
   sha256Schema,
   tokenSchema,
 } from './common.js';
@@ -116,6 +117,28 @@ export const identityDocumentSchema = z
       .object({
         identity: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
         receipt: z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict(),
+        /**
+         * The organization signing key, where the deployment has one
+         * (ADR-010 §2.1).
+         *
+         * Optional, and absent on every node whose pack names no identity
+         * provider: such a node applies nothing and signs nothing, so publishing
+         * a key would imply otherwise. Declared here because this schema is what
+         * the gate's admitted-caller envelope carries the caller's document in,
+         * and a strict schema that did not know the field refused **every**
+         * handshake whose caller holds a signing key — the whole document is
+         * parsed, so one unrecognized key is an ERROR at the responder's
+         * pre-check (found by SUP-1381's own suite, where the console-enabled
+         * organization is the one that calls out).
+         */
+        signing: z
+          .object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) })
+          .strict()
+          .optional(),
+        /** Signing keys this node has retired; documents they signed still verify. */
+        retiredSigning: z
+          .array(z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict())
+          .optional(),
       })
       .strict(),
     signature: z.string().min(1),
@@ -159,6 +182,27 @@ export const admittedCallerSchema = z
      * written.
      */
     passportChain: passportChainSchema,
+    /**
+     * The **requester's** session id, where the hello carried one
+     * (ADR-010 §5.1).
+     *
+     * Named apart from the gate-minted `sessionId` that
+     * {@link handshakeDecisionSchema} already carries, because they are different
+     * things: that one is this gate's handle on an admitted exchange, and this one
+     * is the session the *caller* is running, which every participant files its
+     * receipts under so `verify --from` merges them without five deployments
+     * having been configured with one `COHORT_SESSION_ID`.
+     *
+     * Optional, and its absence is the compatibility case rather than a fault: a
+     * `0.1.8` gate picks five named fields out of a hello and drops the rest, so a
+     * caller that sends it reaches a responder that ignores it — and a caller that
+     * sends none is a responder filing under its own `COHORT_SESSION_ID`, exactly
+     * as before. It stays **outside** the `HandshakeProve` JWS, whose binding
+     * covers `{nonce, calleeHost, callerHost, exchangeHash}`: adding it would
+     * change the proof for every `0.1.8` responder, which is the protocol bump Q23
+     * defers until all five organizations run `0.2.0`.
+     */
+    requesterSessionId: sessionIdSchema.optional(),
   })
   .strict();
 
@@ -188,6 +232,15 @@ export const internalInitiateSchema = z
     peerOrganization: tokenSchema,
     datasetId: tokenSchema,
     proposal: exchangeProposalSchema,
+    /**
+     * The session this handshake is part of, where the caller is running one
+     * (ADR-010 §5.1).
+     *
+     * The console-started act names it so the id reaches the responder in the
+     * hello; the bootstrap act names none and the node files under
+     * `COHORT_SESSION_ID`, which is what the listing constant remains for.
+     */
+    requesterSessionId: sessionIdSchema.optional(),
   })
   .strict();
 

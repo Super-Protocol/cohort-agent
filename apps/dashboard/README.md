@@ -1,12 +1,21 @@
 # Cohort Agent — the application
 
-The screens a person uses, and the screen the pitch video is filmed on, read-only against one
-organization's own node. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002).
+The screens a person uses, and the screen the pitch video is filmed on, against one organization's
+own node. Next.js 15 App Router, React 19, Tailwind 4, Radix primitives (ADR-002). Read-only
+everywhere except the four screens behind the sign-in that change something — the boundary editor
+(ADR-010 §2), the agent settings, the data sources and the organization (§5.2–5.5) — and each of
+them changes it by asking the node to, on an authorized request, and shows the receipt it was
+written as.
 
 | Route | Screen |
 |---|---|
 | `/` | **Session Room** — one session as it happens: perimeters, channels, the four checks, the sealed exchange, the answer |
-| `/console` | **Organization console** — the boundary this organization signed, and who may ask it |
+| `/console` | **Organization console** — the boundary this organization is running. On a deployment whose pack names an identity provider this is the operator console's boundary page, with the editor on it for an officer (SUP-1400); on one that names none it is the read-only console of ADR-009, unchanged |
+| `/console/overview` | **Overview** — what this node is running of each open standard, behind the sign-in (SUP-1387) |
+| `/console/history` | **Change history** — every generation of the boundary this node has served, from its own records, with a rollback into the editor for an officer |
+| `/console/sources` | **Data sources** — the datasets the records server lists joined to what the signed entity set declares, and the one an operator binds (SUP-1405) |
+| `/console/agent` | **Agent settings** — the model endpoint, which is an officer's, and the sampling numbers, which are an operator's (SUP-1405) |
+| `/console/settings` | **Organization** — the name, the officers list, the identity provider, the approvals row, the export schedule and the signing key, with the rotation (SUP-1405) |
 | `/sessions` | every session this organization took part in |
 | `/receipts` | the verdict, the ten checks, and every receipt of this session |
 | `/receipts/transcript` | the `verify` run as the CLI printed it, in the camera form (SUP-1287, SUP-1339) |
@@ -225,7 +234,10 @@ verifies the 2026-12-28 recording and refuses any later set — correctly, with
 
 On both targets `verify` runs **outside** whatever it is checking — over a bundle assembled from
 the five gates on a stand, and over `verify --from <hosts>` on a deployment — because that is the
-claim the verdict screen makes. The full variable list is in the file's own header.
+claim the verdict screen makes. The report then reaches the Receipts screen the way a reader puts
+it there, loaded into the browser (SUP-1355), on both targets: a deployment renders only what its
+own chart mounted, so a sweep that waited for a mounted verdict was waiting for a sentence no live
+node shows (SUP-1362). The full variable list is in the file's own header.
 
 Two rules this app is built on, and they are not style preferences:
 

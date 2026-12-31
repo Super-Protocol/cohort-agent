@@ -1,4 +1,7 @@
 node_modules/
+# The `guardrails` sidecar is Python: a stale .pyc under `apps/guardrails/src`
+# would be copied into that image, which is the SUP-1338 rule in another language.
+__pycache__/
 dist/
 out-tsc/
 coverage/

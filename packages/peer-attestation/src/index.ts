@@ -1,4 +1,10 @@
 export {
+  type GuardrailsConfigDigest,
+  type GuardrailsConfigFile,
+  guardrailsConfigHash,
+  guardrailsConfigNames,
+} from './guardrails-config.js';
+export {
   type HandshakeBinding,
   type ProofCheck,
   signHandshakeProof,
@@ -75,6 +81,7 @@ export {
   type IdentityDocument,
   type IdentityDocumentBody,
   type IdentityKeyEntry,
+  type InspectedPeer,
   isEnvironmentReason,
   type VerifiedEndpoint,
   type VerifiedPeer,

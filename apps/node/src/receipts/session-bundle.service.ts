@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PolicySet } from '@cohort-agent/boundary';
 import {
@@ -18,6 +18,14 @@ import {
   MANIFEST_FILE,
   type ReceiptRecorder,
 } from '@cohort-agent/receipts';
+import type {
+  ArchivedGuardrails,
+  Provenance,
+  SettingsDocument,
+  SignedRecord,
+  SignedSession,
+} from '@cohort-agent/schemas';
+import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -98,11 +106,52 @@ export class SessionBundleService {
     });
   }
 
-  /** This node's own `identity.json`, as the gate publishes it. */
+  /**
+   * The applied trust generation in force, for the digest decisions this session
+   * recorded (ADR-010 §4.4).
+   *
+   * Beside the officer-signed section and never instead of it: generation 0 is
+   * the officer's own document and is what anchors the chain this one carries, so
+   * `verify` reads both and holds the applied section to an unbroken chain back to
+   * the officer's — the same rule step 5a applies to an applied policy set.
+   *
+   * One file per generation, because the bundle is append-only and a session that
+   * saw an apply names two trust generations: a file overwritten in place would
+   * leave half the session's digest decisions uncheckable, and one that kept only
+   * the first would leave the other half.
+   *
+   * Nothing is written on a deployment that applies nothing — such a node has no
+   * generation of its own and the officer's section is the whole of its trust.
+   */
+  async recordAppliedTrust(document: { generation: number; organization: string }): Promise<void> {
+    await this.#attempt('the applied trust', async () => {
+      await this.#putJson(
+        join('trust', `${this.config.organization}.applied-trust-g${document.generation}.json`),
+        document,
+      );
+    });
+  }
+
+  /**
+   * This node's own `identity.json`, as the gate publishes it.
+   *
+   * Written **replaceably**, which is the second exception to the append-only
+   * discipline beside `provenance.json` and for the same reason: the document is
+   * derived from this process's own key state, and that state moves in exactly
+   * one documented way — a signing-key rotation, which retires a key into
+   * `keys.retiredSigning[]` and adds a new one (ADR-010 §5.5). A later copy
+   * therefore strictly contains an earlier one, so re-writing it cannot lose a
+   * key a span was signed with. Leaving it append-only was the bug this replaced:
+   * a session that saw a rotation kept the pre-rotation document and every span
+   * signed afterwards was uncheckable against it.
+   */
   async recordIdentity(document: IdentityDocument): Promise<void> {
-    await this.#attempt('the identity document', () =>
-      this.#putJson(join('identity', `${this.config.organization}.json`), document),
-    );
+    await this.#attempt('the identity document', async () => {
+      await this.recorder.store.writeDerived(
+        join('identity', `${this.config.organization}.json`),
+        `${jcs(document as never)}\n`,
+      );
+    });
   }
 
   /**
@@ -120,16 +169,29 @@ export class SessionBundleService {
    * the files they hold are already reached through the links beside them.
    *
    * The set is flat by contract, so this lists one directory and does not walk.
+   *
+   * Since ADR-010 §2.2 the set may not be a directory at all: a generation the
+   * console applied lives sealed on the state volume and in this process's
+   * memory, so the bytes are read through the set's own `files` rather than off a
+   * path. The directory discipline above now lives in `directoryPolicySet`, which
+   * is what a mounted set is read through.
    */
-  async recordPolicySet(set: PolicySet): Promise<void> {
+  async recordPolicySet(set: PolicySet, generation = 0): Promise<void> {
     await this.#attempt('the policy set', async () => {
-      const target = join('policies', set.organization);
+      // Generation 0 is `policies/<org>/`, which is where `verify` has always
+      // looked and where a bundle from a node that applies nothing still is.
+      // Every generation after it is a directory of its own beside it, because the
+      // bundle is append-only and a session that saw an apply names **two**
+      // meaning hashes in its receipts: a bundle that overwrote the set in place
+      // would leave half its Cedar decisions unreplayable, and one that kept only
+      // the first would leave the other half.
+      const target =
+        generation === 0 ? join('policies', set.organization) : join('policies', set.organization, `g${generation}`);
       let copied = 0;
-      for (const name of await readdir(set.directory)) {
-        if (name.startsWith('..')) continue;
-        const path = join(set.directory, name);
-        if (!(await stat(path)).isFile()) continue;
-        await this.#put(join(target, name), await readFile(path));
+      for (const name of set.files.list()) {
+        const bytes = set.files.read(name);
+        if (bytes === undefined) continue;
+        await this.#put(join(target, name), bytes);
         copied += 1;
       }
       // A policy set is never empty: the manifest alone is one file, and the node would not have
@@ -138,6 +200,107 @@ export class SessionBundleService {
       // silent hole in it leaves `verify` naming one missing part per decision and no cause for
       // any of them, which is how this survived every measurement from 0.1.2 to 0.1.5.
       if (copied === 0) throw new Error(`no file to copy from ${set.directory}`);
+    });
+  }
+
+  /**
+   * The rails every model call of this session ran under (ADR-010 §8.3).
+   *
+   * The version, the hash and the per-file digests — never the files themselves. A rails
+   * configuration is the officer's and travels in the pack; what a published bundle owes a
+   * sceptic is the ability to say which rails a conclusion was reached under, and that is this
+   * document and the `agent.model.call` spans naming the same hash. `verify` says so where they
+   * agree and fails where they do not.
+   */
+  async recordGuardrails(guardrails: ArchivedGuardrails): Promise<void> {
+    await this.#attempt('the rails configuration', () =>
+      this.#putJson(join('settings', `${this.config.organization}.guardrails.json`), guardrails),
+    );
+  }
+
+  /**
+   * The chain of applied records, so a bundle stays self-contained
+   * (ADR-010 §3.8).
+   *
+   * The ledger is published on its own path and a session bundle is a document a
+   * reader may be handed on its own, so the slice the bundle's policy set depends
+   * on is copied in beside it. `verify` step 5a reads exactly this file: a set
+   * signed by a signing key with no chain behind it is not a set this node ever
+   * ran.
+   *
+   * Written with `writeDerived` rather than `putArtifact`, which is the one
+   * exception the append-only store makes: this file is derived from the sealed
+   * state, which stays the authority, so re-writing it after a generation was
+   * appended cannot lose a record. An empty chain writes nothing — a node with no
+   * applied state has no provenance to claim, and an empty document would be a
+   * claim.
+   */
+  async recordProvenance(records: readonly SignedRecord[] = []): Promise<void> {
+    if (records.length === 0) return;
+    await this.#attempt('the applied provenance', async () => {
+      const provenance = provenanceSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        records: [...records],
+      } satisfies Provenance);
+      await this.recorder.store.writeDerived(
+        join('policies', this.config.organization, 'provenance.json'),
+        `${jcs(provenance as never)}\n`,
+      );
+    });
+  }
+
+  /**
+   * The settings this session ran under (ADR-010 §5.2).
+   *
+   * `settings/<org>.json`, beside the rails configuration and the policy set. It
+   * is here because `docs/local-agent.md` makes a determinism claim — "the same
+   * criteria lead to the same decision across runs" — and that claim is about the
+   * four sampling numbers and the model name as much as about the prompts. A
+   * bundle that carried the Cedar and not these would be a bundle the claim
+   * cannot be checked against.
+   *
+   * The document is the signed one's payload and carries no credential: the
+   * Router key is in the pack's unsigned `credentials` sibling and has never been
+   * in a settings document (SUP-1296).
+   *
+   * Written **replaceably**, unlike everything else here: a session that saw a
+   * settings change ran the first half of its model calls under one document and
+   * the second under another, and a reader is owed the one in force at the end
+   * beside the chain that says when it moved. The chain is `provenance.json`,
+   * which every generation is in.
+   */
+  async recordSettings(settings: SettingsDocument): Promise<void> {
+    await this.#attempt('the settings in force', async () => {
+      await this.recorder.store.writeDerived(
+        join('settings', `${this.config.organization}.json`),
+        `${jcs(settings as never)}\n`,
+      );
+    });
+  }
+
+  /**
+   * The session this bundle is of, as the node signed it (ADR-010 §5.1).
+   *
+   * `sessions/<id>.json`: the parameters an operator started the session with, the
+   * boundary and the generation in force when it started, the opaque hash of who
+   * authorized it, and the organization signing key's signature over the whole of
+   * it. A reader who fetched this bundle checks it against the signing key
+   * `identity.json` publishes — the same routine as the settings document and the
+   * applied policy set beside it.
+   *
+   * Written with `putArtifact` and not `writeDerived`: a session's parameters are
+   * fixed when it starts and a second run is a second session, so there is nothing
+   * here a later write could legitimately replace.
+   *
+   * Only the node that *started* the session writes one. A responder files its
+   * half of the exchange under the caller's id and signs no document for it: what
+   * the session was started with is the caller's statement, and a second document
+   * from a second signer would be two answers to one question.
+   */
+  async recordSession(signed: SignedSession): Promise<void> {
+    await this.#attempt(`the session document of ${signed.session.sessionId}`, async () => {
+      await this.#putJson(join('sessions', `${signed.session.sessionId}.json`), signed);
     });
   }
 
@@ -265,7 +428,7 @@ export class SessionBundleService {
 
   /** The bundle names a peer by the organization the signed pack gives it, never by a guess. */
   #nameOf(hostname: string): string {
-    return this.config.peers.find((peer) => peer.hostname === hostname)?.organization ?? hostname;
+    return this.config.trust.peers.find((peer) => peer.hostname === hostname)?.organization ?? hostname;
   }
 
   /**

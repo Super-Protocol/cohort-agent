@@ -1,14 +1,16 @@
 import { sha256OfText } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import { beforeAll, describe, expect, it } from 'vitest';
-
+import { SessionProjection } from '../../session/session-projection.service.js';
+import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
+import { RecordingRecorders } from '../../testing/recording-recorders.js';
 import { ClinicAgentService, fallbackPlan } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
 import { type ModelPort, ModelUnavailableError } from '../model/model.port.js';
 import { EXTRACTION_SYSTEM_PROMPT, extractionUserPrompt } from '../prompts.js';
 import type { CandidateResult, NoteResult, RecordsPort, SearchResult } from '../records.client.js';
-import { clinicConfig } from './clinic-config.js';
+import { clinicBoundary, clinicConfig } from './clinic-config.js';
 import { committedCriteria } from './criteria.js';
 import { DeterministicModel, ScriptedModel } from './deterministic-model.js';
 import { EmptyRecords, LocalRecords, subsetDataset } from './local-records.js';
@@ -16,7 +18,13 @@ import { EmptyRecords, LocalRecords, subsetDataset } from './local-records.js';
 function agentOver(model: ModelPort, records: RecordsPort): { agent: ClinicAgentService; receipts: RecordingReceipts } {
   const receipts = new RecordingReceipts();
   return {
-    agent: new ClinicAgentService(clinicConfig(), receipts, model, records),
+    agent: new ClinicAgentService(
+      clinicConfig(),
+      new RecordingRecorders(receipts, new RecordingBundle().asService, new SessionProjection()).asRecorders,
+      model,
+      records,
+      clinicBoundary(),
+    ),
     receipts,
   };
 }
@@ -451,7 +459,12 @@ describe('the agent against a model that answers badly', () => {
         if (asked === 2)
           throw new ModelUnavailableError('api.router.test could not be reached for /v1/chat/completions');
         const text = answers.shift() ?? '{}';
-        return { text, promptHash: await sha256OfText(request.user), completionHash: await sha256OfText(text) };
+        return {
+          text,
+          promptHash: await sha256OfText(request.user),
+          completionHash: await sha256OfText(text),
+          guardrails: null,
+        };
       },
     };
     const { agent, receipts } = agentOver(flaky, new LocalRecords(subset));

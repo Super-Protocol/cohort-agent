@@ -11,17 +11,24 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { type GateConfig, loadGateConfig } from '../config/gate-config.js';
 import { GATE_CONFIG } from '../config/gate-config.token.js';
 import type { VerifiedCaller } from '../handshake/handshake.service.js';
+import { NodeClient } from '../node/node-client.service.js';
 import { RECEIPT_SINK, RECEIPTS } from '../receipts/receipts.token.js';
 import { InboundVerdicts } from '../session/inbound-verdicts.service.js';
 import { SessionStore } from '../session/session.store.js';
+import { AppliedTrustReader } from './applied-trust.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.token.js';
 
 /**
  * Everything the gate needs before it can answer a single request.
  *
  * The pack is read once at startup and a node refuses to start without a valid one (ADR-001
- * item 4): roots and approved digests have no other way in, and there is no provider here that
- * could add one later.
+ * item 4): roots and approved digests have no other way in.
+ *
+ * Since ADR-010 §4.4 there is a second way the store **moves**, and only one:
+ * {@link AppliedTrustReader} pulls the generation its own node applied over
+ * loopback and replaces the whole section with it. There is still no provider
+ * here that could add a single root or a single digest — a store that could be
+ * handed one more approval would be a store a bug can widen.
  */
 @Global()
 @Module({
@@ -44,6 +51,8 @@ import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.t
       },
     },
     InboundVerdicts,
+    NodeClient,
+    AppliedTrustReader,
     {
       // Replaced by the signing OpenTelemetry processor when packages/receipts lands
       // (SUP-1244). The span content is already what ADR-006 fixes.
@@ -85,6 +94,8 @@ import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from './channel-options.t
   exports: [
     GATE_CONFIG,
     TrustStore,
+    NodeClient,
+    AppliedTrustReader,
     RECEIPTS,
     PeerVerifier,
     NonceStore,

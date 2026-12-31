@@ -12,13 +12,14 @@ import {
   LAB_A_DATASET,
   PHARMA_BRIEF,
 } from '@cohort-agent/node/testing';
-import { type Browser, chromium, type Page } from 'playwright';
+import { type Browser, chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { product } from '../src/copy/product';
-import { actIdOf } from '../src/lib/room';
+import { ACTS, type ActId, actIdOf } from '../src/lib/room';
 import type { BoardAct } from '../src/lib/session';
 import { type Stand, startStand } from './stand';
+import { FRAMES, measure, expectWhole as measureWhole } from './whole';
 
 /**
  * Every screen whole, at both sizes the product is used at (SUP-1337).
@@ -51,18 +52,21 @@ import { type Stand, startStand } from './stand';
  */
 const results = resolve(dirname(fileURLToPath(import.meta.url)), '../test-results/screens-whole');
 
-interface Measurement {
-  documentOverflowPx: number;
-  croppedPanels: string[];
-  outsideTheFrame: string[];
-  overprinted: string[];
+/** The part of a streamed product state this suite reads. */
+interface StreamedState {
+  board?: { act?: BoardAct };
+  receipts?: { name: string }[];
 }
 
-/** The two frames the product is used at: the recording's, and a laptop's. */
-const FRAMES = [
-  { width: 1920, height: 1080 },
-  { width: 1440, height: 900 },
-] as const;
+/** What the arc left behind: a frame per act, and the receipts it was written by. */
+interface Recording {
+  /** The first state of each act, by `ActId`, as the stream served it. */
+  readonly acts: Map<string, string>;
+  /** Every act the stream served, in the order it served them, one per change. */
+  readonly arc: ActId[];
+  /** Every receipt span name the session had written, latest state. */
+  receipts: string[];
+}
 
 describe('every screen whole, at 1920 and at 1440', () => {
   let stand: Stand;
@@ -136,6 +140,18 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * and 40px of its inside behind its own wall, with the `BOUNDARY` footer
    * drawn over the bottom of the boundary row and a styled scrollbar that draws
    * nothing on a still — on camera, a cropped panel (SUP-1354).
+   *
+   * **Recording a stream is still sampling it.** `/api/product` is served from a
+   * poll of the node (`src/server/sse.ts`), so the acts this reads are the ones a
+   * tick happened to land on, and the exchange act is the shortest of the arc: on
+   * this stand the `psi.run` receipt and the `CohortResult` that ends the act are
+   * 30–230ms apart, against a 250ms poll. Two docs-only pull requests went red on
+   * exactly that — an act that ran and was never sampled (SUP-1395). So the arc is
+   * held at the act instead of chased through it: `holdTheAnswer` keeps the
+   * clinic's own result at its boundary until the stream has served an `exchange`
+   * state. Waiting changes no document — the node writes the same receipts in the
+   * same order — and it is bounded, so a session that never reaches the act still
+   * finishes its arc and fails on an assertion that names what the receipts saw.
    */
   it('walks the arc at 1920 with every act whole', async () => {
     /* The lead sentence of the act header is the act (`product.act`), and it is
@@ -144,21 +160,30 @@ describe('every screen whole, at 1920 and at 1440', () => {
       Object.entries(product.act).flatMap(([id, line]) => (typeof line === 'string' ? [] : [[id, line.lead]])),
     );
 
-    const recorded = new Map<string, string>();
+    const recorded: Recording = { acts: new Map<string, string>(), arc: [], receipts: [] };
     const recorder = new AbortController();
     const recording = record(`${stand.url}/api/product`, recorder.signal, recorded);
+    const answer = holdTheAnswer(stand.viewer);
 
-    const decision = await stand.cohort.peer('pharma').handshake.initiate({
-      peerOrganization: 'clinic',
-      datasetId: 'clinic-records',
-      proposal: { ...CLINIC_PROPOSAL },
-    });
-    expect(decision.outcome).toBe('ADMITTED');
+    try {
+      const decision = await stand.cohort.peer('pharma').handshake.initiate({
+        peerOrganization: 'clinic',
+        datasetId: 'clinic-records',
+        proposal: { ...CLINIC_PROPOSAL },
+      });
+      expect(decision.outcome).toBe('ADMITTED');
 
-    const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
-    expect(outcome?.stage).toBe('criteria-sent');
+      const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
+      expect(outcome?.stage).toBe('criteria-sent');
 
-    await expect.poll(() => recorded.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
+      /* The act, or an arc that got past it without the hold engaging — which is
+         itself something the assertion below has to report rather than hang on. */
+      await until(() => recorded.acts.has('exchange') || recorded.acts.has('answer'), 120_000);
+    } finally {
+      answer.release();
+    }
+
+    await expect.poll(() => recorded.acts.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
     recorder.abort();
     await recording;
 
@@ -196,7 +221,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
     const page = await context.newPage();
     const findings: string[] = [];
     try {
-      for (const [act, recordedState] of recorded) {
+      for (const [act, recordedState] of recorded.acts) {
         replayed = recordedState;
         await page.goto(`${replayUrl}/`, { waitUntil: 'domcontentloaded' });
         await page.getByText(leads.get(act) ?? act).waitFor({ timeout: 60_000 });
@@ -233,8 +258,30 @@ describe('every screen whole, at 1920 and at 1440', () => {
 
     expect(findings).toEqual([]);
     /* The two acts this test was added for, and the one the session ends on.
-       `proof` is a screen rather than an act of this arc. */
-    expect([...recorded.keys()]).toEqual(expect.arrayContaining(['laboratories', 'exchange', 'answer']));
+       `proof` is a screen rather than an act of this arc.
+
+       The acts that were recorded and the receipts the session wrote travel with
+       the failure, because they are the two things that tell the next reader of a
+       CI log which bug this is: an act the stream never served, with the receipts
+       of the act on the list, is this harness; an act whose receipts are missing
+       too is the session, and a product bug (SUP-1395). */
+    const missing = ['laboratories', 'exchange', 'answer'].filter((act) => !recorded.acts.has(act));
+    expect(
+      missing,
+      `acts recorded: ${[...recorded.acts.keys()].join(' → ')}; receipts written: ${tally(recorded.receipts)}`,
+    ).toEqual([]);
+
+    /* And it served them forwards. An arc may skip an act the poll was too slow
+       to land on, but it may never step back into one the session had left: the
+       act machine never unsets `board.psi` and the node never unsends a result,
+       so a `laboratories` after an `exchange` is a stale read delivered after a
+       fresh one — the stream serving two overlapping polls out of order, which is
+       what put `laboratories → exchange → laboratories → answer` on this stand
+       and is now serialised in `src/server/sse.ts` (SUP-1398). This is that fix's
+       regression test on the real stand, where the overlap actually happens. */
+    const served = recorded.arc.map((act) => ACTS.indexOf(act));
+    const backwards = recorded.arc.filter((_, step) => step > 0 && (served[step] ?? 0) < (served[step - 1] ?? 0));
+    expect(backwards, `arc served: ${recorded.arc.join(' → ')}`).toEqual([]);
   }, 600_000);
 
   for (const frame of FRAMES) {
@@ -278,7 +325,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
           for (const schema of ['LabRequest', 'PsiRound', 'CohortResult']) {
             await expect.poll(() => page.getByText(schema, { exact: true }).count()).toBeGreaterThan(0);
           }
-          await expectWhole(page, name('room'));
+          await measureWhole(page, results, name('room'));
 
           // Receipts and verify: all ten steps of the run, inside their panel.
           await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
@@ -298,7 +345,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
           });
           expect(steps.length).toBe(10);
           expect(steps.filter((step) => !step.whole)).toEqual([]);
-          await expectWhole(page, name('receipts'), [
+          await measureWhole(page, results, name('receipts'), [
             product.receipts.spansTitle,
             product.receipts.selected,
             product.receipts.checksTitle,
@@ -308,13 +355,13 @@ describe('every screen whole, at 1920 and at 1440', () => {
           // and says so with a track rather than ending mid-policy.
           await page.goto(`${stand.url}/console`, { waitUntil: 'domcontentloaded' });
           await page.getByText(product.console.boundaryTitle).waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('console'), ['main', product.console.sourceTitle]);
+          await measureWhole(page, results, name('console'), ['main', product.console.sourceTitle]);
 
           await page.goto(`${stand.url}/sessions`, { waitUntil: 'domcontentloaded' });
           await page
             .getByRole('heading', { name: product.console.sessionsTitle, exact: true })
             .waitFor({ timeout: 60_000 });
-          await expectWhole(page, name('sessions'), ['main']);
+          await measureWhole(page, results, name('sessions'), ['main']);
         } finally {
           await context.close();
         }
@@ -328,8 +375,16 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * `/api/product` sends an event whenever the node's five documents change, so
    * reading it from here is reading exactly what the browser would have drawn —
    * including the acts it is through before its next frame.
+   *
+   * The receipt names ride along because they are what a missing act has to be
+   * read against (SUP-1395). The document is the session's whole receipt stream
+   * so far, so they are read off one state rather than accumulated — the longest
+   * one seen, which also survives a stream this recorder had to reopen.
+   *
+   * `arc` is every act the stream served, in the order it served them: the order
+   * is the property SUP-1398 fixed, and this is where a real stand can break it.
    */
-  async function record(source: string, signal: AbortSignal, into: Map<string, string>): Promise<void> {
+  async function record(source: string, signal: AbortSignal, into: Recording): Promise<void> {
     try {
       const response = await fetch(source, { signal });
       const reader = response.body?.getReader();
@@ -344,15 +399,20 @@ describe('every screen whole, at 1920 and at 1440', () => {
         buffer = events.pop() ?? '';
         for (const event of events) {
           const payload = event.replace(/^data: /, '');
-          let act: BoardAct | undefined;
+          let state: StreamedState | undefined;
           try {
-            act = (JSON.parse(payload) as { product?: { board?: { act?: BoardAct } } }).product?.board?.act;
+            state = (JSON.parse(payload) as { product?: StreamedState }).product;
           } catch {
             continue;
           }
-          if (act === undefined) continue;
+          const act = state?.board?.act;
+          if (state === undefined || act === undefined) continue;
+          if (state.receipts !== undefined && state.receipts.length >= into.receipts.length) {
+            into.receipts = state.receipts.map((receipt) => receipt.name);
+          }
           const id = actIdOf(act);
-          if (!into.has(id)) into.set(id, payload);
+          if (into.arc.at(-1) !== id) into.arc.push(id);
+          if (!into.acts.has(id)) into.acts.set(id, payload);
         }
       }
     } catch {
@@ -361,104 +421,59 @@ describe('every screen whole, at 1920 and at 1440', () => {
   }
 
   /**
-   * Nothing cut off, nothing outside the frame, nothing over anything else —
-   * and a screenshot of it.
+   * Hold this node's own answer at its boundary until the act it comes out of has
+   * been served, and release it whatever happened.
    *
-   * `scrolls` names the panes on this screen whose length is the session's and
-   * not the design's; every one of them still has to draw something a still
-   * frame shows. A perimeter is never one of them (CTO, 2026-12-30).
+   * The exchange act is `board.psi` set and no `CohortResult` across the boundary
+   * yet (`src/lib/board/compose.ts`), and the clinic's node reaches both within a
+   * few tens of milliseconds: the result is reported as soon as the rounds are
+   * in. So the one thing that makes the act a frame rather than a coin toss is
+   * the result waiting — which is what a camera operator does to a scene, and
+   * what the suite already does to the browser by replaying the state.
+   *
+   * Only `CohortResult` waits. The `PsiRound` messages of the run cross through
+   * the same method and are the first half of the act; holding those would hold
+   * the act's own cause. Nothing else about the gateway changes: the rules run on
+   * the message the driver built, the receipt records the crossing it always
+   * recorded, and the wait is in front of all of it.
    */
-  async function expectWhole(page: Page, file: string, scrolls: string[] = []): Promise<void> {
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: join(results, `${file}.png`) });
-    const measured = await measure(page, scrolls);
-    expect(`${file}: ${JSON.stringify(measured.croppedPanels)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.outsideTheFrame)}`).toBe(`${file}: []`);
-    expect(`${file}: ${JSON.stringify(measured.overprinted)}`).toBe(`${file}: []`);
-    expect(measured.documentOverflowPx).toBe(0);
+  function holdTheAnswer(peer: Stand['viewer']): { release: () => void } {
+    const egress = peer.egress;
+    const send = egress.sendToPeer.bind(egress);
+    let open = (): void => undefined;
+    const served = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    egress.sendToPeer = async (args: Parameters<typeof send>[0]) => {
+      if (args.request.schema === 'CohortResult') await served;
+      return await send(args);
+    };
+    return {
+      release: (): void => {
+        egress.sendToPeer = send;
+        open();
+      },
+    };
   }
 
-  /** The same four numbers, without asserting on them. */
-  async function measure(page: Page, scrolls: string[] = []): Promise<Measurement> {
-    return await page.evaluate((allowed) => {
-      const root = document.documentElement;
-      const cropped: string[] = [];
-      const outside: string[] = [];
-      const words: { name: string; top: number; bottom: number; left: number; right: number }[] = [];
-      for (const element of Array.from(document.querySelectorAll('*'))) {
-        const node = element as HTMLElement;
-        const box = node.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) continue;
-        /* A visually hidden label is a 1×1 box with a sentence in it, which is
-           what it is for. */
-        if (node.classList.contains('sr-only')) continue;
-        const style = getComputedStyle(node);
-        const label = node.getAttribute('aria-label') ?? node.tagName.toLowerCase();
-        /* `auto` and `scroll` only. A box that clips with an ellipsis has said
-           so — `truncate` is a visible mark that the string continues, and the
-           rail's span names carry one on purpose — while a scroll region with
-           more inside it than it shows is the panel this frame is missing. */
-        if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
-          if (node.scrollWidth > node.clientWidth + 1) {
-            cropped.push(`${label} is ${node.scrollWidth}px wide in ${node.clientWidth}px`);
-          }
-          if (node.scrollHeight > node.clientHeight + 1) {
-            const hidden = node.scrollHeight - node.clientHeight;
-            /* What a still frame shows: a `.scroll-shade` paints gradients into
-               the pane's own background, a classic scrollbar takes width out of
-               it, and Chromium's overlay scrollbar does neither. */
-            const saysSo =
-              style.backgroundImage.includes('gradient') ||
-              node.offsetWidth - node.clientWidth >= 1 ||
-              node.offsetHeight - node.clientHeight >= 1;
-            if (!allowed.includes(label)) {
-              cropped.push(`${label} hides ${hidden}px and is not one of the panes allowed to`);
-            } else if (!saysSo) {
-              cropped.push(`${label} hides ${hidden}px and draws nothing a still frame shows`);
-            }
-          }
-        }
-        const text = (node.textContent ?? '').trim();
-        if (node.childElementCount !== 0 || text === '') continue;
-        const pane = node.parentElement?.closest('.scroll-pane') as HTMLElement | null | undefined;
-        if (pane === null || pane === undefined) {
-          if (box.bottom > root.clientHeight + 1 || box.right > root.clientWidth + 1) {
-            outside.push(`${label}: ${text.slice(0, 50)}`);
-          }
-          words.push({ name: text.slice(0, 30), top: box.top, bottom: box.bottom, left: box.left, right: box.right });
-          continue;
-        }
-        /* A line of a policy file that has been scrolled past is not on the
-           screen at all; what is on the screen is the part the pane shows. */
-        const edge = pane.getBoundingClientRect();
-        const top = Math.max(box.top, edge.top);
-        const bottom = Math.min(box.bottom, edge.bottom);
-        const left = Math.max(box.left, edge.left);
-        const right = Math.min(box.right, edge.right);
-        if (bottom - top < 1 || right - left < 1) continue;
-        words.push({ name: text.slice(0, 30), top, bottom, left, right });
-      }
+  /**
+   * Returns once `reached()` is true, or at the deadline — and never throws.
+   *
+   * What a deadline means is the assertion's business: a wait that threw here
+   * would end the arc on a timeout instead of on the message that names the acts
+   * and the receipts, which is the whole point of SUP-1395.
+   */
+  async function until(reached: () => boolean, timeout: number): Promise<void> {
+    const deadline = Date.now() + timeout;
+    while (!reached() && Date.now() < deadline) {
+      await new Promise((next) => setTimeout(next, 25));
+    }
+  }
 
-      /* Nothing is drawn on top of anything else that carries words: a channel
-         label over a peer's own name is as unreadable as a cropped one. */
-      const overprinted: string[] = [];
-      for (let i = 0; i < words.length; i += 1) {
-        for (let j = i + 1; j < words.length; j += 1) {
-          const a = words[i];
-          const b = words[j];
-          if (a === undefined || b === undefined) continue;
-          const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-          const down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-          if (across > 2 && down > 2) overprinted.push(`"${a.name}" over "${b.name}"`);
-        }
-      }
-
-      return {
-        documentOverflowPx: root.scrollWidth - root.clientWidth,
-        croppedPanels: [...new Set(cropped)],
-        outsideTheFrame: [...new Set(outside)],
-        overprinted: [...new Set(overprinted)],
-      };
-    }, scrolls);
+  /** `egress.message ×3, psi.run ×1, …` — a receipt stream a failure message can carry. */
+  function tally(names: readonly string[]): string {
+    const counted = new Map<string, number>();
+    for (const name of names) counted.set(name, (counted.get(name) ?? 0) + 1);
+    return [...counted].map(([name, count]) => `${name} ×${count}`).join(', ');
   }
 });

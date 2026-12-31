@@ -13,10 +13,11 @@ import { Injectable, Logger } from '@nestjs/common';
  * may send *this*".
  *
  * So the responder keeps what it agreed to: the caller the gate attested, the proposal its own
- * Cedar engine permitted, and the decision that carries the passport. An inbound `CohortCriteria`
- * is then bound to it the same way `PsiSessionService.answerRound1` binds a round — caller host,
- * gate session id and exchange hash, all three from the gate's envelope and the message, compared
- * against something this node decided itself.
+ * Cedar engine permitted, the decision that carries the passport, and the chain that passport was
+ * presented on. An inbound `CohortCriteria` is then bound to it the same way
+ * `PsiSessionService.answerRound1` binds a round — caller host, gate session id and exchange hash,
+ * all three from the gate's envelope and the message, compared against something this node decided
+ * itself — and a `LabRequest`'s declared chain against the chain above (SUP-1401).
  *
  * Entries expire with the gate's own session lifetime; nothing here is a capability a peer can
  * present, so there is no revocation path beyond that.
@@ -41,6 +42,22 @@ export interface AdmittedExchange {
    */
   readonly request: ExchangeRequest;
   /**
+   * The passport chain the caller presented with its `HandshakeProve`, root first — the chain
+   * `PassportService.verify` admitted for this exchange, held as presented (SUP-1401).
+   *
+   * Kept because a `LabRequest` declares the chain its data leg is driven under, and the only
+   * chain this exchange may be driven under is this one: without it the responder compared the
+   * caller, the exchange and the session against something it decided itself and took the one
+   * credential field on the message's word (`PsiSessionService.answerLabRequest`). It is also what
+   * the responder's own session carries, so the egress gateway reads the same chain on both sides
+   * of the leg (`admittedSessionOf`, `request-basis`).
+   *
+   * The tokens themselves, not their hashes: the comparison is against what a message declares,
+   * and a message declares tokens. They are the caller's own credential and expire with the
+   * agreement, so holding them adds no secret this node did not already receive.
+   */
+  readonly passportChain: readonly string[];
+  /**
    * The gate session this exchange has been used on, once one has.
    *
    * The gate issues a session id *after* the node's decision, so it is not knowable when the
@@ -51,6 +68,30 @@ export interface AdmittedExchange {
   readonly sessionId?: string;
   /** The decision itself, because the passport on it is what bounds the session's lifetime. */
   readonly decision: HandshakeDecision;
+  /**
+   * The meaning hash this node's engine evaluated the request with, 64 lower-case
+   * hex (ADR-010 §4.2).
+   *
+   * Recorded because an applied boundary change **closes** every agreement that
+   * was admitted under the set it replaced: a message that then arrives on a
+   * closed agreement meets the path that already exists for "no agreement
+   * matching the message", and the peer re-handshakes, where the normal stages
+   * produce the normal outcome. Without it, "which agreements did this change
+   * close?" would have to be answered from the gate's sessions, which this node
+   * cannot read.
+   */
+  readonly policyHash: string;
+  /**
+   * The version the caller was attested to be running when this was admitted,
+   * 64 lower-case hex (ADR-010 §4.2).
+   *
+   * Recorded so a `session.closed` receipt written by a revoke can name the
+   * version the agreement was admitted under. The closure itself is **not**
+   * decided by it: a revoke closes every agreement with that peer, whichever
+   * version each was admitted under, because the alternative is leaving one
+   * standing on an approval the officer has withdrawn.
+   */
+  readonly callerDigest: string;
   readonly admittedAt: number;
 }
 
@@ -81,6 +122,8 @@ export class AdmittedExchangeStore {
     caller: AdmittedCaller;
     request: ExchangeRequest;
     decision: HandshakeDecision;
+    /** The meaning hash this node evaluated with, in either framing. */
+    policyHash: string;
     now?: number;
   }): AdmittedExchange | null {
     if (args.decision.outcome !== 'ADMITTED') return null;
@@ -107,7 +150,10 @@ export class AdmittedExchangeStore {
         purpose: context.purpose,
       },
       request: args.request,
+      passportChain: [...args.caller.passportChain],
       decision: args.decision,
+      policyHash: hexDigest(args.policyHash),
+      callerDigest: hexDigest(args.caller.evidenceDigest),
       admittedAt: args.now ?? Date.now(),
     };
     this.#admitted.set(exchangeHash, admitted);
@@ -150,5 +196,76 @@ export class AdmittedExchangeStore {
 
   forget(exchangeHash: string): void {
     this.#admitted.delete(exchangeHash);
+  }
+
+  /**
+   * Drop every live agreement that was admitted under another boundary, and
+   * answer what was dropped (ADR-010 §4.2).
+   *
+   * Called by the apply path inside the same critical section that swaps the
+   * engine. An agreement is not revoked — there is no new outcome and no new
+   * stage — it simply stops existing, which is the state a message meets as "no
+   * agreement matching the message" and which makes the peer re-handshake.
+   *
+   * The dry run is what the preview screen's "this would close N agreements"
+   * reads, so the number the officer is shown before applying is produced by the
+   * very code that will do the closing.
+   */
+  closeOtherThan(policyHash: string, options: { dryRun?: boolean; now?: number } = {}): readonly AdmittedExchange[] {
+    const inForce = hexDigest(policyHash);
+    const closed = this.live(options.now).filter((entry) => entry.policyHash !== inForce);
+    if (options.dryRun !== true) {
+      for (const entry of closed) this.#admitted.delete(entry.exchangeHash);
+      if (closed.length > 0) {
+        this.#logger.log(`${closed.length} agreement(s) admitted under another boundary were closed`);
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * Drop every live agreement with one peer, and answer what was dropped
+   * (ADR-010 §4.2).
+   *
+   * The revoke path's half of {@link closeOtherThan}, and the shape of the two is
+   * deliberately the same: a dry run answers the "this would close N agreements"
+   * the confirmation screen shows, produced by the very code that will do the
+   * closing, so the officer is never shown a number a second implementation
+   * arrived at.
+   *
+   * **Every agreement with that peer, whichever version it was admitted under.**
+   * A revoke that named one digest could in principle spare an agreement admitted
+   * under another, and sparing it would mean leaving a live agreement resting on
+   * an approval the organization has withdrawn — a re-handshake costs one round
+   * trip and tells the peer the truth, so this closes wide and fails closed.
+   */
+  closeForPeer(hostname: string, options: { dryRun?: boolean; now?: number } = {}): readonly AdmittedExchange[] {
+    const closed = this.live(options.now).filter((entry) => entry.callerHost === hostname);
+    if (options.dryRun !== true) {
+      for (const entry of closed) this.#admitted.delete(entry.exchangeHash);
+      if (closed.length > 0) {
+        this.#logger.log(`${closed.length} agreement(s) with ${hostname} were closed: its approval was revoked`);
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * What is open with one peer right now: the agreements, and how many runs they
+   * are being driven from.
+   *
+   * What a revoke of that peer would close, counted by the store the revoke will
+   * empty — so the confirmation an officer reads and the apply that follows it
+   * cannot disagree. An agreement binds a gate session on its first message, so
+   * an agreement nobody has sent a message on closes no session: that is the
+   * difference between "this closes two agreements" and "this stops one run
+   * half-way".
+   */
+  openFor(hostname: string, now = Date.now()): { agreements: number; sessions: number } {
+    const open = this.live(now).filter((entry) => entry.callerHost === hostname);
+    return {
+      agreements: open.length,
+      sessions: new Set(open.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size,
+    };
   }
 }

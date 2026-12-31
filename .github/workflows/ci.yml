@@ -133,6 +133,16 @@ jobs:
               && exit 0; sleep 1; done; exit 1
           - app: verify
             smoke: node /app/dist/cli.js --help
+          # The one Python image. Its smoke prints the library version the
+          # requirements file pins, because that version also travels in every
+          # signed pack (`trust.model.guardrails.version`) and a bump in one place
+          # and not the other is a node that refuses to start (ADR-010 §8.2).
+          # One line, and not a `>-` block like the two below it: folding joins the
+          # lines with a space, which `sh -c` does not mind and `python -c` dies on
+          # — the program then begins with a space and raises `IndentationError`
+          # before it imports anything (CTO pre-review of SUP-1394).
+          - app: guardrails
+            smoke: python -c "import nemoguardrails, cohort_guardrails; print('nemoguardrails', nemoguardrails.__version__); assert cohort_guardrails.PROVIDER_NAME == 'cohort_node_relay'"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -164,6 +174,86 @@ jobs:
           set -euo pipefail
           docker run --rm --entrypoint sh "cohort-agent/${{ matrix.app }}:ci" -c "$SMOKE"
 
+      # The provider that is the sidecar's only way to reach a model, tested in the
+      # image that ships it rather than in a virtual environment beside it: what
+      # these assert about is this code against the library version this image
+      # pins, and a `pip install` in a job of its own would be a second resolution
+      # of the same requirements file (ADR-010 §8.1).
+      - name: The relay provider inside the guardrails image
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint python \
+            -v "${PWD}/apps/guardrails/tests:/app/tests:ro" \
+            cohort-agent/guardrails:ci -m unittest discover -s /app/tests -t /app
+
+      # The rails configuration the packs are signed over has to be one NeMo
+      # Guardrails can actually load: a configuration that parses here and fails
+      # on a cloud is a node whose every model call errors, twenty minutes later.
+      - name: The committed rails configuration loads
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint python \
+            -v "${PWD}/guardrails:/etc/cohort/guardrails:ro" \
+            cohort-agent/guardrails:ci -c "
+          from nemoguardrails import RailsConfig, register_provider
+          from cohort_guardrails import CohortNodeRelay, PROVIDER_NAME
+          register_provider(PROVIDER_NAME, CohortNodeRelay)
+          config = RailsConfig.from_path('/etc/cohort/guardrails')
+          assert config.passthrough is True, 'the agent\'s prompts must reach the model unchanged'
+          assert [model.engine for model in config.models] == [PROVIDER_NAME], config.models
+          assert config.rails.input.flows == ['regex check input'], config.rails.input.flows
+          assert config.rails.output.flows == ['regex check output'], config.rails.output.flows
+          print('rails configuration loads:', config.rails.input.flows, config.rails.output.flows)
+          "
+
+      # The one route in this container the library does not serve: the version it
+      # is running. The node asks for it at start-up and refuses to start when the
+      # pack names another, which is what makes the version in every
+      # `agent.model.call` receipt an observation rather than a claim the officer
+      # signed (ADR-010 §8a, closed by SUP-1384).
+      #
+      # Started in both modes, because the route is added in two places that have
+      # nothing in common: to the library's own FastAPI app where a rails
+      # configuration is mounted, and to a Starlette app of ours where none is (a
+      # laboratory's Pod). Only running the container says whether either took.
+      #
+      # `--network host` because the process binds 127.0.0.1 inside its namespace
+      # on purpose: a published port would DNAT to the container address and reach
+      # nothing, which is the whole point of that bind.
+      - name: The sidecar reports its own library version
+        if: matrix.app == 'guardrails'
+        run: |
+          set -euo pipefail
+          pinned=$(docker run --rm --entrypoint python cohort-agent/guardrails:ci \
+            -c "import nemoguardrails; print(nemoguardrails.__version__)")
+          echo "requirements.txt pins nemoguardrails ${pinned}"
+          mkdir -p /tmp/no-rails
+          for mode in rails inert; do
+            case "${mode}" in
+              rails) mount="${PWD}/guardrails" ;;
+              inert) mount=/tmp/no-rails ;;
+            esac
+            id=$(docker run -d --rm --network host \
+              -e COHORT_GUARDRAILS_DIR=/etc/cohort/guardrails \
+              -v "${mount}:/etc/cohort/guardrails:ro" \
+              cohort-agent/guardrails:ci)
+            reported=""
+            for _ in $(seq 1 60); do
+              reported=$(curl -fsS -m 2 http://127.0.0.1:8083/internal/version 2>/dev/null || true)
+              [ -n "${reported}" ] && break
+              sleep 2
+            done
+            docker stop "${id}" > /dev/null
+            echo "${mode}: ${reported}"
+            # Parsed rather than string-compared: what has to be true is the two
+            # fields, not the separators a JSON encoder chose.
+            said=$(printf '%s' "${reported}" |
+              python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["library"], d["version"])')
+            [ "${said}" = "nemoguardrails ${pinned}" ]
+          done
+
       # The node image is the only one that carries the PSI WebAssembly module, and SUP-1275
       # prunes four packages out of that dependency's subtree. The module is instantiated on
       # the first session, so the import smoke above never touches it and a prune that went
@@ -176,3 +266,16 @@ jobs:
           docker run --rm --entrypoint node \
             -v "${PWD}/.github/scripts/psi-in-image.mjs:/app/psi-in-image.mjs:ro" \
             cohort-agent/node:ci /app/psi-in-image.mjs
+
+      # The standards table's library versions are read from the tree on disk, and
+      # the deploy step prunes that tree: a prune one package too far leaves the
+      # Overview showing a row without its version, which every suite in the
+      # workspace would still pass (SUP-1387, CTO review of PR #99). This is the
+      # only place that reads them where the service actually reads them.
+      - name: Standards library versions inside the node image
+        if: matrix.app == 'node'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node \
+            -v "${PWD}/.github/scripts/standards-in-image.mjs:/app/standards-in-image.mjs:ro" \
+            cohort-agent/node:ci /app/standards-in-image.mjs

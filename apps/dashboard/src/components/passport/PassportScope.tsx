@@ -1,3 +1,4 @@
+import { StandardChip } from '@/components/operator/StandardChip';
 import { Identifier } from '@/components/primitives/Identifier';
 import { Eyebrow, Panel, PanelSubtitle } from '@/components/primitives/Panel';
 import { copy } from '@/copy/dashboard';
@@ -48,7 +49,15 @@ export function PassportScope({ state, className }: { state: PassportScopeState;
   return (
     <Panel className={cn('@container flex min-w-0 flex-col gap-5', className)} aria-labelledby="passport-title">
       <div className="flex flex-col gap-1">
-        <Eyebrow>{copy.passport.title}</Eyebrow>
+        {/* SPIFFE acts here and nowhere else on this surface: `iss`, `sub` and
+            `aud` below are workload identities, and the narrowing underneath is
+            what a passport does with them. The chip sits on the eyebrow rather
+            than on the panel's heading — it is the last thing on this card a
+            reader should notice (`StandardChip`). */}
+        <div className="flex min-w-0 items-center gap-2">
+          <Eyebrow>{copy.passport.title}</Eyebrow>
+          <StandardChip id="spiffe" />
+        </div>
         <h2 id="passport-title" className="sr-only">
           {copy.passport.title}
         </h2>

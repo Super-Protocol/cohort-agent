@@ -1,4 +1,4 @@
-import type { CohortCriteria, CohortResult, ExchangeProposal } from '@cohort-agent/schemas';
+import type { CohortCriteria, CohortResult, ExchangeProposal, SessionParameters } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -61,19 +61,47 @@ export class PharmaAgentService {
   }
 
   /**
-   * The exchange this brief proposes, as the handshake's context.
+   * The brief's own parameters, as a session is started with them (ADR-010 §5.1).
    *
-   * `rawRecords` and `freeText` are false and are not the brief's to set: they are what the two
+   * What the console pre-fills its start with and what a start that names none runs
+   * with: whom the brief addresses, the classes it is about, the kind of answer it
+   * asks for and its criteria. The four values a session does **not** parameterise
+   * — the dataset, the purpose, the sample floor and the rounding width — stay on
+   * the brief and are read from it below, because an operator who could lower a
+   * floor from a session screen would be editing the boundary from it.
+   */
+  get parameters(): SessionParameters {
+    const brief = this.brief;
+    return {
+      peerOrganizations: [...brief.peerOrganizations],
+      attributeClasses: [...brief.attributeClasses],
+      outputKind: brief.outputKind,
+      criteria: brief.criteria.map((criterion) => ({
+        id: criterion.id,
+        op: criterion.op,
+        value: Array.isArray(criterion.value) ? [...criterion.value] : criterion.value,
+      })),
+    };
+  }
+
+  /**
+   * The exchange a session proposes, as the handshake's context.
+   *
+   * Over the session's parameters, which are the brief's unless an operator stated
+   * others (ADR-010 §5.1): the kind of answer and the classes are the session's,
+   * and the floor, the width and the purpose are the brief's.
+   *
+   * `rawRecords` and `freeText` are false and are nobody's to set: they are what the two
    * `forbid` policies read, and a requester that could declare them true would be proposing an
    * exchange no boundary in this application permits.
    */
-  proposal(): ExchangeProposal {
+  proposal(parameters: SessionParameters = this.parameters): ExchangeProposal {
     const brief = this.brief;
     return {
-      outputKind: brief.outputKind,
+      outputKind: parameters.outputKind,
       minSampleSize: brief.minSampleSize,
       roundingWidth: brief.roundingWidth,
-      attributeClasses: [...brief.attributeClasses],
+      attributeClasses: [...parameters.attributeClasses],
       rawRecords: false,
       freeText: false,
       purpose: brief.purpose,
@@ -81,15 +109,19 @@ export class PharmaAgentService {
   }
 
   /** The typed question, ready for the egress gateway. */
-  criteriaFor(exchangeHash: string): CohortCriteria {
+  criteriaFor(exchangeHash: string, parameters: SessionParameters = this.parameters): CohortCriteria {
     const brief = this.brief;
 
     if (!CRITERION_VOCABULARY.purposes.includes(brief.purpose as never)) {
       throw new Error(`the brief's purpose "${brief.purpose}" is not in the policy vocabulary`);
     }
-    for (const criterion of brief.criteria) {
+    /* The session's criteria and not the brief's, and checked here as well as at
+       the console: a start through `/internal/handshake/initiate` carries no
+       parameters through the console's 422, and a criterion outside the
+       vocabulary must not become a message whatever opened the session. */
+    for (const criterion of parameters.criteria) {
       if (!CRITERION_VOCABULARY.criterionIds.includes(criterion.id as never)) {
-        throw new Error(`the brief names criterion "${criterion.id}", which is not in the policy vocabulary`);
+        throw new Error(`the session names criterion "${criterion.id}", which is not in the policy vocabulary`);
       }
     }
 
@@ -97,9 +129,9 @@ export class PharmaAgentService {
       messageType: 'CohortCriteria',
       exchangeHash,
       purpose: brief.purpose,
-      outputKind: brief.outputKind,
-      attributeClasses: [...brief.attributeClasses],
-      criteria: brief.criteria.map((criterion) => ({
+      outputKind: parameters.outputKind,
+      attributeClasses: [...parameters.attributeClasses],
+      criteria: parameters.criteria.map((criterion) => ({
         id: criterion.id,
         op: criterion.op,
         value: Array.isArray(criterion.value) ? [...criterion.value] : criterion.value,

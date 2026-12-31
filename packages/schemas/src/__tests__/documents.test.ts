@@ -124,6 +124,42 @@ describe('the handshake documents', () => {
   it('refuses an identity document without a signature', () => {
     expect(identityDocumentSchema.safeParse({ version: '1', hostname: 'a.example.org' }).success).toBe(false);
   });
+
+  /**
+   * The document a node with a console publishes carries the organization signing key
+   * from start-up, and the keys it has retired after a rotation (ADR-010 §2.1,
+   * declared by SUP-1381). It is parsed whole on the responder's admitted-caller
+   * envelope, so one key use the schema does not know is an ERROR at that node's
+   * pre-check rather than a field quietly ignored — which is also why the object
+   * stays strict about a use nobody publishes.
+   */
+  it('accepts the signing keys a node with a console publishes, and nothing else', () => {
+    const key = { kid: 'bO4Dn9PrKcX1l0ApCsyvH8m2TQeU7fRz', jwk: { kty: 'EC', crv: 'P-256' } };
+    const document = {
+      version: '1',
+      hostname: 'lab-a.conf-apps.superprotocol.dev',
+      evidenceDigest: 'a'.repeat(64),
+      spiffeId: 'spiffe://lab-a.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e',
+      instance: 'i-01',
+      issuedAt: '2026-12-27T12:15:00.000Z',
+      keys: { identity: key, receipt: key },
+      signature: 'aaa.bbb.ccc',
+    };
+
+    // A node whose pack names no identity provider: it applies nothing, so it signs
+    // nothing, and an absent key is a different claim from a key with no id.
+    expect(identityDocumentSchema.safeParse(document).success).toBe(true);
+    expect(
+      identityDocumentSchema.safeParse({
+        ...document,
+        keys: { ...document.keys, signing: key, retiredSigning: [key] },
+      }).success,
+    ).toBe(true);
+    // Still closed: a use nobody published is a document this one is not.
+    expect(identityDocumentSchema.safeParse({ ...document, keys: { ...document.keys, sealing: key } }).success).toBe(
+      false,
+    );
+  });
 });
 
 describe('the agent passport', () => {
@@ -312,7 +348,7 @@ describe('the policy-set manifest and the organization pack', () => {
     it('refuses a key in a pack that declares no model dependency', () => {
       const parsed = organizationPackSchema.safeParse(packWith({ credentials: { modelApiKey: 'sk-live' } }));
       expect(parsed.success).toBe(false);
-      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials');
+      expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('credentials.modelApiKey');
     });
 
     it('refuses a second credential smuggled in beside the key', () => {

@@ -55,10 +55,14 @@ import { readProduct, remoteTarget, type SweepTarget, standTarget } from './qa-t
  *
  * It fails on the things a sweep must not pass without — the three outcomes, the
  * answer, the receipts, a screen that says a node is unreachable rather than
- * keeping the last one. Everything else is written to `findings.json` and left
- * for a person to read: a sweep's job is to come back with a list, not to stop
- * at the first surprise, and on a cloud pass half the list is about timing
- * nobody controls.
+ * keeping the last one, and, once a `verify` run has produced a report, that
+ * run's verdict on the screen. What the verdict area says with no report behind
+ * it is recorded instead: it is a fact about the deployment and not a state a
+ * sweep gets to require (SUP-1355, SUP-1362).
+ *
+ * Everything else is written to `findings.json` and left for a person to read: a
+ * sweep's job is to come back with a list, not to stop at the first surprise,
+ * and on a cloud pass half the list is about timing nobody controls.
  */
 
 const RUN = process.env.QA_SWEEP === '1';
@@ -90,6 +94,13 @@ const out = resolve(process.env.QA_OUT ?? join(resolve(import.meta.dirname, '..'
 const videos = join(out, 'video');
 const screens = join(out, 'screens');
 const work = join(out, 'work');
+
+/** `cohort-agent verify`'s three verdicts, as the screen words each of them. */
+const VERDICT_WORD: Record<string, string> = {
+  VERIFIED: product.receipts.verdict.verified,
+  INCOMPLETE: product.receipts.verdict.incomplete,
+  FAILED: product.receipts.verdict.notVerified,
+};
 
 const notes: Array<{ scene: string; note: string }> = [];
 const note = (scene: string, text: string): void => {
@@ -133,20 +144,26 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
     );
   }, 180_000);
 
-  /** One BrowserContext per scene: one video per scene, named after it. */
-  async function scene(name: string, body: (page: Page) => Promise<void>, url?: string): Promise<void> {
+  /**
+   * One BrowserContext per scene: one video per scene, named after it.
+   *
+   * What the body returns comes back out, so a scene can report what it found on
+   * the screen it filmed — a refusal the Receipts screen printed is the one case,
+   * and it has to be acted on after the video is closed rather than inside it.
+   */
+  async function scene<T>(name: string, body: (page: Page) => Promise<T>): Promise<T> {
     const directory = join(videos, name);
     mkdirSync(directory, { recursive: true });
     const context = await browser.newContext({
       viewport: { width: WIDTH, height: HEIGHT },
       recordVideo: { dir: directory, size: { width: WIDTH, height: HEIGHT } },
       colorScheme: THEME,
-      baseURL: url ?? target.url,
+      baseURL: target.url,
       ignoreHTTPSErrors: false,
     });
     const page = await context.newPage();
     try {
-      await body(page);
+      return await body(page);
     } finally {
       await context.close();
       const file = readdirSync(directory).find((entry) => entry.endsWith('.webm'));
@@ -211,6 +228,61 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
+  }
+
+  /** The Receipts screen of whatever board this scene is filming. */
+  async function receipts(page: Page): Promise<void> {
+    await page.goto('/receipts', { waitUntil: 'domcontentloaded' });
+    await page
+      .getByText(product.receipts.groups.handshake)
+      .first()
+      .waitFor({ timeout: patience(60) });
+  }
+
+  /**
+   * Load a `verify` report into this browser, the way a reader does (SUP-1355).
+   *
+   * Returns the refusal the screen printed, or `null` when it took the report.
+   * `matchReport` checks that the report is a verdict over the session in front
+   * of it, and a refusal is one sentence on the frame naming both sides of what
+   * did not match — a thing to read, and to film, rather than a wait to sit out.
+   */
+  async function loadReport(page: Page, report: string): Promise<string | null> {
+    await page.getByRole('button', { name: product.receipts.load.action }).click();
+    const panel = page.getByRole('dialog', { name: product.receipts.load.title });
+    await panel.waitFor({ timeout: patience(30) });
+    // `sr-only`, and still the input the label operates: the panel's picker is
+    // ours only as far as its text goes (`LoadReport`).
+    await panel.locator('input[type="file"]').setInputFiles(report);
+    // Scoped to the panel: Next.js keeps a route announcer with the same role.
+    const refusal = panel.getByRole('alert');
+    const deadline = Date.now() + patience(30);
+    while (Date.now() < deadline) {
+      if ((await refusal.count()) > 0) return (await refusal.innerText()).trim();
+      // The panel closes itself on a report it took, and what is behind it is the
+      // verdict.
+      if ((await panel.count()) === 0) return null;
+      await page.waitForTimeout(120);
+    }
+    return 'the screen neither took the report nor said why';
+  }
+
+  /**
+   * The verdict the run reached, in the screen's own word for it.
+   *
+   * The CLI's `FAILED` is the screen's `Not verified` — the exit code's word and
+   * the design's (`src/lib/verify-report.ts`) — so the three are mapped here and
+   * a verdict rendered as a different one than the run reached fails the sweep. A
+   * verdict word this screen has no sentence for is recorded: a release of the
+   * CLI that gains one must be reportable before this file has a line for it.
+   */
+  async function verdictOnScreen(page: Page, what: string, verdict: string | null): Promise<void> {
+    const word = VERDICT_WORD[verdict ?? ''];
+    if (word === undefined) {
+      note(what, `verify came out ${String(verdict)}, which this screen has no word for`);
+      return;
+    }
+    await page.getByRole('heading', { name: word, exact: true }).waitFor({ timeout: patience(30) });
   }
 
   it('scene 01 — the opening act, before either organization says anything', async () => {
@@ -441,51 +513,84 @@ describe.skipIf(!RUN)(`the application, swept on the ${TARGET} at ${WIDTH}x${HEI
   it('scene 08 — the verdict and the transcript, from a verify run outside the deployment (V1)', async () => {
     const run = await target.verify(work);
     note('08-verdict', run.note);
-    if (run.report === null) {
-      note('08-verdict', 'no report: the verdict screen is filmed in whatever state this deployment is in');
-    }
+    /* Held in a constant because the scenes below read it inside a callback, and
+       a `verify` run that produced no report — no `--trust` anchor on a cloud
+       pass, `apps/verify` not built here — is a screen filmed in whatever state
+       this deployment is in rather than a scene skipped. */
+    const report = run.report;
 
-    const url = run.report === null ? target.url : await target.boardWithVerdict(run.report);
-
-    await scene(
-      '08-verdict',
-      async (page) => {
-        await page.goto('/receipts', { waitUntil: 'domcontentloaded' });
-        await page
-          .getByText(product.receipts.groups.handshake)
-          .first()
-          .waitFor({ timeout: patience(60) });
-        // Whether a verdict is on this screen is a fact about the deployment —
-        // a chart hands one over with `COHORT_VERIFY_REPORT_PATH` or it does
-        // not — so the scene reports it rather than requiring it.
-        if ((await page.getByText(product.receipts.noRun).count()) > 0) {
-          note('08-verdict', `this board shows "${product.receipts.noRun}": no report was handed to it`);
-        } else {
-          await page
-            .getByText(product.receipts.ranElsewhere)
-            .first()
-            .waitFor({ timeout: patience(30) });
-        }
+    const refused = await scene('08-verdict', async (page): Promise<string | null> => {
+      await receipts(page);
+      if (report === null) {
+        /* No report, so no verdict to draw, and what the verdict area says
+           instead is a fact about this deployment rather than a state a sweep
+           gets to require: since SUP-1355 a live node says what its own session
+           is doing there, and "No verify run yet" is left to a screen with no
+           node behind it. The scene records the sentence and films it. */
+        const said = (await page.locator('h1').first().innerText()).trim();
+        note('08-verdict', `with no report to load, the verdict area says "${said}"`);
         await page.waitForTimeout(DWELL_MS);
         await shot(page, '08-verdict');
-      },
-      url,
-    );
+        return null;
+      }
 
-    await scene(
-      '09-transcript',
-      async (page) => {
+      const refusal = await loadReport(page, report);
+      if (refusal === null) {
+        // Where the verdict on this screen came from, said on the screen that
+        // is showing it — and the run's own verdict above it.
+        await page
+          .getByText(product.receipts.load.loaded)
+          .first()
+          .waitFor({ timeout: patience(30) });
+        await verdictOnScreen(page, '08-verdict', run.verdict);
+      } else {
+        note('08-verdict', `the screen refused this run's own report: ${refusal}`);
+      }
+      await page.waitForTimeout(DWELL_MS);
+      await shot(page, '08-verdict');
+      return refusal;
+    });
+
+    await scene('09-transcript', async (page) => {
+      /* A loaded report lives in the tab it was loaded in (`useLoadedReport`), and
+         every scene is its own context — so this one loads it again and follows
+         the link from the verdict, which is the reader's own way to this screen
+         and the whole point of both screens reading one report (SUP-1339,
+         SUP-1355). With no report, or one this screen would not take, the route is
+         opened directly and filmed in whatever state it is in. */
+      let arrived = false;
+      if (report !== null && refused === null) {
+        await receipts(page);
+        const refusal = await loadReport(page, report);
+        if (refusal === null) {
+          const transcript = page.getByRole('link', { name: product.receipts.verdict.transcript });
+          await transcript.waitFor({ timeout: patience(30) });
+          await transcript.click();
+          arrived = true;
+        } else {
+          note('09-transcript', `the screen refused this run's own report: ${refusal}`);
+        }
+      }
+      if (!arrived) {
         const response = await page.goto('/receipts/transcript', { waitUntil: 'domcontentloaded' });
         if ((response?.status() ?? 0) >= 400) {
           note('09-transcript', `/receipts/transcript answered ${String(response?.status())}`);
           return;
         }
-        await page.waitForTimeout(1_500);
-        await shot(page, '09-transcript');
-        await page.waitForTimeout(600);
-      },
-      url,
-    );
+      }
+      await page.waitForTimeout(1_500);
+      await shot(page, '09-transcript');
+      await page.waitForTimeout(600);
+    });
+
+    /* Both scenes are filmed first, and the refusal fails the sweep after them: a
+       screen that would not take the report this sweep's own `verify` run produced
+       over the session in front of it is a defect of the product and not a note in
+       a file — and the frame that says which of the three facts did not match is
+       the first thing whoever reads this failure will want (SUP-1362). */
+    if (refused !== null) {
+      throw new Error(`the Receipts screen refused this run's own verify report: ${refused}`);
+    }
   }, 1_800_000);
 
   it('scene 10 — the audit board an engineer still reads', async () => {

@@ -2,6 +2,7 @@ import { cva } from 'class-variance-authority';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { CHECK_ORDER, type CheckState } from '@/lib/room';
+import type { HandshakeStepId } from '@/lib/session';
 
 /**
  * The handshake, as four checks in the order they run.
@@ -42,10 +43,28 @@ export interface FourChecksProps {
   states: CheckState[];
   /** `labelled` carries the four names; `bare` is the same row without them. */
   variant?: 'labelled' | 'bare';
+  /**
+   * A second line under a check's name, by check id.
+   *
+   * For the row that is **not** a handshake. On the operator console's peer card
+   * a public fetch can answer two of the four checks and the other two are grey
+   * — and two full bars beside two empty ones read as *two of four failed* to
+   * anybody who does not stop to read the paragraph underneath. A word under
+   * each grey bar is what turns "not passed" into "not yet": `Your decision`,
+   * `At handshake` (SUP-1389).
+   *
+   * It lives here rather than beside the strip because the four names are laid
+   * out by this component's own grid, which folds to two columns below 17rem. A
+   * second row of labels drawn outside it would be aligned by matching the
+   * classnames by eye, and would stop folding with the bars the moment either
+   * one changed. A row given no notes is byte-for-byte the row every other
+   * screen has always drawn.
+   */
+  notes?: Partial<Record<HandshakeStepId, string>>;
   className?: string;
 }
 
-export function FourChecks({ states, variant = 'labelled', className }: FourChecksProps) {
+export function FourChecks({ states, variant = 'labelled', notes, className }: FourChecksProps) {
   const resolved = CHECK_ORDER.map((_, index) => states[index] ?? 'pending');
   if (variant === 'bare') {
     return (
@@ -82,6 +101,9 @@ export function FourChecks({ states, variant = 'labelled', className }: FourChec
             >
               {product.checks.labels[id]}
             </span>
+            {notes?.[id] === undefined ? null : (
+              <span className="text-xs leading-snug font-medium text-faint-foreground">{notes[id]}</span>
+            )}
             <span className="sr-only">{product.checks.state[stateWord(resolved[index])]}</span>
           </li>
         ))}

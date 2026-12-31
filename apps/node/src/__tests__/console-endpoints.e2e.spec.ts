@@ -9,7 +9,6 @@ import type {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
-import { ConsoleService } from '../console/console.service.js';
 import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
 import { CLINIC_PROPOSAL, Cohort } from '../testing/index.js';
 
@@ -88,6 +87,13 @@ describe('the console and the receipt stream a product frontend reads', () => {
       const outcome = stream.receipts.filter((receipt) => receipt.name === 'handshake.outcome').at(-1);
 
       expect(outcome).toMatchObject({ outcome: 'BLOCKED', peer: 'Lab C' });
+      /* Where it stopped, served beside the outcome (SUP-1363). `BLOCKED` alone
+         cannot tell a peer whose evidence could not be read from one running a
+         version nobody approved, and a reader of the Receipts screen has nothing
+         else to tell them apart by. The assertion is the stage and not its
+         spelling: the node's own outcome prefixes it and the peer verifier's
+         refusal does not, and both are receipts this node wrote. */
+      expect(outcome?.stage).toMatch(/^(attestation\.)?digest$/);
       // The attestation spans of the same handshake name the peer too, and carry
       // no boundary outcome: VERIFIED is a verdict about a proof, not a decision.
       const proof = stream.receipts.find((receipt) => receipt.name === 'handshake.peer.digest');
@@ -279,8 +285,10 @@ describe('the console and the receipt stream a product frontend reads', () => {
       expect(response.status).toBe(202);
       await expect(response.json()).resolves.toMatchObject({ accepted: true, asking: ['Clinic'] });
       // The act runs off the request; the suite waits for it so the node is not
-      // torn down mid-handshake.
-      await cohort.peer('pharma').node.get(ConsoleService).opening;
+      // torn down mid-handshake. The driver holds the promise, as it holds the
+      // bootstrap act's — a console that kept one of its own would be a session
+      // abandoned mid-handshake when the Pod goes down.
+      await cohort.peer('pharma').driver.opening;
     });
 
     it('refuses a body that is not a start request, naming the field', async () => {
@@ -331,9 +339,60 @@ describe('the console and the receipt stream a product frontend reads', () => {
   });
 
   it('is not reachable through the gate, which is the one thing on the network', async () => {
-    for (const path of ['/internal/session/receipts', '/internal/console/boundary', '/internal/console/sessions']) {
+    for (const path of [
+      '/internal/session',
+      '/internal/session/receipts',
+      '/internal/console/boundary',
+      '/internal/console/peers',
+      '/internal/console/sessions',
+      // The two routes SUP-1379 added. The provider document is served without a
+      // token on loopback, which is exactly why the gate has to answer 404 for it:
+      // "no token needed inside the Pod" and "readable from the network" are a
+      // long way apart (ADR-010 §1.3).
+      '/internal/console/identity-provider',
+      '/internal/console/whoami',
+      // The settings surface SUP-1382 added. The endpoint, the bound dataset and
+      // the provider this organization authorizes through are inside the
+      // perimeter: what a peer may read of this node is its public status page
+      // (ADR-010 §5).
+      '/internal/console/settings',
+      '/internal/console/data-sources',
+      // The archive SUP-1404 added. It is every document this deployment holds in
+      // one file — both chains, every signed set, and on request the access tokens
+      // that authorized each change — so the gate answering 404 for it is the
+      // difference between an officer's download and a public one (ADR-010 §3.7).
+      '/internal/console/export',
+      '/internal/console/import',
+      // The rails sidecar's one address. Open to the sidecar only while the node is
+      // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
+      '/internal/model/complete',
+      // The applied trust section, which this Pod's own gate pulls over loopback
+      // and which carries no token for the same reason `/internal/identity` does
+      // not: it is the Pod's surface and the gate holds no human token. What keeps
+      // it off the network is this 404 (ADR-010 §4.4).
+      '/internal/trust/applied',
+    ]) {
       const response = await fetch(`${cohort.peer('clinic').gateOrigin}${path}`);
       expect(response.status, path).toBe(404);
     }
+  });
+
+  /**
+   * ADR-010's last consequence, asserted rather than assumed: a node whose pack
+   * names no `trust.identityProvider` behaves exactly as it did before stage 2.
+   *
+   * It is what keeps the recording stand valid while the operator console is
+   * built, and it is the whole reason the provider is optional in the pack schema.
+   * Every assertion above this one is already a request with no token — the suite
+   * never sends one — so this states the claim those make in passing: the guard is
+   * in the Pod, and on this deployment it opens.
+   */
+  it('requires no token on a deployment whose pack names no identity provider', async () => {
+    const response = await fetch(`${cohort.peer('clinic').nodeOrigin}/internal/console/identity-provider`);
+
+    // The provider document is the one place that says which deployment this is,
+    // and it says it with a status code rather than an empty document.
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ status: 'no-identity-provider' });
   });
 });

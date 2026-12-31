@@ -1,6 +1,7 @@
 import type { BoundarySlot } from '@cohort-agent/schemas';
 
-import type { LoadedPolicy, UnverifiedPolicySet } from './policy-set.js';
+import { atLeasts, containsAllOn, equalities, flags } from './policy-ast.js';
+import type { UnverifiedPolicySet } from './policy-set.js';
 
 /**
  * The boundary sentence of the Organization Console, read out of the signed set
@@ -41,15 +42,15 @@ export type BoundarySlotId = (typeof BOUNDARY_SLOT_IDS)[number];
  * enters the measured node image over a screen that has a glossary of its own
  * (`product.ts`); the console reads the noun for these two ids from there.
  */
-const FORBID_SLOTS: ReadonlyArray<{ id: BoundarySlotId; attribute: string }> = [
+export const FORBID_SLOTS: ReadonlyArray<{ id: BoundarySlotId; attribute: string }> = [
   { id: 'raw', attribute: 'rawRecords' },
   { id: 'free-text', attribute: 'freeText' },
 ];
 
 /** The context attribute whose permitted values the first two slots name. */
-const OUTPUT_KIND = 'outputKind';
+export const OUTPUT_KIND = 'outputKind';
 /** The context attribute whose floor the `minimum` slot names. */
-const MIN_SAMPLE_SIZE = 'minSampleSize';
+export const MIN_SAMPLE_SIZE = 'minSampleSize';
 
 export function boundarySlotsOf(args: {
   set: Pick<UnverifiedPolicySet, 'policies'>;
@@ -107,157 +108,4 @@ export function boundarySlotsOf(args: {
   }
 
   return slots;
-}
-
-/** Every `"value"` some `context.<attr> == "value"` in this policy names. */
-function equalities(policy: LoadedPolicy, attribute: string): string[] {
-  const found: string[] = [];
-  walk(policy, (node) => {
-    const equals = binary(node, '==');
-    if (equals === undefined) return;
-    if (!isContextAttribute(equals.left, attribute)) return;
-    const value = literal(equals.right);
-    if (typeof value === 'string') found.push(value);
-  });
-  return found;
-}
-
-/** Every `n` some `context.<attr> >= n` in this policy names. */
-function atLeasts(policy: LoadedPolicy, attribute: string): number[] {
-  const found: number[] = [];
-  walk(policy, (node) => {
-    const atLeast = binary(node, '>=');
-    if (atLeast === undefined) return;
-    if (!isContextAttribute(atLeast.left, attribute)) return;
-    const value = literal(atLeast.right);
-    if (typeof value === 'number' && Number.isInteger(value)) found.push(value);
-  });
-  return found;
-}
-
-/** Every `context.<attr>` this policy tests as a condition of its own. */
-function flags(policy: LoadedPolicy): string[] {
-  const found: string[] = [];
-  for (const condition of conditions(policy)) {
-    collectFlags(condition, found);
-  }
-  return found;
-}
-
-/**
- * A `when { context.x }` or a conjunct of one.
- *
- * Only the top of a condition and the branches of `&&` / `||` are flags: a
- * `context.x` that is an operand of a comparison is a value being compared, not a
- * rule about `x`, and reporting it would attribute a `forbid` slot to a policy that
- * never forbids anything.
- */
-function collectFlags(node: unknown, into: string[]): void {
-  const attribute = contextAttributeName(node);
-  if (attribute !== undefined) {
-    into.push(attribute);
-    return;
-  }
-  for (const operator of ['&&', '||'] as const) {
-    const branch = binary(node, operator);
-    if (branch === undefined) continue;
-    collectFlags(branch.left, into);
-    collectFlags(branch.right, into);
-  }
-}
-
-/** Whether this policy carries a `<var>.<attr>.containsAll(...)` anywhere. */
-function containsAllOn(policy: LoadedPolicy, variable: string, attribute: string): boolean {
-  let found = false;
-  walk(policy, (node) => {
-    const call = binary(node, 'containsAll');
-    if (call === undefined) return;
-    if (attributeOf(call.left, variable) === attribute) found = true;
-  });
-  return found;
-}
-
-/**
- * The `when` conditions of a policy, under `conditions[].body` in Cedar's JSON
- * form.
- *
- * `unless { … }` is deliberately skipped rather than read. A condition Cedar
- * negates says the opposite of what it looks like, so
- * `permit … when { context.outputKind == "aggregate" } unless { context.outputKind == "range" }`
- * would otherwise put a `range` chip on a screen whose policy excludes exactly
- * that, and `forbid … unless { context.rawRecords }` would say raw records never
- * leave a perimeter whose policy forbids everything *but* them. Reading an
- * `unless` properly means inverting every fact under it, which is a second
- * meaning of each shape; leaving it out costs a slot, which the sentence renders
- * as absent with the Cedar text beside it.
- */
-function conditions(policy: LoadedPolicy): unknown[] {
-  const ast = policy.ast;
-  if (ast === null || typeof ast !== 'object') return [];
-  const list = (ast as { conditions?: unknown }).conditions;
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((entry) => (entry as { kind?: unknown } | null)?.kind === 'when')
-    .map((entry) => (entry as { body?: unknown }).body)
-    .filter((body) => body !== undefined);
-}
-
-/**
- * Every positively asserted expression node of every `when` condition.
- *
- * `!` is not descended into, for the reason `conditions` skips `unless`: those are
- * Cedar's two ways of negating, and a fact read out of either says the opposite of
- * what the policy means. `permit … when { !(context.outputKind == "range") }`
- * would otherwise put a `range` chip on the screen of a boundary that excludes
- * exactly that. No committed set uses `!`, and the officer writes these files.
- */
-function walk(policy: LoadedPolicy, visit: (node: unknown) => void): void {
-  const pending: unknown[] = [...conditions(policy)];
-  while (pending.length > 0) {
-    const node = pending.pop();
-    if (node === null || typeof node !== 'object') continue;
-    if (NOT in (node as Record<string, unknown>)) continue;
-    visit(node);
-    for (const value of Object.values(node as Record<string, unknown>)) {
-      if (value !== null && typeof value === 'object') pending.push(value);
-    }
-  }
-}
-
-/** Cedar's JSON form of `!expr`: `{"!": {"arg": … }}`. */
-const NOT = '!';
-
-/** `{ "<op>": { left, right } }`, Cedar's shape for every binary operator. */
-function binary(node: unknown, operator: string): { left: unknown; right: unknown } | undefined {
-  if (node === null || typeof node !== 'object') return undefined;
-  const operands = (node as Record<string, unknown>)[operator];
-  if (operands === null || typeof operands !== 'object') return undefined;
-  const { left, right } = operands as { left?: unknown; right?: unknown };
-  return left === undefined || right === undefined ? undefined : { left, right };
-}
-
-/** `{ "Value": … }` — a literal. */
-function literal(node: unknown): string | number | boolean | undefined {
-  if (node === null || typeof node !== 'object') return undefined;
-  const value = (node as { Value?: unknown }).Value;
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : undefined;
-}
-
-/** The attribute `<variable>.<attr>` names, when the node is exactly that. */
-function attributeOf(node: unknown, variable: string): string | undefined {
-  if (node === null || typeof node !== 'object') return undefined;
-  const access = (node as Record<string, unknown>)['.'];
-  if (access === null || typeof access !== 'object') return undefined;
-  const { left, attr } = access as { left?: unknown; attr?: unknown };
-  if (typeof attr !== 'string') return undefined;
-  if (left === null || typeof left !== 'object') return undefined;
-  return (left as { Var?: unknown }).Var === variable ? attr : undefined;
-}
-
-function contextAttributeName(node: unknown): string | undefined {
-  return attributeOf(node, 'context');
-}
-
-function isContextAttribute(node: unknown, attribute: string): boolean {
-  return contextAttributeName(node) === attribute;
 }

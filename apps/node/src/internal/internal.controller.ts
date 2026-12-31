@@ -1,5 +1,5 @@
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, CohortResult, LabRequest, SchemaName } from '@cohort-agent/schemas';
+import type { AppliedTrust, CohortCriteria, CohortResult, LabRequest, SchemaName } from '@cohort-agent/schemas';
 import {
   type HandshakeDecision,
   inspectEnvelope,
@@ -27,6 +27,7 @@ import {
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
+import { RequiresRole } from '../auth/require-role.decorator.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { admittedSessionOf } from '../egress/admitted-session.js';
 import { cohortHandleFor } from '../egress/cohort-handle.js';
@@ -34,8 +35,9 @@ import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { InboundHandshakeService } from '../handshake/inbound-handshake.service.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
-import { PsiRunDeclinedError, PsiSessionService } from '../psi/psi-session.service.js';
+import { NoIdentifierSetError, PsiSessionService } from '../psi/psi-session.service.js';
 import { NoSessionYet, SessionViewService } from '../session/session-view.service.js';
+import { AppliedTrustService } from '../state/applied-trust.service.js';
 
 /**
  * Why a refusal is an enum.
@@ -51,6 +53,13 @@ import { NoSessionYet, SessionViewService } from '../session/session-view.servic
  * different facts about this node, and three texts would let any admitted organization probe
  * which exchanges are live here (the same reasoning as `PsiSessionService`'s single binding
  * refusal). The log says which it was.
+ *
+ * `not-accepted-by-this-role` is the other kind of answer and is **only** that kind: a statement
+ * about what this organization is, not about the message. It is reached once the message has been
+ * held to an agreement and the answer is that this organization holds notes rather than
+ * identifiers, or no study brief — nothing a caller learns from it is about which exchanges or
+ * cohorts are live here. Every refusal that is a binding failure is `not-admitted`, including the
+ * ones a role would be a false answer to (SUP-1409).
  */
 export const A2A_REFUSALS = [
   'envelope-data-parts-only',
@@ -99,11 +108,51 @@ export class InternalController {
     // The agent's own session state, which the view below reads for the perimeter.
     @Inject(SessionStateService) private readonly agentSessions: SessionStateService,
     @Inject(SessionViewService) private readonly sessions: SessionViewService,
+    @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
   ) {}
 
   @Get('identity')
   identityDocument(): IdentityDocument {
     return this.identity.document;
+  }
+
+  /**
+   * The applied trust section, for this Pod's own gate (ADR-010 §4.4).
+   *
+   * The gate verifies callers against the trust in force, and the trust in force
+   * moves when an officer applies a change here. It is **pulled** rather than
+   * pushed, on every hello and every `/a2a` request, cached for a second and
+   * revalidated by `generation`: the gate binds `0.0.0.0` as the Ingress target,
+   * so any route on it is public, and an endpoint there that took "replace your
+   * trust" or "close these sessions" would be a public primitive for dropping
+   * another peer's sessions. This direction is the one the gate already calls in.
+   *
+   * It carries **no token**, and that is deliberate rather than an oversight: it
+   * is not under `/internal/console` or `/internal/session`, which are a person's
+   * surfaces and are behind the login (§1.5). This one is the Pod's own, like
+   * `/internal/identity` and `/internal/exchange` beside it — the gate holds no
+   * human token and there is no role it could present. What keeps it off the
+   * network is what keeps those off it: `node` binds 127.0.0.1, the Ingress
+   * points at `gate`, and `console-endpoints.e2e.spec.ts` asserts the 404.
+   *
+   * 404 on a deployment whose pack names no identity provider: it applies nothing,
+   * so there is no generation to serve, and the gate then keeps serving from the
+   * mounted pack — which is generation 0 and therefore never wider than what was
+   * applied.
+   */
+  @Get('trust/applied')
+  @Header('cache-control', 'no-store')
+  appliedTrust(): AppliedTrust {
+    if (!this.applied.durable) {
+      throw new HttpException(
+        {
+          status: 'no-applied-trust',
+          reason: 'this organization pack names no trust.identityProvider, so this node applies no trust generation',
+        },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return this.applied.document();
   }
 
   /**
@@ -114,8 +163,14 @@ export class InternalController {
    * inside of the perimeter — what the agent read and what it concluded — which
    * is served to the organization's own screen and to nothing else. What a peer
    * may see is `GET /internal/public-status`, which the gate publishes.
+   *
+   * Behind the login since ADR-010 §1.5, `viewer` included: it is the Session
+   * Room's own document, and the Session Room is on the board hostname. The gate
+   * routes nothing here either way — the 404 is asserted end to end — so the role
+   * is about who in the organization may open the screen, not about the network.
    */
   @Get('session')
+  @RequiresRole('viewer')
   session(): NodeSessionState {
     return this.#orNoSession(() => this.sessions.session());
   }
@@ -138,6 +193,7 @@ export class InternalController {
    * and the rail renders the acts still ahead from it.
    */
   @Get('session/receipts')
+  @RequiresRole('viewer')
   @Header('cache-control', 'no-store')
   receipts(): SessionReceiptStream {
     return this.sessions.receiptStream();
@@ -333,13 +389,24 @@ export class InternalController {
       return { accepted: true, exchangeHash: request.exchangeHash, schema: 'LabRequest' };
     } catch (cause) {
       this.#logger.warn(`a LabRequest was refused: ${messageOf(cause)}`);
-      // A boundary that declined the run is a privacy decision and not a statement about this
-      // organization's role, so the two do not get the same answer (SUP-1274). `not-admitted` is
-      // the one this node already uses for "no agreement of mine covers this", which is what a
-      // declined `RunPsi` leaves the caller with.
+      // One refusal of a `LabRequest` is a statement about this organization's role — it holds
+      // notes rather than identifiers, so there is nothing here to intersect — and it is the only
+      // one. Everything else `answerLabRequest` raises is a fact about the message or about a
+      // session this node is not running: no agreement matches it, the declared passport chain is
+      // not the chain this node admitted (SUP-1401), the attribute class is outside the admitted
+      // scope, this organization's boundary declined the run (SUP-1274). Those are what
+      // `not-admitted` is deliberately one answer for, and answering any of them with the role
+      // would tell the caller it reached the wrong kind of organization, which is a different and
+      // false fact (SUP-1409).
+      //
+      // The internal failures land here too — "a PSI session is already prepared for this cohort
+      // handle", "no PSI run is admitted on this session" — and they get `not-admitted` rather
+      // than the `agent-error` an unreadable `CohortResult` gets, because each of them is a fact
+      // about which cohorts are prepared on this node, which is exactly what one binding answer
+      // exists not to reveal.
       return refuse(
         request.exchangeHash,
-        cause instanceof PsiRunDeclinedError ? 'not-admitted' : 'not-accepted-by-this-role',
+        cause instanceof NoIdentifierSetError ? 'not-accepted-by-this-role' : 'not-admitted',
       );
     }
   }
@@ -362,16 +429,25 @@ export class InternalController {
     }
   }
 
+  /**
+   * A `CohortResult` pushed on a session this node admitted.
+   *
+   * The binding before the role, the order `#onLabRequest` reads them in and for the same reason
+   * (SUP-1409): until the message is held to an agreement, "this organization holds no study
+   * brief" is a fact about this node answered to a caller that has shown no agreement it may ask
+   * about. An admitted peer still hears the role — it is the honest answer to a result pushed at
+   * an organization that asked nothing — and anybody else hears the one binding answer.
+   */
   #onResult(result: CohortResult, session: GateSession): A2aAcknowledgement {
-    if (!this.pharma.hasBrief) {
-      return refuse(result.exchangeHash, 'not-accepted-by-this-role');
-    }
     // Pharma is the requester, so the result arrives as the answer to its own request and not as
     // an inbound one; this path is for a result pushed on a session Pharma admitted. Bound the
     // same way as criteria are.
     const admitted = this.admitted.find(result.exchangeHash, session.callerHost ?? '', session.id ?? '');
     if (admitted === null) {
       return refuse(result.exchangeHash, 'not-admitted');
+    }
+    if (!this.pharma.hasBrief) {
+      return refuse(result.exchangeHash, 'not-accepted-by-this-role');
     }
     try {
       this.agentSessions.recordVerdict(this.pharma.consume(result));

@@ -25,6 +25,15 @@ export type AttestationReason =
   | 'pack.no-root-for-cloud'
   | 'pack.no-approved-digests'
   | 'engine.failure'
+  /* The caller named a `requesterSessionId` a live session of **another** caller
+     already holds (ADR-010 §5.1). A pre-check like the three above: the gate
+     answers it before it has verified anything, and it says nothing about the
+     peer's evidence — it says this id is somebody else's to file under. Its own
+     code because the reason is signed into both sides' `handshake.outcome`, and a
+     receipt that named a missing peer as the cause would be a receipt about
+     something that did not happen. Wire-safe for a `0.1.8` caller, which
+     stringifies whatever reason it is handed. */
+  | 'session.in-use'
   // tls-pin
   | 'pin.leaf-changed'
   | 'pin.not-established'
@@ -153,6 +162,31 @@ export interface IdentityDocumentBody {
     identity: IdentityKeyEntry;
     /** Signs receipt spans and this document (ADR-006 decision 2). */
     receipt: IdentityKeyEntry;
+    /**
+     * The organization signing key — the fourth key (ADR-010 §2.1).
+     *
+     * Generated inside this process on first start and **persisted**, wrapped,
+     * in the node's sealed state: it signs the policy set an officer applies
+     * through the console, and a set signed by a key that died with the process
+     * that applied it could not be verified afterwards. Published here for the
+     * same reason the other two are — so a peer observing this document over a
+     * pinned channel binds the key to this deployment's evidence, which is what
+     * `verify` step 3a reads.
+     *
+     * Absent on a node whose pack names no identity provider: such a node applies
+     * nothing, generates no signing key, and the field says so rather than
+     * publishing a key nothing ever signs with. The document version stays `'1'`
+     * because the addition is optional (ADR-010's consequences).
+     */
+    signing?: IdentityKeyEntry;
+    /**
+     * Signing keys this node has retired — by rotation (§5.5) or by adopting an
+     * imported archive's keys (§3.7).
+     *
+     * Published because documents they signed keep verifying: `verify` resolves a
+     * set's signer by `kid` across the current key and these.
+     */
+    retiredSigning?: IdentityKeyEntry[];
   };
 }
 
@@ -219,6 +253,39 @@ export interface AttestationRefused {
 }
 
 export type AttestationVerdict = AttestationVerified | AttestationRefused;
+
+/**
+ * What one inspection of a host observed, with nothing applied (ADR-010 §4.4).
+ *
+ * Deliberately **not** an `AttestationVerdict`. A verdict is what a handshake
+ * acts on, and this is what an officer reads before deciding: it can carry a
+ * verified endpoint *and* a digest nobody has approved at the same time, which no
+ * verdict can. Nothing in the handshake path accepts this type, so an inspection
+ * cannot stand in for a verification anywhere.
+ *
+ * `endpoint` is present where the platform's half verified — the pinned leaf, the
+ * evidence bundle, its freshness, its root and its signer binding — whatever the
+ * digest verdict was. `identity` is present where the document served on that same
+ * channel verified too. `refusal` is the step that stopped the inspection, and
+ * `endpoint` beside it says how far it got.
+ */
+export interface InspectedPeer {
+  hostname: string;
+  /** The cloud and build the evidence was checked against: the peer entry's, or the caller's. */
+  cloud: string;
+  cloudBuild: string;
+  /** Whether the trust in force lists this host as a peer at all. */
+  approved: boolean;
+  /** The versions approved for it right now — what `digestApproved` was decided against. */
+  approvedDigests: readonly string[];
+  /** Whether the version it is running is one of them. `false` where nothing verified. */
+  digestApproved: boolean;
+  endpoint?: VerifiedEndpoint;
+  identity?: IdentityDocument;
+  /** `sha256/<base64url>` over the canonical form of the identity document body. */
+  identityHash?: string;
+  refusal?: AttestationRefused;
+}
 
 export function blocked(
   hostname: string,

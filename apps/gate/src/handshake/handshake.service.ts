@@ -14,6 +14,7 @@ import { GATE_CONFIG, type GateConfig } from '../config/gate-config.token.js';
 import { NodeClient, type NodeExchangeResponse } from '../node/node-client.service.js';
 import { RECEIPTS } from '../receipts/receipts.token.js';
 import { SessionStore } from '../session/session.store.js';
+import { AppliedTrustReader } from '../trust/applied-trust.service.js';
 import type {
   HandshakeHello,
   HandshakeProve,
@@ -70,6 +71,7 @@ export class HandshakeService {
     @Inject(NodeClient) private readonly node: NodeClient,
     @Inject(RECEIPTS) private readonly receipts: ReceiptEmitter,
     @Inject(GATE_CONFIG) private readonly config: GateConfig,
+    @Inject(AppliedTrustReader) private readonly appliedTrust: AppliedTrustReader,
   ) {}
 
   /**
@@ -80,6 +82,16 @@ export class HandshakeService {
    * nonce at all, which is one fewer state to reason about and nothing to replay.
    */
   async hello(hello: HandshakeHello): Promise<HelloResult> {
+    /* Before the first check, not after it: the trust this verification is run
+       against has to be the generation the node has applied, and a hello verified
+       against a list the officer narrowed an hour ago is a hello verified against
+       nothing (ADR-010 §4.4). A gate that cannot establish what it trusts refuses
+       with an ERROR and never with a decision. */
+    const unavailable = await this.appliedTrust.refresh();
+    if (unavailable !== null) {
+      return this.#refuse('ERROR', 'pre-check', 'engine.failure', unavailable, hello.callerHost);
+    }
+
     const verdict = await this.verifier.verifyPeer(hello.callerHost);
     if (verdict.outcome !== 'VERIFIED') {
       return this.#refuse(verdict.outcome, verdict.stage, verdict.reason, verdict.detail, hello.callerHost);
@@ -92,6 +104,23 @@ export class HandshakeService {
         'key-binding',
         'key-binding.key-not-listed',
         `${hello.callerHost} publishes identity key ${listed}, not the ${hello.callerKeyId} the caller named`,
+        hello.callerHost,
+      );
+    }
+
+    /* An id one caller is already filing under is not available to another
+       (ADR-010 §5.1). Refused at the hello and not at the prove, because nothing
+       about it needs the proof: it is a filing hint, the check is against this
+       gate's own live sessions, and refusing early costs the caller one round
+       trip instead of three. BLOCKED at `pre-check`, which is the stage every
+       refusal this gate makes before it has verified anything carries. */
+    const heldBy = hello.requesterSessionId === undefined ? null : this.sessions.callerOf(hello.requesterSessionId);
+    if (heldBy !== null && heldBy !== hello.callerHost) {
+      return this.#refuse(
+        'BLOCKED',
+        'pre-check',
+        'session.in-use',
+        `session ${String(hello.requesterSessionId)} is already in use by another caller`,
         hello.callerHost,
       );
     }
@@ -185,6 +214,10 @@ export class HandshakeService {
         exchangeHash: hello.exchangeHash,
         proofJws: prove.jws,
         passportChain: chainOf(prove.passportChain),
+        // The caller's own session, so the node files this exchange's receipts
+        // under it (ADR-010 §5.1). Forwarded and not interpreted: which store a
+        // span goes in is the node's answer, as every receipt question is.
+        ...(hello.requesterSessionId === undefined ? {} : { requesterSessionId: hello.requesterSessionId }),
       },
       exchangeRequest: prove.exchangeRequest,
     });
@@ -195,6 +228,7 @@ export class HandshakeService {
         callerKeyId: hello.callerKeyId,
         exchangeHash: hello.exchangeHash,
         passportJti: passportJtiOf(decision),
+        ...(hello.requesterSessionId === undefined ? {} : { requesterSessionId: hello.requesterSessionId }),
       });
       this.#outcome('ADMITTED', hello.callerHost);
       return { outcome: 'ADMITTED', sessionId: session.id, decision };

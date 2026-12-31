@@ -50,6 +50,13 @@ Three consequences a reader of the code will meet:
 
 ## Rule 2 — a console write cannot change a signed document
 
+> **Scope since 2026-12-31.** This rule describes a node whose pack names no identity provider,
+> which is every deployment of listing `0.1.8`. For a node whose pack carries
+> `trust.identityProvider`, [ADR-010](adr/ADR-010-operator-console.md) supersedes it: an
+> authenticated officer's request makes the node sign and apply the new set with the organization
+> signing key and record a `boundary.applied` receipt. The proposal endpoints below stay for the
+> first kind of node.
+
 The three things the Organization Console is about are two documents a privacy officer signs: the
 Cedar **policy set** (the boundary) and the `trust` section of the **organization pack** (the peers
 and the versions approved for them). A node verifies both before it serves anything, archives them
@@ -71,26 +78,72 @@ The one console write that changes something now is **starting a session**, and 
 about what may happen: it runs the opening act the node already runs at bootstrap, every step of
 which is still decided by the signed pack, the boundary and the egress gateway.
 
+## Rule 3 — the node is the only enforcement point
+
+> **Added 2026-12-31 (SUP-1379), for a node whose pack carries `trust.identityProvider`.** A node
+> whose pack names none behaves exactly as it did before: every path below answers on loopback
+> without a token, which is what keeps the recording stand valid while the console is built.
+
+Every path in this document now requires an access token the **node** verifies, `viewer` included
+(ADR-010 §1.5): `Authorization: Bearer <access token>`, validated against the issuer the signed
+pack names, with the role read from the claim that pack points at and from nowhere else. A request
+with no token is a 401 naming which check failed; a token without the role a path needs is a 403
+naming the role; a provider the node cannot reach is a 503, because that is the node's own
+connection and not something a different token would fix.
+
+**A role a request body names is ignored.** The `requestedBy` field the proposal endpoints have
+carried since SUP-1313 is a note on a proposal and has never been an authority; it stays for the
+record it writes and decides nothing.
+
+The dashboard is the OIDC client and is not an enforcement point. It redirects the browser,
+exchanges the code on the server, keeps the tokens in a server-side session behind an `HttpOnly`
+cookie — no token reaches browser JavaScript — and forwards the access token here. What it renders
+by role is derived from `GET /internal/console/whoami`, which ADR-010 §1.2 is careful to call a
+convenience: the node refuses the request either way, and a screen that drew a control this answer
+says is out of reach would be drawing a control the node answers 403 to.
+
+The role each path needs is in the table below. The ladder is `officer` > `operator` > `viewer`,
+and `packages/schemas/src/console.ts` declares it once, for the node's guard and the console's
+rendering both.
+
 ## The endpoints
 
-| Method and path | Document | Where every value comes from |
-|---|---|---|
-| `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | this node's own receipts |
-| `GET /internal/console/sessions` | `sessionListSchema` | the receipts, plus the result that crossed |
-| `POST /internal/console/sessions` | `sessionStartSchema` | runs `CohortDriverService.openingAct` |
-| `GET /internal/console/boundary` | `consoleBoundarySchema` | the signed Cedar set |
-| `POST /internal/console/boundary/proposals` | `boundaryProposalSchema` | records a change; applies none |
-| `GET /internal/console/peers` | `consolePeersSchema` | the officer-signed pack, plus this session |
-| `POST /internal/console/peers/proposals` | `peerApprovalProposalSchema` | records a change; applies none |
+| Method and path | Role | Document | Where every value comes from |
+|---|---|---|---|
+| `GET /internal/console/identity-provider` | public on loopback | `identityProviderSchema` | the signed `trust.identityProvider`; 404 where the pack names none |
+| `GET /internal/console/whoami` | viewer | `whoamiSchema` | the verified token and the signed pack |
+| `GET /internal/session/receipts` | viewer | `sessionReceiptStreamSchema` | this node's own receipts |
+| `GET /internal/session` | viewer | `nodeSessionSchema` | this node's own receipts and signed pack |
+| `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts of every session this node holds, plus the result that crossed |
+| `POST /internal/console/sessions` | operator | `sessionStartSchema` | mints `s-<ulid>`, signs `sessions/<id>.json`, runs the act with the parameters |
+| `POST /internal/console/sessions/:id/stop` | operator | `sessionStoppedSchema` | closes this node's agreements for that session |
+| `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
+| `POST /internal/console/boundary/proposals` | operator | `boundaryProposalSchema` | records a change; applies none |
+| `GET /internal/console/peers` | viewer | `consolePeersSchema` | the trust generation in force, plus this session |
+| `GET /internal/console/facts` | viewer | `nodeFactsSchema` | the installed packages, the pack, the receipts, the records server |
+| `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
+| `POST /internal/console/peers/inspect` | officer | `peerInspectionSchema` | the four checks over a pinned channel; applies nothing |
+| `POST /internal/console/peers/apply` | officer, fresh | `peersAppliedSchema` | signs a trust generation and puts it in force |
+| `GET /internal/console/settings` | viewer | `consoleSettingsSchema` | the settings in force, with which role may change each section |
+| `POST /internal/console/settings/apply` | operator on the route, the **section** decides | `settingsAppliedSchema` | signs `settings/<g>.json`, emits `settings.applied` |
+| `GET /internal/console/data-sources` | operator | `consoleDataSourcesSchema` | `list_datasets` over MCP, joined to the signed entity set |
+| `POST /internal/console/keys/rotate` | officer, fresh | `keyRotatedSchema` | retires the signing key, records the succession |
+| `GET /internal/trust/applied` | this Pod's gate, on loopback | `appliedTrustSchema` | the trust generation in force, signed |
 
 Every schema is in `packages/schemas/src/console.ts` and is parsed on the way out as well as on the
 way in: a document this node cannot compose is a 500 here rather than a field the screen renders
 wrong.
 
+A console path that declares **neither** a role nor `@PublicOnLoopback` is refused closed rather
+than served (`apps/node/src/auth/console-auth.guard.ts`). The guard is global for that reason: a
+guard routes opt into would have left the next path somebody adds open until they remembered the
+decorator.
+
 ### `GET /internal/session/receipts` — the session as a stream
 
 One entry per receipt **this node wrote**, ordered by receipt end time and then by span id, with
-`spanId`, `name`, `at`, and `peer` / `outcome` / `schema` / `direction` where the span carries them.
+`spanId`, `name`, `at`, and `peer` / `outcome` / `stage` / `schema` / `direction` where the span
+carries them.
 
 - **Why the span id is the second key.** Equal timestamps are the normal case, not the edge one: a
   handshake writes four peer checks and an outcome inside the same millisecond. A rail that
@@ -102,6 +155,12 @@ One entry per receipt **this node wrote**, ordered by receipt end time and then 
 - **`outcome` is on `handshake.outcome` and on nothing else.** The attestation spans of the same
   handshake carry an `outcome` of their own — `VERIFIED` is a verdict about a proof — and reading it
   here would put it in a column of three boundary decisions.
+- **`stage` is on `handshake.outcome`, verbatim and in either spelling.** The node's own outcome
+  carries the prefixed name (`attestation.digest`) and the peer verifier's refusal carries the bare
+  one (`digest`); they are the same stage written by the two halves of one handshake, and the reader
+  normalises them (`stepOfStage`). It is served because an outcome without it cannot be read: a
+  retried refusal and a final one both say `BLOCKED`, and only the stage says that one could not read
+  the peer's evidence while the other read it and found a version nobody approved (SUP-1363).
 - **`schema` and `direction` are only on an `egress.message` the gateway allowed.** The same span is
   written for a refusal, which carries `message.hash: ''` by construction, and a schema on it would
   let the rail say the message left the perimeter. The receipt stays in the stream either way: a rail
@@ -120,9 +179,11 @@ reads wrong for a single refused message. The wire is right; the template needs 
 
 ### `GET /internal/console/sessions` — the sessions list
 
-One row per session this node holds, which is one today: one process is one session
-(`COHORT_SESSION_ID`). It is a list anyway — the receipt store is keyed by session, and a surface
-built around a single row would have to be rebuilt the first time a node outlives one.
+One row per session this node holds a receipt store for, newest first (ADR-010 §5.1). A node
+outlives a session: an operator starts one from the console, a responder opens one for the id a
+caller announced in its hello, and `COHORT_SESSION_ID` stays as the id of the bootstrap act. Each
+row is what **this** node knows about one session — its own handshakes, its own crossings — and a
+row about a session another organization started says nothing about the other participants' halves.
 
 - `end` is **what the session produced**: `range`, `suppressed` or `none`, copied from the
   `cohortSize.kind` of the `CohortResult` that crossed. Nothing is re-bounded; the gateway produced
@@ -141,6 +202,11 @@ built around a single row would have to be rebuilt the first time a node outlive
   window this node measured rather than observed. There is deliberately no `durationMs`: one
   computed from the node's clock kept growing after the session had produced its answer, so a
   finished row read a longer duration on every poll.
+- `parametersHash` is the hash of the parameters the session was started with, present only on a
+  session **this** node started from its console: the bootstrap act runs the signed brief, and a
+  session learnt from a caller's hello carries parameters that caller signed, not this one.
+- `stoppedAt` is when an operator stopped it. A stopped session keeps its store, its bundle and its
+  row — it happened, and its receipts stay published — so "open" is the absence of a stop.
 - **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
   that reported its own session VERIFIED would be asserting the one thing the whole proof surface
   exists not to take on trust. The console fills that column from a `verify` run.
@@ -174,6 +240,145 @@ forbids nothing; and neither of Cedar's two negations is read — an `unless { �
 skipped and a `!` node is not descended into, because a fact read out of either says the opposite of
 what the policy means. No committed set uses `!`; the officer writes these files.
 
+The document gains four fields on a node that holds applied state (ADR-010 §3): `generation` — 0 is
+the pack's officer-signed set and every number after it is a set the node compiled and signed on an
+officer's authorized request — `signerKid`, the key that signed the set in force, `history`, one
+entry per generation newest first, and `appliedBy`, the display name out of the node's own private
+store. `editable` is the answer to ADR-010 Q19: `false` for a boundary written outside the shapes the
+sentence has slots for, and the screen then shows it read-only with "edit the files and re-sign"
+rather than offering an edit that would silently rewrite a rule nobody asked it to touch.
+
+`appliedBy` is the one field here that is not in a published document. A `boundary.applied` receipt
+carries `actor.subject_hash` and no name at all, and the name beside it on the history screen comes
+from the sealed private store so that a reader can see which of the two the published record holds.
+
+### `POST /internal/console/boundary/preview` — what would be applied
+
+200, and nothing is written. The same compiler, the same cedar-wasm validation and the same meaning
+hash `apply` uses — `boundaryOf` in `packages/boundary/src/boundary-compile.ts`, the inverse of the
+`boundarySlotsOf` the read above is built on — so the review screen shows the Cedar that would be
+signed and the hash the officer is about to apply, rather than a rendering of it. 409 on a stale
+base, as for `apply`: a diff drawn against a boundary that has since moved is a diff of the wrong
+thing.
+
+`wouldClose` is counted by the very store that will do the closing, so the confirmation says what
+applying it costs before it is applied.
+
+### `POST /internal/console/boundary/apply` — the officer's authorized change
+
+200, and by the time it answers the boundary **is** the new one: the generation is on the state
+volume, the receipt is in the published ledger and the engine evaluates the new set. A 202 here would
+be the one place in this product where a screen said "asked for" about something already in force.
+
+The body is the **whole** slot set and not a delta — `boundaryOf` writes a set and cannot take one
+slot — plus the `@summary` of each policy, because the summary is the officer's own reading of the
+rule and sits inside the hashed AST: nothing here authors or rewrites one, and a policy whose summary
+is missing is a 422. There is no `requestedBy`: the actor is the token's subject, and a role a body
+names is ignored (rule 3).
+
+In order, and atomically: compile against the shape of the set the officer signed, validate with
+cedar-wasm in strict mode through the loader the node refuses to start without, compare and swap on
+`basePolicyHash` (409 with the hash in force), sign the manifest with the organization signing key,
+write the generation to the sealed state, emit `boundary.applied`, close the agreements admitted
+under the old hash, and swap the engine. A failure anywhere before the swap leaves the previous set in
+force and nothing half-written, and the receipt is written only for a set that is in force.
+
+### `GET /internal/console/settings` and `POST /internal/console/settings/apply`
+
+The document in force — the organization's display name and officers list, the model endpoint, the
+sampling numbers, the bound dataset, the identity provider, the approvals — plus `generation`,
+`editable` and `editableBy`. Generation 0 **is the pack**: every value there is read out of the
+signed `trust` section, and nothing is sealed for it. Every later generation is a document the node
+signed on an authorized request, on the same generation counter the boundary and the peers move.
+
+`editableBy` is served rather than written into the UI, for the reason the standards facts are: the
+node is the enforcement point, and a screen deciding from its own table which control to draw is a
+screen that can disagree with the 403. Two sections are an operator's — `model.sampling` and
+`data.source` — and three are an officer's.
+
+The apply route is **`operator`, and the section decides the rest**. Which role a change needs depends
+on the body, which a route decorator cannot see, so the guard admits the lower of the two and
+`SettingsApplyService` refuses the rest with the role it needs — in the same 403 shape the guard
+produces, including the officer step-up, so a caller cannot tell which half of the node refused.
+
+`baseGeneration` is the compare-and-swap and 409 carries `currentGeneration`. 422 names the field: a
+dataset the signed entity set declares no `Cohort::Dataset` for cannot be bound, and an endpoint on a
+cloud this organization pins no root for cannot be reached. Both are refusals of something an officer
+has not approved, not of something this node does not support.
+
+`approvals.fourEyes` is served and not settable (ADR-010 Q20). A console with no approvals row would
+leave a reader to conclude that one officer is all this organization ever required.
+
+### `GET /internal/console/data-sources`
+
+What `list_datasets` answered over MCP, joined to what the entity set **in force** declares, with
+`declaredInBoundary` served per row rather than used as a filter: an operator who cannot find the
+dataset they were told to bind is owed "this exists and your boundary does not declare it" and not an
+empty list. `available: false` on a deployment with no records server — Pharma and the laboratories —
+which is a configuration state and not a fault.
+
+### `POST /internal/console/keys/rotate`
+
+A new signing key, the old one retired into `identity.json` as `keys.retiredSigning[]`, and a
+generation of its own carrying the succession. Nothing is re-signed: `verify` resolves a signer by
+`kid` across current and retired keys, so a bundle written under the old key stays checkable.
+
+The record carries **two** signatures — the new key proves possession, the retiring key proves that
+whoever held it authorized being succeeded — which is why its receipt span id is in the record before
+either signature is made: the retiring key's private half is dropped the moment it is retired, so the
+record cannot be re-signed afterwards the way a boundary generation's is.
+
+### `GET /internal/console/export` and `POST /internal/console/import`
+
+The archive of everything this organization has applied, and the way it comes back. Both officer,
+because the archive is every document this deployment holds in one file.
+
+The export carries both chains whole — every generation's signed policy set, every trust section with
+its signature — plus the public halves of the signing keys those signatures resolve against, the two
+published provenance documents and the ledger bundle as it is served. `?includePrivate=true` adds the
+private store: the access tokens that authorized each change, and the display names behind the
+subject hashes. That is a file of bearer credentials, so it needs an authentication inside ten minutes
+— the same step-up an officer write needs — while the published half does not. No private key
+material is in either: a retired key verifies what it signed and signs nothing ever again, so the
+public half is all an import needs and the schema refuses a JWK carrying a `d`.
+
+**One JSON document and not a zip.** Everything in it is already JSON whose signatures are checked
+over canonical text, and an import has to parse officer-supplied bytes inside the enclave, where
+`JSON.parse` behind a Zod schema is a narrower surface than an archive extractor. The node's JSON body
+limit is 16 MB for this one route's sake; Express's own 100 kB is smaller than a four-generation
+archive.
+
+The import is anchored on **the officer, not on a signing-key id**: generation 0 of the archive has to
+verify against the officer key of the pack this node runs with. Then every key is held to its own
+thumbprint, every record's signature checked, every link of both chains walked, and every generation's
+set loaded through the same loader a start uses and held to the meaning hash its record names — all
+before anything is in force. The archive's signing keys are then adopted as **retired** keys of this
+node and `identity.json` republished, and the newest generation of each chain is applied as a new
+generation here with a `set.imported` record naming the source deployment and its last generation. The
+boundary set crosses verbatim, signed by the source's key; the trust section is re-signed by the key in
+force, because it is a value this node applies rather than a document an officer signed.
+
+An archive whose generation 0 another officer signed is a 422 with `field: officer`, and the reason
+says why: changing officers is a re-signed pack, which wins by archiving the chain and re-anchoring,
+and that is a different act from an import.
+
+Why any of it matters more than it reads: the state claim survives a Pod restart and does **not**
+survive a listing version move or a boot of the confidential VM, whose state disk the platform wipes.
+The export is the only way the applied boundary, the peers and the history come back after either.
+
+### `GET /internal/console/ledger` and `/.well-known/cohort-agent/ledger/`
+
+Every applied change, with the signature of the organization signing key over it. The first is the
+console's read, behind the login like every other screen; the second is the same chain published
+unauthenticated, because "every change to this boundary is a receipt" is a claim a peer has to be able
+to check. Both carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
+identified by.
+
+It is filed **beside** the session stores rather than under the receipts root, and that placement is
+load-bearing: the receipts index at `/.well-known/cohort-agent/receipts/` keeps listing sessions only,
+because `discoverSession` in `apps/verify` takes its first entry and a ledger in that list would make
+`verify --from <host>` resolve to the ledger instead of to the newest session.
+
 ### `POST /internal/console/boundary/proposals`
 
 202, because nothing was applied. The answer carries `applied: false`, the `basePolicyHash` the
@@ -205,19 +410,196 @@ A proposal is only ever about a peer the pack already names. Adding an organizat
 approval — it needs a hostname, a cloud and a pinned root for that cloud, each established out of
 band — so a console that let a reader name a new one here would produce a proposal nobody could sign.
 
-### `POST /internal/console/sessions`
+Since ADR-010 §4.4 the page is drawn from the **trust generation in force** rather than from the
+section the pack was mounted with: `generation` is what an apply compares against, `editable` says
+whether an officer of this organization can apply one at all, `source` says whether a peer came in
+on the pack or on a generation of this console's own, and `open` is what a revoke of that peer would
+close — the agreements, and how many runs they are being driven from — counted by the very store the
+revoke will empty, so the confirmation screen and the apply cannot disagree.
 
-Starts the opening act: a handshake with each organization the signed study brief addresses and, on
-ADMITTED, the criteria. Nothing in the body chooses any of that — whom to ask is the brief's, where
-they are is the pack's, what may be asked is the boundary's — so the body carries `requestedBy` and
-nothing else.
+### `POST /internal/console/peers/inspect` — what a host is running
 
-202 and not 200: the act runs off the request, because a handshake per laboratory plus a model call
-per note is minutes of work and a console must not hold a connection open for it. The console reads
-what happened off the receipt stream. Two answers carry `accepted: false` and a reason rather than a
-status code: `no-study-brief` (this deployment asks nothing, which is three of the five
-organizations and is not a fault) and `already-running` (one act at a time, so the same brief is not
-driven against the same laboratories twice — `CohortDriverService.acting`).
+Officer, and no step-up: an inspection authorizes nothing, and a step-up in front of a question would
+be a step-up in front of reading. Officer rather than operator because it opens a pinned channel to a
+host the body names and fetches two documents over it.
+
+The four checks are the Session Room's four and in its order. `evidence` and `chain` are about the
+host by itself; `digest` is this organization's own decision and is answered here rather than left
+`pending`, because the whole point is to see a version before approving it; `boundary` is always
+`pending` — a Cedar decision happens between two enclaves at a handshake and cannot be taken by
+fetching anything. A check that never ran is neutral, never red, and never green either.
+
+It is the one path whose digest verdict is **reported rather than enforced**, which is why it is a
+method of its own rather than a flag on the handshake's verification: the ordinary check stops at the
+digest stage and never fetches `identity.json`, and that is exactly the state a host running an
+unapproved version is in. Nothing it leaves behind lets a later handshake skip the digest check.
+
+### `POST /internal/console/peers/apply` — the officer's authorized change to who may ask
+
+200, and by the time it answers the trust section **is** the new one: the generation is on the state
+volume, the receipt is in the published ledger, the verifier checks against it, and whatever the
+revoke closed is closed.
+
+The body is a **delta** — `add`, `approve`, `revoke` — which is the opposite of the boundary's apply
+and is the right shape here: a trust section is a set of independent approvals rather than one
+sentence a compiler writes, so "approve this version for this peer" is a complete description of what
+the officer did, while "the whole list, with this one added" would also re-assert every approval they
+did not look at. `baseGeneration` is the compare-and-swap (409 with the generation in force), and an
+apply that names none of the three is a 400.
+
+What it cannot do: pin a root. A root is in a pack because a human verified the TEE quote embedded in
+it against a live control plane, so adding a peer on a cloud this organization pins no root for is a
+422 naming the field, and the answer is to import a root first.
+
+A revoke leaves the peer's entry in the list with no approved version against it, and the section
+records that it was revoked. The next handshake therefore reaches the digest stage and is BLOCKED
+there with the version the peer is running in its span — no new outcome and no new stage. It also
+closes every agreement with that peer and names the gate sessions in the document below.
+
+### `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
+
+The one document that crosses the loopback seam in this direction, and it is **pulled**: on every
+hello and every `/a2a` request, cached for a second and revalidated by `generation`. The gate binds
+`0.0.0.0` as the Ingress target, so any route on it is public, and an endpoint there that took
+"replace your trust" or "close these sessions" would be a public primitive for dropping another
+peer's sessions.
+
+It carries no token, like `/internal/identity` beside it: it is the Pod's own surface rather than a
+person's, the gate holds no human token, and what keeps it off the network is the gate's 404 — which
+`console-endpoints.e2e.spec.ts` asserts. 404 on a deployment whose pack names no identity provider,
+and the gate then keeps serving from the mounted pack, which is generation 0 and therefore never
+wider than what was applied.
+
+The gate fails closed: a read that fails leaves the last document standing for at most one gate
+session lifetime, and past that the gate refuses with an `ERROR` rather than verifying against a list
+that may have been narrowed an hour ago. A generation that goes backwards is refused outright, and so
+is a document that does not canonicalise to the hash it names.
+
+### `GET /internal/console/facts` — what this node is running of each standard
+
+The document behind the Overview's "Standards in this node" table (ADR-010 §9, SUP-1387). One entry
+per standard id — the eight the console's chips name, so a chip cannot exist without a row — and
+each entry is a fact or `null`.
+
+| id | What the node serves | Read from |
+|---|---|---|
+| `cedar` | engine version, Cedar language version, the meaning hash in force | the installed `@cedar-policy/cedar-wasm`, and `policy.loaded` |
+| `rats` | the evidence digest the pack declares, the cloud and API build that collect it, the last peer that attested this node | the signed pack, and this node's responder-side `handshake.outcome` receipts |
+| `oauth` | the passport profile and the draft it is compatible with; the issuer and client where the pack names a provider | `packages/passport`, `trust.identityProvider` |
+| `otel` | SDK version, the receipt key's `kid`, how many receipts this node has written | the installed `@opentelemetry/sdk-trace-base`, the recorder, the projection |
+| `mcp` | the records server's own name and version, the client's SDK version, the tools it advertises | the MCP initialize result and tool list, over loopback |
+| `a2a` | SDK version, the Agent Card's protocol version and URL, the schemas this node accepts | the installed `@a2a-js/sdk`, `A2A_PROTOCOL_VERSION`, `SCHEMA_NAMES` |
+| `spiffe` | the stable SPIFFE id and this process's instance | `identity.json` |
+| `guardrails` | the library version, the configuration hash the officer signed, and what the last completion's rails did; `null` where the pack signs no rails | `GuardrailsService.facts` (§8, SUP-1394) |
+
+Three properties hold over the whole document, and each is what a row on an evidence screen has to
+earn:
+
+1. **A version is the installed package's.** It is read at start from the manifest of the package
+   this process actually loaded (`apps/node/src/console/installed-version.ts`), never from a
+   constant — a hard-coded version is a fact about the day it was typed. ADR-010 §9's own recipe,
+   `require('<package>/package.json')`, does not work here for three independent reasons: pnpm's
+   layout puts a transitive dependency out of reach, `@cedar-policy/cedar-wasm` and `@a2a-js/sdk`
+   export no manifest, and `@modelcontextprotocol/sdk` exports one that is a `{"type":"module"}`
+   stub. A version that cannot be read is **absent**, and the row shows the rest.
+2. **`null` is an answer.** A laboratory with no dataset has no records server, a node that has
+   loaded no signed set has no Cedar facts, and no pack names rails. The screen draws those as "not
+   in this deployment" and shows nothing else: a table listing a library this Pod does not contain
+   would be marketing on the one screen that cannot carry any.
+3. **No sentence is in it.** Rule 1 again: the node serves `tools: ["search_notes", …]` and
+   `receipts: 412`, and `3 tools` and `412 receipts` are composed by the dashboard
+   (`apps/dashboard/src/lib/standards.ts`). Every value on the document is one word.
+
+The `guardrails` entry is `guardrailsFactsSchema` of `guardrails.ts` verbatim — the shape SUP-1394
+declared for this table and for `verify` — rather than a second shape for the same rails, and it is
+served by the service that loads them: the hash is recomputed over the mounted configuration at
+start-up and the node refuses to start when it differs from the one the officer signed, so a version
+on that row is a version this Pod is running. Its `lastOutcome` is served and not drawn on the
+Overview: what the rails did to one completion is a receipt.
+
+Two facts ADR-010 §9 lists are deliberately not served. The **attestation type** (`challengeType`)
+lives in the evidence document the cloud serves, which peers read and this process never does — a
+node does not attest itself (ADR-009), and a challenge type taken from a chart value would be a
+claim about hardware on an evidence screen. The boundary **generation** arrives with the sealed
+state of ADR-010 §3 (SUP-1380); until a node keeps generations there is none, and `0` would claim a
+history it does not have. The id of the OAuth row is `oauth`, which is what the console's own
+standard set calls it (`operator.standards`); §9's table wrote `oauth21`, and one spelling is the
+point of there being one set.
+
+### `POST /internal/console/sessions` — a session is signed state
+
+Mints the session id `s-<ulid>`, opens a receipt store for it, writes `sessions/<id>.json` signed by
+the organization signing key, records `session.started` with the parameters' hash and the operator's
+subject hash, and runs the opening act **with those parameters** (ADR-010 §5.1). The id travels to
+every responder in `HandshakeHello.requesterSessionId`, so each of them files its half of the
+exchange under it and `verify --from` merges the parts without five deployments having been
+configured with one `COHORT_SESSION_ID`.
+
+`parameters` is optional and its absence means the signed brief's own, which is the act a deployment
+runs at bootstrap. What it carries is the four things an operator chooses — `peerOrganizations`,
+`attributeClasses`, `outputKind` and `criteria` — and not one thing more: where a peer is, which
+digests are approved for it, the dataset, the purpose, the sample floor and the rounding width stay
+the officer-signed pack's and the brief's, because an operator who could lower a floor from a
+session screen would be editing the boundary from it.
+
+Every parameter is checked against what the officer signed **before** anything is minted, and one
+the signed set makes uncheckable is a 422 naming the field: a peer the pack does not approve
+(`parameters.peerOrganizations`), an attribute class the signed entity set does not declare
+(`parameters.attributeClasses`), an output kind no permit policy of the set in force names
+(`parameters.outputKind`), a criterion outside the published vocabulary (`parameters.criteria`).
+
+202 and not 200: by the time it answers the session exists — the id is minted, the document is signed
+and the receipt is in its store — but the act runs off the request, because a handshake per
+laboratory plus a model call per note is minutes of work and a console must not hold a connection
+open for it. The console reads what happened off the receipt stream of the id in the answer. Two
+answers carry `accepted: false` and a reason rather than a status code: `no-study-brief` (this
+deployment asks nothing, which is three of the five organizations and is not a fault) and
+`already-running` (one act at a time, so the same brief is not driven against the same laboratories
+twice — `CohortDriverService.acting`); both name the bootstrap session, because nothing was minted.
+
+A deployment whose pack names no identity provider holds no signing key and writes no document: it
+applies nothing, and an unsigned file where a reader checks a signature would be a claim with
+nothing behind it. The session still runs and `session.started` still carries the parameters' hash
+(§7.4).
+
+### `POST /internal/console/sessions/:id/stop`
+
+Closes this node's agreements for that session and records one end to it: a `session.closed` per
+agreement with `reason: operator.stopped` and one `session.stopped` (ADR-010 §5.1, §4.2). The
+agreements are not revoked — that would be a new outcome and a new stage — they stop existing, so a
+message that arrives afterwards meets the path that already exists for "no agreement matching the
+message" and the peer re-handshakes.
+
+200, because by the time it answers they are gone. A second stop closes nothing and writes nothing,
+and answers without a `receiptSpanId`: the stop that happened is the one with the receipt, and a
+second span would make the session's rail read as two ends to one session. A re-run is a new session
+with parameters of its own, so there is no counterpart that reopens one. 404 for an id this node
+holds no store for.
+
+**A stop closes the session's boundary: nothing *new* is admitted or sent under it.** A run still
+going asks no further peer rather than handshaking another organization under a stopped id, no
+result crosses, and a caller whose hello names a stopped session is refused at `error.pre-check`
+with the refusal filed under the default store — it re-handshakes into a session of its own, which
+is what the peer was going to do anyway. Without those, a stop was a fifteen-minute hiccup: the
+agreements came back on the next handshake and new exchanges kept being admitted after
+`session.stopped`.
+
+What a stop does **not** do is cancel work already running. An agent half-way through a corpus
+keeps writing `agent.tool.call` and `agent.conclusion` through the exchange it was bound to, and a
+PSI party finishes its round, so a stopped session's rail may still gain the tail of a step that was
+in flight. That is deliberate: a receipt is evidence of something that happened, and dropping the
+tail would leave a bundle whose spans stop mid-step with nothing saying why. Cancelling interior
+work is a separate decision (CTO review of SUP-1403).
+
+409 for `COHORT_SESSION_ID` itself. The session this deployment falls back to cannot end: the
+bootstrap act files there, and so does every exchange no caller named a session for, every refusal
+of an envelope this node could not read, and the start-up `policy.loaded`. Stopping it would close
+those agreements, publish it as stopped and then go on writing into it.
+
+`closed.gateSessions` counts the **gate** sessions those agreements were being driven from, which is
+not the `sessionId` beside it: an agreement binds a gate session on its first message, so one nobody
+has sent a message on closes no run. `BoundaryApplied.closed.sessions` counts the same thing under
+the shorter name, where no `sessionId` sits beside it to be confused with.
 
 ## What the frontend reads somewhere else
 
@@ -229,7 +611,7 @@ deliberately so. They are listed here because a reader of that table will come l
 | `VerifyCheck[]` — the ten steps and their state | `cohort-agent verify --json`, which already emits every check of every step | A verdict is what a reader concluded over a published bundle. A node that served its own would be asserting the one thing the proof surface exists not to take on trust — the same reason the sessions list has no `verdict` column of the node's own. |
 | `ReceiptGroup[]` — receipts grouped by act, attributes verbatim | the session bundle: `GET /internal/receipts/:sessionId/*path` on the node, or `/.well-known/cohort-agent/receipts/:sessionId/*path` on the gate (SUP-1269) | The attributes have to be the signed bytes a reader can re-hash, which is the bundle; a second copy of them shaped for a screen would be a document whose attributes nobody can check. Grouping them by act is the frontend's own act machine. |
 
-The receipt stream is deliberately *not* those attributes: it carries the four a
+The receipt stream is deliberately *not* those attributes: it carries the few a
 sentence may interpolate, and the Receipts view reads the bundle for the rest.
 
 ## Where SUP-1312 aligns to this

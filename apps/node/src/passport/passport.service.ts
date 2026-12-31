@@ -1,3 +1,4 @@
+import type { EvaluatedBoundary } from '@cohort-agent/boundary';
 import {
   type ChainVerdict,
   freshId,
@@ -34,7 +35,6 @@ import {
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { JWK } from 'jose';
 
-import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
@@ -73,7 +73,6 @@ export class PassportService {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
-    @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(PassportStore) private readonly store: PassportStore,
@@ -136,12 +135,25 @@ export class PassportService {
     audience: string;
     exchangeHash: string;
     purpose: ExchangeContext['purpose'];
+    /**
+     * The boundary this leg was **decided under**, which the passport states.
+     *
+     * The caller's, not this service's: a passport is the issuer's signed
+     * statement about which boundary it decided this exchange under, and the only
+     * party that knows that is the one that holds the evaluation. Reading it off
+     * the engine here would read the set in force the instant the token is signed,
+     * and an apply landing between the evaluation and this call swaps that engine
+     * (ADR-010 §2.2) — the passport would then name a boundary the exchange was
+     * never evaluated under, while the hello, the session and the receipts of the
+     * same exchange name the one it was (SUP-1402).
+     */
+    policy: EvaluatedBoundary;
   }): Promise<PresentedPassport> {
     const { plan } = args;
     const issued =
       plan.parent === undefined
         ? await issueRootPassport({
-            issuer: this.#issuer(),
+            issuer: this.#issuer(args.policy),
             audience: args.audience,
             scope: plan.scope,
             purpose: args.purpose,
@@ -149,7 +161,7 @@ export class PassportService {
             taskId: plan.taskId,
           })
         : await issueDelegatedPassport({
-            issuer: this.#issuer(),
+            issuer: this.#issuer(args.policy),
             parent: plan.parent.leaf,
             audience: args.audience,
             scope: plan.scope,
@@ -176,7 +188,17 @@ export class PassportService {
     caller: AdmittedCaller;
     request: ExchangeRequest;
     exchangeHash: string;
+    /**
+     * The session this check's receipt is filed under (ADR-010 §5.1).
+     *
+     * Passed by the inbound handshake, which decided it once for the whole
+     * exchange; the default where a caller named none. A parameter and not a
+     * field, because one process answers several callers and a field would be the
+     * last one's.
+     */
+    receipts?: NodeReceipts;
   }): Promise<PassportCheck> {
+    const receipts = args.receipts ?? this.receipts;
     const verdict: ChainVerdict = await verifyPassportChain({
       chain: args.caller.passportChain,
       audience: this.identity.svid,
@@ -188,7 +210,7 @@ export class PassportService {
       maxDepth: this.config.boundary.passportScope.depth,
     });
 
-    if (!verdict.ok) return this.#refused(verdict, args.exchangeHash);
+    if (!verdict.ok) return this.#refused(verdict, args.exchangeHash, receipts);
 
     const outside = requestViolations(verdict.chain.leaf.claims, args.request.context);
     if (outside.length > 0) {
@@ -201,10 +223,11 @@ export class PassportService {
           link: verdict.chain.links.length - 1,
         },
         args.exchangeHash,
+        receipts,
       );
     }
 
-    this.receipts.emit({ name: SPAN.passportVerify, attributes: verifiedAttributes(verdict.chain) });
+    receipts.emit({ name: SPAN.passportVerify, attributes: verifiedAttributes(verdict.chain) });
     this.store.remember({
       chain: [...args.caller.passportChain],
       leaf: verdict.chain.leaf.claims,
@@ -215,9 +238,9 @@ export class PassportService {
     return { ok: true, chain: verdict.chain, admitted: summarise(verdict.chain) };
   }
 
-  #refused(refusal: PassportRefusal, exchangeHash: string): PassportRefusal {
+  #refused(refusal: PassportRefusal, exchangeHash: string, receipts: NodeReceipts = this.receipts): PassportRefusal {
     this.#logger.warn(`passport refused at ${refusal.stage}: ${refusal.reason} — ${refusal.detail}`);
-    this.receipts.emit({
+    receipts.emit({
       name: SPAN.passportVerify,
       attributes: refusedAttributes(refusal, exchangeHash),
       status: 'ok',
@@ -225,11 +248,11 @@ export class PassportService {
     return refusal;
   }
 
-  #issuer(): PassportIssuer {
+  #issuer(policy: EvaluatedBoundary): PassportIssuer {
     return {
       svid: this.identity.svid,
       key: this.identity.identityKey,
-      policy: { hash: this.boundary.engine.policyHash, signer: this.config.officer.kid },
+      policy: { ...policy },
     };
   }
 

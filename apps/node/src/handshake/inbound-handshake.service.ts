@@ -13,9 +13,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { PassportService } from '../passport/passport.service.js';
-import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
-import { SessionProjection } from '../session/session-projection.service.js';
+import { type SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
 import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 
 /**
@@ -42,18 +40,19 @@ import { AdmittedExchangeStore } from './admitted-exchange.store.js';
 @Injectable()
 export class InboundHandshakeService {
   constructor(
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(PassportService) private readonly passports: PassportService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
-    @Inject(SessionProjection) private readonly projection: SessionProjection,
   ) {}
 
   async decide(body: unknown): Promise<HandshakeDecision> {
     const parsed = internalExchangeSchema.safeParse(body);
     if (!parsed.success) {
-      return this.finish({
+      /* A body this node cannot read names no session either, so its refusal is
+         filed under this deployment's own — which is what every receipt of a
+         malformed exchange was filed under before ADR-010 §5.1 and still is. */
+      return this.finish(this.recorders.default, {
         outcome: 'ERROR',
         stage: 'error.protocol',
         reason: `the gate's envelope does not match the published schema: ${parsed.error.issues
@@ -64,11 +63,47 @@ export class InboundHandshakeService {
     }
 
     const { caller, exchangeRequest } = parsed.data;
+    /*
+     * The store this exchange's receipts are filed in, decided **once**, here,
+     * before a single span is written (ADR-010 §5.1, shape 2).
+     *
+     * The requester's id arrives in the hello and the gate forwards it; a caller
+     * that named none — every `0.1.8` requester, and the bootstrap act — files
+     * under this deployment's own `COHORT_SESSION_ID`, exactly as before. Opened
+     * rather than looked up, because the responder has not seen this session
+     * before: the id is the *caller's*, and this is the first thing on this node
+     * that knows about it.
+     */
+    if (this.recorders.stopped(caller.requesterSessionId)) {
+      /* A session an operator ended here admits nothing new (ADR-010 §5.1). A
+         caller may well handshake again — the controller's own answer says a peer
+         re-handshakes after a stop — but it gets a **new** session for it, because
+         admitting this one would record an agreement, a crossing and a result
+         under a session whose rail already has its one end.
+
+         Filed under the default store, like every refusal about a session this
+         node will not open: a span in the stopped store would be the very thing
+         the refusal exists to prevent. `error.pre-check` because nothing was
+         evaluated — no boundary decision was taken and nothing about the caller's
+         evidence is in question, which are the other two ways to refuse here. */
+      return this.finish(this.recorders.default, {
+        outcome: 'ERROR',
+        stage: 'error.pre-check',
+        reason: `session ${String(caller.requesterSessionId)} was stopped by an operator of this organization`,
+        exchangeHash: UNKNOWN_HASH,
+      });
+    }
+
+    const session =
+      caller.requesterSessionId === undefined
+        ? this.recorders.default
+        : await this.recorders.open(caller.requesterSessionId);
+
     let hash: string;
     try {
       hash = await exchangeHash(exchangeRequest);
     } catch (cause) {
-      return this.errorFrom(cause, UNKNOWN_HASH, caller.hostname);
+      return this.errorFrom(session, cause, UNKNOWN_HASH, caller.hostname);
     }
 
     // The gate already compared the body against the hash its hello announced;
@@ -76,6 +111,7 @@ export class InboundHandshakeService {
     // computed rather than one it was handed.
     if (hash !== caller.exchangeHash) {
       return this.finish(
+        session,
         {
           outcome: 'ERROR',
           stage: 'error.protocol',
@@ -93,32 +129,52 @@ export class InboundHandshakeService {
       // — but the receipt and the replay would name somebody else's principal,
       // and a session that cannot be attributed is worse than no session.
       return this.finish(
+        session,
         { outcome: 'ERROR', stage: 'error.pre-check', reason: mismatch, exchangeHash: hash },
         caller.hostname,
       );
     }
+
+    /* The engine this exchange is decided by, read **once**, here, and kept to
+       every evaluation and archive below.
+
+       "the entity set it is about to be evaluated with" is only true of a set
+       this responder holds on to: the archive precedes the decision, an apply
+       lands between them (ADR-010 §2.2), and the classes slot moves the entity
+       set without moving the meaning hash. Reading the engine again at the
+       evaluation would decide against facts this file does not carry, and
+       `verify` — which rebuilds the store from it and compares its hash to the
+       one the receipt names (`steps/cedar.ts`) — would fail the Cedar step of a
+       session in which nobody did anything wrong (SUP-1408). */
+    const engine = this.boundary.engine;
 
     // Everything this side will be asked to justify, archived before it decides anything: the
     // canonical request and the entity set it is about to be evaluated with, the caller's identity
     // document as the gate fetched it, the proof the caller signed, and the chain it presented
     // (ADR-006 decision 5). Archived even for a request that is about to be refused — a refusal a
     // reader cannot replay is a refusal they have to take on trust.
-    await this.bundle.recordExchange({
+    await session.bundle.recordExchange({
       exchangeHash: hash,
       request: exchangeRequest,
-      entities: this.boundary.engine.entityStore.entities,
+      entities: engine.entityStore.entities,
     });
-    await this.bundle.recordCallerIdentity(caller.hostname, caller.identity);
-    await this.bundle.recordProof(caller.hostname, caller.proofJws);
-    await this.bundle.recordPassports(caller.passportChain);
+    await session.bundle.recordCallerIdentity(caller.hostname, caller.identity);
+    await session.bundle.recordProof(caller.hostname, caller.proofJws);
+    await session.bundle.recordPassports(caller.passportChain);
 
     // The scope the request claims, checked against the chain that grants it,
     // before any policy reads a number out of that context.
     let passport: AdmittedPassport;
     try {
-      const checked = await this.passports.verify({ caller, request: exchangeRequest, exchangeHash: hash });
+      const checked = await this.passports.verify({
+        caller,
+        request: exchangeRequest,
+        exchangeHash: hash,
+        receipts: session.receipts,
+      });
       if (!checked.ok) {
         return this.finish(
+          session,
           {
             outcome: 'BLOCKED',
             stage: `passport.${checked.stage}` as HandshakeStage,
@@ -130,19 +186,20 @@ export class InboundHandshakeService {
       }
       passport = checked.admitted;
     } catch (cause) {
-      return this.errorFrom(cause, hash, caller.hostname);
+      return this.errorFrom(session, cause, hash, caller.hostname);
     }
 
     try {
-      const evaluation = await this.boundary.engine.evaluate({
+      const evaluation = await engine.evaluate({
         request: exchangeRequest,
         side: 'responder',
         round: 0,
-        receipts: this.receipts,
+        receipts: session.receipts,
       });
 
       if (evaluation.decision === 'permit') {
         const decision = this.finish(
+          session,
           {
             outcome: 'ADMITTED',
             stage: 'boundary.admitted',
@@ -158,30 +215,46 @@ export class InboundHandshakeService {
         // to its own contents (SUP-1248). The gate issues the session id after this answer, so the
         // id is not here; the caller, the exchange and the proposal are, and those are what an
         // inbound message is bound against.
-        const agreement = this.admitted.record({ caller, request: exchangeRequest, decision });
+        const agreement = this.admitted.record({
+          caller,
+          request: exchangeRequest,
+          decision,
+          // The set this very evaluation ran against, not the one in force when a
+          // later message arrives: an apply closes the agreements admitted under
+          // the hash it replaced (ADR-010 §4.2), so the agreement has to carry
+          // the hash it was reached under.
+          policyHash: evaluation.policyHash,
+        });
         // And kept for as long as the session, where the console reads it. The store above expires
         // an agreement with the gate's session lifetime, because an expired agreement is no longer
         // something a message may be held to; what this node admitted does not expire, and the
         // console is read long after the exchange (SUP-1347).
-        if (agreement !== null) this.projection.exchangeAdmitted(agreement.callerHost, agreement.proposal);
+        if (agreement !== null) session.projection.exchangeAdmitted(agreement.callerHost, agreement.proposal);
+        // And the interior of this arc files where its handshake did: the agent,
+        // the PSI party and the egress gateway each hold this exchange hash and
+        // resolve the session from it (§5.1, shape 2).
+        this.recorders.bindExchange(hash, caller.requesterSessionId);
         return decision;
       }
 
       const counterProposal = await proposeCounter({
-        engine: this.boundary.engine,
+        engine,
         request: exchangeRequest,
-        receipts: this.receipts,
+        receipts: session.receipts,
         // Each probe is a real evaluation with its own receipt and its own exchange hash, so each
-        // needs its own archived request or step 5 has a span it cannot replay.
+        // needs its own archived request or step 5 has a span it cannot replay. The probes run on
+        // the engine above and archive the entity set of that same engine: a probe is an
+        // evaluation like any other and is replayed like any other (SUP-1408).
         archive: (probe) =>
-          this.bundle.recordExchange({
+          session.bundle.recordExchange({
             exchangeHash: probe.exchangeHash,
             request: probe.request,
-            entities: this.boundary.engine.entityStore.entities,
+            entities: engine.entityStore.entities,
           }),
       });
 
       return this.finish(
+        session,
         {
           outcome: 'DECLINED',
           stage: 'boundary.responder',
@@ -194,7 +267,7 @@ export class InboundHandshakeService {
         caller.hostname,
       );
     } catch (cause) {
-      return this.errorFrom(cause, hash, caller.hostname);
+      return this.errorFrom(session, cause, hash, caller.hostname);
     }
   }
 
@@ -246,10 +319,11 @@ export class InboundHandshakeService {
     return undefined;
   }
 
-  private errorFrom(cause: unknown, hash: string, hostname?: string): HandshakeDecision {
+  private errorFrom(session: SessionReceipts, cause: unknown, hash: string, hostname?: string): HandshakeDecision {
     const stage: HandshakeStage =
       cause instanceof BoundaryError && cause.stage === 'engine' ? 'error.engine' : 'error.pre-check';
     return this.finish(
+      session,
       {
         outcome: 'ERROR',
         stage,
@@ -267,8 +341,8 @@ export class InboundHandshakeService {
    * (SUP-1249). Absent before the envelope parsed, because then there is no
    * caller to name.
    */
-  private finish(decision: HandshakeDecision, hostname?: string): HandshakeDecision {
-    this.receipts.emit({
+  private finish(session: SessionReceipts, decision: HandshakeDecision, hostname?: string): HandshakeDecision {
+    session.receipts.emit({
       name: SPAN.handshakeOutcome,
       attributes: {
         outcome: decision.outcome,

@@ -1,10 +1,19 @@
 import { type EndpointVerdict, PeerVerifier, sha256OfJson, sha256OfText } from '@cohort-agent/peer-attestation';
-import type { PackModel } from '@cohort-agent/schemas';
+import type { ModelEndpointSettings, ModelSamplingSettings } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
-import { SessionBundleService } from '../../receipts/session-bundle.service.js';
-import { type ModelCompletion, type ModelEndpointFacts, type ModelPort, ModelUnavailableError } from './model.port.js';
+import { SessionRecorders } from '../../receipts/session-recorders.service.js';
+import { SettingsService } from '../../settings/settings.service.js';
+import { GuardrailsService } from './guardrails.service.js';
+import {
+  ModelBlockedError,
+  type ModelCompletion,
+  type ModelEndpointFacts,
+  type ModelGuardrails,
+  type ModelPort,
+  ModelUnavailableError,
+} from './model.port.js';
 
 /**
  * The Confidential Router, reached as architecture 5.3 describes it.
@@ -36,25 +45,36 @@ import { type ModelCompletion, type ModelEndpointFacts, type ModelPort, ModelUna
 export class RouterModelClient implements ModelPort {
   readonly #logger = new Logger(RouterModelClient.name);
   #facts: ModelEndpointFacts | null = null;
-
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
+    @Inject(GuardrailsService) private readonly guardrails: GuardrailsService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
 
   async endpoint(): Promise<ModelEndpointFacts> {
-    if (this.#facts !== null) return this.#facts;
-
     const model = this.#model();
-    const verdict: EndpointVerdict = await this.verifier.verifyModelEndpoint();
+    // The cached facts are only this endpoint's. An officer who moved the endpoint
+    // through the console moved what has to be verified, and answering with the
+    // previous host's digest would be reporting an attestation of somewhere else
+    // in every `agent.model.call` receipt that followed (ADR-010 §5.2).
+    if (this.#facts !== null && this.#facts.host === model.hostname && this.#facts.model === model.name) {
+      return this.#facts;
+    }
+
+    const verdict: EndpointVerdict = await this.verifier.verifyModelEndpoint({
+      hostname: model.hostname,
+      cloud: model.cloud,
+      cloudBuild: model.cloudBuild,
+    });
     if (verdict.outcome !== 'VERIFIED') {
       throw new ModelUnavailableError(`${verdict.outcome} at ${verdict.stage} (${verdict.reason}): ${verdict.detail}`);
     }
 
     // The endpoint's own evidence, archived so `verify` step 9 can re-check it rather than take
     // the `agent.model.call` receipt's word for the digest it names.
-    await this.bundle.recordModelEndpoint(verdict.endpoint);
+    await this.recorders.recordModelEndpoint(verdict.endpoint);
 
     const facts: ModelEndpointFacts = {
       host: verdict.endpoint.hostname,
@@ -71,7 +91,75 @@ export class RouterModelClient implements ModelPort {
     return facts;
   }
 
+  /**
+   * One completion, through the rails where this deployment runs any.
+   *
+   * The rails pass is the sidecar's and the Router call stays here: the sidecar
+   * is handed `#chat` and reaches the endpoint only through it, so the pinned
+   * channel, the evidence check, the API key and the sampling settings are
+   * untouched by a rails configuration (ADR-010 §8.1).
+   *
+   * A completion a rail stopped is a `ModelBlockedError` carrying what the rails
+   * did, so the agent can write the span for the call it made and then handle it
+   * as a refused note. It is not a `ModelUnavailableError`, because asking a
+   * blocked prompt a second time is asking to be blocked a second time.
+   */
   async complete(request: { system: string; user: string }): Promise<ModelCompletion> {
+    const messages = [
+      { role: 'system' as const, content: request.system },
+      { role: 'user' as const, content: request.user },
+    ];
+    // The facts, read before the pass rather than asserted after it: they are the
+    // version and the hash the officer signed, and a deployment that runs no rails
+    // has none, which is how this call stays exactly what it was before ADR-010 §8.
+    const facts = this.guardrails.facts;
+    if (facts === null) return await this.#chat(messages);
+
+    // Every call the rails made, in order. A local rather than a field on this
+    // client: `GuardrailsService` serialises rails passes, but a field read after
+    // an await is a field a second pass could have written, and the hashes a
+    // receipt carries are not a thing to leave to a reader's reasoning about
+    // scheduling.
+    const produced: ModelCompletion[] = [];
+    const verdict = await this.guardrails.complete(messages, async (railsMessages) => {
+      const completion = await this.#chat(railsMessages);
+      produced.push(completion);
+      return completion.text;
+    });
+    // The last one is the completion the rails answered from: an LLM-backed rail
+    // asks first and the generation follows it. A configuration whose rails made
+    // several calls is one this span under-reports, which is why the committed set
+    // is local and deterministic (`guardrails/config.yml`).
+    const completion = produced.at(-1) ?? null;
+    const guardrails: ModelGuardrails = {
+      version: facts.version,
+      configHash: facts.configHash,
+      outcome: verdict.outcome,
+      inputRails: verdict.inputRails,
+      outputRails: verdict.outputRails,
+    };
+    if (verdict.outcome === 'blocked' || verdict.text === null) {
+      // The prompt hash of the request that was stopped. An input rail stops a
+      // completion before the Router is reached, so there may be no call to hash:
+      // the request the node built is hashed here rather than there, so a blocked
+      // span still names what was asked for.
+      throw new ModelBlockedError(guardrails, completion?.promptHash ?? (await this.#promptHash(messages)));
+    }
+    return {
+      // The text the rails answered with, which for `altered` is not the text the
+      // Router produced — and the completion hash is of what the agent received,
+      // because that is what it went on to parse.
+      text: verdict.text,
+      promptHash: completion?.promptHash ?? (await this.#promptHash(messages)),
+      completionHash: await sha256OfText(verdict.text),
+      guardrails,
+    };
+  }
+
+  /** One call to the Router on the pinned channel. The rails never see this. */
+  async #chat(
+    messages: readonly { role: 'system' | 'user' | 'assistant'; content: string }[],
+  ): Promise<ModelCompletion> {
     const model = this.#model();
     // Both pack reads up front, and the credential before anything is opened: reading it inside the
     // request below would surface a missing key as "the endpoint could not be reached", which is the
@@ -94,20 +182,7 @@ export class RouterModelClient implements ModelPort {
       throw new ModelUnavailableError(`the pinned channel to ${facts.host} could not be re-established`);
     }
 
-    const body = {
-      model: model.name,
-      // Sampling comes from the pack and is recorded in docs/local-agent.md, because
-      // "the same criteria lead to the same decision across runs" is a claim about
-      // these four numbers as much as about the prompts.
-      temperature: model.sampling.temperature,
-      top_p: model.sampling.topP,
-      seed: model.sampling.seed,
-      max_tokens: model.sampling.maxOutputTokens,
-      messages: [
-        { role: 'system', content: request.system },
-        { role: 'user', content: request.user },
-      ],
-    };
+    const body = this.#body(messages);
     const promptHash = await sha256OfJson(body as never);
 
     // A completion that never left is a `ModelUnavailableError` like any other, and for the same
@@ -142,15 +217,75 @@ export class RouterModelClient implements ModelPort {
     }
 
     const text = completionTextOf(await response.json());
-    return { text, promptHash, completionHash: await sha256OfText(text) };
+    return { text, promptHash, completionHash: await sha256OfText(text), guardrails: null };
   }
 
-  #model(): PackModel {
-    const model = this.config.model;
-    if (model === null) {
-      throw new ModelUnavailableError('this organization pack declares no model dependency');
+  /**
+   * The request body, built in one place because two things hash it: the call
+   * itself, and a prompt a rail stopped before any call was made.
+   */
+  #body(messages: readonly { role: string; content: string }[]): Record<string, unknown> {
+    const model = this.#model();
+    const sampling = this.#sampling();
+    return {
+      model: model.name,
+      // Sampling comes from the settings in force — the pack's at generation 0 —
+      // and is recorded in docs/local-agent.md, because "the same criteria lead to
+      // the same decision across runs" is a claim about these four numbers as much
+      // as about the prompts. The session bundle archives the document they came
+      // from, so a reader can check the claim against the run (§5.2).
+      temperature: sampling.temperature,
+      top_p: sampling.topP,
+      seed: sampling.seed,
+      max_tokens: sampling.maxOutputTokens,
+      messages: messages.map((message) => ({ role: message.role, content: message.content })),
+    };
+  }
+
+  #promptHash(messages: readonly { role: string; content: string }[]): Promise<string> {
+    return sha256OfJson(this.#body(messages) as never);
+  }
+
+  /**
+   * The endpoint and the model name **in force**, not the pack's own.
+   *
+   * An officer may move either through the console, and the change is a signed
+   * generation with a `settings.applied` receipt behind it (ADR-010 §5.2). Read
+   * on every call rather than held, for the reason the boundary is: a client that
+   * cached would be a client calling an endpoint this organization has stopped
+   * approving.
+   *
+   * It is still the pack that decides whether this deployment reaches a model at
+   * all — generation 0's settings are derived from it and a pack with no
+   * `trust.model` yields a document with no `model` section, which no settings
+   * change can add.
+   */
+  #model(): ModelEndpointSettings {
+    const model = this.settings.model;
+    if (model === undefined) {
+      /* Two different configurations and two different diagnoses. A pack with no
+         `trust.model` is a deployment that reaches no model and must not be given
+         one — the laboratories. A pack that declares a model and no
+         `trust.modelEndpoint` is a deployment that was meant to reach one and
+         cannot say where it is, which is a misconfiguration somebody has to fix:
+         rounding the second into the first would send whoever reads the log
+         looking for a dependency that is right there in the pack. */
+      throw new ModelUnavailableError(
+        this.config.model === null
+          ? 'this organization pack declares no model dependency'
+          : 'this organization pack declares no model endpoint for the model dependency it carries',
+      );
     }
     return model;
+  }
+
+  /** The four numbers in force, which an operator may move (ADR-010 §5.2). */
+  #sampling(): ModelSamplingSettings {
+    const sampling = this.settings.sampling;
+    if (sampling === undefined) {
+      throw new ModelUnavailableError('this organization pack declares no model dependency');
+    }
+    return sampling;
   }
 
   /**

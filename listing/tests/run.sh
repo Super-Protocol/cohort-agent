@@ -46,6 +46,9 @@ fail() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 pack_for() {
   case "$1" in
     lab-a) printf '%s/pack-lab-a.json' "$cases" ;;
+    # The Clinic's pack with a `guardrails` section beside its `policies`: the
+    # rails configuration the Secret carries and the node hashes (ADR-010 §8.2).
+    guardrails) printf '%s/pack-guardrails.json' "$cases" ;;
     *) printf '%s/pack-clinic.json' "$cases" ;;
   esac
 }
@@ -60,7 +63,7 @@ render() {
 }
 
 note "helm lint"
-for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
+for name in clinic lab-a existing-pull-secret tls tag-render dashboard guardrails; do
   if helm lint "$chart" \
       --values "$cases/$name.yaml" \
       --set-file "organizationPack=$(pack_for "$name")" > "$out/lint-$name.txt" 2>&1; then
@@ -72,7 +75,7 @@ for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
 done
 
 note "render against golden"
-for name in clinic lab-a existing-pull-secret tls tag-render dashboard; do
+for name in clinic lab-a existing-pull-secret tls tag-render dashboard guardrails; do
   if ! render "$name" > "$out/$name.yaml" 2> "$out/$name.err"; then
     fail "$name (render)"
     sed 's/^/        /' "$out/$name.err"
@@ -144,7 +147,7 @@ note "every container is admissible on a cluster space"
 # A LimitRange the cloud writes refuses a container whose request is not its
 # limit, or whose request is under 100m / 128Mi — at admission, so the Pod never
 # exists and the hostname answers 503. See `limits.py`.
-for name in clinic tag-render dashboard; do
+for name in clinic tag-render dashboard guardrails; do
   if output=$(python3 "$here/limits.py" < "$out/$name.yaml" 2>&1); then
     pass "$name: $output"
   else
@@ -191,6 +194,30 @@ assert_absent "$out/clinic.yaml" "containerPort: 8082" "records-mcp publishes no
 # hostname.
 assert_contains "$out/clinic.yaml" 'replicas: 1' "one replica"
 
+# The rails sidecar (ADR-010 §8, SUP-1394), off for the same reason and with the
+# same consequence: a fourth container in the Deployment spec is a different
+# measured version, which is why `0.1.8` renders three and the `0.2.0` listing
+# SUP-1384 measures renders four.
+assert_absent "$out/clinic.yaml" '- name: guardrails' "no rails sidecar unless one is asked for"
+assert_absent "$out/clinic.yaml" 'COHORT_GUARDRAILS_DIR' "the node is told about no rails it has no sidecar for"
+assert_contains "$out/guardrails.yaml" '- name: guardrails' "the rails sidecar renders when it is enabled"
+assert_contains "$out/guardrails.yaml" 'value: http://127.0.0.1:8081/internal/model/complete' \
+  "the sidecar's only address is the node's loopback relay"
+assert_contains "$out/guardrails.yaml" 'value: /etc/cohort/guardrails' "the node is told where the rails were mounted"
+# The rails are a configuration the officer signed, carried in the pack: the
+# patterns themselves must never be in the Pod spec, where they would measure
+# differently per organization (ADR-007 item 6).
+python3 "$here/documents.py" --drop-kind Secret < "$out/guardrails.yaml" > "$out/guardrails.nosecrets"
+assert_absent "$out/guardrails.nosecrets" 'regex_detection' "the rails patterns are in the Secret and not in the Pod spec"
+# Like the node's, the sidecar's surface is loopback with no container port, so
+# nothing in the cluster can route to the process that holds the prompts.
+assert_absent "$out/guardrails.yaml" 'containerPort: 8083' "the sidecar publishes no container port"
+# NeMo Guardrails reports usage to NVIDIA unless opted out. A container inside a
+# confidential perimeter reports nothing anywhere, and a reader of the Pod spec
+# should be able to see that without reading the Dockerfile.
+assert_contains "$out/guardrails.yaml" 'NEMO_GUARDRAILS_NO_USAGE_STATS' "the sidecar's usage reporting is off in the Pod spec"
+assert_contains "$out/guardrails.yaml" 'DO_NOT_TRACK' "the sidecar honours DO_NOT_TRACK in the Pod spec"
+
 # The demo dashboard (SUP-1249, ADR-009) is off unless a deployment asks for it,
 # and asking for it is a different measured version: a fourth container and a
 # second hostname are both in the Deployment spec.
@@ -206,8 +233,49 @@ assert_contains "$out/dashboard.yaml" 'swarm.io/exclude-evidence-fields: "/spec/
 assert_absent "$out/dashboard.yaml" 'value: "https://pharma.conf-apps.example.test/public/status"' \
   "the board's peers are not a value in the Pod spec"
 assert_contains "$out/dashboard.yaml" 'key: dashboardPeerStatusUrls' "the board's peers come from the excluded ConfigMap"
-# The dashboard is still only a reader: the node's surface stays on loopback.
+# The dashboard's surface stays off the network either way: the node's loopback
+# routes are not in any Ingress, dashboard or not.
 assert_absent "$out/dashboard.yaml" '/internal' "no route to the node's internal surface, dashboard or not"
+
+# The OIDC half (ADR-010 §1.1, SUP-1379). The dashboard is the confidential
+# client, so it needs two things a read-only board did not: the origin a browser
+# reaches it on, for the redirect URI, and the pack the client secret travels in.
+assert_contains "$out/dashboard.yaml" 'key: dashboardPublicUrl' "the console's own origin comes from the excluded ConfigMap"
+assert_contains "$out/dashboard.yaml" 'dashboardPublicUrl: "https://clinic-board.conf-apps.example.test"' \
+  "the origin is the board hostname over https"
+if [ "$(grep -c 'mountPath: /etc/cohort/pack' "$out/dashboard.yaml")" -eq 4 ]; then
+  pass "the pack is mounted into all four containers, the dashboard included"
+else
+  fail "the pack is mounted into all four containers, the dashboard included"
+fi
+# The listing gains no identity-provider parameter: the issuer, the client and the
+# role claim are signed state inside the pack, and the form stays two hostnames
+# and one document (ADR-010 §1.3).
+for parameter in issuer clientId roleClaim identityProvider oidcClientSecret; do
+  assert_absent "$out/dashboard.yaml" "$parameter" "the render names no \`$parameter\` of its own"
+done
+
+# The applied state's claim (ADR-010 §3.1). One object per deployment, the same
+# object in both renders, and the receipts on it: a change receipt that did not
+# survive the restart after it would be a receipt of nothing.
+assert_contains "$out/clinic.yaml" 'kind: PersistentVolumeClaim' "the state claim is rendered"
+assert_contains "$out/clinic.yaml" 'name: cohort-cohort-agent-state' "the claim is named from the release"
+assert_contains "$out/clinic.yaml" 'claimName: cohort-cohort-agent-state' "the Pod mounts the claim"
+assert_contains "$out/clinic.yaml" 'value: "/var/lib/cohort/state/receipts"' "the receipt store moved onto the claim"
+assert_contains "$out/clinic.yaml" 'value: "/var/lib/cohort/state"' "the node is told where its applied state is"
+assert_absent "$out/clinic.yaml" 'name: receipts' "the receipts are no longer an emptyDir of their own"
+# The claim is the same object in both golden renders, which is what keeps it out
+# of the per-organization difference: the claim, its name and its mount are in the
+# spec and so in the digest; what is written inside it is not. The
+# "two organizations render the same manifests" check above covers the Pod spec;
+# this one covers the claim itself, which is a document of its own.
+if diff <(python3 "$here/documents.py" --keep-kind PersistentVolumeClaim < "$out/clinic.yaml") \
+        <(python3 "$here/documents.py" --keep-kind PersistentVolumeClaim < "$out/lab-a.yaml") > "$out/claim.diff"; then
+  pass "the state claim is the same object in both golden renders"
+else
+  fail "the state claim is the same object in both golden renders"
+  sed 's/^/        /' "$out/claim.diff"
+fi
 
 # The pull secret is a deploy-time credential, not part of the listing.
 assert_contains "$out/clinic.yaml" 'type: kubernetes.io/dockerconfigjson' "a pull secret is rendered when one is given"

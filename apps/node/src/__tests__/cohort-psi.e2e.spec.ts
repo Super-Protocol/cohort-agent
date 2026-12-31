@@ -1,5 +1,6 @@
 import { hexDigest } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
+import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
@@ -174,6 +175,68 @@ describe('Pharma → Clinic → three laboratories: a cohort size out of an inte
     expect(labB.nodeRequests).toContain('/internal/exchange');
     expect(labB.nodeRequests).not.toContain('/internal/a2a');
     expect(labC.nodeRequests.filter((path) => path !== '/internal/identity')).toEqual([]);
+  });
+
+  /**
+   * The data leg's one credential, in the arc the driver actually drove.
+   *
+   * The `LabRequest` carries the chain its responder admitted, which the Clinic reads back out of
+   * the handshake by exchange **and peer**. The exchange cannot be the whole key here: one
+   * proposal went to all three laboratories, so all three handshakes of the pass name one hash,
+   * and the Clinic used to keep a single entry under it — the last peer's. Lab A was then handed
+   * the passport addressed to Lab B's workload, on a message Lab A admitted no chain for
+   * (SUP-1399).
+   */
+  it('holds, for the laboratory the leg went to, the passport that laboratory itself admitted', () => {
+    const hashOf = (hostname: string) =>
+      String(
+        laboratoryOutcomes().find((span) => span.attributes['peer.hostname'] === hostname)?.attributes[
+          'exchange.hash'
+        ] ?? '',
+      );
+    const hash = hashOf(labA.hostname);
+
+    const leaf = clinic.handshake.presentedChain(hash, labA.hostname)?.at(-1);
+    expect(leaf).toBeDefined();
+    // Addressed to the workload the Clinic attested, and it is the very link Lab A verified when
+    // it was presented with the chain — the two sides name one token.
+    expect(String(decodeJwt(leaf ?? '').aud)).toBe(labA.svid);
+    expect(decodeJwt(leaf ?? '').jti).toBe(labA.receipts.named(SPAN.passportVerify).at(-1)?.attributes['token.jti']);
+
+    // Lab B's first round was put under the same hash and its entry is a second, different token,
+    // addressed to Lab B. Lab C was blocked at its digest, so nothing was issued for it at all.
+    const labBLeaf = clinic.handshake.presentedChain(hash, labB.hostname)?.at(-1);
+    expect(labBLeaf).toBeDefined();
+    expect(labBLeaf).not.toBe(leaf);
+    expect(String(decodeJwt(labBLeaf ?? '').aud)).toBe(labB.svid);
+    expect(clinic.handshake.presentedChain(hash, labC.hostname)).toBeUndefined();
+  });
+
+  /**
+   * And the other end of that credential: the laboratory holds the chain it admitted with the
+   * agreement, so the `LabRequest` that opened the leg was compared against it rather than taken
+   * on its own word (SUP-1401).
+   *
+   * In the committed arc the two agree, which is the point — this is the arc the comparison must
+   * not refuse. What it proves against real tokens is that the chain the requester presented and
+   * the chain the responder recorded are one document, so the comparison the unit cases make in
+   * both directions (`psi-session.service.spec.ts`) is made here over the real thing.
+   */
+  it('holds, on the laboratory, the very chain the Clinic presented to it, and refuses nothing', () => {
+    const hash = String(
+      laboratoryOutcomes().find((span) => span.attributes['peer.hostname'] === labA.hostname)?.attributes[
+        'exchange.hash'
+      ] ?? '',
+    );
+    const agreement = labA.admittedExchanges.live().find((entry) => entry.exchangeHash === hexDigest(hash));
+
+    expect(agreement?.passportChain).toEqual(clinic.handshake.presentedChain(hash, labA.hostname));
+    expect(agreement?.passportChain?.length).toBeGreaterThan(0);
+
+    // Nothing on the live leg was refused for its chain: the only `passport.verify` receipts Lab A
+    // wrote are the handshake's, and none of them says the chain was not the admitted one.
+    const reasons = labA.receipts.named(SPAN.passportVerify).map((span) => span.attributes['passport.reason']);
+    expect(reasons).not.toContain('passport.chain-not-admitted');
   });
 
   it('computes the intersection the corpus was generated to contain', () => {

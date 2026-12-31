@@ -8,7 +8,7 @@ import {
   PinnedChannel,
   type PinnedChannelOptions,
 } from '@cohort-agent/peer-attestation';
-import type { CohortCriteria, ExchangeProposal, HandshakeDecision } from '@cohort-agent/schemas';
+import type { CohortCriteria, ExchangeProposal, HandshakeDecision, SessionParameters } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -18,6 +18,7 @@ import { EgressService } from '../egress/egress.service.js';
 import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
 import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
@@ -70,6 +71,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
     @Inject(SessionProjection) private readonly projection: SessionProjection,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   /**
@@ -94,12 +96,17 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * receipts of it never reaching the signed bundle, which is the one failure a
    * reader of that bundle could not account for.
    *
+   * `run` is what an operator started: the id this node minted and the parameters
+   * the session was signed with (ADR-010 §5.1). Without it this is the bootstrap
+   * act — the signed brief, filed under `COHORT_SESSION_ID` — which is what a
+   * deployment whose console nobody touches still runs.
+   *
    * Overwriting the previous promise is safe because {@link acting} is what a
    * caller checks first: an act is in flight or it is not, and the settled one it
    * replaces has nothing left to wait for.
    */
-  startOpeningAct(): Promise<void> {
-    this.#opening = this.openingAct().then(
+  startOpeningAct(run?: SessionRun): Promise<void> {
+    this.#opening = this.openingAct(run).then(
       () => undefined,
       (cause: unknown) => {
         this.#logger.error(`the opening act did not complete: ${messageOf(cause)}`);
@@ -153,14 +160,30 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
    * first ADMITTED between two real nodes is what this issue is accepted on — a failure against
    * one peer must not stop the others, and each one's outcome is logged under its own name.
    */
-  async openingAct(): Promise<readonly OpeningOutcome[]> {
+  async openingAct(run?: SessionRun): Promise<readonly OpeningOutcome[]> {
     this.#acting = true;
     try {
       const outcomes: OpeningOutcome[] = [];
-      for (const organization of this.pharma.brief.peerOrganizations) {
+      // Whom this session asks: the operator's parameters where there are any, and
+      // the signed brief's own otherwise (ADR-010 §5.1). Both lists are of peers
+      // the pack names — the console refuses one that is not with a 422, and the
+      // brief's are checked against the pack as they are used.
+      const parameters = run?.parameters ?? this.pharma.parameters;
+      for (const organization of parameters.peerOrganizations) {
         if (this.#stopped) break;
+        /* An operator who stops a session stops the run (ADR-010 §5.1). Checked
+           per peer rather than once, because a stop lands while this loop is on
+           laboratory two: asking laboratory three afterwards would open a *new*
+           exchange under a session whose rail already has its one end, which is
+           what the stop closes. The tail of a step already running still files
+           where it was bound, and that is the rule's own limit rather than a hole
+           in it (CTO review of SUP-1403). */
+        if (this.recorders.stopped(run?.sessionId)) {
+          this.#logger.log(`${String(run?.sessionId)} was stopped by an operator; ${organization} is not asked`);
+          break;
+        }
         try {
-          outcomes.push(await this.open(organization));
+          outcomes.push(await this.open(organization, run));
         } catch (cause) {
           this.#logger.error(`the opening act for ${organization} failed: ${messageOf(cause)}`);
           outcomes.push({ organization, stage: 'error', detail: messageOf(cause) });
@@ -187,8 +210,8 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /** Wait for the pair to be serving, handshake, and on ADMITTED send the criteria. */
-  async open(peerOrganization: string): Promise<OpeningOutcome> {
-    const hostname = this.config.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
+  async open(peerOrganization: string, run?: SessionRun): Promise<OpeningOutcome> {
+    const hostname = this.config.trust.peers.find((peer) => peer.organization === peerOrganization)?.hostname;
     if (hostname === undefined) {
       return { organization: peerOrganization, stage: 'error', detail: 'not a peer in this organization’s pack' };
     }
@@ -208,14 +231,29 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       };
     }
 
-    const proposal = this.pharma.proposal();
+    const parameters = run?.parameters ?? this.pharma.parameters;
+    const proposal = this.pharma.proposal(parameters);
     const decision = await this.#handshakeWithin(
-      { peerOrganization, datasetId: this.pharma.brief.datasetId, proposal },
+      {
+        peerOrganization,
+        datasetId: this.pharma.brief.datasetId,
+        proposal,
+        /* The session this act is running, which reaches the responder in the
+           hello so it files its half of this exchange under the same id
+           (ADR-010 §5.1). Absent on the bootstrap act, whose id is
+           `COHORT_SESSION_ID` and is not an id this node minted. */
+        ...(run === undefined ? {} : { requesterSessionId: run.sessionId }),
+      },
       hostname,
       deadline,
     );
     if (decision.outcome !== 'ADMITTED') {
       this.#logger.log(`${peerOrganization}: ${decision.outcome} at ${decision.stage}`);
+      return { organization: peerOrganization, stage: 'handshake', decision };
+    }
+
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization: peerOrganization });
+    if (ownPolicyHash === undefined) {
       return { organization: peerOrganization, stage: 'handshake', decision };
     }
 
@@ -228,12 +266,19 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // like a fact and is not. The verdict is inside its cache window, so this costs no network.
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
     });
 
-    const criteria = this.pharma.criteriaFor(session.exchangeHash);
+    const criteria = this.pharma.criteriaFor(session.exchangeHash, parameters);
     const sent = await this.egress.sendToPeer({
       hostname,
+      // The crossing belongs to the session this act is running (ADR-010 §5.1).
+      receipts: this.recorders.forExchange(session.exchangeHash).receipts,
       request: {
         schema: 'CohortCriteria',
         envelope: dataEnvelope(`criteria-${session.exchangeHash}`, criteria),
@@ -353,12 +398,16 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
 
     const proposal = this.#laboratoryProposal(inbound, assessment);
     const requester = trustDomainOf(inbound.peerSpiffeId);
+    /* The session this arc is answering, which the laboratory legs below announce
+       and which an operator of **this** organization may have stopped. A stopped
+       session admits nothing new, so the pass stops with it (§5.1). */
+    const sessionId = this.recorders.forExchange(inbound.exchangeHash).sessionId;
 
     // One: ask every laboratory, and send none of them anything. Each outcome receipt is written by
     // the handshake itself, with this peer's hostname and this exchange's hash on it, which is what
     // the session reports it by.
     const admitted: { peer: PackPeer; decision: HandshakeDecision }[] = [];
-    for (const peer of this.config.peers) {
+    for (const peer of this.config.trust.peers) {
       if (this.#stopped) break;
       // The laboratories are the peers that are not the organization that asked. True of every
       // pack in this demonstration; a deployment whose peers are of more than two kinds wants the
@@ -374,9 +423,24 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       // first does not complete its run. A transient allowed to stand as one peer's answer would
       // cost either of those. The pass is bounded by one window per peer, which is what the opening
       // act spends on a pack of the same size.
+      if (this.recorders.stopped(sessionId)) {
+        this.#logger.log(`${sessionId} was stopped by an operator; ${peer.organization} is not asked`);
+        break;
+      }
       const deadline = Date.now() + this.config.driver.exchangeTimeoutMs;
       const decision = await this.#handshakeWithin(
-        { peerOrganization: peer.organization, datasetId: assessment.datasetId, proposal },
+        {
+          peerOrganization: peer.organization,
+          datasetId: assessment.datasetId,
+          proposal,
+          // The session this leg is part of: the one this node is **answering**,
+          // read off the exchange the sponsor opened (ADR-010 §5.1). A laboratory
+          // brought in mid-arc files its half under the requester's id, which is
+          // what puts every participant of one session in one bundle. The default
+          // resolves to `COHORT_SESSION_ID`, which `exchange()` leaves out of the
+          // hello — so a bootstrap arc announces nothing, as before.
+          requesterSessionId: sessionId,
+        },
         peer.hostname,
         deadline,
       );
@@ -388,8 +452,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     }
 
     // Two: the data leg, to the first of them that answers. The chain each handshake presented is
-    // still held — `presentedChain` keeps 64 and these are three — so the `LabRequest` carries the
-    // one its responder admitted.
+    // still held — `presentedChain` keeps 64 entries, one per exchange *and peer*, and a pass of
+    // this pack spends at most one per laboratory asked — and it is read back by peer as well as
+    // by exchange, so the `LabRequest` carries the chain its own responder admitted. The proposal
+    // is one document for all of them, so the hash is one value for all of them too: asked by hash
+    // alone, every laboratory of this pass was answered with the last one's chain (SUP-1399).
     //
     // No window of its own: nothing here is a handshake, so there is no refusal of the kind
     // `#handshakeWithin` asks again about. A `LabRequest` or a `PsiRound` that does not get through
@@ -469,20 +536,30 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const { assessment, decision, identifiers, proposal } = args;
     const { hostname, organization } = args.peer;
 
-    const chain = this.handshake.presentedChain(decision.exchangeHash);
+    const chain = this.handshake.presentedChain(decision.exchangeHash, hostname);
     if (chain === undefined) {
       // Unreachable for a handshake this node just completed; a `LabRequest` without the chain the
       // responder admitted is refused by the gateway, so it is not sent at all.
-      this.#logger.warn(`${organization}: the chain presented for this exchange is no longer held`);
+      this.#logger.warn(`${organization}: the chain presented to it for this exchange is no longer held`);
       return null;
     }
+    // The same entry the chain came out of, so this cannot be absent while the
+    // chain is present: it is here because the value is needed and TypeScript
+    // narrows one lookup at a time, not because it is a second condition.
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
+    if (ownPolicyHash === undefined) return null;
 
     const admitted = admittedSessionOf({
       decision,
       proposal,
       peerSpiffeId: await this.#spiffeIdOf(hostname),
       cohortHandle: cohortHandleFor(hexDigest(decision.exchangeHash)),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
       // The chain the laboratory admitted a moment ago, which is what its gateway compares the
       // `LabRequest`'s against.
       passportChain: chain,
@@ -505,6 +582,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     });
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(admitted.exchangeHash).receipts,
       request: {
         schema: 'LabRequest',
         envelope: dataEnvelope(`lab-${session.exchangeHash}`, request),
@@ -547,12 +625,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     assessment: CohortAssessment,
     cohort: { count: number; psiResultHash?: string; citing: readonly string[] },
   ): Promise<void> {
-    const organization = this.config.peers.find(
+    const organization = this.config.trust.peers.find(
       (peer) => peer.hostname === trustDomainOf(inbound.peerSpiffeId),
     )?.organization;
     const hostname = trustDomainOf(inbound.peerSpiffeId);
     if (organization === undefined) {
       this.#logger.warn(`no peer of this pack answers on ${hostname}; the result has nowhere to go`);
+      return;
+    }
+    /* And not into a session an operator ended here: the crossing would be an
+       `egress.message` after `session.stopped` (§5.1). The sponsor refuses the
+       handshake for it anyway — a responder will not open a stopped session — so
+       this is the same answer reached one round earlier and without a receipt. */
+    if (this.recorders.stopped(this.recorders.forExchange(inbound.exchangeHash).sessionId)) {
+      this.#logger.log(`the session of ${inbound.exchangeHash} was stopped by an operator; the result is not sent`);
       return;
     }
 
@@ -571,7 +657,15 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // end of the exchange — on `cohort-dev` a `pin.transport` here left the Clinic holding a result
     // it never delivered, and the only thing that moved it was restarting the sponsor (SUP-1285).
     const decision = await this.#handshakeWithin(
-      { peerOrganization: organization, datasetId: assessment.datasetId, proposal },
+      {
+        peerOrganization: organization,
+        datasetId: assessment.datasetId,
+        proposal,
+        // The result travels back inside the session it answers, so the sponsor
+        // files the crossing it receives under the id it asked under
+        // (ADR-010 §5.1). Read off the inbound exchange, like the laboratory leg.
+        requesterSessionId: this.recorders.forExchange(inbound.exchangeHash).sessionId,
+      },
       hostname,
       Date.now() + this.config.driver.exchangeTimeoutMs,
     );
@@ -579,13 +673,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       this.#logger.warn(`${organization} answered ${decision.outcome} to the result's own handshake`);
       return;
     }
+    const ownPolicyHash = this.#requesterPolicyHash(decision, { hostname, organization });
+    if (ownPolicyHash === undefined) return;
 
     const outbound = admittedSessionOf({
       decision,
       proposal,
       peerSpiffeId: inbound.peerSpiffeId,
       cohortHandle: inbound.cohortHandle ?? cohortHandleFor(inbound.exchangeHash),
-      policyHash: decision.policyHash ?? '',
+      // The hash this node's own engine evaluated **this exchange** under, not the
+      // one the peer's decision answered with and not the one in force now: an
+      // apply can land between the evaluation and here, and a session carrying the
+      // new hash for a decision taken under the old one would let the gateway pass
+      // a message the officer has since narrowed the boundary under (ADR-010 §4.2).
+      policyHash: ownPolicyHash,
     });
     const draft: DraftCohortResult = {
       messageType: 'CohortResult',
@@ -607,6 +708,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     };
     const sent = await this.egress.sendToPeer({
       hostname,
+      receipts: this.recorders.forExchange(outbound.exchangeHash).receipts,
       request: {
         schema: 'CohortResult',
         envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),
@@ -723,6 +825,41 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
+   * The meaning hash this node's own engine evaluated an exchange under
+   * (ADR-010 §4.2), or `undefined`.
+   *
+   * **No fallback**, and that is the decision. The key is `decision.exchangeHash`,
+   * which is a value the *responder* echoed back and which nothing compares with
+   * the digest this node computed; falling back to the hash in force would mean a
+   * peer that echoed any other well-formed digest got a session whose boundary can
+   * never have changed, and the egress rule this exists for could never refuse a
+   * thing. A miss is therefore a session this node will not build — the same
+   * direction `presentedChain` already fails in, which is keyed on the same entry.
+   *
+   * **The peer is part of the key** (SUP-1399): one pass puts the same exchange to
+   * every laboratory the pack names, so the hash alone identifies the exchange and
+   * not the leg. Asking with the hostname is what makes this the hash *this* leg
+   * was evaluated under, and it is the same lookup `presentedChain` makes a line
+   * or two above wherever both are used.
+   *
+   * Reachable in normal running only for an exchange this node did not put to this
+   * peer, and every session this driver builds is built in the lines after the
+   * handshake that produced it.
+   */
+  #requesterPolicyHash(
+    decision: HandshakeDecision,
+    peer: { readonly hostname: string; readonly organization: string },
+  ): string | undefined {
+    const own = this.handshake.requesterPolicyHash(decision.exchangeHash, peer.hostname);
+    if (own === undefined) {
+      this.#logger.warn(
+        `${peer.organization}: no boundary of this node's own is held for the exchange its answer names on ${peer.hostname}, so no session is opened on it`,
+      );
+    }
+    return own;
+  }
+
+  /**
    * The SPIFFE id in a peer's identity document, as this node's verifier observed it.
    *
    * Falls back to the trust domain alone when the verdict is not to hand — which is what the
@@ -759,6 +896,20 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
       await channel.close();
     }
   }
+}
+
+/**
+ * A session an operator started, as the act runs it (ADR-010 §5.1).
+ *
+ * The id this node minted and signed `sessions/<id>.json` for, and the parameters
+ * that document carries. Both travel together because both are load-bearing: the
+ * id is what every participant files its receipts under, and the parameters are
+ * what the act is actually run with — a run that took the id and the brief's
+ * parameters would be a session whose signed document describes something else.
+ */
+export interface SessionRun {
+  readonly sessionId: string;
+  readonly parameters: SessionParameters;
 }
 
 /** What one peer's opening act came to. */

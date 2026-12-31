@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { type PackPeer, TrustStore } from '@cohort-agent/peer-attestation';
+import { TrustStore } from '@cohort-agent/peer-attestation';
 import {
   type OrganizationPack,
   organizationPackSchema,
   type PackBoundary,
+  type PackIdentityProvider,
   type PackModel,
 } from '@cohort-agent/schemas';
 
@@ -22,17 +23,21 @@ import { attributeClassesOf } from '../agent/vocabulary.js';
  * Deployment spec is part of what that digest covers.
  */
 export interface NodeConfig {
-  /** Roots, peers and approved digests, from the pack the officer signed. */
+  /**
+   * Roots, peers and approved digests: the pack the officer signed, and then the
+   * applied trust generation in force (ADR-010 §4.4).
+   *
+   * The **one** source of all four. There was a second — a `peers` array copied
+   * out of the pack at start-up, for the readers that go from "talk to the
+   * Clinic" to a hostname rather than the other way about — and it became a lie
+   * the moment an officer could approve or revoke a peer at runtime: a screen or
+   * an outbound handshake reading the start-up copy would be reading a trust
+   * section this node stopped verifying against. `TrustStore.peers` is that list
+   * now, in the order the section in force lists it.
+   */
   readonly trust: TrustStore;
   /** The boundary half of the same signed trust section. */
   readonly boundary: PackBoundary;
-  /**
-   * The approved peers, by organization. `TrustStore` is keyed by hostname
-   * because that is what a verification starts from; an outbound handshake
-   * starts from "talk to the Clinic", so the node keeps the same signed list in
-   * the other direction rather than guessing a hostname from a name.
-   */
-  readonly peers: readonly PackPeer[];
   readonly organization: string;
   readonly officer: OrganizationPack['officer'];
   /**
@@ -54,6 +59,29 @@ export interface NodeConfig {
   /** Directory the session's receipt store is written under (ADR-006). */
   readonly receiptsDirectory: string;
   /**
+   * The `PersistentVolumeClaim` this node's applied state lives on
+   * (ADR-010 §3.1), or `null` where the chart mounts none.
+   *
+   * `null` and a `null` {@link NodeConfig.stateKey} are the same deployment: one
+   * that applies nothing. The directory comes from the environment because it is
+   * a mount point the chart renders and not a trust decision; **whether** there
+   * is applied state at all is the pack's `trust.identityProvider`, which is
+   * signed.
+   */
+  readonly stateDirectory: string | null;
+  /**
+   * The key the state volume is sealed under, from the pack's unsigned
+   * `credentials` sibling (ADR-010 §3.2).
+   *
+   * Unsigned for the reason the Router key is: the signed trust section is
+   * archived verbatim into the published session bundle, so a credential inside
+   * it is a credential nothing downstream may strip. The pack schema requires it
+   * exactly where `trust.identityProvider` is present, so this and
+   * `identityProvider` are `null` together or present together on a pack the node
+   * started with.
+   */
+  readonly stateKey: string | null;
+  /**
    * The Confidential Router, from the signed pack. `null` in a deployment with no
    * model dependency — the laboratories have none and must not be given one.
    *
@@ -72,6 +100,43 @@ export interface NodeConfig {
    * node started with.
    */
   readonly modelApiKey: string | null;
+  /**
+   * Where the rails configuration was mounted and where the sidecar answers, or
+   * `null` in a deployment that was given neither (ADR-010 §8).
+   *
+   * Both or nothing on purpose: a directory with no sidecar is a hash somebody
+   * can check and no rails anybody runs, and a sidecar with no directory is a
+   * server with nothing to serve. The node refuses to start when the pack signs a
+   * rails configuration and this is `null`, and runs without rails — saying so —
+   * when the pack signs none.
+   */
+  readonly guardrails: GuardrailsLocation | null;
+  /**
+   * The identity provider this organization authorizes console changes through,
+   * out of the signed pack, or `null`.
+   *
+   * In the pack and not in the environment for the reason every trust decision is
+   * (ADR-010 §1.3): who may authorize a change to this organization's boundary is
+   * of the same class as which cloud roots are pinned, and a deployment that
+   * could be pointed at another issuer by an environment variable would be a
+   * deployment whose officer signature decorates nothing. The listing gains no
+   * identity-provider parameter.
+   *
+   * `null` is the whole of ADR-009's product: no token is required on the console
+   * surface, the writes record proposals a human applies out of band, and the
+   * dashboard draws no door. That is what every deployment before stage 2 is.
+   */
+  readonly identityProvider: PackIdentityProvider | null;
+  /**
+   * The OIDC client secret, from the pack's unsigned `credentials` sibling.
+   *
+   * Read here so that a node refuses to start on a pack whose halves disagree,
+   * and used by nothing in this process: the **dashboard** is the confidential
+   * OIDC client and holds the secret, in its own container of this Pod, from the
+   * same mounted Secret. The node is the enforcement point and never the client,
+   * so it needs a public key set and nothing else.
+   */
+  readonly oidcClientSecret: string | null;
   /**
    * Where `records-mcp` answers, inside this Pod. `null` where the pack carries no
    * dataset pointer, which is every organization but the Clinic
@@ -133,6 +198,29 @@ export interface NodeConfig {
  * `autostart: false` is for the suites, which drive the act by hand so they can assert on its
  * outcome.
  */
+/** The two halves of the rails sidecar: what it reads, and where it answers. */
+export interface GuardrailsLocation {
+  /** The mounted rails configuration, hashed at start-up against the signed value. */
+  readonly directory: string;
+  /** The sidecar's loopback origin inside this Pod, e.g. `http://127.0.0.1:8083`. */
+  readonly url: string;
+  /**
+   * How long the node waits for the sidecar to say which library version it runs
+   * before refusing to start (ADR-010 §8a, closed by SUP-1384).
+   *
+   * There is a window to wait out rather than a fact to read once: the two
+   * containers start together, and the sidecar's own start-up was measured at 4 s
+   * on the CPU the listing gives it and 22 s at a tenth of it (Q22). The default
+   * is an order of magnitude above the measured figure because the cost of
+   * waiting is a few seconds of a Pod coming up and the cost of giving up early
+   * is a node that will not start.
+   *
+   * Absent in a configuration that was built in a test: the service's own default
+   * applies.
+   */
+  readonly startTimeoutMs?: number;
+}
+
 export interface DriverConfig {
   readonly autostart: boolean;
   readonly readinessIntervalMs: number;
@@ -182,6 +270,10 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     boundary: pack.trust.boundary,
     model: pack.trust.model ?? null,
     modelApiKey: pack.credentials?.modelApiKey ?? null,
+    guardrails: guardrailsLocationOf(env),
+    identityProvider: pack.trust.identityProvider ?? null,
+    oidcClientSecret: pack.credentials?.oidcClientSecret ?? null,
+    stateKey: pack.credentials?.stateKey ?? null,
     recordsMcpUrl: env.COHORT_RECORDS_MCP_URL ?? null,
     datasetDirectory: datasetDirectoryOf(env, pack.trust.boundary.datasetId ?? null),
     study: (pack.trust.study as Record<string, unknown> | undefined) ?? null,
@@ -197,7 +289,6 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
       ),
     },
     attributeClasses: await readAttributeClasses(required(env, 'COHORT_POLICY_DIR')),
-    peers: pack.trust.peers,
     organization: pack.organization,
     officer: pack.officer,
     packDocument: raw,
@@ -207,6 +298,7 @@ export async function loadNodeConfig(env: NodeJS.ProcessEnv = process.env): Prom
     port: integer(env.NODE_PORT, 8081, 'NODE_PORT'),
     sessionId: env.COHORT_SESSION_ID ?? `s-${pack.organization}`,
     receiptsDirectory: required(env, 'COHORT_RECEIPTS_DIR'),
+    stateDirectory: env.COHORT_STATE_DIR ?? null,
   };
 }
 
@@ -230,6 +322,41 @@ async function readAttributeClasses(policyDirectory: string): Promise<string[]> 
   }
   if (!Array.isArray(entities)) throw new NodeConfigError(`${path} must be a Cedar entity array`);
   return attributeClassesOf(entities);
+}
+
+/**
+ * The rails sidecar, from the two values the chart gives every Pod.
+ *
+ * The loopback check is here rather than only in the sidecar: the node is what
+ * hands the sidecar an address to call back on, and a relay URL pointing off
+ * localhost would be this Pod reaching the network from the one container that
+ * must never do so (architecture 1.1). A node refuses to start on it rather than
+ * discovering it on the first completion.
+ */
+function guardrailsLocationOf(env: NodeJS.ProcessEnv): GuardrailsLocation | null {
+  const directory = env.COHORT_GUARDRAILS_DIR;
+  const url = env.COHORT_GUARDRAILS_URL;
+  if (!directory && !url) return null;
+  if (!directory || !url) {
+    throw new NodeConfigError(
+      'COHORT_GUARDRAILS_DIR and COHORT_GUARDRAILS_URL come as a pair: a mounted rails configuration ' +
+        'with no sidecar runs no rails, and a sidecar with no configuration serves none',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new NodeConfigError(`COHORT_GUARDRAILS_URL is not a URL: ${url}`);
+  }
+  if (parsed.protocol !== 'http:' || (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')) {
+    throw new NodeConfigError(`COHORT_GUARDRAILS_URL must be http:// on 127.0.0.1, got ${url}`);
+  }
+  return {
+    directory,
+    url,
+    startTimeoutMs: integer(env.COHORT_GUARDRAILS_START_TIMEOUT_MS, 120_000, 'COHORT_GUARDRAILS_START_TIMEOUT_MS'),
+  };
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

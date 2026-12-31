@@ -76,11 +76,24 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     const last = rounds[rounds.length - 1] as Receipt;
     const verdict = text(last.attributes.outcome) ?? '<no outcome>';
     finals.push(verdict);
-    // Among the rounds that ended the same way, the one that says so in the fewest words: the same
-    // refusal is recorded once as the clause that refused it and once with the whole comparison
-    // behind it, and a frame has room for the clause.
+    // Among the rounds of the refusal the pair ended on, the one that says so in the fewest words:
+    // the same refusal is recorded once as the clause that refused it and once with the whole
+    // comparison behind it, and a frame has room for the clause.
+    //
+    // Brevity picks between two spellings of ONE refusal, which is why the candidates are the last
+    // round's own stage and not every round that came out the same way (SUP-1361). A session that
+    // asked repeatedly — SUP-1285's retry against a gateway that intermittently failed the evidence
+    // read — records a stage the pair did not end on, and `pin.transport` is shorter than
+    // `digest.not-approved` without being what the pair was decided by. The verdict is read off the
+    // last round, so the shortest reason across stages is a line that contradicts the verdict it
+    // accompanies: `BLOCKED — pin transport` beside a refusal taken at `attestation.digest`.
+    const stage = bareStage(text(last.attributes.stage));
     const briefest = rounds
-      .filter((round) => text(round.attributes.outcome) === verdict)
+      .filter(
+        (round) =>
+          text(round.attributes.outcome) === text(last.attributes.outcome) &&
+          bareStage(text(round.attributes.stage)) === stage,
+      )
       .reduce((shortest, round) =>
         widthOf(text(round.attributes.reason) ?? '') < widthOf(text(shortest.attributes.reason) ?? '')
           ? round
@@ -149,6 +162,21 @@ export function checkOutcomes(params: OutcomeCheckParams): void {
     );
   }
 }
+
+/**
+ * The stage a round refused at, in one spelling.
+ *
+ * A stage travels in either of two: bare, as the verifier wrote it on its own span (`digest`), or
+ * prefixed, as the node's outcome carries it (`attestation.digest`). They are the same stage — the
+ * pair of rounds the brevity rule chooses between — and the dashboard normalises them the same way
+ * for the same reason (`stepOfStage`, apps/dashboard/src/lib/board/compose.ts).
+ */
+function bareStage(stage: string | undefined): string {
+  const name = stage ?? '';
+  return name.startsWith(ATTESTATION) ? name.slice(ATTESTATION.length) : name;
+}
+
+const ATTESTATION = 'attestation.';
 
 /** The fold the per-organization lines name, and the one line that carries their count. */
 const PEERS_NOT_ASKED = 'peers-not-asked';

@@ -7,7 +7,7 @@ import { cameraTextOf, MARK, renderJson, renderText, type VerifyLine } from '../
 import type { VerifyReport } from '../verify/report.js';
 import { verifyBundle } from '../verify/verify.js';
 import { PASSPORT_RING, UNREADABLE_TIMESTAMP, writeBundle } from './fixtures/hostile.js';
-import { anchorOf, recordedBundles, repoRoot } from './fixtures/recordings.js';
+import { anchorOf, recordedBundles, recordings, repoRoot } from './fixtures/recordings.js';
 
 /**
  * `--json` carries the camera form beside the verbose one, and it is the form the CLI prints
@@ -118,6 +118,68 @@ function inventedOnTheFrame(report: VerifyReport, checks: readonly VerifyLine[])
   );
   return checks.filter((line) => !wordings.has(line.text)).map((line) => line.text);
 }
+
+/**
+ * The one line of the closing scene that carries the Laboratory C refusal (SUP-1361).
+ *
+ * The sweep above asks whether a recording's frame *fits*; this asks whether one line of it says
+ * the right thing, over the bundle that is the reason to ask. The 2026-12-30 session recorded
+ * twenty-two refusals of Laboratory C: twenty-one at `attestation.tls-pin` while the stand's
+ * gateway intermittently failed the evidence read, each retried by SUP-1285's rule, and one at
+ * `attestation.digest`, which is the decision the scene exists for. `pin.transport` is the shorter
+ * string, so a form that read the pair's reason off the briefest of its refusals named the
+ * environment hiccup beside a verdict taken over an unapproved version.
+ *
+ * Asserted over the committed bundle rather than over a fixture because this is the reproduction:
+ * the 2026-12-28 recording happens to carry no transport refusal against Laboratory C, and the
+ * shape is not one an honest session can be asked to produce. The rule itself is unit-tested in
+ * `outcome-lines.spec.ts`.
+ */
+describe('the recorded refusal of Laboratory C', () => {
+  const BUNDLE = join(recordings, '2026-12-30', 's-cohort');
+  /** The pair's line as the frame carries it, column padding and ADR-008's suffix included. */
+  const LINE = 'Clinic -> Laboratory C  BLOCKED — digest not approved, 0 bytes of payload';
+
+  let report: VerifyReport;
+  let camera: VerifyLine[];
+
+  beforeAll(async () => {
+    // Committed on `main` by SUP-1315 and permanent: a bundle the sweep skipped past would take
+    // this claim with it, so its absence is a failure rather than a skip.
+    expect(await recordedBundles()).toContain(BUNDLE);
+    report = await verifyBundle(BUNDLE, { anchor: await anchorOf(BUNDLE) });
+    camera = formsOf(report).camera;
+  }, 120_000);
+
+  it('names the digest refusal the session ended on, and nothing it retried', () => {
+    // The pair lines of step 10, not every line that names the laboratory: step 3 has one of its
+    // own about the evidence this bundle does not archive, and that one is not a verdict.
+    const pairs = camera.filter((line) => line.text.includes(' -> Laboratory C'));
+
+    expect(pairs.map((line) => line.text)).toEqual([LINE]);
+    // The twenty-one retries are receipts of this bundle and checked as such; what they are not is
+    // the sentence beside the verdict.
+    expect(camera.filter((line) => line.text.includes('pin transport'))).toEqual([]);
+  });
+
+  it('is what `verify --json` labels `camera`, and fits 24 x 100', () => {
+    // `--json`'s `camera` is what the dashboard's `/receipts/transcript` mounts: the screen cannot
+    // run the command (ADR-002, SUP-1260), so the corrected line has to reach it through the report.
+    expectTheFrame(camera, report, BUNDLE);
+    expect(camera.map((line) => line.text)).toContain(LINE);
+  });
+
+  it('keeps every round of that pair in the long form, with the comparison behind the clause', () => {
+    const verbose = renderText(report, { verbose: true }).split('\n');
+    const rounds = verbose.filter((line) => line.includes('-> cohort-rec-lab-c') && line.includes('BLOCKED at'));
+
+    // Twenty-two refusals, each recorded twice — the clause the verifier wrote on its own span and
+    // the clause the node relays with the whole comparison behind it.
+    expect(rounds.filter((line) => line.includes('pin.transport'))).toHaveLength(42);
+    expect(rounds.filter((line) => line.includes('digest.not-approved'))).toHaveLength(2);
+    expect(rounds.some((line) => line.includes('attestation.digest') && line.includes('api-pin-077ba74c'))).toBe(true);
+  });
+});
 
 describe('the camera form of a bundle built to break the reader', () => {
   const HOSTILE = { 'a ring of passports': PASSPORT_RING, 'an unreadable timestamp': UNREADABLE_TIMESTAMP };

@@ -31,7 +31,10 @@ import type { BundleSpan } from '@/server/bundle';
  * - **The rail folds, the receipts view does not.** The rail is a window onto the
  *   end of a session (`sessionEventsOf`); `receiptGroupsOf` is the whole list,
  *   one row per receipt, because the third column renders *one* receipt's
- *   attributes verbatim and a folded row has no single set of them.
+ *   attributes verbatim and a folded row has no single set of them. A run of
+ *   retried refusals is therefore **marked**, never collapsed: `retriedRefusalsOf`
+ *   says which refusal was asked again and what the asking ended in, and every
+ *   receipt keeps its row (SUP-1363).
  */
 
 /* --------------------------------------------------------- the receipts view */
@@ -50,10 +53,22 @@ export function actGroupOf(name: string): keyof typeof product.receipts.groups {
   if (name.startsWith('agent.')) return 'agent';
   if (name.startsWith('psi.')) return 'sealed';
   if (name === 'egress.message') return 'crossed';
+  if (APPLIED_PREFIXES.some((prefix) => name.startsWith(prefix))) return 'applied';
   return 'other';
 }
 
-const GROUP_ORDER = ['handshake', 'agent', 'sealed', 'crossed', 'other'] as const;
+/**
+ * The receipts a *person* is behind (SUP-1389, ADR-010 §3.8).
+ *
+ * Prefixes rather than the ten span names, for the same reason `agent.` is a
+ * prefix: a record this release does not know about joins the group it belongs to
+ * without a frontend change. `policy.loaded` is deliberately **not** here — it is
+ * a node saying which set it started with, not a person applying one — and stays
+ * where it has always been.
+ */
+const APPLIED_PREFIXES = ['boundary.', 'peers.', 'settings.', 'session.', 'key.', 'console.', 'state.', 'set.'];
+
+const GROUP_ORDER = ['handshake', 'agent', 'sealed', 'crossed', 'applied', 'other'] as const;
 
 /**
  * Every receipt of the session, grouped by the act it belongs to.
@@ -78,11 +93,12 @@ export function receiptGroupsOf(
   { self, peers, spans }: { self: string; peers: readonly PeerHandshake[]; spans: readonly BundleSpan[] },
 ): ReceiptGroup[] {
   const signed = new Map(spans.map((span) => [span.spanId, span]));
+  const retried = retriedRefusalsOf(receipts);
   const byGroup = new Map<string, ReceiptSpan[]>();
   for (const receipt of receipts) {
     const group = actGroupOf(receipt.name);
     const rows = byGroup.get(group) ?? [];
-    rows.push(receiptSpanOf(receipt, signed.get(receipt.spanId), self, peers));
+    rows.push(receiptSpanOf(receipt, signed.get(receipt.spanId), self, peers, retried.get(receipt.spanId)));
     byGroup.set(group, rows);
   }
   return GROUP_ORDER.filter((group) => byGroup.has(group)).map((group) => ({
@@ -91,22 +107,147 @@ export function receiptGroupsOf(
   }));
 }
 
+/**
+ * Which refusals were asked again, and what the asking ended in (SUP-1363).
+ *
+ * A session where a peer's evidence read fails and SUP-1285's retry asks again
+ * writes one `handshake.outcome` per attempt, so the list carries five, twelve,
+ * twenty-one identical `BLOCKED` rows above a peer the same screen reports
+ * ADMITTED. Every one of those receipts is true and none of them may be dropped
+ * — a rail that hid a refusal could hide any refusal — but a reader cannot tell
+ * the refusal that stood from the ones that were superseded.
+ *
+ * So the fact is recovered from the stream itself and nothing else: inside a
+ * **run of consecutive `handshake.outcome` receipts naming the same peer**,
+ * every refusal before the run's **final attempt** was asked again, and the
+ * run's last receipt is what it ended in. The run is what bounds the claim: the
+ * stream is ordered by receipt time and a later outcome for another peer closes
+ * the run, so this can never report the end of one conversation as the end of
+ * another.
+ *
+ * The final *attempt* and not the final *receipt*, because one attempt writes
+ * **two** of them: the peer verifier's own refusal, with the bare stage, and the
+ * node's outcome, with the prefixed one. Reading the last receipt as the last
+ * word marked the other half of a run-ending refusal as "asked again" about
+ * itself — on the recording that put `asked again · ended BLOCKED` on one of
+ * Laboratory C's two `version not approved` rows, which is a fact invented (CTO,
+ * 2026-12-30). So the final attempt is the suffix of the run that says what the
+ * last receipt says — same outcome, same stage once normalised — and nothing in
+ * it is marked, in whichever order the pair landed: the two are written in the
+ * same microsecond and the stream breaks the tie by span id, so neither spelling
+ * is reliably first.
+ *
+ * Every failure of this rule withholds a fact rather than inventing one. Two
+ * peers' handshakes interleaving makes runs shorter and marks fewer refusals; a
+ * run whose attempts all stopped at the same stage and ended there too is one
+ * long final attempt and marks none of them.
+ *
+ * A receipt naming no peer takes part in no run. The pack has no display name
+ * for that hostname (`SessionReceipt.peer`), so "the same peer" is a question
+ * this screen cannot answer about it.
+ */
+function retriedRefusalsOf(receipts: readonly SessionReceipt[]): Map<string, Outcome> {
+  const outcomes = receipts.filter(
+    (receipt): receipt is DecidedReceipt =>
+      receipt.name === 'handshake.outcome' && receipt.peer !== undefined && receipt.outcome !== undefined,
+  );
+  const retried = new Map<string, Outcome>();
+  for (let start = 0; start < outcomes.length; ) {
+    let end = start;
+    while (end + 1 < outcomes.length && outcomes[end + 1].peer === outcomes[start].peer) end += 1;
+    const last = outcomes[end];
+    /* Back to the first receipt of the final attempt: everything that says what
+       the last receipt says is that same attempt, written by both halves of the
+       handshake. */
+    let attempt = end;
+    while (attempt > start && saysTheSame(outcomes[attempt - 1], last)) attempt -= 1;
+    for (let index = start; index < attempt; index += 1) {
+      if (REFUSALS.has(outcomes[index].outcome)) retried.set(outcomes[index].spanId, last.outcome);
+    }
+    start = end + 1;
+  }
+  return retried;
+}
+
+/** A `handshake.outcome` receipt that names a peer and carries a decision. */
+type DecidedReceipt = SessionReceipt & { peer: string; outcome: Outcome };
+
+/**
+ * Whether two outcome receipts of one peer record the same thing.
+ *
+ * The stage decides it together with the outcome, and in its bare spelling: the
+ * two receipts of one attempt differ in exactly that prefix. A receipt carrying
+ * no stage at all — an older node — compares equal to another that carries none,
+ * which folds the two into one attempt and marks neither: the conservative
+ * answer, and the only one available without the fact.
+ */
+function saysTheSame(receipt: DecidedReceipt, other: DecidedReceipt): boolean {
+  return receipt.outcome === other.outcome && bareStageOf(receipt.stage) === bareStageOf(other.stage);
+}
+
+/**
+ * A stage in the one spelling both halves of a handshake agree on.
+ *
+ * `attestation.digest` off the node's outcome and `digest` off the peer
+ * verifier's refusal are the same stage, the way `stepOfStage` reads them as the
+ * same check on the Session Room.
+ */
+function bareStageOf(stage?: string): string {
+  if (stage === undefined) return '';
+  return stage.startsWith('attestation.') ? stage.slice('attestation.'.length) : stage;
+}
+
+/**
+ * The outcomes that are a refusal, which is what can be retried.
+ *
+ * `ERROR` is not among them: it is never rendered as a decision (ADR-001 item 5),
+ * and a row that reported it as a refusal that was later admitted would be this
+ * screen deciding that a handshake which could not finish had an outcome. A run
+ * that *ends* in one says only that its refusals were asked again — see
+ * `retriedNoteOf`.
+ */
+const REFUSALS = new Set<string>(['BLOCKED', 'DECLINED']);
+
+/**
+ * What the mark on a retried refusal says.
+ *
+ * The ending is named where it is a decision, and withheld where it is not: a
+ * run that ends in `ERROR` ends in a handshake that could not finish, and
+ * `ended ERROR` would be this screen rendering as a decision the one outcome
+ * that never is (ADR-001 item 5). That the refusal was asked again is still a
+ * fact the stream carries, and it is still the fact the row is unreadable
+ * without.
+ */
+function retriedNoteOf(ended: Outcome): string {
+  if (ended === 'ERROR') return product.receipts.retriedOnly;
+  return fill(product.receipts.retried, { outcome: ended });
+}
+
+/** One optional field, present only where there is a value for it. */
+function pick<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
+  return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
+}
+
 function receiptSpanOf(
   receipt: SessionReceipt,
   signed: BundleSpan | undefined,
   self: string,
   peers: readonly PeerHandshake[],
+  /** The outcome the run of asks ended in, where this refusal was asked again. */
+  retriedEndedAs: Outcome | undefined,
 ): ReceiptSpan {
   const peer = receipt.peer === undefined ? undefined : peers.find((candidate) => candidate.peer.name === receipt.peer);
   return {
     id: receipt.spanId,
     name: receipt.name,
     detail: detailOf(receipt, self),
+    ...pick('refusal', refusalStageOf(receipt)),
     duration: formatDuration(signed === undefined ? undefined : signed.endedAtMs - signed.startedAtMs),
     ...(signed === undefined ? {} : { attributes: signed.attributes.map(attributeOf) }),
     ...(receipt.name === 'handshake.outcome' && peer !== undefined
       ? { checks: checkStatesOf(peer.steps, peer.outcome) }
       : {}),
+    ...pick('retried', retriedEndedAs === undefined ? undefined : retriedNoteOf(retriedEndedAs)),
   };
 }
 
@@ -117,6 +258,10 @@ function receiptSpanOf(
  * direction it went, the peer it names, the outcome it recorded — and the display
  * name of the node that wrote it. No part of it is a sentence: every piece is a
  * value out of the receipt, and a receipt that names nobody says only `self`.
+ *
+ * Where a refusal stopped is **not** here, and that is the point of its own field:
+ * this is the slot that truncates, and a stage appended to it cost the row its
+ * `BLOCKED` at 1440 (SUP-1363).
  */
 function detailOf(receipt: SessionReceipt, self: string): string {
   const parts: string[] = [];
@@ -126,6 +271,31 @@ function detailOf(receipt: SessionReceipt, self: string): string {
   else parts.push(`${self} → ${receipt.peer}`);
   if (receipt.outcome !== undefined) parts.push(receipt.outcome);
   return parts.join(' · ');
+}
+
+/**
+ * Where a refusal stopped, in words, or nothing (SUP-1363).
+ *
+ * Nothing on an ADMITTED outcome: an admitted handshake stopped nowhere, and
+ * `boundary.admitted` beside the word ADMITTED is the one fact the row already
+ * carries. Nothing either on a receipt with no stage — an older node, or a span
+ * that is not an outcome — because the stage is the node's and this file does not
+ * supply a missing one.
+ *
+ * Both spellings resolve to the same phrase (`bareStageOf`): the verifier writes
+ * `digest` on its own refusal and the node writes `attestation.digest` on the
+ * outcome, and a screen that read one of them as unrecognised would report a
+ * digest refusal twice, once in words and once as a raw stage name.
+ */
+function refusalStageOf(receipt: SessionReceipt): string | undefined {
+  if (receipt.stage === undefined || receipt.outcome === undefined || receipt.outcome === 'ADMITTED') return undefined;
+  const bare = bareStageOf(receipt.stage);
+  /* `hasOwn` rather than a plain lookup, for the same reason `verifyChecksOf`
+     uses it: the stage comes off a document the node served, and `constructor`
+     or `toString` would otherwise read a member of `Object.prototype` as this
+     release's words for where a handshake stopped. */
+  if (!Object.hasOwn(product.receipts.stages, bare)) return receipt.stage;
+  return product.receipts.stages[bare] ?? receipt.stage;
 }
 
 /**
@@ -289,13 +459,20 @@ export function sessionSummariesOf(
     end: session.end,
     outcomes: session.outcomes,
     ...(verify !== undefined && verify.sessionId === session.id ? { verdict: verify.verdict } : {}),
-    startedAt: formatStart(session.startedAt),
+    startedAt: formatMoment(session.startedAt),
     duration: session.endedAt === undefined ? '—' : formatSpan(session.startedAt, session.endedAt),
   }));
 }
 
-/** `2026-12-28T20:39:04Z` → `28 Dec 2026, 20:39 UTC`. The node's clock, always. */
-function formatStart(at: string): string {
+/**
+ * `2026-12-28T20:39:04Z` → `28 Dec 2026, 20:39 UTC`. The node's clock, always.
+ *
+ * Exported because the operator console renders the same moment in the same
+ * words: the change history's `when` column and the line under the applied
+ * sentence are both a node timestamp, and two spellings of one instant on two
+ * screens of one console is the kind of difference a reader reads as two facts.
+ */
+export function formatMoment(at: string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return at;
   const month = MONTHS[date.getUTCMonth()] ?? '';

@@ -1,4 +1,4 @@
-import type { webcrypto } from 'node:crypto';
+import { randomBytes, type webcrypto } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import {
   SessionStore,
 } from '@cohort-agent/gate';
 import {
+  guardrailsConfigHash,
   type JsonValue,
   jcs,
   type PinnedChannelOptions,
@@ -28,6 +29,7 @@ import {
   type ExchangeRequest,
   type OrganizationPack,
   organizationPackSchema,
+  type PackIdentityProvider,
   type PackModel,
   type PassportChain,
 } from '@cohort-agent/schemas';
@@ -37,12 +39,15 @@ import { Test } from '@nestjs/testing';
 import { CompactSign, importJWK } from 'jose';
 import { ClinicAgentService } from '../agent/clinic-agent.service.js';
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
+import { readGuardrailsConfig } from '../agent/model/guardrails.service.js';
 import { MODEL, type ModelPort } from '../agent/model/model.port.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
 import { SessionStateService } from '../agent/session-state.service.js';
 import { attributeClassesOf } from '../agent/vocabulary.js';
 import { AppModule } from '../app.module.js';
-import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { BoundaryService } from '../boundary/boundary.service.js';
+import { JSON_BODY_LIMIT } from '../config/body-limit.js';
+import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { EgressService } from '../egress/egress.service.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { OutboundHandshakeService } from '../handshake/outbound-handshake.service.js';
@@ -63,6 +68,9 @@ import { SigningRecordingReceipts } from './signing-recording-receipts.js';
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 export const CLOUD_BUILD = 'api-6d36444';
+
+/** The two reads the gate makes of its own node, which no caller causes. */
+const GATE_HOUSEKEEPING = ['/internal/identity', '/internal/trust/applied'];
 
 /** The proposal the storyboard's Clinic puts to a laboratory (architecture 4.3). */
 export const CLINIC_PROPOSAL: ExchangeProposal = {
@@ -94,12 +102,28 @@ export interface Peer {
   readonly sessions: SessionStore;
   readonly passports: PassportService;
   readonly passportStore: PassportStore;
+  /**
+   * The generation in force, and the engine that holds it.
+   *
+   * Exposed because a suite that opens the window ADR-010 §2.2 leaves between a
+   * decision and what states it has to hook the evaluation itself, and the engine
+   * is the only object that is the set a decision was taken under (SUP-1408).
+   */
+  readonly boundary: BoundaryService;
   /** This workload's SVID — what a passport addressed to it carries as `aud`. */
   readonly svid: string;
   /** Every request that reached this node's localhost surface, path included. */
   readonly nodeRequests: string[];
   /** Where this node's receipt store and session bundle are written (ADR-006 7.1). */
   readonly receiptsDirectory: string;
+  /**
+   * The bootstrap session id of this node — `COHORT_SESSION_ID`.
+   *
+   * Exposed because since ADR-010 §5.1 it is one store among several: a suite that
+   * asserts "this span is in the session's store and not in the deployment's own"
+   * needs to name both.
+   */
+  readonly sessionId: string;
   /** This node's part of the session bundle: what `verify` is run over (SUP-1250). */
   readonly bundle: SessionBundleService;
   /**
@@ -139,6 +163,16 @@ export interface CohortOptions {
   /** Organization to the Confidential Router its pack declares. */
   readonly modelEndpoints?: Readonly<Record<string, { trust: PackModelEndpoint; model: PackModel; apiKey: string }>>;
   /**
+   * Organization to the rails sidecar its Pod runs (ADR-010 §8).
+   *
+   * The harness hashes the directory and writes the result into the pack's
+   * `trust.model.guardrails`, so a suite cannot get the signed hash and the
+   * mounted configuration out of step — which is the one failure the node's
+   * start-up check exists to catch, and therefore the one a suite must be able to
+   * produce on purpose and never by accident.
+   */
+  readonly guardrails?: Readonly<Record<string, { directory: string; url: string; version: string }>>;
+  /**
    * Organization to policy-set directory, where a suite needs a boundary the repository does not
    * commit (`policySetWithout`). The committed set of `policies/<org>` otherwise.
    */
@@ -169,6 +203,32 @@ export interface CohortOptions {
    * option so the suites that assert on a single node keep their own ids.
    */
   readonly sessionId?: string;
+  /**
+   * Organization to the identity provider its signed pack names (ADR-010 §1.3).
+   *
+   * Absent for every organization by default, which is the deployment every suite
+   * but the console's own is about: a node whose pack names no provider enforces
+   * nothing on its loopback console and behaves exactly as it did before stage 2.
+   * A suite that wants the door stands up `startIdentityProvider` and names it
+   * here, and the provider then travels inside the officer's signature like any
+   * other trust decision.
+   */
+  readonly identityProviders?: Readonly<Record<string, PackIdentityProvider>>;
+  /** Organization to the OIDC client secret in its pack's unsigned `credentials`. */
+  readonly oidcClientSecrets?: Readonly<Record<string, string>>;
+  /**
+   * Organization to the state directory its applied generations are sealed into
+   * (ADR-010 §3.1).
+   *
+   * A directory per organization is created for every organization that names an
+   * identity provider, because the two go together on a real pack — the schema
+   * requires `credentials.stateKey` exactly where `trust.identityProvider` is
+   * present. Naming one here is for the suites that need the **same** directory
+   * across two `Cohort.start` calls, which is how a restart is exercised.
+   */
+  readonly stateDirectories?: Readonly<Record<string, string>>;
+  /** Organization to its `credentials.stateKey`. Generated per run otherwise. */
+  readonly stateKeys?: Readonly<Record<string, string>>;
 }
 
 /** The `trust.modelEndpoint` half of a pack: what a verification needs. */
@@ -180,6 +240,16 @@ export interface PackModelEndpoint {
   readonly rootPem: string;
   /** Lower-case hex, as the pack approves a digest. */
   readonly evidenceDigest: string;
+  /**
+   * Where this endpoint actually listens, for a suite that makes a real call.
+   *
+   * Absent in the suites that declare an endpoint only so that step 9 of `verify`
+   * has a host to check against a pack — they override the model port and nothing
+   * connects. A suite that drives the real `RouterModelClient` gives the
+   * `FakePeer`'s port and TLS root here, and the pinned channel then reaches it the
+   * way it reaches a peer (`guardrails.e2e.spec.ts`).
+   */
+  readonly channel?: { readonly port: number; readonly tlsRootPem: string };
 }
 
 /**
@@ -217,7 +287,18 @@ export class Cohort {
       );
     }
 
+    // The model endpoints a suite stood up itself, reachable on the same terms as a
+    // peer: a pinned channel is a pinned channel whatever is behind it.
+    const endpointChannels = new Map<string, { port: number; tlsRootPem: string }>();
+    for (const declared of Object.values(options.modelEndpoints ?? {})) {
+      if (declared.trust.channel !== undefined) endpointChannels.set(declared.trust.hostname, declared.trust.channel);
+    }
+
     const channelOptions: ChannelOptionsFactory = (hostname) => {
+      const endpoint = endpointChannels.get(hostname);
+      if (endpoint !== undefined) {
+        return { port: endpoint.port, tlsCa: [endpoint.tlsRootPem], connectAddress: '127.0.0.1' };
+      }
       const fake = [...fakes.values()].find((peer) => peer.hostname === hostname);
       if (fake === undefined) return {};
       return {
@@ -232,12 +313,42 @@ export class Cohort {
       const fake = fakes.get(organization);
       if (pack === undefined || fake === undefined) throw new Error(`${organization} did not start`);
 
-      const endpoint = options.modelEndpoints?.[organization];
-      const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint);
+      const guardrails = options.guardrails?.[organization] ?? null;
+      const declared = options.modelEndpoints?.[organization];
+      const endpoint =
+        declared === undefined || guardrails === null
+          ? declared
+          : {
+              ...declared,
+              model: {
+                ...declared.model,
+                guardrails: {
+                  version: guardrails.version,
+                  configHash: (await guardrailsConfigHash(readGuardrailsConfig(guardrails.directory))).hash,
+                },
+              },
+            };
+      const identityProvider = options.identityProviders?.[organization] ?? null;
+      const oidcClientSecret = options.oidcClientSecrets?.[organization] ?? null;
+      const stateKeyOf =
+        identityProvider === null ? null : (options.stateKeys?.[organization] ?? randomBytes(32).toString('base64'));
+      const { store: trust, document: packDocument } = await loadRunTrust(pack, fakes, endpoint, {
+        identityProvider,
+        oidcClientSecret,
+        stateKey: stateKeyOf,
+      });
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
       const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
+      // A state volume exactly where a real pack would have one: with a provider
+      // and therefore with a state key. A node without a provider gets neither,
+      // which is the deployment every suite but the console's own is about.
+      const stateDirectory =
+        identityProvider === null
+          ? null
+          : (options.stateDirectories?.[organization] ?? mkdtempSync(join(tmpdir(), `cohort-state-${organization}-`)));
+      const stateKey = stateKeyOf;
       const node = await startNode({
         organization,
         pack,
@@ -246,6 +357,8 @@ export class Cohort {
         channelOptions,
         nodeRequests,
         receiptsDirectory,
+        stateDirectory,
+        stateKey,
         recordsMcpUrl: records === null ? null : `${originOf(records)}/mcp`,
         // The same pointer both containers get on a deployment: `records-mcp` serves it when it
         // holds notes and stays inert when it holds identifiers, and `node` reads the identifier
@@ -257,6 +370,15 @@ export class Cohort {
         sessionId: options.sessionId ?? `s-${organization}`,
         model: endpoint?.model ?? null,
         modelApiKey: endpoint?.apiKey ?? null,
+        guardrails:
+          guardrails === null
+            ? null
+            : // Seconds rather than the Pod's two minutes: a stand-in sidecar is
+              // listening before the node starts, so a suite that waits at all is a
+              // suite whose stand-in does not answer, and it should say so quickly.
+              { directory: guardrails.directory, url: guardrails.url, startTimeoutMs: 15_000 },
+        identityProvider,
+        oidcClientSecret,
         autostartDriver: options.autostartDriver === true,
         ...(options.models?.[organization] === undefined ? {} : { modelPort: options.models[organization] }),
       });
@@ -284,9 +406,11 @@ export class Cohort {
         sessions: gate.get(SessionStore),
         passports: node.get(PassportService),
         passportStore: node.get(PassportStore),
+        boundary: node.get(BoundaryService),
         svid: node.get(NodeIdentityService).svid,
         nodeRequests,
         receiptsDirectory,
+        sessionId: options.sessionId ?? `s-${organization}`,
         bundle: node.get(SessionBundleService),
         packDocument,
         records,
@@ -343,11 +467,17 @@ export async function rootPassportFor(args: {
     },
   });
   if ('error' in plan) throw new Error(plan.error);
+  // No evaluation precedes this one — the helper builds the request by hand — so the
+  // boundary the passport states is the one in force as it is issued, which is the
+  // only true answer available here. The production path states its evaluation's
+  // instead (SUP-1402).
+  const boundary = args.from.node.get(BoundaryService);
   const presented = await args.from.passports.present({
     plan,
     audience: args.to.svid,
     exchangeHash: await exchangeHash(args.request),
     purpose: context.purpose,
+    policy: { hash: boundary.policyHash, signer: boundary.signerKid },
   });
   return presented.chain;
 }
@@ -384,6 +514,15 @@ async function loadRunTrust(
   pack: OrganizationPack,
   fakes: Map<string, FakePeer>,
   endpoint?: { trust: PackModelEndpoint; model: PackModel; apiKey: string },
+  identity: {
+    identityProvider: PackIdentityProvider | null;
+    oidcClientSecret: string | null;
+    stateKey: string | null;
+  } = {
+    identityProvider: null,
+    oidcClientSecret: null,
+    stateKey: null,
+  },
 ): Promise<{ store: TrustStore; document: unknown }> {
   const officer = JSON.parse(
     readFileSync(join(repoRoot, 'policies', pack.organization, 'officer-key.demo.json'), 'utf8'),
@@ -435,6 +574,10 @@ async function loadRunTrust(
   const trust = {
     ...signed.trust,
     boundary: pack.trust.boundary,
+    // Inside the officer's signature, where ADR-010 §1.3 puts it: a suite that
+    // pointed a node at an issuer outside the signed section would be exercising
+    // a shape no deployment can have.
+    ...(identity.identityProvider === null ? {} : { identityProvider: identity.identityProvider }),
     ...(endpoint === undefined
       ? {}
       : {
@@ -455,7 +598,15 @@ async function loadRunTrust(
     ...signed,
     trust,
     trustSignature,
-    ...(endpoint === undefined ? {} : { credentials: { modelApiKey: endpoint.apiKey } }),
+    ...(endpoint === undefined && identity.oidcClientSecret === null && identity.stateKey === null
+      ? {}
+      : {
+          credentials: {
+            ...(endpoint === undefined ? {} : { modelApiKey: endpoint.apiKey }),
+            ...(identity.oidcClientSecret === null ? {} : { oidcClientSecret: identity.oidcClientSecret }),
+            ...(identity.stateKey === null ? {} : { stateKey: identity.stateKey }),
+          },
+        }),
   };
   return {
     store: await TrustStore.load(document, { expectedOfficerKid: String(officer.kid) }),
@@ -483,12 +634,17 @@ async function startNode(args: {
   channelOptions: ChannelOptionsFactory;
   nodeRequests: string[];
   receiptsDirectory: string;
+  stateDirectory: string | null;
+  stateKey: string | null;
   recordsMcpUrl: string | null;
   datasetDirectory: string | null;
   studyBriefFile: string | null;
   policyDirectory: string;
   model: PackModel | null;
   modelApiKey: string | null;
+  guardrails: GuardrailsLocation | null;
+  identityProvider: PackIdentityProvider | null;
+  oidcClientSecret: string | null;
   autostartDriver: boolean;
   signedReceipts: boolean;
   sessionId: string;
@@ -500,15 +656,19 @@ async function startNode(args: {
     organization: args.organization,
     officer: args.pack.officer,
     packDocument: args.packDocument,
-    peers: args.pack.trust.peers,
     hostname: hostnameOf(args.organization),
     instance: 'i-01',
     policyDirectory: args.policyDirectory,
     port: 0,
     sessionId: args.sessionId,
     receiptsDirectory: args.receiptsDirectory,
+    stateDirectory: args.stateDirectory,
+    stateKey: args.stateKey,
     model: args.model,
     modelApiKey: args.modelApiKey,
+    guardrails: args.guardrails,
+    identityProvider: args.identityProvider,
+    oidcClientSecret: args.oidcClientSecret,
     recordsMcpUrl: args.recordsMcpUrl,
     datasetDirectory: args.datasetDirectory,
     study: null,
@@ -543,14 +703,26 @@ async function startNode(args: {
   if (args.modelPort !== undefined) builder = builder.overrideProvider(MODEL).useValue(args.modelPort);
   const moduleRef = await builder.compile();
 
-  const app = moduleRef.createNestApplication();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
   // Counting what reached the node is the only way to assert that a BLOCKED peer
   // caused nothing to answer: the gate refuses before it forwards, so the proof
   // is that nothing arrived here at all.
+  //
+  // The gate's own housekeeping is left out, because it is not the gate
+  // forwarding anything: `GET /internal/identity` is how it obtains the document
+  // it publishes, and `GET /internal/trust/applied` is how it keeps its trust
+  // level with the generation its node applied (ADR-010 §4.4). Both happen
+  // whether or not a caller was admitted, so counting them would make "nothing
+  // reached the node" false for every refusal in every suite.
   app.use((request: { url?: string }, _response: unknown, next: () => void) => {
-    args.nodeRequests.push(request.url ?? '');
+    const url = request.url ?? '';
+    if (!GATE_HOUSEKEEPING.includes(url)) args.nodeRequests.push(url);
     next();
   });
+  // The same limit `main.ts` gives the deployment, so a suite cannot pass on a
+  // body a real node would answer 413 to — which is exactly what an import
+  // archive is (ADR-010 §3.7).
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   await app.init();
   await app.listen(0, '127.0.0.1');
   return app;
@@ -560,7 +732,15 @@ async function startNode(args: {
 async function startRecords(datasetDirectory: string): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [RecordsMcpModule] })
     .overrideProvider(RECORDS_CONFIG)
-    .useValue({ datasetDirectory, host: '127.0.0.1', port: 0 } satisfies RecordsConfig)
+    // The corpus root is the dataset's own parent, which is what a deployment is
+    // given: the suites point at `data/synthetic/<dataset>` inside the very corpus
+    // the image carries, so `list_datasets` lists what a deployment would list.
+    .useValue({
+      datasetDirectory,
+      dataRoot: dirname(datasetDirectory),
+      host: '127.0.0.1',
+      port: 0,
+    } satisfies RecordsConfig)
     .compile();
 
   const app = moduleRef.createNestApplication<NestExpressApplication>();

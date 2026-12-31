@@ -1,11 +1,20 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import type { Dataset } from '../records/corpus.js';
+import { type Dataset, listDatasets } from '../records/corpus.js';
 import { DEFAULT_LIMIT, listCohortCandidates, MAX_LIMIT, readNote, searchNotes } from '../records/search.js';
 
-/** The tool names architecture 5.3 names, in the order it names them. */
-export const TOOL_NAMES = ['search_notes', 'read_note', 'list_cohort_candidates'] as const;
+/**
+ * The tool names architecture 5.3 names, in the order it names them, and the one
+ * ADR-010 §5.3 adds.
+ *
+ * `list_datasets` is last because it is the newest and because the order is a
+ * published fact: the standards table reads the tool list off a live
+ * `initialize` and a reordering would move what a reader sees under `mcp`
+ * (ADR-010 §9). It is spelled in this server's own snake_case — the ADR writes it
+ * `records.listDatasets`, which is the call and not the tool name.
+ */
+export const TOOL_NAMES = ['search_notes', 'read_note', 'list_cohort_candidates', 'list_datasets'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export const SERVER_NAME = 'cohort-agent-records';
@@ -23,7 +32,11 @@ export const SERVER_NAME = 'cohort-agent-records';
  * tool list differing between nodes — which would make one deployment's digest
  * mean something different from another's.
  */
-export function createRecordsServer(dataset: Dataset | null, version = '0.0.0'): McpServer {
+export function createRecordsServer(
+  dataset: Dataset | null,
+  version = '0.0.0',
+  corpusRoot: string | null = null,
+): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version },
     {
@@ -100,7 +113,58 @@ export function createRecordsServer(dataset: Dataset | null, version = '0.0.0'):
       answer(dataset, (loaded) => listCohortCandidates(loaded, terms, limit ?? DEFAULT_LIMIT)),
   );
 
+  server.registerTool(
+    'list_datasets',
+    {
+      title: 'List the datasets in this image',
+      description:
+        'Every dataset of notes this image carries, by reference, with how many notes it holds and which corpus version generated them. Which one this deployment serves is its pack’s choice and is reported as `bound`. Listing is not reading: no note is returned, and a dataset listed here is still only readable through the other three tools once it is bound.',
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    async () => {
+      // Not routed through `answer`: a deployment with no dataset bound still has
+      // a corpus to list, and that is the whole point of this tool — the console
+      // asks it in order to bind one. An inert server answering "no dataset" here
+      // would make the screen that binds a dataset unusable on exactly the
+      // deployment that has none.
+      if (corpusRoot === null) {
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify({ bound: boundId(dataset), datasets: [] }) }],
+        };
+      }
+      const listed = listDatasets(corpusRoot);
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify({
+              bound: boundId(dataset),
+              datasets: listed.datasets.map((descriptor) => ({
+                datasetId: descriptor.datasetId,
+                organization: descriptor.organization,
+                synthetic: descriptor.synthetic,
+                noteCount: descriptor.noteCount,
+                corpusVersion: descriptor.corpusVersion,
+              })),
+              // Named rather than dropped: a descriptor this server could not read
+              // is a fact about the image, and a console that showed a short list
+              // with no reason would leave an operator looking for a dataset that
+              // is there.
+              ...(listed.skipped.length === 0 ? {} : { skipped: listed.skipped }),
+            }),
+          },
+        ],
+      };
+    },
+  );
+
   return server;
+}
+
+/** The dataset this deployment serves notes from, or `null` where it serves none. */
+function boundId(dataset: Dataset | null): string | null {
+  return dataset === null ? null : dataset.descriptor.datasetId;
 }
 
 /** Every tool answers the same way: JSON in one text part, or a refusal. */

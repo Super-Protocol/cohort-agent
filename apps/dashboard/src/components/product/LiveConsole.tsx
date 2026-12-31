@@ -4,6 +4,7 @@ import { OrganizationConsole } from '@/components/console/OrganizationConsole';
 import { product } from '@/copy/product';
 import { boundarySlotsOf, peerRowsOf, peerRowsOfBoard, sessionSummariesOf } from '@/lib/product/compose';
 import { ProductUnavailable } from './ProductUnavailable';
+import { useHashTarget } from './useHashTarget';
 import { useProduct } from './useProduct';
 
 /**
@@ -21,6 +22,10 @@ import { useProduct } from './useProduct';
  */
 export function LiveConsole({ view = 'boundary', source }: { view?: 'boundary' | 'sessions'; source?: string }) {
   const read = useProduct(source);
+  /* `/console#peers` is where the Overview's `IETF RATS` row goes, and this
+     screen is drawn from a subscription: the peer table does not exist at load,
+     so nothing scrolls to it unless something scrolls once the state arrives. */
+  useHashTarget(read !== null && !('unavailable' in read));
 
   if (read === null) return <ProductUnavailable reason="loading" />;
   if ('unavailable' in read) return <ProductUnavailable reason={read.unavailable} />;

@@ -6,7 +6,7 @@ import { HandshakeService } from './handshake/handshake.service.js';
 import { HealthController } from './health.controller.js';
 import { IdentityController } from './identity/identity.controller.js';
 import { IdentityDocumentService } from './identity/identity-document.service.js';
-import { NodeClient } from './node/node-client.service.js';
+import { LedgerBundleController } from './receipts/ledger.controller.js';
 import { ReceiptBundleController } from './receipts/receipt-bundle.controller.js';
 import { PublicStatusController } from './session/public-status.controller.js';
 import { TrustModule } from './trust/trust.module.js';
@@ -25,7 +25,11 @@ import { TrustModule } from './trust/trust.module.js';
     A2aController,
     PublicStatusController,
     ReceiptBundleController,
+    LedgerBundleController,
   ],
-  providers: [IdentityDocumentService, HandshakeService, NodeClient],
+  /* `NodeClient` is not here: `TrustModule` provides it, because the reader that
+     keeps this gate's trust level with its node's needs the very same client, and
+     two instances would be two answers about which node this gate asks. */
+  providers: [IdentityDocumentService, HandshakeService],
 })
 export class AppModule {}

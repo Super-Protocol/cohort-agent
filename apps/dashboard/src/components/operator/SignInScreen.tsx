@@ -1,0 +1,186 @@
+import { ElsewhereNote } from '@/components/primitives/ElsewhereNote';
+import { operator } from '@/copy/operator';
+import { product } from '@/copy/product';
+import { cn } from '@/lib/cn';
+import { fill } from '@/lib/product/compose';
+import { Action, ActionLink, type ActionProps } from './Action';
+
+/**
+ * The one screen in front of the door.
+ *
+ * Three things are on it and nothing else: what this console is for, the way in,
+ * and what a person can still do without going in. The third is not a courtesy —
+ * the proofs, the receipts and `verify` are public *by design*, and a login page
+ * that implied they were not would be the first screen of the product saying the
+ * opposite of what the product is for.
+ *
+ * ## Why the failures are screens and not a red line
+ *
+ * Four of them, and a person can act on each: an account with no role needs an
+ * officer in the identity provider, an unreachable provider needs nobody at all
+ * (it is the node's own connection), a rejected token is the deployment's issuer
+ * settings disagreeing with the provider's, and a deployment with no provider at
+ * all is not broken — it is the pack flow, which ADR-010 §7.4 keeps. One
+ * "sign-in failed" would have sent all four to the same person, who would have
+ * been the wrong one three times.
+ *
+ * `noProvider` is the one that is not an error, and it reads like it: no retry,
+ * and the way on is the read-only console this deployment correctly has.
+ */
+export type SignInState = 'idle' | 'signing' | 'signedOut' | 'noRole' | 'unreachable' | 'rejected' | 'noProvider';
+
+export function SignInScreen({
+  organizationName,
+  provider,
+  state = 'idle',
+  signInHref,
+  verifyHref,
+  consoleHref,
+  className,
+}: {
+  organizationName: string;
+  /** The provider's display name, as the signed pack names it. */
+  provider: string;
+  state?: SignInState;
+  /**
+   * Where the way in is — `/auth/login`, which redirects to the provider.
+   *
+   * A link and not a handler, because the authorization request is built on the
+   * server: the `state`, the `nonce` and the PKCE verifier are kept there, and a
+   * browser that composed the URL itself would be a browser holding half of the
+   * exchange (ADR-010 §1.1). Absent in the stories, where the screen is a screen
+   * and not a door, and absent on a deployment with no provider, where there is
+   * nothing to link to.
+   */
+  signInHref?: string;
+  /** Where the public verify page is. Absent on a deployment that does not serve it. */
+  verifyHref?: string;
+  /** Where the read-only console is, for a deployment with no provider. */
+  consoleHref?: string;
+  className?: string;
+}) {
+  const error =
+    state === 'idle' || state === 'signing' || state === 'signedOut' ? undefined : operator.signIn.errors[state];
+  const signedOut = state === 'signedOut';
+
+  return (
+    <div className={cn('flex h-full min-h-0 flex-col items-center justify-center bg-background p-8', className)}>
+      <div className="flex w-full max-w-[34rem] flex-col gap-6">
+        <div>
+          <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.signIn.eyebrow}</p>
+          <h1 className="mt-2 text-[2rem] leading-tight font-semibold tracking-tight">
+            {fill(operator.signIn.title, { organization: organizationName })}
+          </h1>
+          <p className="mt-3 text-base leading-relaxed text-muted-foreground">{operator.signIn.lede}</p>
+        </div>
+
+        <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={operator.signIn.eyebrow}>
+          {error === undefined ? (
+            <>
+              {signedOut ? (
+                <>
+                  <h2 className="text-base font-semibold">{operator.signIn.signedOutTitle}</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    {fill(operator.signIn.signedOutNote, { provider })}
+                  </p>
+                  <SignIn href={signInHref} tone="signing" size="lg" className="mt-4 w-full">
+                    {operator.signIn.signedOutAction}
+                  </SignIn>
+                </>
+              ) : (
+                <>
+                  <SignIn
+                    href={state === 'signing' ? undefined : signInHref}
+                    tone="signing"
+                    size="lg"
+                    className="w-full"
+                    disabled={state === 'signing'}
+                    aria-busy={state === 'signing' || undefined}
+                  >
+                    {state === 'signing'
+                      ? fill(operator.signIn.signing, { provider })
+                      : fill(operator.signIn.action, { provider })}
+                  </SignIn>
+                  <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                    {state === 'signing'
+                      ? fill(operator.signIn.signingNote, { provider })
+                      : fill(operator.signIn.actionNote, { provider })}
+                  </p>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <h2 className="text-base font-semibold">{fill(error.title, { provider })}</h2>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{fill(error.note, { provider })}</p>
+              {/* A deployment with no provider has nowhere to retry to: the way
+                  on is the console it correctly serves, which is a link. */}
+              {state === 'noProvider' ? (
+                consoleHref === undefined ? null : (
+                  <ActionLink href={consoleHref} className="mt-4">
+                    {error.action}
+                  </ActionLink>
+                )
+              ) : (
+                /* Every one of the three is "try this again", and trying it again
+                   is the same door: a provider that was unreachable may be up, and
+                   a token the node rejected is re-issued by signing in once more. */
+                <SignIn href={signInHref} tone="quiet" className="mt-4">
+                  {error.action}
+                </SignIn>
+              )}
+            </>
+          )}
+        </section>
+
+        <ElsewhereNote title={operator.signIn.publicTitle} note={operator.signIn.publicNote} />
+        {verifyHref === undefined ? null : (
+          <ActionLink href={verifyHref} className="self-start">
+            {operator.signIn.publicAction}
+          </ActionLink>
+        )}
+        <p className="text-xs text-muted-foreground">{product.app.syntheticTooltip}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The way in, as a link where there is one and as the same shape where there is
+ * not.
+ *
+ * One component so that the sign-in button looks identical in the deployment and
+ * in the story that checks its contrast: a story has no server to redirect it, and
+ * a button that changed shape when it became a link would be a design checked in
+ * one state and shipped in the other.
+ */
+function SignIn({
+  href,
+  children,
+  tone,
+  size,
+  className,
+  disabled,
+  'aria-busy': busy,
+}: {
+  href?: string;
+  children: React.ReactNode;
+  tone?: ActionProps['tone'];
+  size?: ActionProps['size'];
+  className?: string;
+  disabled?: boolean;
+  'aria-busy'?: boolean | undefined;
+}): React.ReactElement {
+  if (href === undefined) {
+    return (
+      <Action tone={tone} size={size} className={className} disabled={disabled} aria-busy={busy}>
+        {children}
+      </Action>
+    );
+  }
+  return (
+    <ActionLink href={href} tone={tone} size={size} className={className}>
+      {children}
+    </ActionLink>
+  );
+}

@@ -6,6 +6,21 @@ export const EGRESS_RULES = [
   'envelope-data-parts-only',
   'schema-validation',
   'request-basis',
+  /**
+   * The admitted session's boundary is still the boundary in force
+   * (ADR-010 §4.2).
+   *
+   * Every other rule here bounds a message against what the handshake admitted,
+   * which is the right direction for everything the officer had already decided
+   * when the session opened. This one is the exception the operator console
+   * creates: an officer who tightens the boundary mid-session has decided
+   * something *after* the agreement, and a run admitted under the old meaning
+   * hash must not carry another message out under the new one. It is the
+   * requester's own half of "apply closes agreements" — the responder's half is
+   * the agreement being dropped, which stops the next handshake, and this is what
+   * stops the message already in flight.
+   */
+  'boundary-in-force',
   'string-discipline',
   'no-records',
   'k-threshold',
@@ -135,4 +150,15 @@ export interface EgressConfig {
   limits?: Partial<EgressLimits>;
   /** Injected for tests; defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * The meaning hash of the policy set **in force**, 64 lower-case hex, as the
+   * admitted session spells it (ADR-010 §4.2).
+   *
+   * The rules are a deterministic function of the request and this config, so the
+   * live engine does not reach into them: the caller reads the hash in force and
+   * passes it. Absent leaves the check off, which is a node with no applied state
+   * — nothing can have changed under a session there, because nothing applies a
+   * change.
+   */
+  policyHashInForce?: string;
 }

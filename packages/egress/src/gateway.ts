@@ -105,6 +105,16 @@ function run(request: EgressRequest, config: EgressConfig): EgressDecision {
   });
   if (!basis.ok) return reject(request, 'request-basis', basis.reason, facts);
 
+  // Rule 1d: the boundary this session was admitted under is still in force.
+  //
+  // Before normalisation and before anything is sealed, because a message
+  // refused for this reason must not have been rounded, suppressed or hashed:
+  // what happened is that the officer moved the boundary, and the receipt says
+  // exactly that and nothing about the content.
+  if (config.policyHashInForce !== undefined && session.policyHash !== config.policyHashInForce) {
+    return reject(request, 'boundary-in-force', BOUNDARY_CHANGED, facts);
+  }
+
   // Rules 4 and 5: suppress, round, and turn shares into ranges.
   const payload = normalise(schema, draftPayload, { k, width, shareWidth });
   const canonical = jcs(payload);
@@ -180,6 +190,16 @@ function reject(request: EgressRequest, rule: EgressRuleId, reason: string, fact
     },
   };
 }
+
+/**
+ * The reason a message refused by `boundary-in-force` carries.
+ *
+ * A constant and not a sentence about the two hashes: the receipt is published,
+ * the console reads the reason to say why a run stopped half-way, and the hashes
+ * are already in the `handshake.policy.evaluate` and `policy.loaded` spans on
+ * either side of it (ADR-010 §4.2, `session.closed`).
+ */
+export const BOUNDARY_CHANGED = 'boundary.changed';
 
 function describeError(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : 'non-error thrown';

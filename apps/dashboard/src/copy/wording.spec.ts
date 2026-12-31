@@ -1,0 +1,316 @@
+import { describe, expect, it } from 'vitest';
+
+import { operator } from './operator';
+import { product } from './product';
+
+/**
+ * The sentences this product may not speak, held by a test (SUP-1389).
+ *
+ * ADR-008 has a "sentences that may not be spoken" list and ADR-010 §2.6 and §6
+ * add to it. Every entry is a claim the architecture does not support, and until
+ * this release the list was enforced by whoever happened to read the diff.
+ *
+ * That was tolerable while the product only *reported*: a screen that shows what
+ * a node did can overstate it, but the facts underneath are the receipts. The
+ * operator console says who authorized what, and the one way to turn this
+ * application into a lie is to let a screen say that a human signed something the
+ * node signed on their request. A reviewer catches that once. A test catches it
+ * every time somebody writes a new sentence at eleven at night.
+ *
+ * It walks the **values**, not the files: the prose in this directory explains
+ * each banned phrase and therefore contains it, which is exactly where it should
+ * be.
+ */
+const BANNED: { pattern: RegExp; why: string }[] = [
+  {
+    /**
+     * Narrow on purpose, and the narrowness is the point.
+     *
+     * The officer's own key *does* sign two things, out of band: the organization
+     * pack and the policy set inside it, which is generation 0 (ADR-010 §3.4).
+     * Saying so is not the banned claim — it is the anchor the whole chain hangs
+     * from, and a console that could not say it would have nothing to explain
+     * generation 0 with. What may never be said is that an officer signed a set
+     * **this console applied**, because the node signed that one, in the
+     * perimeter, on their authorized request.
+     *
+     * So `the set the officer signed` passes and `signed by the officer` does
+     * not: the first names a document, the second names an act of signing on
+     * this surface.
+     */
+    pattern: /signed by (the )?officer|officer[’']s signature|officer signed (the boundary|this)/i,
+    why: 'ADR-010 §2.6: the node signs, inside the perimeter, on an officer’s authorized request',
+  },
+  {
+    pattern: /hardware[- ]verified|attested officer|cryptographically proven officer/i,
+    why: 'ADR-010 §2.4: the identity provider attests the person; hardware attests the deployment',
+  },
+  {
+    pattern: /console is attested|attested console/i,
+    why: 'ADR-010 §6: the deployment is attested; the console is a screen on it',
+  },
+  {
+    /**
+     * The imperative form of the same claim, and the one a reader meets last.
+     *
+     * `Apply and sign` / `Revoke and sign` tell the officer that pressing the
+     * button is them signing. It is not: the node signs, inside the perimeter,
+     * on their authorized request. The button says what they do and the line
+     * under it says who signs (`SigningNote`).
+     */
+    pattern: /\b(apply|revoke|rotate|stop|import|approve) and sign\b/i,
+    why: 'ADR-010 §2.6: the officer applies; the node signs, on their authorized request',
+  },
+  {
+    pattern: /about to sign/i,
+    why: 'ADR-010 §2.6: a person is about to apply something; the node is what signs it',
+  },
+  {
+    pattern: /\bimmediately\b/i,
+    why: 'ADR-010 §4.1: a changed set reaches a peer at its next handshake, and no earlier',
+  },
+  {
+    pattern: /zero bytes(?! of data)/i,
+    why: 'ADR-008: "zero bytes" is only ever said with "of data"',
+  },
+  {
+    pattern: /hardware[- ]attested model|model is attested like/i,
+    why: 'ADR-008: the model endpoint is verified because the node called it, which is a different claim',
+  },
+  {
+    pattern: /\bSPIRE\b|implements WIMSE/i,
+    why: 'ADR-008: neither is what this product does',
+  },
+  {
+    pattern: /not even their sizes/i,
+    why: 'ADR-008: a PSI run reveals a cardinality, so the sizes are not secret',
+  },
+  {
+    pattern: /independently verified(?!.*collateral)/i,
+    why: 'ADR-008: only ever with "with the collateral cached at pin time"',
+  },
+];
+
+/** Every string value in a copy tree, with the path it sits at. */
+function strings(value: unknown, path = ''): { path: string; text: string }[] {
+  if (typeof value === 'string') return [{ path, text: value }];
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) =>
+    strings(child, path === '' ? key : `${path}.${key}`),
+  );
+}
+
+describe.each([
+  ['operator', operator],
+  ['product', product],
+])('%s copy says nothing the architecture does not support', (name, tree) => {
+  const all = strings(tree, name);
+
+  it('has something to check', () => {
+    // A rename that emptied this list would make every assertion below pass.
+    expect(all.length).toBeGreaterThan(40);
+  });
+
+  it.each(BANNED)('never says $pattern — $why', ({ pattern }) => {
+    const offenders = all.filter((entry) => pattern.test(entry.text)).map((entry) => `${entry.path}: ${entry.text}`);
+    expect(offenders).toEqual([]);
+  });
+});
+
+/**
+ * The three sentences ADR-010 §2.6 fixes are the ones that have to be *there*.
+ *
+ * A banned-phrase list stops the screen saying the wrong thing; it does not make
+ * it say the right one. These three are the wording the record chose, so a
+ * paraphrase that drifted back towards "the officer signed it" would pass every
+ * assertion above.
+ */
+describe('the wording ADR-010 §2.6 fixes', () => {
+  it('says who applied it and who signed it, in that order', () => {
+    expect(operator.boundary.appliedBy).toBe('Applied by {who} · signed by the node');
+  });
+
+  it('names the issuer as what authorized it', () => {
+    expect(operator.boundary.authorizedThrough).toBe('Authorized through {issuer}');
+  });
+
+  it('names the change by its receipt', () => {
+    expect(operator.boundary.done.receipt).toContain('receipt {span}');
+  });
+
+  it('says a peer compares the hash at its next handshake', () => {
+    expect(operator.boundary.review.peersNote).toContain('next handshake');
+  });
+
+  /**
+   * The buttons, and the line that carries the half they cannot.
+   *
+   * A banned-phrase list stops `Apply and sign` coming back; it does not make
+   * the screen say who signs. These two assertions are the positive half.
+   */
+  it('gives the apply its own note about who signs', () => {
+    expect(operator.boundary.review.apply).toBe('Apply');
+    expect(operator.boundary.review.applyNote).toBe('Your node signs and records it.');
+  });
+
+  it('gives every two-step confirmation the same note', () => {
+    for (const note of [
+      operator.peers.revokeConfirmNote,
+      operator.sessions.stopConfirmNote,
+      operator.organization.rotateConfirmNote,
+    ]) {
+      expect(note).toMatch(/^Your node signs/);
+    }
+  });
+});
+
+/**
+ * The standards table's own promise, which is about **this** release (SUP-1387).
+ *
+ * The lede is the sentence that says the table makes no claims, so it is the one
+ * sentence on the page that may not. It used to read *"Each links to where that
+ * standard does its work"* — true of the approved frame, where the fixture linked
+ * all eight rows, and false of the page that ships, where four rows draw a dash
+ * because this console has no screen for them yet (Design Engineer, 2026-12-31;
+ * wording decided by the CTO).
+ *
+ * Pinned verbatim rather than by a pattern: it is a decided sentence, and the
+ * next person to shorten it would reach for exactly the claim it replaced.
+ */
+describe('the standards table does not promise a link it does not draw', () => {
+  it('keeps the sentence the CTO decided, verbatim', () => {
+    expect(operator.overview.standardsLede).toBe(
+      'Every row is a fact this node serves about itself, not a claim of this screen. ' +
+        'Where this release already has the screen a standard acts on, the row links to it.',
+    );
+  });
+
+  it('says nothing about every row linking somewhere', () => {
+    expect(operator.overview.standardsLede).not.toMatch(/each links|every row links|all of them link/i);
+  });
+});
+
+/**
+ * The settings screens' own refusals, which have to read as **states** and not as
+ * errors (ADR-010 appendix, SUP-1405).
+ *
+ * Four typed refusals come back from one apply and each has a next step on it.
+ * The failure this guards against is the one a reviewer catches once: a screen
+ * that turns a 422 into "something went wrong", which costs an operator the one
+ * sentence that tells them to go and ask their officer.
+ */
+describe('the four refusals a settings apply can come back as', () => {
+  const settings = operator.settings;
+
+  it('reads a 422 as a declaration the officer has not made, not as a fault', () => {
+    expect(settings.uncheckableTitle).toBe('Your officer has not declared this');
+    expect(settings.uncheckableNote).toContain('Nothing was applied');
+    // The field has a label, because "which part of this" is the whole difference
+    // between a message somebody can act on and a parser error on a screen.
+    expect(settings.uncheckableField).toBe('The field');
+  });
+
+  it('reads a 409 as the shared counter having moved, and offers the re-read', () => {
+    expect(settings.staleTitle).toContain('earlier generation');
+    expect(settings.staleNote).toContain('Nothing of yours was applied');
+    // The counter is the whole organization's: the boundary moves it too (§3.3).
+    expect(settings.staleNote).toContain('boundary');
+    expect(settings.staleAction).toBe('Read what is in force');
+  });
+
+  it('reads a 403 as the node accepting the person and refusing the act', () => {
+    expect(settings.forbiddenNote).toContain('accepted your sign-in');
+    expect(settings.forbiddenNote).toContain('{required}');
+    expect(settings.forbiddenNote).toContain('{role}');
+  });
+
+  it('reads a lost answer as something to read back rather than as nothing happening', () => {
+    expect(settings.failedNote).toContain('may have landed');
+    expect(settings.failedNote).toContain('before it answers');
+  });
+
+  /**
+   * The refusal this list nearly swallowed (CTO review of PR #110).
+   *
+   * A 403 `stale-auth` *is* an answer: the node refused, nothing was applied and
+   * nothing could have landed. Drawing it with `failedNote` said the opposite of
+   * both halves and offered the wrong next step, so it has its own state — and
+   * these three assertions are what stop it being folded back in.
+   */
+  it('reads a 403 stale-auth as an answer the node gave, not as one that was lost', () => {
+    expect(settings.staleAuthNote).toContain('applied nothing');
+    expect(settings.staleAuthNote).toContain('ten minutes');
+    expect(settings.staleAuthNote).not.toContain('may have landed');
+    expect(settings.staleAuthNote).not.toContain('did not answer');
+  });
+
+  it('offers the step-up for it, and not a re-read', () => {
+    expect(settings.staleAuthAction).toBe(operator.session.stepUpAction);
+    expect(settings.staleAuthAction).not.toBe(settings.staleAction);
+  });
+
+  it('keeps the four refusals four different sentences', () => {
+    const titles = [
+      settings.staleTitle,
+      settings.staleAuthTitle,
+      settings.uncheckableTitle,
+      settings.forbiddenTitle,
+      settings.failedTitle,
+    ];
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
+  it('says which role a section needs without naming one the node did not', () => {
+    expect(settings.role).toContain('{required}');
+    expect(settings.role).toContain('{role}');
+    // A section nobody may change has no role in its sentence at all.
+    expect(settings.notEditable).not.toMatch(/officer|operator|viewer/i);
+  });
+
+  it('names an applied change by its receipt, in the words the boundary uses', () => {
+    expect(settings.receipt).toBe(operator.boundary.done.receipt);
+    expect(settings.receiptNote).toContain('until the next restart');
+    expect(settings.receiptNote).toContain('outlives every restart');
+  });
+
+  it('says the node signs the change and never that the officer did', () => {
+    expect(settings.applyNote).toBe('Your node signs and records it.');
+    expect(settings.signingNote).toContain('never leaves it');
+  });
+});
+
+/**
+ * The three things the organization screen **reports** and does not decide, each
+ * of which has to say so (ADR-010 §5.4, §5.5, Q20).
+ */
+describe('what the organization screen reports rather than decides', () => {
+  it('calls the officers list what it is, and grants nothing by it', () => {
+    expect(operator.organization.officersNote).toContain('grants nothing');
+    expect(operator.organization.officersNote).toContain('role claim');
+  });
+
+  it('keeps the approvals row rather than leaving four-eyes off the screen (Q20)', () => {
+    expect(operator.organization.approvalsOff).toBe('One officer');
+    expect(operator.organization.approvalsNote).toContain('not built in this release');
+    expect(operator.organization.approvalsFixed).toContain('at any role');
+  });
+
+  it('says what a key rotation does and does not invalidate, in two sentences', () => {
+    expect(operator.organization.rotateKeeps).toContain('keeps verifying');
+    expect(operator.organization.rotateKeeps).toContain('nothing is re-signed');
+    expect(operator.organization.rotateChanges).toContain('new key id');
+  });
+
+  /**
+   * The badge the node serves nothing behind.
+   *
+   * The approved frame drew `Set` / `Not set` for the model credential;
+   * `modelEndpointSettingsSchema` deliberately carries no field for it, so the
+   * copy says the console cannot tell rather than implying it can.
+   */
+  it('does not claim to know whether a model credential is set', () => {
+    expect(operator.sessions.apiKeyNote).toContain('cannot tell you whether one is set');
+    expect(operator.sessions).not.toHaveProperty('apiKeySet');
+    expect(operator.sessions).not.toHaveProperty('apiKeyUnset');
+  });
+});

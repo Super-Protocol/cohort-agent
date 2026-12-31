@@ -293,6 +293,32 @@ export const product = {
       'agent.tool.call': 'The agent read its own records',
       'agent.model.call': 'The agent called the model',
       'agent.conclusion': 'The agent reached a conclusion',
+      /**
+       * The receipts of the operator console (SUP-1389, ADR-010 §2.3 and §3.8).
+       *
+       * Every change a person applies is one of these, and each is published
+       * under the organization's own ledger as well as in the session it
+       * happened during — which is why they get a sentence here like every other
+       * span: the rail of a session a boundary changed during has to be able to
+       * say so in the same words the Receipts screen does.
+       *
+       * The span names are ADR-010's, not the issue's shorter spellings: one
+       * record covers approving *and* revoking a peer (`peers.applied`), one
+       * covers every settings section including the data source
+       * (`settings.applied`), and the key rotation is `key.rotated`. A sentence
+       * per *outcome* rather than per record would have been three sentences for
+       * a span whose attributes say which it was.
+       */
+      'boundary.applied': 'An officer applied a new boundary, and the node signed it',
+      'peers.applied': 'An officer changed who may ask, and the node signed it',
+      'settings.applied': 'A setting was changed, and the node signed it',
+      'session.started': 'A session was started with signed parameters',
+      'session.stopped': 'The session was stopped by an operator',
+      'session.closed': 'An agreement was closed and the peer will handshake again',
+      'key.rotated': 'The organization\u2019s signing key was rotated',
+      'console.initialised': 'The console started from the set and the peers in the signed pack',
+      'state.restored': 'The applied state was restored and its chain was checked',
+      'set.imported': 'A signed archive of this organization was imported',
     } as Record<string, string>,
     /** What has not happened yet, one line per act still ahead. */
     ahead: {
@@ -491,6 +517,52 @@ export const product = {
     notCheckedNote:
       'The sentence the clinic’s agent wrote about its own notes. Receipts carry the hash of each model call and never its text, so no third party can check what it said — only that it ran.',
     spansTitle: 'Every receipt in this session',
+    /**
+     * Where a refusal stopped, in this screen's words, keyed by the bare stage.
+     *
+     * The row carried the outcome and nothing else until SUP-1363, and `BLOCKED`
+     * alone is the one word on this screen that cannot be read: a peer whose
+     * evidence could not be fetched and a peer running a version nobody approved
+     * are the same five letters, and the reader of a recorded session had no way
+     * to tell twenty-one of the first from one of the second.
+     *
+     * Both spellings of a stage map here — `tls-pin` off the verifier's own span
+     * and `attestation.tls-pin` off the node's outcome — because they are the
+     * same stage written by the two halves of one handshake. A stage with no
+     * phrase here is rendered by its name, for the same reason an unknown span
+     * name is: a node that gains a stage must be able to report it before this
+     * file has a line for it.
+     */
+    stages: {
+      'pre-check': 'peer not approved to be asked',
+      'tls-pin': 'evidence could not be read',
+      evidence: 'proof did not chain to a pinned root',
+      digest: 'version not approved',
+      identity: 'identity did not match the evidence',
+      'key-binding': 'signing key not bound to the hardware',
+      proof: 'the challenge was not answered',
+      'boundary.requester': 'our own boundary refused it',
+      'boundary.responder': 'its boundary refused it',
+      'boundary.counter-proposal': 'no version of the request both boundaries permit',
+    } as Record<string, string | undefined>,
+    /**
+     * A refusal that was not the last word about this peer (SUP-1363).
+     *
+     * On the chip rather than in the detail line, which truncates: the fact that
+     * makes a run of identical refusals legible is the first thing a narrow
+     * column would cut. `{outcome}` is the outcome the run of asks ended in —
+     * read off the last receipt of the run and never computed — so five BLOCKED
+     * rows above an ADMITTED peer read as the retry they were.
+     */
+    retried: 'asked again · ended {outcome}',
+    /**
+     * The same mark where the run ended in `ERROR`.
+     *
+     * A handshake that could not finish is not a decision (ADR-001 item 5), so
+     * the ending is withheld and the fact the row is unreadable without — that
+     * this refusal was not the last word — is still said.
+     */
+    retriedOnly: 'asked again',
     selected: 'Selected receipt',
     selectedNote: 'Written inside the perimeter that took the decision, signed with a key nothing outside it can use.',
     worthTitle: 'What this receipt is worth',
@@ -523,6 +595,15 @@ export const product = {
       agent: 'The agent, inside the perimeter',
       sealed: 'The sealed exchange',
       crossed: 'What crossed',
+      /**
+       * The changes a person applied, which did not exist before SUP-1389.
+       *
+       * Their own group rather than the last one, because they are the only
+       * receipts on this screen a *person* is behind: every other row is
+       * something the protocol did. A reader looking for "who changed the rule"
+       * should not have to read "everything else this node wrote".
+       */
+      applied: 'What this organization applied',
       other: 'Everything else this node wrote',
     } as Record<string, string>,
     /**
@@ -664,6 +745,29 @@ export const product = {
     loadingNote: 'The screen stays empty until the node answers. Nothing here is filled in from memory.',
     unreachable: 'Node unreachable',
     unreachableNote: 'Nothing is shown rather than something assumed. The last state is not kept.',
+    /**
+     * The session ended under an open screen (ADR-010 §1.5).
+     *
+     * Said for the moment between the stream reporting it and the browser
+     * arriving at the sign-in page, so a person who sees it sees a sentence about
+     * their session rather than "node unreachable" about a node that is answering
+     * perfectly well.
+     */
+    signedOut: 'Your session has ended',
+    signedOutNote: 'Taking you back to the sign-in page. Nothing is shown here without one.',
+    /**
+     * The node verified the token and the account holds none of the three roles
+     * (ADR-010 §1.2), or refused the token outright.
+     *
+     * Both are said here for the moment before the browser reaches the sign-in
+     * page, which is where each gets its own screen and its own next step. What
+     * they must not say is "node unreachable": the node answered, and it answered
+     * about the person.
+     */
+    noRole: 'Your account has no role here',
+    noRoleNote: 'The node answered, and it has no role for this account. Taking you to the sign-in page.',
+    rejected: 'The node rejected that token',
+    rejectedNote: 'The node answered and would not accept this session. Taking you to the sign-in page.',
     retry: 'Try again',
   },
 } as const;

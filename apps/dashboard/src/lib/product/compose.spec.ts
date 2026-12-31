@@ -52,9 +52,27 @@ describe('actGroupOf', () => {
     expect(actGroupOf('egress.message')).toBe('crossed');
   });
 
+  /**
+   * The ten records of the operator console (SUP-1389, ADR-010 §3.8): their own
+   * group, because they are the only receipts a *person* is behind.
+   */
+  it('groups what a person applied under its own heading', () => {
+    expect(actGroupOf('boundary.applied')).toBe('applied');
+    expect(actGroupOf('peers.applied')).toBe('applied');
+    expect(actGroupOf('settings.applied')).toBe('applied');
+    expect(actGroupOf('session.started')).toBe('applied');
+    expect(actGroupOf('session.closed')).toBe('applied');
+    expect(actGroupOf('key.rotated')).toBe('applied');
+    expect(actGroupOf('console.initialised')).toBe('applied');
+    expect(actGroupOf('state.restored')).toBe('applied');
+    expect(actGroupOf('set.imported')).toBe('applied');
+  });
+
   /** A span this release has never seen is filed, never dropped. */
   it('files a span it does not know rather than losing it', () => {
     expect(actGroupOf('agent.rehearsal')).toBe('agent');
+    /* A node saying which set it started with is not a person applying one, so
+       it stays where it has always been (SUP-1389). */
     expect(actGroupOf('policy.loaded')).toBe('other');
     expect(actGroupOf('something.new')).toBe('other');
   });
@@ -83,6 +101,230 @@ describe('receiptGroupsOf', () => {
     );
     const details = groups.flatMap((group) => group.spans).map((row) => row.detail);
     expect(details).toEqual(['Clinic → Lab A · ADMITTED', 'CohortCriteria · Pharma → Clinic', 'Clinic']);
+  });
+
+  /**
+   * SUP-1363. The row said `BLOCKED` and nothing else, so a peer whose evidence
+   * could not be read and a peer running a version nobody approved were the same
+   * five letters — twenty-one of the first above one of the second.
+   */
+  it('says where a refusal stopped, in either spelling of the stage', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+        receipt('handshake.outcome', {
+          spanId: 'a3',
+          peer: 'Lab B',
+          outcome: 'DECLINED',
+          stage: 'boundary.counter-proposal',
+        }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.detail, row.refusal])).toEqual([
+      ['Clinic → Lab C · BLOCKED', 'evidence could not be read'],
+      ['Clinic → Lab C · BLOCKED', 'version not approved'],
+      ['Clinic → Lab B · DECLINED', 'no version of the request both boundaries permit'],
+    ]);
+  });
+
+  /** An admitted handshake stopped nowhere, and a stage with no word is still a stage. */
+  it('leaves an admitted row alone and renders a stage it has no word for', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { peer: 'Lab A', outcome: 'ADMITTED', stage: 'boundary.admitted' }),
+        receipt('handshake.outcome', {
+          spanId: 'a2',
+          peer: 'Lab A',
+          outcome: 'BLOCKED',
+          stage: 'attestation.rehearsal',
+        }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.detail, row.refusal])).toEqual([
+      ['Clinic → Lab A · ADMITTED', undefined],
+      ['Clinic → Lab A · BLOCKED', 'attestation.rehearsal'],
+    ]);
+  });
+
+  /**
+   * SUP-1363, the other half: five identical refusals above a peer the same
+   * screen reports ADMITTED. Every receipt keeps its row — a list that hid a
+   * refusal could hide any refusal — and each superseded one says so.
+   */
+  it('marks a refusal that was asked again with what the asking ended in', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab A', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab A', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab A', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => [row.id, row.retried])).toEqual([
+      ['a1', 'asked again · ended ADMITTED'],
+      ['a2', 'asked again · ended ADMITTED'],
+      ['a3', undefined],
+    ]);
+  });
+
+  /** The refusal that stood is the one with no mark on it. */
+  it('leaves the last refusal of a run unmarked, whatever it ended in', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual(['asked again · ended BLOCKED', undefined]);
+  });
+
+  /**
+   * The run is what bounds the claim. A later outcome for another peer closes it,
+   * so the end of one conversation is never reported as the end of another — and
+   * a peer whose own asking ended in a refusal is not laundered by the next
+   * peer's admission.
+   */
+  it('never borrows another peer’s ending', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab A', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined]);
+  });
+
+  /**
+   * An ADMITTED earlier in a run is not a refusal, and the pharma side of the
+   * recorded session is exactly that: admitted as a responder, then asked back.
+   */
+  it('marks refusals only, never an outcome that admitted something', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Pharma', outcome: 'ADMITTED' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Pharma', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Pharma', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, 'asked again · ended ADMITTED', undefined]);
+  });
+
+  /**
+   * A hostname the pack does not approve has no display name, so "the same peer"
+   * is a question this screen cannot answer about it — and it answers none.
+   */
+  it('marks nothing on a receipt that names no peer', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined, undefined]);
+  });
+
+  /**
+   * One attempt is two receipts — the peer verifier's refusal with the bare
+   * stage and the node's outcome with the prefixed one — so the last word of a
+   * run is its final *attempt* and not its final *receipt*. Reading the receipt
+   * marked the other half of a run-ending refusal as "asked again" about itself:
+   * on the recording, one of Laboratory C's two `version not approved` rows said
+   * `asked again · ended BLOCKED` about the one refusal the arc is built on (CTO,
+   * 2026-12-30).
+   */
+  it('leaves both receipts of a run-ending attempt unmarked, bare spelling first', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'digest' }),
+        receipt('handshake.outcome', { spanId: 'a4', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([
+      'asked again · ended BLOCKED',
+      'asked again · ended BLOCKED',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  /**
+   * And in the other order, which is the one the recording puts Laboratory A's
+   * pairs in: both are written in the same microsecond and the stream breaks the
+   * tie by span id, so neither spelling is reliably first.
+   */
+  it('leaves both receipts of a run-ending attempt unmarked, prefixed spelling first', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.digest' }),
+        receipt('handshake.outcome', { spanId: 'a4', peer: 'Lab C', outcome: 'BLOCKED', stage: 'digest' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([
+      'asked again · ended BLOCKED',
+      'asked again · ended BLOCKED',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  /**
+   * The rule's own failure, and it withholds rather than invents: where every
+   * attempt of a run stopped at the same stage and the run ended there too, the
+   * whole run reads as one long final attempt and nothing in it is marked. The
+   * stream carries nothing that would tell those attempts apart.
+   */
+  it('marks nothing in a run whose every attempt stopped at the same stage', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab C', outcome: 'BLOCKED', stage: 'attestation.tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a3', peer: 'Lab C', outcome: 'BLOCKED', stage: 'tls-pin' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined, undefined]);
+  });
+
+  /**
+   * A run that ends in `ERROR` ends in a handshake that could not finish, which
+   * is never rendered as a decision (ADR-001 item 5). The refusals before it were
+   * still asked again, and the mark says that and no more.
+   */
+  it('says a refusal was asked again without naming an ending that is not a decision', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab B', outcome: 'BLOCKED', stage: 'tls-pin' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab B', outcome: 'ERROR', stage: 'error.protocol' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual(['asked again', undefined]);
+  });
+
+  /** ERROR is never rendered as a decision, so it is never rendered as a retried one. */
+  it('does not call a handshake that could not finish a refusal', () => {
+    const groups = receiptGroupsOf(
+      [
+        receipt('handshake.outcome', { spanId: 'a1', peer: 'Lab B', outcome: 'ERROR' }),
+        receipt('handshake.outcome', { spanId: 'a2', peer: 'Lab B', outcome: 'ADMITTED' }),
+      ],
+      empty,
+    );
+    expect(groups[0].spans.map((row) => row.retried)).toEqual([undefined, undefined]);
   });
 
   /**

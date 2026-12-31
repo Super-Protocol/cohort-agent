@@ -58,7 +58,29 @@ export interface ProductState {
  * a node that goes away takes its screen with it rather than leaving the last
  * state up.
  */
-export type ProductRead = { product: ProductState } | { unavailable: 'unreachable' };
+export type ProductRead = { product: ProductState } | { unavailable: Unavailable };
+
+/**
+ * Why the screen has no state to render.
+ *
+ * Four facts, not one, because the screen does something different with each and
+ * three of them are about the **person** rather than about the node:
+ *
+ * - `unreachable` — the node did not answer.
+ * - `signed-out` — this browser's session has ended: the access token expired and
+ *   could not be refreshed, or somebody signed out in another tab. ADR-010 §1.5
+ *   answers that with the sign-in page and not with an error.
+ * - `no-role` — the node verified the token and the account holds none of the
+ *   three roles. The person needs an officer in the identity provider, and the
+ *   sign-in screen says so (SUP-1389's `noRole`). It is the most common thing
+ *   SUP-1384 will meet: a Keycloak account with only `default-roles-<realm>`.
+ * - `rejected` — the node refused the token itself. The deployment's issuer
+ *   settings and the provider disagree.
+ *
+ * The last two used to arrive as `unreachable`, about a node that was answering
+ * (CTO review of PR #97).
+ */
+export type Unavailable = 'unreachable' | 'signed-out' | 'no-role' | 'rejected';
 
 export type ProductSubscriptionOptions = Omit<StreamSubscriptionOptions<ProductRead>, 'unreachable'>;
 

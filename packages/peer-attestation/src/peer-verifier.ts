@@ -17,6 +17,7 @@ import {
   blocked,
   type EndpointVerdict,
   errored,
+  type InspectedPeer,
   type VerifiedEndpoint,
   type VerifiedPeer,
 } from './types.js';
@@ -118,8 +119,17 @@ export class PeerVerifier {
    * application, so the answer is a `VerifiedEndpoint`, which is not a peer and cannot be read as
    * one.
    */
-  async verifyModelEndpoint(): Promise<EndpointVerdict> {
-    const endpoint: ModelEndpointTrust | null = this.#trust.modelEndpoint;
+  async verifyModelEndpoint(declared?: ModelEndpointTrust): Promise<EndpointVerdict> {
+    /* The caller's endpoint where it has one, and the pack's otherwise. An officer
+       may move the endpoint through the operator console (ADR-010 §5.2), and the
+       settings in force are the node's answer to where it is; the pack's value is
+       generation 0 of those settings and stays the default for every caller that
+       has no settings to read — the handshake suites, and any node built before
+       there was a console. Whichever it is, the pass is the same pass: the roots
+       are the officer's pinned ones and the digest has to be one the pack
+       approves, so a hostname nobody approved is refused here exactly as a peer
+       would be. */
+    const endpoint: ModelEndpointTrust | null = declared ?? this.#trust.modelEndpoint;
     if (!endpoint) {
       return errored('', 'pre-check', 'pack.peer-not-in-pack', 'the organization pack declares no model endpoint');
     }
@@ -135,6 +145,93 @@ export class PeerVerifier {
     );
     if (verdict.outcome === 'VERIFIED') this.#endpoints.set(verdict.endpoint, this.#now());
     return verdict;
+  }
+
+  /**
+   * What a host is running, with nothing applied (ADR-010 §4.4).
+   *
+   * The officer's own look at a version before they approve it, and the one
+   * entry point whose digest verdict is **reported rather than enforced**: a
+   * normal verification stops at the digest stage and never fetches the identity
+   * document, which is precisely the state a host running a version nobody has
+   * approved yet is in. So this runs the same steps against the same pinned
+   * channel, records the same `handshake.peer.*` spans, and carries on past a
+   * digest that is not approved so the answer can carry the document too.
+   *
+   * It is deliberately not a flag on `verifyPeer`. A boolean that turned the
+   * digest check into an observation would be one boolean away from admitting a
+   * peer whose version nobody approved; a separate method cannot be reached from
+   * the handshake at all, and its answer is not an `AttestationVerdict` and
+   * cannot be mistaken for one.
+   *
+   * `cloud` and `cloudBuild` are the trust section's where it names this host as
+   * a peer, and the caller's where it does not — a host that is not yet a peer
+   * has no entry to read them from, and they are what decides which pinned root
+   * the evidence is checked against.
+   *
+   * The cached verdict and the channel are dropped first: an officer asking what
+   * a host is running now is owed this moment's answer and not a verdict reached
+   * up to thirty seconds ago.
+   */
+  async inspect(args: { hostname: string; cloud?: string; cloudBuild?: string }): Promise<InspectedPeer> {
+    const { hostname } = args;
+    const approvedPeer = this.#trust.peer(hostname);
+    const cloud = approvedPeer?.cloud ?? args.cloud;
+    const cloudBuild = approvedPeer?.cloudBuild ?? args.cloudBuild;
+    if (cloud === undefined || cloudBuild === undefined) {
+      return {
+        hostname,
+        cloud: cloud ?? '',
+        cloudBuild: cloudBuild ?? '',
+        approved: approvedPeer !== null,
+        approvedDigests: [],
+        digestApproved: false,
+        refusal: errored(
+          hostname,
+          'pre-check',
+          'pack.peer-not-in-pack',
+          `${hostname} is not a peer of the trust in force, so an inspection has to be told which cloud and cloud build to check it against`,
+        ),
+      };
+    }
+
+    await this.discard(hostname);
+    const approvedDigests = this.#trust.approvedDigests(hostname, cloudBuild);
+    const peer: PackPeer = {
+      hostname,
+      cloud,
+      cloudBuild,
+      organization: approvedPeer?.organization ?? hostname.split('.')[0] ?? hostname,
+      displayName: approvedPeer?.displayName ?? hostname,
+    };
+
+    const verdict = await this.#run(peer, { requireHardwareBoundSigner: true, digest: 'observe' });
+    const base = {
+      hostname,
+      cloud,
+      cloudBuild,
+      approved: approvedPeer !== null,
+      approvedDigests,
+    } as const;
+    if (verdict.outcome !== 'VERIFIED') {
+      return { ...base, digestApproved: false, refusal: verdict };
+    }
+
+    const digestApproved = approvedDigests.includes(verdict.endpoint.evidenceDigest);
+    const identified = await this.#identify(verdict.endpoint);
+    if (identified.outcome !== 'VERIFIED') {
+      return { ...base, endpoint: verdict.endpoint, digestApproved, refusal: this.#refuse(identified) };
+    }
+    // Not cached as a verified peer: an inspection is an observation, and a
+    // handshake that reused it would be a handshake whose digest check was taken
+    // by a path that does not enforce one.
+    return {
+      ...base,
+      endpoint: verdict.endpoint,
+      digestApproved,
+      identity: identified.peer.identity,
+      identityHash: identified.peer.identityHash,
+    };
   }
 
   /** The channel a verified peer is reachable on — the A2A client's transport for the session. */
@@ -165,8 +262,12 @@ export class PeerVerifier {
    * digest is approved. Everything a model endpoint and a peer have in common, and all a model
    * endpoint has at all.
    */
-  async #run(peer: PackPeer, options: { requireHardwareBoundSigner: boolean }): Promise<EndpointVerdict> {
+  async #run(
+    peer: PackPeer,
+    options: { requireHardwareBoundSigner: boolean; digest?: 'enforce' | 'observe' },
+  ): Promise<EndpointVerdict> {
     const { hostname } = peer;
+    const observeOnly = options.digest === 'observe';
 
     const roots = this.#trust.rootsFor(peer.cloud);
     if (roots.length === 0) {
@@ -180,7 +281,17 @@ export class PeerVerifier {
       );
     }
     const approvedDigests = this.#trust.approvedDigests(hostname, peer.cloudBuild);
-    if (approvedDigests.length === 0) {
+    /* An empty list is two different facts, and they are not the same answer.
+       A pack that approves no version of a peer it lists is a misconfigured
+       deployment and says so at the pre-check, as it always has (ADR-001 item 5:
+       an ERROR is never rendered as a decision). An officer who **revoked** every
+       version through the console has taken a decision about this peer, and
+       ADR-010 §4.2 fixes what that decision looks like on the wire: BLOCKED at
+       `attestation.digest`, no new outcome and no new stage. So a revoked peer
+       falls through and is refused where the observed digest can be in the span —
+       which is what makes the receipt say which version was turned away. An
+       inspection observes rather than enforces and never stops here at all. */
+    if (approvedDigests.length === 0 && !observeOnly && !this.#trust.isRevoked(hostname)) {
       return this.#refuse(
         errored(
           hostname,
@@ -281,13 +392,15 @@ export class PeerVerifier {
         decision: digestApproved ? 'approved' : 'refused',
       },
     });
-    if (!digestApproved) {
+    if (!digestApproved && !observeOnly) {
       return this.#refuse(
         blocked(
           hostname,
           'digest',
           'digest.not-approved',
-          `${hostname} attests to ${observedDigest}, which this organization has not approved for cloud build ${peer.cloudBuild}`,
+          this.#trust.isRevoked(hostname)
+            ? `this organization has revoked every approved version of ${hostname}, which attests to ${observedDigest}`
+            : `${hostname} attests to ${observedDigest}, which this organization has not approved for cloud build ${peer.cloudBuild}`,
         ),
       );
     }
@@ -372,6 +485,16 @@ export class PeerVerifier {
         'peer.identity_hash': identity.identityHash,
         'peer.identity_key_kid': identity.document.keys.identity.kid,
         'peer.receipt_key_kid': identity.document.keys.receipt.kid,
+        /* The fourth attribute of ADR-006 item 3, added by ADR-010 §2.1: the
+           organization signing key, observed on the host whose TLS leaf is in
+           this peer's evidence. That observation is the whole of `verify` step
+           3a — the node cannot attest its own signing key, and a policy set it
+           signed is only worth something because somebody else saw the key
+           being served by the attested deployment. Absent where the peer
+           publishes none, which is every node whose pack names no provider. */
+        ...(identity.document.keys.signing === undefined
+          ? {}
+          : { 'peer.signing_key_kid': identity.document.keys.signing.kid }),
       },
     });
 

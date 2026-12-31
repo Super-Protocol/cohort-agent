@@ -5,12 +5,16 @@ import { buildPack } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type { PackModel } from '@cohort-agent/schemas';
 import { afterAll, describe, expect, it } from 'vitest';
+import { SessionProjection } from '../../session/session-projection.service.js';
+import { packSettings } from '../../testing/pack-settings.js';
 import { RecordingBundle } from '../../testing/recording-bundle.js';
 import { RecordingReceipts } from '../../testing/recording-receipts.js';
+import { RecordingRecorders } from '../../testing/recording-recorders.js';
 import { ClinicAgentService } from '../clinic-agent.service.js';
 import type { CohortAssessment } from '../contracts.js';
+import { GuardrailsService } from '../model/guardrails.service.js';
 import { RouterModelClient } from '../model/router-model.client.js';
-import { clinicConfig } from './clinic-config.js';
+import { clinicBoundary, clinicConfig } from './clinic-config.js';
 import { committedCriteria } from './criteria.js';
 import { LocalRecords } from './local-records.js';
 
@@ -80,9 +84,19 @@ async function liveAgent(): Promise<{ agent: ClinicAgentService; receipts: Recor
     receipts,
     agent: new ClinicAgentService(
       config,
-      receipts,
-      new RouterModelClient(config, verifier, new RecordingBundle().asService),
+      new RecordingRecorders(receipts, new RecordingBundle().asService, new SessionProjection()).asRecorders,
+      new RouterModelClient(
+        config,
+        verifier,
+        new RecordingBundle().asRecorders,
+        // The live Router behind no sidecar: this suite is about the endpoint, and
+        // a service that was never started reports no rails (`guardrails.spec.ts`
+        // is what covers the hash check and `guardrails.e2e.spec.ts` the loop).
+        new GuardrailsService(config, new RecordingBundle().asRecorders),
+        packSettings(config),
+      ),
       new LocalRecords(),
+      clinicBoundary(),
     ),
   };
 }

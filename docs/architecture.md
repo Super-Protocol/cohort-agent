@@ -86,7 +86,8 @@ and therefore another digest in every cloud.
 | `gate` | `ghcr.io/super-protocol/cohort-agent/gate` | Inbound gate. Target of the Ingress. Admits a caller only after verifying the caller's evidence host, digest and key binding (ADR-001). Serves `/.well-known/cohort-agent/identity.json` and the A2A Agent Card, both unauthenticated. Forwards admitted requests to `node` on localhost. |
 | `node` | `ghcr.io/super-protocol/cohort-agent/node` | A2A server and client, handshake orchestration, Cedar boundary engine, egress gateway, passport issuer and verifier, PSI party, local agent, receipt signer. Listens on localhost only. |
 | `records-mcp` | `ghcr.io/super-protocol/cohort-agent/records-mcp` | MCP server over the organization's synthetic notes. Present in every deployment, inert where the pack has no dataset. Reachable from `node` only. |
-| `dashboard` | `ghcr.io/super-protocol/cohort-agent/dashboard` | Demo UI (stage 3). Read-only view of the node's session state and receipts. |
+| `guardrails` | `ghcr.io/super-protocol/cohort-agent/guardrails` | NeMo Guardrails, running the input and output rails the privacy officer signed (ADR-010 §8). Binds localhost, has no container port and no Service, and reaches a model only through `node`'s loopback relay — `node` is what talks to the Confidential Router. Inert where the pack signs no rails, as `records-mcp` is where it has no dataset. The one Python image. |
+| `dashboard` | `ghcr.io/super-protocol/cohort-agent/dashboard` | The console. Read-only view of the node's session state and receipts (ADR-009); with ADR-010, the OIDC client that signs the operator in and forwards authorized writes to `node` over loopback. |
 
 `gate` and `node` are two containers of one Pod. The gate is deliberately a separate container
 with a small code surface: it is the application's counterpart of the marketplace gatekeeper,
@@ -650,8 +651,10 @@ sponsor's one-verdict expectation both assume.
 
 ### 5.3 MCP stays inside; the Confidential Router is a model dependency
 
-`records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` over MCP to `node` on
-the Pod network only. Raw notes flow `records-mcp → node → Confidential Router` and back; nothing
+`records-mcp` exposes `search_notes`, `read_note`, `list_cohort_candidates` and — since
+ADR-010 §5.3 — `list_datasets` over MCP to `node` on the Pod network only. The first three read
+notes and refuse on a deployment with no dataset bound; the fourth lists the descriptors of the
+image's corpus so the operator console can bind one, and answers on a deployment with none. Raw notes flow `records-mcp → node → Confidential Router` and back; nothing
 from that path is addressable by the egress gateway except through `CohortResult`.
 
 The Confidential Router (`https://api.router.superprotocol.com/v1`, model `qwen/qwen3-coder-next`)
@@ -944,8 +947,17 @@ SUP-1269):
   names, regenerated from the append-only journal on each read;
 - `verify --from <hostnames>` fetches each part, checks every file against the hash in the manifest
   it travelled with, and merges them, so the QR-code promise is "point at the five hostnames";
-- there is no declared storage. A dependency and a credential for no claim the video makes; the
-  store stays an `emptyDir`.
+- there is no declared storage **for the bundle's sake**. A dependency and a credential for no claim
+  the video makes.
+
+Since ADR-010 §3.1 the store is nonetheless on a `PersistentVolumeClaim` — at
+`/var/lib/cohort/state/receipts`, beside the applied generations and the published ledger — and for
+a different reason than durability of the bundle: a node that can apply a boundary change writes a
+`boundary.applied` receipt, and a change receipt that did not survive the restart after it would be
+a receipt of nothing. What the claim survives is a Pod restart, a reschedule inside the confidential
+VM and `unpublish → reconfigure → publish`; what it does not survive is a listing version move or a
+boot of the VM, whose state disk the platform wipes. The transport above is unchanged, and so is the
+reason it is not load-bearing.
 
 Nothing about that transport is load-bearing. Every file is covered by a manifest, every span by a
 signature, and `verify` re-checks both — a host that serves a tampered part produces a bundle that
@@ -1074,6 +1086,14 @@ Residual risks and their owners are in ADR-008.
 | Q13 | Session budget parameters (results per passport chain, per day) | CTO with Developer, stage 2 | stage 2 | Settled 2026-12-27 (SUP-1244, PR #6): 3 `CohortResult` messages per passport chain and 10 per requester and dataset per day, the defaults ADR-004 decision 7 proposed. The counters live in `apps/node`; the gateway refuses when the budget is spent and records it in the `egress.message` receipt (`budget.remaining`). |
 | Q14 | The policy vocabulary (purposes, criterion ids, criterion values) is not in the signed policy set | Developer, raised by SUP-1248 | before stage 4 | Open. Section 5.1 says every enum is drawn from the policy set's vocabulary and `packages/egress` takes one, but the Cedar schema types `purpose` as `String` and has no place for criterion ids or values, so there is nothing in `policies/<org>/` to read them from. Today they are a committed constant in `apps/node/src/agent/vocabulary.ts` — in the image, covered by the digest, not settable by a Secret — and the attribute classes already come from the signed entity set. Fix: a `vocabulary.json` in the policy-set manifest, under the officer's signature, with the meaning hash recomputed. |
 | Q15 | An exchange hash has two spellings on the two halves of the protocol | Developer, raised by SUP-1248 | — | Answered 2026-12-27 (CTO): **not** unified in stage 3. The handshake documents write `sha256/<base64url>` (ADR-001) and the A2A messages write 64 hex (`a2a/common.schema.json`); they are the same 32 bytes in two framings, the crossing is `hexDigest` and `admittedSessionOf` is the one place a node does it (SUP-1247). Unifying the two would touch published schemas and the handshake proof they are compared inside, for no gain the recording needs. |
+| Q16 | Keycloak's evidence on the recording clouds: digest per cloud build, hardware-bound signer or not, JWKS and issuer URLs for the five realms | DevOps (SUP-1378) | SUP-1379 start | Open (ADR-010). |
+| Q17 | Realm backup and restore, and whether a restore keeps the realm's signing keys | DevOps (SUP-1378) | stage 3 of SUP-1375 | Preliminary (DevOps, 2026-12-31): keys live in the realm database; dump-and-restore keeps them, a partial export does not. To be tested on the stand. |
+| Q18 | Storage classes on the recording clouds, what backs them, whether 1 Gi binds, and that a bound claim does not move the snapshot | DevOps with Developer (SUP-1384) | SUP-1384 | Partly answered (ADR-010): local-path-provisioner on the VM state disk, wiped on VM boot; binding and snapshot to be measured with `0.2.0`. |
+| Q22 | NeMo Guardrails: library version to pin, sidecar image and resource floor, the loopback LLM relay | Developer, new stage-2 issue | stage 2 of SUP-1375 | Open (ADR-010 §8). |
+| Q23 | Handshake protocol bump binding `requesterSessionId` into the proof JWS once all five run `0.2.0` | CTO with Developer | stage 3 of SUP-1375 | Open (ADR-010 §5.1). |
+| Q19 | Slots-to-Cedar compiler: the five committed shapes round-trip; a hand-written set outside them is shown read-only, never rewritten | Developer (SUP-1380), Design Engineer (SUP-1377) | SUP-1380 start | Open (ADR-010). |
+| Q20 | Four-eyes approval as a signed setting | CTO | after SUP-1383 | Deferred (ADR-010). |
+| Q21 | Platform sealing for the state key (node-local attestation API), retiring the deployer residual of ADR-010 §6 | CTO, platform roadmap | — | Roadmap. |
 
 Nothing in this list is implicit: a question without an owner does not exist here.
 
@@ -1090,3 +1110,31 @@ Two facts this document stated and SUP-1242 corrected while answering Q4:
   the root's key do re-verify offline, which is most of what the last scene claims. Closing the
   gap needs an upstream change in `Super-Protocol/sp-nodejs-addons`; it is a follow-up for
   ADR-006 decision 6 step 2, not a blocker for stage 2.
+
+## 12. Decision 10 — Operator console (ADR-010)
+
+Added 2026-12-31 (SUP-1376, stage 1 of SUP-1375). Denis's ruling on the live stand: the console
+must become a real operator product with login, not a screen that records proposals.
+[ADR-010](adr/ADR-010-operator-console.md) carries the decisions, the alternatives and the
+contract for the build issues; this section is the summary.
+
+| Question | Decision |
+|---|---|
+| Who may act | OIDC, Authorization Code with PKCE, the dashboard server as a confidential client; the browser never holds a token. The **node** validates every token (issuer, audience, JWKS signature, expiry) and maps one claim to `officer` / `operator` / `viewer`. Keycloak is deployed alongside each organization with Deployment Evidence of its own (SUP-1378); any OIDC provider works. |
+| Where the provider is named | In the pack's signed `trust.identityProvider`, because who may authorize a boundary change is a trust decision like a pinned root. The client secret and the state key go to the unsigned `credentials` sibling. **The listing gains no parameter.** |
+| Who signs an applied set | A fourth key, the **organization signing key**, generated inside the `node` process and published in `identity.json` beside the identity and receipt keys, bound to evidence by a peer's observation exactly as they are. It signs only on a request the node has authenticated to a role. The officer key stays the anchor: it signs the pack, which is generation 0, and a re-signed pack re-anchors the node. |
+| What the receipt says | `boundary.applied` (and `peers.applied`, `settings.applied`, `session.started`, `key.rotated`, …): previous and new meaning hash, signer kid, role, opaque subject hash, token hash and `jti`, issuer and JWKS kid, provider evidence digest. No names. `verify` walks the chain from the officer-signed origin and prints "identity attested by the identity provider, not by hardware". |
+| Where state lives | A `PersistentVolumeClaim` in the Pod spec (same name everywhere, so the digest moves once per listing version), every file sealed with AES-256-GCM under a key from the Secret; the receipt store moves onto it with retention. Generations are append-only; rollback is a new generation. The claim survives a Pod restart and `unpublish → reconfigure → publish`, **not** a listing version move (a new deployment) or a boot of the confidential VM (the platform wipes the state disk): the officer's export, anchored on the pack's officer key and importable into a new deployment of the same pack, is the durability across those. The organization-level receipts are published as a **ledger** at `/.well-known/cohort-agent/ledger/`. |
+| How peers see a change | At their next handshake: the meaning hash already travels in `HandshakeHello` and in every evaluation span. Apply **closes** agreements made under the old set or with a revoked peer; the next request re-handshakes and gets a normal outcome. No new outcome. The gate reads applied trust from the node over loopback and fails closed to the pack's list. |
+| Sessions | Started from the console with parameters, signed and recorded; the requester mints `s-<ulid>` and it travels in `HandshakeHello.requesterSessionId` so `verify --from` still merges by one id (newest session by default, `--session <id>` otherwise). |
+| What a node without a provider does | Exactly what `main` does today: proposals, officer-signed sets, no login on the board hostname. The recording stand stays valid while stage 2 is built. |
+| NeMo Guardrails | A Python sidecar in the node Pod running rails only; the model call stays in the node over the pinned channel through a loopback relay. The rails configuration ships in the pack, its hash in the signed `trust.model.guardrails`; `agent.model.call` records the hash and the rails that fired. |
+| Standards facts | `GET /internal/console/facts`: one typed row per standard (MCP, A2A, SPIFFE, OAuth 2.1, Cedar, NeMo Guardrails, IETF RATS, OpenTelemetry) with versions read from the installed packages and identifiers from the node's own documents; the UI hard-codes none of it. |
+
+The threat-model deltas (compromised provider, stolen token, replay, role escalation, Keycloak
+alongside, host operator on the volume, deployer holding Secret and volume) and the sentences the
+UI may and may not use are in ADR-010 §6 and §2.6. Migration of the five organizations is §7:
+listing `0.2.0` measured first, packs re-signed with `trust.identityProvider`,
+`credentials.stateKey` and **both** digests approved for the window, Keycloak first, then
+**delete and create** on the same hostnames (a reconfigure cannot move a deployment to a new
+version), and a second re-signing that drops `0.1.8` afterwards.

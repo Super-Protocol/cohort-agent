@@ -34,6 +34,36 @@ export interface DashboardConfig {
    */
   verifyReportPath?: string;
   verifyReportUrl?: string;
+  /**
+   * The origin a browser reaches this console on, as the chart renders it.
+   *
+   * The OIDC redirect is built from it — `<publicUrl>/auth/callback` — and it
+   * cannot be derived from the request: a `Host` header is the caller's claim, and
+   * a redirect URI the provider accepts is a value somebody registered. Absent on
+   * a deployment with no identity provider, which needs no redirect at all.
+   */
+  publicUrl?: string;
+  /**
+   * Where the organization pack is mounted in **this** container.
+   *
+   * The dashboard reads exactly one field out of it — `credentials.oidcClientSecret`
+   * — because it is the confidential OIDC client and the node is not (ADR-010
+   * §1.3). It does not verify the officer's signature over `trust`: the signed
+   * half is the node's to enforce, and a second verifier of the same signature
+   * would be a second answer to one question.
+   */
+  packFile?: string;
+  /**
+   * Whether the session cookie carries `Secure`. Absent is secure.
+   *
+   * Only `COHORT_INSECURE_COOKIES=true` takes it off, and only a suite driving
+   * the real server over loopback sets that: there is no TLS there to be secure
+   * over, and a browser refuses to store a `Secure` cookie from `http://`. The
+   * default is the deployment's, which is served over TLS, and the spelling is
+   * deliberately the awkward one — a value named `insecure` is a value a reviewer
+   * notices in a chart.
+   */
+  secureCookies?: boolean;
   /** How often the node is read. The board is as live as this. */
   pollIntervalMs: number;
   /** How long a read may take before the node counts as unreachable. */
@@ -55,6 +85,9 @@ export function loadDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
     order: list(env.COHORT_BOARD_ORDER),
     ...(env.COHORT_VERIFY_REPORT_PATH ? { verifyReportPath: env.COHORT_VERIFY_REPORT_PATH } : {}),
     ...(env.COHORT_VERIFY_REPORT_URL ? { verifyReportUrl: url(env.COHORT_VERIFY_REPORT_URL) } : {}),
+    ...(env.COHORT_CONSOLE_PUBLIC_URL ? { publicUrl: origin(env.COHORT_CONSOLE_PUBLIC_URL) } : {}),
+    ...(env.COHORT_PACK_FILE ? { packFile: env.COHORT_PACK_FILE } : {}),
+    secureCookies: env.COHORT_INSECURE_COOKIES !== 'true',
     pollIntervalMs: integer(env.COHORT_BOARD_POLL_MS, 1_000, 'COHORT_BOARD_POLL_MS'),
     requestTimeoutMs: integer(env.COHORT_BOARD_TIMEOUT_MS, 2_000, 'COHORT_BOARD_TIMEOUT_MS'),
   };
@@ -73,6 +106,15 @@ function url(candidate: string): string {
     return new URL(candidate).toString();
   } catch {
     throw new DashboardConfigError(`COHORT_VERIFY_REPORT_URL holds "${candidate}", which is not a URL`);
+  }
+}
+
+/** The origin of a URL, with any path, query or fragment taken off it. */
+function origin(candidate: string): string {
+  try {
+    return new URL(candidate).origin;
+  } catch {
+    throw new DashboardConfigError(`COHORT_CONSOLE_PUBLIC_URL holds "${candidate}", which is not a URL`);
   }
 }
 
