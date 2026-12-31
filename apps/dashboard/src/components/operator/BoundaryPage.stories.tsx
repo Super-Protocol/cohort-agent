@@ -18,7 +18,8 @@ import { clinic } from '../../fixtures/session';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { BoundaryPage } from './BoundaryPage';
-import { ConsoleShell } from './ConsoleShell';
+import { ConsoleMain, ConsoleShell, PageHead } from './ConsoleShell';
+import { Pending } from './Pending';
 
 /** The panes whose length is the data's and not the design's. */
 const SCROLLS = ['main', product.console.sourceTitle, operator.boundary.review.cedar];
@@ -50,6 +51,7 @@ const meta = {
         'Refused',
         'Viewer',
         'Operator',
+        'Loading',
         'Laptop1440',
       ],
     },
@@ -259,6 +261,31 @@ export const Operator: Story = {
   render: (args) => (
     <Frame identity={operatorIdentity}>
       <BoundaryPage {...args} stage="applied" />
+    </Frame>
+  ),
+};
+
+/**
+ * The console while the node is answering.
+ *
+ * The shell is already there — a person who clicked `Boundary` is on the
+ * boundary page — and what is missing says what it is waiting for. The bars do
+ * not creep towards an end nobody knows; they breathe, and a reader who asked
+ * for less motion gets none.
+ */
+export const Loading: Story = {
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.loading.boundary)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: SCROLLS });
+  },
+  render: () => (
+    <Frame>
+      <ConsoleMain>
+        <PageHead title={operator.boundary.title} lede={operator.boundary.lede} />
+        <Pending label={operator.loading.boundary} lines={4} />
+        <p className="text-sm text-muted-foreground">{operator.loading.note}</p>
+      </ConsoleMain>
     </Frame>
   ),
 };

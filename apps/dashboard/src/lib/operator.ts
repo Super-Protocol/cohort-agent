@@ -154,6 +154,49 @@ export interface DataSource {
   synthetic: boolean;
 }
 
+/**
+ * The standards the node serves a fact for (ADR-010 §9,
+ * `GET /internal/console/facts`).
+ *
+ * The order is the order the Overview table draws them in, and it is the order
+ * a person meets them in the product: what the agent reads from, what it says to
+ * another agent, who it is, what it may do, what it may not, what watches it,
+ * what proves the hardware, what records it.
+ */
+export const STANDARD_ORDER = ['mcp', 'a2a', 'spiffe', 'oauth21', 'cedar', 'guardrails', 'rats', 'otel'] as const;
+
+export type StandardId = (typeof STANDARD_ORDER)[number];
+
+/**
+ * One row of the standards table.
+ *
+ * `facts` is `null` where the node has none — a deployment with no model has no
+ * guardrails fact — and the screen says so rather than filling in a default.
+ * Nothing in this type is a sentence: the words come from `operator.standards`,
+ * the values from the node (ADR-010 §9, "never written into the UI copy").
+ */
+export interface StandardFact {
+  id: StandardId;
+  /** Version, identifier, hash — in the order the row reads them out. */
+  facts: readonly string[] | null;
+  /** Which console page this standard acts on, when the deployment serves one. */
+  href?: string;
+  /** That page's nav key, so the link is named after the screen, not the standard. */
+  where?: ConsoleScreen;
+}
+
+/** A page of this console, as the nav names it. */
+export type ConsoleScreen =
+  | 'overview'
+  | 'boundary'
+  | 'versions'
+  | 'peers'
+  | 'sources'
+  | 'settings'
+  | 'sessions'
+  | 'receipts'
+  | 'passports';
+
 /** The organization's own settings. */
 export interface OrganizationState {
   name: string;

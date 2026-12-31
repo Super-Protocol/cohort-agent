@@ -1,6 +1,6 @@
 # Cohort Agent — the operator console (SUP-1377)
 
-**Concept frames.** The design of the console a person *signs in to and changes something with*:
+**Hi-fi.** The design of the console a person *signs in to and changes something with*:
 sign-in and roles, the boundary from draft to signed, peers, sessions, data sources, organization
 settings. It extends `docs/product-ux.md` (SUP-1309), which stays the design of record for the
 Session Room, Receipts and Verify — those three screens are unchanged here and gain one thing
@@ -11,8 +11,12 @@ The artefact is the code in this directory: the copy in `src/copy/operator.ts`, 
 every state at 1920×1080 and 1440×900, light and dark. This file says what was decided and why.
 
 Not implemented: no route under `src/app` serves any of this, and no existing screen changed. The
-frames are the question being asked, not the answer being shipped. Denis and the CEO see them
-first (SUP-1377 acceptance); the build is SUP-1379 to SUP-1382.
+frames are the design of record for the build, which is SUP-1379 to SUP-1382, and the standards
+work of SUP-1387.
+
+**The concept gate passed on 2026-12-31**: Denis reviewed the concept frames — "ну норм", the
+console reads as applying rather than proposing and the signing moment is honest enough. The two
+CTO notes from that review are decisions 7 and 8 below.
 
 ## What changed in the world
 
@@ -30,7 +34,7 @@ issuer, and what moved. The officer's key out of band still anchors the chain.
 So the console gains a write path, and the design's problem is the one that creates: **make it
 impossible to mistake a draft for a rule.**
 
-## Six decisions
+## Eight decisions
 
 ### 1. The draft, the review and the applied sentence never look alike
 
@@ -104,6 +108,40 @@ Three controls a reader might expect are deliberately absent, each with its sent
   what that dataset is, is a boundary change and the officer's. The data-sources page therefore has
   no "switch to real records" button for anybody, and says where the switch is.
 
+### 7. The chip in the page header is about the page, not about the deployment
+
+It read `Applied`, in green, above a block that said *Draft — not signed, not recorded* (CTO
+review, 2026-12-31). Two states on one screen and the green one was about something the reader
+could not see from there. The chip now names what is on the page — `Draft`, `Review`, `Signing`,
+`Applied` — and the deployment's own state stays in the nav under "This deployment", where it has
+always been. Green is kept for the stages where what is on the page *is* what the node is running:
+applied, signed, and refused, because a refusal means the old sentence is still in force.
+
+### 8. The standards are a table and eight chips, and nothing else
+
+Denis asked (2026-12-31) that the standards the product is built on be visible; the CTO fixed the
+shape: **one canonical place and contextual chips, nothing more, never in a headline**.
+
+- **Overview → "Standards in this node"**, one row per standard: what it does *here*, the live fact
+  this node serves (`GET /internal/console/facts`, ADR-010 §9 — library version, identifier, hash),
+  and a link to the screen where it acts, named after the screen rather than after the standard.
+  A standard the deployment does not run — a laboratory has no model, so no guardrails — says
+  "not in this deployment" and shows no version. A standards table that listed a library this Pod
+  does not contain would be marketing on an evidence screen.
+- **A chip where the standard acts**: `Cedar` on the rule both engines evaluate, `IETF RATS` on the
+  four checks, `MCP` on the records endpoint, `A2A` on the peers a session speaks to,
+  `OpenTelemetry` on the receipts column, `NeMo Guardrails` on the rails of the agent settings,
+  `OAuth 2.1` on the person's own sign-in block, `SPIFFE` on the deployment card.
+
+  The CTO asked for `SPIFFE` and `OAuth 2.1` together on the "Signed in as" block. They name two
+  different subjects — SPIFFE is the *node's* workload identity and the token is the *person's* —
+  so they sit on the two things they identify, a hand's width apart in the same chrome. Flagged on
+  the PR rather than done silently.
+
+The chip has no colour of its own: the outcome colours mean admitted, declined and blocked, and a
+standards chip borrowing one would cost a reader three seconds deciding whether `Cedar` passed
+something.
+
 ## Wording
 
 `src/copy/operator.ts` is the third copy file, and it is separate on purpose while the concept is
@@ -129,23 +167,32 @@ Every one of these is a story, light and dark:
 | Screen | States |
 |---|---|
 | Sign in | idle · signing · **step-up** ("confirm it is you", for an officer write older than ten minutes) · no role · provider unreachable · token rejected |
-| Boundary | applied · draft with a choice open · review · signing · signed · refused (sign-in expired) · refused (**somebody else applied first**) · viewer · operator |
+| Boundary | applied · draft with a choice open · review · signing · signed · refused (sign-in expired) · refused (**somebody else applied first**) · viewer · operator · loading |
 | Change history | versions with both hashes · empty · viewer |
 | Peers | idle · fetching · evidence · stale evidence · approving · host did not answer · viewer |
-| Sessions | start (bounded by the sentence) · running · viewer |
+| Sessions | start (bounded by the sentence) · running · finished and re-run · no model in this deployment · viewer |
 | Data sources | bound · source unreachable · real records · nothing bound · viewer |
-| Organization | settings · viewer |
+| Organization | settings · importing an export · import refused (another officer's archive) · imported · viewer |
+| Overview | the eight standards · a deployment with no model · loading · viewer |
 
 The two refusals of an apply are different screens because they are different next actions: a
 sign-in that expired needs the same draft applied again, and a compare-and-swap refusal needs the
 officer to *read the sentence that won* before deciding anything.
 
-## Deliberately left out of the concept
+## Loading, and why the bars do not fill
+
+A pane waiting for the node says **what it is waiting for** — "Reading the boundary this node is
+running" — because a spinner alone is a screen that could equally be broken, and this product's
+whole claim is that every value on it came from somewhere. The bars reserve the shape of what is
+coming so the page does not jump, and they do not creep towards an end: nothing here knows how long
+the node will take, and a progress bar that is not progress is a small lie told every time the
+screen is opened. They breathe at `--motion-breath`, the rate the agent thinks at, and a reader who
+asked for reduced motion gets none of it.
+
+## Deliberately left out
 
 - **Overview, Receipts and Agent passports** behind the console nav: no screen of this concept
   changes them, and drawing them would have made the review about the wrong thing.
-- **Import of an exported state archive** (ADR-010 §3.7): it is an officer's recovery path after a
-  version move, and it needs its own flow with its own failure states. Named in the PR as a gap.
 - **Four eyes on an apply** (two officers): ADR-010 designs it as a setting and does not build it in
   stage 2, so no screen here implies it.
 - **The hosted Keycloak login itself**: it is the identity provider's screen, not ours.
@@ -160,9 +207,10 @@ in `src/fixtures/operator.ts` exist for the stories and the design check, and th
 
 Two things the hi-fi pass owes this concept, both noted rather than hidden:
 
-1. **The slot editor is a button and a list in the flow of the page**, not a popover. A popover over
-   the sentence hides the words it changes, and this repository carries no Radix popover or select
-   today. Hi-fi decides between `@radix-ui/react-popover` and keeping it in the flow; the concept
-   keeps it in the flow because it reads better on a 1920 frame.
+1. **The slot editor stays a button and a list in the flow of the page** — decided, not deferred.
+   A popover over the sentence hides the words it changes at the moment a person is deciding about
+   them, it is the one element on a 1920 frame that can cover another one's text, and it would add
+   a Radix dependency this repository does not carry. The list is reachable by keyboard as it
+   stands (`aria-expanded`, `aria-controls`, buttons in a list).
 2. **The inputs are `readOnly`** — a reason, a hostname, a dataset. They are the shape of the
    control, not its behaviour, and the behaviour arrives with the endpoints in SUP-1379/1380.

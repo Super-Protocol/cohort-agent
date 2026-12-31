@@ -87,6 +87,14 @@ export const operator = {
     },
   },
 
+  /** While the node is answering. Never a spinner alone: it says what it waits for. */
+  loading: {
+    boundary: 'Reading the boundary this node is running',
+    facts: 'Asking the node what it is running',
+    peers: 'Reading the approvals this node is running',
+    note: 'The console holds no copy of any of this. Every value on these screens comes from the node.',
+  },
+
   /** The three roles, and the one sentence each of them is. */
   roles: {
     officer: { label: 'Privacy officer', may: 'Changes the boundary, approvals and organization settings.' },
@@ -117,6 +125,62 @@ export const operator = {
   },
 
   /**
+   * The standards the product is built on, where a person meets them.
+   *
+   * Two rules, and they are the CTO's (2026-12-31): **one canonical place and
+   * contextual chips, nothing more**, and **never in a headline**. A chip names
+   * the standard the element beside it is an instance of — `Cedar` on the rule
+   * both engines evaluate, `IETF RATS` on the four checks — and says nothing
+   * else; the Overview table is where a reader finds out what any of them means
+   * and what version of it this node is running.
+   *
+   * The names are the standards' own. `label` is all a chip ever shows.
+   */
+  standards: {
+    title: 'Standards in this node',
+    lede: 'Every row is a fact this node serves about itself, not a claim of this screen. Each links to where that standard does its work.',
+    columns: {
+      standard: 'Standard',
+      does: 'What it does here',
+      fact: 'In this node',
+      where: 'Where it acts',
+    },
+    /** What is shown where the node has no fact to give. Never a default. */
+    unavailable: 'Not in this deployment',
+    unavailableNote: 'The node serves no fact for it, so this screen shows none.',
+    labels: {
+      mcp: 'MCP',
+      a2a: 'A2A',
+      spiffe: 'SPIFFE',
+      oauth21: 'OAuth 2.1',
+      cedar: 'Cedar',
+      guardrails: 'NeMo Guardrails',
+      rats: 'IETF RATS',
+      otel: 'OpenTelemetry',
+    } as Record<string, string | undefined>,
+    does: {
+      mcp: 'How the agent asks the records server for a count, inside the perimeter.',
+      a2a: 'The typed messages two agents exchange, and nothing else crosses a boundary.',
+      spiffe: 'The identity this deployment holds, bound to its own hardware proof.',
+      oauth21: 'The scoped, task-bound token an agent acts under, and the token you signed in with.',
+      cedar: 'The boundary, as the rule both engines evaluate before anything leaves.',
+      guardrails: 'The input and output rails the model call runs under, inside the perimeter.',
+      rats: 'The hardware proof a peer checks before a channel exists.',
+      otel: 'The spans every step is recorded as, and the signatures over them.',
+    } as Record<string, string | undefined>,
+  },
+
+  /** The page a person lands on. */
+  overview: {
+    title: 'This deployment',
+    lede: 'What this node is running, under which rule, and who may ask it anything.',
+    boundaryVersion: 'Boundary in force',
+    peers: 'Peers approved',
+    sessions: 'Sessions recorded',
+    evidence: 'Evidence digest',
+  },
+
+  /**
    * Editing the boundary — the flow this release exists for.
    *
    * Three states and they are not interchangeable: the **applied** sentence
@@ -132,6 +196,22 @@ export const operator = {
     editNoteViewer: 'Changing the boundary is the privacy officer’s. You are signed in as a viewer.',
     editNoteOperator: 'Changing the boundary is the privacy officer’s. You are signed in as an operator.',
     /** The applied version, as the badge beside the sentence. */
+    /**
+     * The chip in the page header, which names the state of **what is on this
+     * page** rather than the state of the deployment (CTO review, 2026-12-31).
+     *
+     * It read `Applied`, in green, on a page whose sentence block said *Draft —
+     * not signed, not recorded*: two states on one screen, one of them untrue
+     * for the thing the reader was editing. "Running the approved version" in
+     * the nav is where the deployment's own state belongs, and it is still
+     * there.
+     */
+    stage: {
+      applied: 'Applied',
+      draft: 'Draft',
+      review: 'Review',
+      signing: 'Signing',
+    },
     applied: 'Applied',
     /**
      * The one sentence ADR-010 §2.6 allows about who did this. The node signed
@@ -296,6 +376,8 @@ export const operator = {
     stop: 'Stop',
     stopNote:
       'Stopping closes what was agreed with every peer in it and writes a receipt saying so. Everything that already crossed stays recorded.',
+    finished: 'Finished',
+    finishedNote: 'Ended {when}. Its receipts are complete and the bundle can be verified by anybody.',
     rerun: 'Run again',
     rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
     agentTitle: 'Agent settings',
@@ -304,6 +386,8 @@ export const operator = {
     model: 'Model endpoint',
     modelOwner: 'Privacy officer',
     sampling: 'Sampling',
+    rails: 'Rails',
+    noRails: 'No model in this deployment, so no rails',
     samplingOwner: 'Operator',
   },
 
@@ -360,6 +444,16 @@ export const operator = {
     exportSet: 'Download the signed set',
     exportReceipts: 'Download the receipts',
     settingsNote: 'Settings are changed by a privacy officer. Your role reads them.',
+    import: 'Import an export',
+    importNote:
+      'After a version move or a restart on an empty volume, this node rebuilds from the pack and the applied history is gone. The import brings it back: the archive’s own chain is verified link by link, and its newest version is applied here as a new one.',
+    importVerifying: 'Verifying every signature and every link',
+    importRefused: 'That archive is not this organization’s',
+    importRefusedNote:
+      'Its first version was signed by a different officer key than the pack this node runs with. Changing officers is a re-signed pack, not an import, so the node refuses it and keeps what it has.',
+    importDone: 'Imported',
+    importDoneNote:
+      'Version {version} of the archive is applied here as a new version, with a receipt naming where it came from. The keys it was signed with are kept as retired, so its old receipts go on verifying.',
     exportNote: 'Both are served by the node with the signatures that cover them. Neither needs this console.',
   },
 } as const;

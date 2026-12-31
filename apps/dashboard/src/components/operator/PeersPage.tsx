@@ -12,6 +12,7 @@ import { checksOfEvidence, may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { StandardChip } from './StandardChip';
 
 /**
  * Adding a peer, which is the flow where the product's honesty rule bites.
@@ -160,7 +161,12 @@ function EvidenceCard({
 
       <div className="mt-6 grid grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-6">
         <div>
-          <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{product.checks.title}</p>
+          <p className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+            {product.checks.title}
+            {/* The hardware proof is what `IETF RATS` names, and the four checks
+                are where a person meets it. */}
+            <StandardChip id="rats" />
+          </p>
           <FourChecks states={states} className="mt-3" />
         </div>
         <div className="grid content-start gap-1.5">

@@ -4,6 +4,7 @@ import type { BoundaryVersion, Identity } from '@/lib/operator';
 import { may } from '@/lib/operator';
 import { Action, ActionLink } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { StandardChip } from './StandardChip';
 
 /**
  * Every version of the boundary this node has served.
@@ -48,7 +49,14 @@ export function VersionsPage({
                 <th className="px-4 py-3 text-left font-semibold">{operator.versions.columns.hash}</th>
                 <th className="px-4 py-3 text-left font-semibold">{operator.versions.columns.who}</th>
                 <th className="px-4 py-3 text-left font-semibold">{operator.versions.columns.when}</th>
-                <th className="px-4 py-3 text-left font-semibold">{operator.versions.columns.receipt}</th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  <span className="flex items-center gap-2">
+                    {operator.versions.columns.receipt}
+                    {/* A receipt is an OpenTelemetry span with a signature over
+                        it; this column is where a reader meets one. */}
+                    <StandardChip id="otel" />
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>

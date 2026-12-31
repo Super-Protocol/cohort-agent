@@ -11,6 +11,7 @@ import { fill } from '@/lib/product/compose';
 import type { SessionSummary } from '@/lib/room';
 import { Action, ActionLink } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { StandardChip } from './StandardChip';
 
 /**
  * Running something — the operator's half of the product.
@@ -40,13 +41,13 @@ export function SessionsPage({
   identity: Identity;
   parameters: SessionParameters;
   /** The settings the agent runs under, as the node serves them. */
-  agent: { model: string; sampling: string };
+  agent: { model: string; sampling: string; rails?: string };
   sessions: readonly SessionSummary[];
   sessionHrefs?: Readonly<Record<string, string | undefined>>;
   /** The session this node is in, when it is in one. */
   running?: { when: string };
   roomHref?: string;
-  stage?: 'start' | 'running';
+  stage?: 'start' | 'running' | 'finished';
 }) {
   const operates = may(identity.role, 'sessions');
 
@@ -56,6 +57,18 @@ export function SessionsPage({
 
       {!operates ? (
         <ElsewhereNote title={operator.sessions.start} note={operator.sessions.startNoteViewer} />
+      ) : stage === 'finished' && running !== undefined ? (
+        <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={operator.sessions.finished}>
+          <h2 className="text-xl leading-tight font-semibold">{operator.sessions.finished}</h2>
+          <p className="mt-2 max-w-[72ch] text-sm text-muted-foreground">
+            {fill(operator.sessions.finishedNote, { when: running.when })}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Action tone="signing">{operator.sessions.rerun}</Action>
+            {roomHref === undefined ? null : <ActionLink href={roomHref}>{operator.sessions.open}</ActionLink>}
+            <p className="text-sm text-muted-foreground">{operator.sessions.rerunNote}</p>
+          </div>
+        </section>
       ) : stage === 'running' && running !== undefined ? (
         <section
           className="rounded-xl border border-primary-border bg-primary-surface p-6"
@@ -82,7 +95,11 @@ export function SessionsPage({
       <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={operator.sessions.agentTitle}>
         <h2 className="text-xl leading-tight font-semibold">{operator.sessions.agentTitle}</h2>
         <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{operator.sessions.agentNote}</p>
-        <dl className="mt-4 grid grid-cols-2 gap-5 *:min-w-0">
+        {/* Three facts with three owners, and the owner is on the label: which
+            model this agent may talk to is a trust decision and the officer's,
+            how it samples is the operator's, and the rails are config the
+            officer signs (ADR-010 §5.2, §8.2). */}
+        <dl className="mt-4 grid grid-cols-3 gap-5 *:min-w-0">
           <div>
             <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
               {operator.sessions.model}
@@ -91,8 +108,26 @@ export function SessionsPage({
             <dd className="mt-1.5 font-mono text-sm break-all">{agent.model}</dd>
           </div>
           <div>
-            <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.sessions.sampling}</dt>
-            <dd className="mt-1.5 font-mono text-sm">{'temperature 0 · top-p 1'}</dd>
+            <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              {operator.sessions.sampling}
+              <span className="ml-2 font-medium normal-case text-muted-foreground">
+                {operator.sessions.samplingOwner}
+              </span>
+            </dt>
+            <dd className="mt-1.5 font-mono text-sm">{agent.sampling}</dd>
+          </div>
+          <div>
+            <dt className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
+              {operator.sessions.rails}
+              <StandardChip id="guardrails" />
+            </dt>
+            <dd className="mt-1.5 font-mono text-sm break-all">
+              {agent.rails === undefined ? (
+                <span className="font-sans text-muted-foreground">{operator.sessions.noRails}</span>
+              ) : (
+                agent.rails
+              )}
+            </dd>
           </div>
         </dl>
       </section>
@@ -139,8 +174,10 @@ function StartSession({ parameters, className }: { parameters: SessionParameters
       </div>
 
       <fieldset className="mt-5">
-        <legend className="text-eyebrow font-semibold uppercase text-faint-foreground">
+        <legend className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
           {operator.sessions.peers}
+          {/* What crosses to each of them is an A2A envelope and nothing else. */}
+          <StandardChip id="a2a" />
         </legend>
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
           {parameters.peers.map((peer) => (

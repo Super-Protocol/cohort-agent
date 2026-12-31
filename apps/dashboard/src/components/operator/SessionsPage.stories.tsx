@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
-import { agentSettings, officer, operatorIdentity, sessionParameters, viewer } from '../../fixtures/operator';
+import {
+  agentSettings,
+  agentSettingsNoModel,
+  officer,
+  operatorIdentity,
+  sessionParameters,
+  viewer,
+} from '../../fixtures/operator';
 import { sessions } from '../../fixtures/product';
 import { clinic } from '../../fixtures/session';
 import { expectNothingCropped } from '../../test/narrow';
@@ -24,7 +31,7 @@ const meta = {
   component: SessionsPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Start', 'Running', 'Viewer', 'Laptop1440'] },
+    review: { order: ['Start', 'Running', 'Finished', 'NoModel', 'Viewer', 'Laptop1440'] },
     docs: {
       description: {
         component:
@@ -97,6 +104,38 @@ export const Running: Story = {
   render: (args) => (
     <Frame>
       <SessionsPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * It ended. Re-running is a **new** session with the same parameters — the old
+ * one keeps its own receipts and its own id, which is what makes a bundle worth
+ * verifying.
+ */
+export const Finished: Story = {
+  args: { stage: 'finished', running: { when: '14:06 UTC' }, roomHref: '/' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByRole('button', { name: operator.sessions.rerun })).toBeEnabled();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame>
+      <SessionsPage {...args} />
+    </Frame>
+  ),
+};
+
+/** A laboratory: its pack names no model, so there are no rails to show. */
+export const NoModel: Story = {
+  args: { agent: agentSettingsNoModel },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.sessions.noRails)).toBeInTheDocument();
+  },
+  render: (args) => (
+    <Frame>
+      <SessionsPage {...args} stage="start" />
     </Frame>
   ),
 };

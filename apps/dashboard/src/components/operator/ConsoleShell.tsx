@@ -5,6 +5,7 @@ import { cn } from '@/lib/cn';
 import type { Identity } from '@/lib/operator';
 import { Action } from './Action';
 import { SignedInAs } from './SignedInAs';
+import { StandardChip } from './StandardChip';
 
 /**
  * The chrome every signed-in screen of the operator console shares.
@@ -103,8 +104,9 @@ export function ConsoleShell({
             })}
             {evidenceDigest === undefined ? null : (
               <div className="mt-auto rounded-xl border border-border bg-surface-1 p-3.5">
-                <p className="text-eyebrow font-semibold uppercase text-faint-foreground">
+                <p className="flex items-center justify-between gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
                   {product.console.deployment}
+                  <StandardChip id="spiffe" />
                 </p>
                 <p className="mt-1.5 text-sm">{product.console.deploymentRunning}</p>
                 <p className="mt-1.5">

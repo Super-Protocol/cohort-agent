@@ -3,6 +3,7 @@ import { operator } from '@/copy/operator';
 import { cn } from '@/lib/cn';
 import type { Identity, Role } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
+import { StandardChip } from './StandardChip';
 
 /**
  * Who is signed in, and what that lets them do — the one thing every screen of
@@ -40,6 +41,11 @@ export function SignedInAs({ identity, className }: { identity: Identity; classN
         </p>
       </div>
       <RoleBadge role={identity.role} />
+      {/* The token this person is signed in with is the OAuth 2.1 one; the
+          node's own SPIFFE identity is on the deployment card, because that is
+          what it identifies (CTO asked for both on this block; they name two
+          different subjects, so they sit on the two different things). */}
+      <StandardChip id="oauth21" />
     </div>
   );
 }

@@ -23,7 +23,7 @@ const meta = {
   component: OrganizationPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Settings', 'Viewer', 'Laptop1440'] },
+    review: { order: ['Settings', 'Importing', 'ImportRefused', 'Imported', 'Viewer', 'Laptop1440'] },
     docs: {
       description: {
         component:
@@ -73,6 +73,53 @@ export const Settings: Story = {
     await expect(canvas.getByRole('button', { name: operator.organization.rotate })).toBeEnabled();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
+  render: (args) => (
+    <Frame>
+      <OrganizationPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * The recovery path: a node that restarted on an empty volume rebuilt from the
+ * pack, and the applied history comes back from an export (ADR-010 §3.7).
+ */
+export const Importing: Story = {
+  args: { importStage: 'verifying' },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: operator.organization.importVerifying })).toBeDisabled();
+  },
+  render: (args) => (
+    <Frame>
+      <OrganizationPage {...args} />
+    </Frame>
+  ),
+};
+
+/**
+ * An archive whose first version a different officer key signed.
+ *
+ * Changing officers is a re-signed pack, not an import, so the node keeps what
+ * it has and says which of the two this was.
+ */
+export const ImportRefused: Story = {
+  args: { importStage: 'refused' },
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.organization.importRefused)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+  render: (args) => (
+    <Frame>
+      <OrganizationPage {...args} />
+    </Frame>
+  ),
+};
+
+/** It verified, link by link, and its newest version is applied here as a new one. */
+export const Imported: Story = {
+  args: { importStage: 'imported', importedVersion: 'v4' },
+  play: (context) => expectNothingCropped({ ...context, scrolls: ['main'] }),
   render: (args) => (
     <Frame>
       <OrganizationPage {...args} />

@@ -22,7 +22,21 @@ import { RoleBadge } from './SignedInAs';
  *   inside the perimeter and stays there; what this page shows is its digest and
  *   when it came into use. Rotation is an action, not an upload.
  */
-export function OrganizationPage({ identity, organization }: { identity: Identity; organization: OrganizationState }) {
+/** The officer's recovery path after a version move or a wiped volume (ADR-010 §3.7). */
+export type ImportStage = 'idle' | 'verifying' | 'refused' | 'imported';
+
+export function OrganizationPage({
+  identity,
+  organization,
+  importStage = 'idle',
+  importedVersion,
+}: {
+  identity: Identity;
+  organization: OrganizationState;
+  importStage?: ImportStage;
+  /** The version the archive's newest generation was applied here as. */
+  importedVersion?: string;
+}) {
   const officer = may(identity.role, 'settings');
 
   return (
@@ -105,6 +119,42 @@ export function OrganizationPage({ identity, organization }: { identity: Identit
           <Action>{operator.organization.exportReceipts}</Action>
         </div>
         <p className="mt-3 max-w-[72ch] text-sm text-muted-foreground">{operator.organization.exportNote}</p>
+
+        {officer ? (
+          <div className="mt-6 border-t border-border pt-5">
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{operator.organization.import}</p>
+            <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
+              {operator.organization.importNote}
+            </p>
+
+            {importStage === 'refused' ? (
+              <div className="mt-4 rounded-xl border border-blocked-border bg-blocked-surface p-4">
+                <p className="text-sm font-semibold text-blocked">{operator.organization.importRefused}</p>
+                <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">
+                  {operator.organization.importRefusedNote}
+                </p>
+              </div>
+            ) : null}
+
+            {importStage === 'imported' ? (
+              <div className="mt-4 rounded-xl border border-admitted-border bg-admitted-surface p-4">
+                <p className="text-sm font-semibold text-admitted">{operator.organization.importDone}</p>
+                <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">
+                  {fill(operator.organization.importDoneNote, { version: importedVersion ?? '' })}
+                </p>
+              </div>
+            ) : null}
+
+            <Action
+              tone="signing"
+              className="mt-4"
+              disabled={importStage === 'verifying'}
+              aria-busy={importStage === 'verifying' || undefined}
+            >
+              {importStage === 'verifying' ? operator.organization.importVerifying : operator.organization.import}
+            </Action>
+          </div>
+        ) : null}
       </section>
 
       {officer ? null : <ElsewhereNote title={operator.organization.title} note={operator.organization.settingsNote} />}

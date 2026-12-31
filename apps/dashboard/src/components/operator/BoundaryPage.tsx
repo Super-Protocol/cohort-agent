@@ -16,6 +16,7 @@ import { Action, ActionLink } from './Action';
 import { CedarPreview, HashChange } from './CedarPreview';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import { DraftSentence } from './DraftSentence';
+import { StandardChip } from './StandardChip';
 
 /**
  * The boundary page, through the one flow this release exists for: a sentence an
@@ -109,9 +110,7 @@ export function BoundaryPage({
     <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_32rem]">
       <ConsoleMain>
         <PageHead title={operator.boundary.title} lede={operator.boundary.lede}>
-          <span className="flex h-7 items-center rounded-full border border-admitted-border bg-admitted-surface px-2.5 text-xs font-semibold text-admitted">
-            {operator.boundary.applied}
-          </span>
+          <StageChip stage={stage} />
           {/* The one control this console was missing. It is drawn for the role
               that has it and for no other; a viewer gets the sentence that says
               whose it is, under the sentence it is about (SUP-1344). */}
@@ -186,6 +185,11 @@ export function BoundaryPage({
       </ConsoleMain>
 
       <aside className="flex min-h-0 flex-col gap-4 border-l border-border bg-surface-1 p-6">
+        {/* `Cedar` sits on the rule both engines evaluate, which is the thing
+            that *is* Cedar — never on the boundary's title (CTO, 2026-12-31). */}
+        <div className="flex shrink-0 items-center justify-end">
+          <StandardChip id="cedar" />
+        </div>
         {stage === 'applied' || stage === 'signed' || preview === undefined ? (
           <PolicySource files={source} className="min-h-0 flex-1" />
         ) : (
@@ -196,6 +200,42 @@ export function BoundaryPage({
         )}
       </aside>
     </div>
+  );
+}
+
+/**
+ * What state the thing on this page is in — not what state the deployment is in.
+ *
+ * The chip read `Applied`, in green, above a block that said *Draft — not
+ * signed, not recorded* (CTO review, 2026-12-31). Two states on one screen, and
+ * the green one was about something the reader could not see from there. The
+ * deployment's own state is in the nav, under "This deployment", where it has
+ * always been.
+ *
+ * Green is reserved for the two stages where what is on the page *is* what the
+ * node is running; a draft and a review are the product's primary blue, which is
+ * the colour of something in hand.
+ */
+function StageChip({ stage }: { stage: BoundaryStage }) {
+  const applied = stage === 'applied' || stage === 'signed' || stage === 'refused';
+  const label = applied
+    ? operator.boundary.stage.applied
+    : stage === 'signing'
+      ? operator.boundary.stage.signing
+      : stage === 'review'
+        ? operator.boundary.stage.review
+        : operator.boundary.stage.draft;
+  return (
+    <span
+      className={cn(
+        'flex h-7 items-center rounded-full border px-2.5 text-xs font-semibold',
+        applied
+          ? 'border-admitted-border bg-admitted-surface text-admitted'
+          : 'border-primary-border bg-primary-surface text-primary',
+      )}
+    >
+      {label}
+    </span>
   );
 }
 

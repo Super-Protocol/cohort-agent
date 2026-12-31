@@ -6,6 +6,7 @@ import { may } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
 import { Action } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { StandardChip } from './StandardChip';
 
 /**
  * Where the records come from.
@@ -54,8 +55,9 @@ export function SourcesPage({
               <dd className="mt-1.5 font-mono text-sm">{source.dataset}</dd>
             </div>
             <div>
-              <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">
+              <dt className="flex items-center gap-2 text-eyebrow font-semibold uppercase text-faint-foreground">
                 {operator.sources.endpoint}
+                <StandardChip id="mcp" />
               </dt>
               <dd className="mt-1.5 font-mono text-sm break-all">{source.endpoint}</dd>
             </div>

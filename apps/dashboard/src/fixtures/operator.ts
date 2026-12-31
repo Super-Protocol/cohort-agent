@@ -19,6 +19,7 @@ import type {
   OrganizationState,
   PeerEvidence,
   SessionParameters,
+  StandardFact,
 } from '@/lib/operator';
 
 export const PROVIDER = 'Clinic ID';
@@ -254,4 +255,64 @@ export const unboundSource: DataSource = { ...boundSource, dataset: '' };
 export const agentSettings = {
   model: 'https://model.clinic.svc.cluster.local/v1',
   sampling: 'temperature 0 · top-p 1',
+  rails: 'config 5c1ab83f',
+};
+
+/** A laboratory: its pack names no model, so there are no rails to show. */
+export const agentSettingsNoModel = { model: '—', sampling: '—' };
+
+/**
+ * What `GET /internal/console/facts` serves for the clinic (ADR-010 §9).
+ *
+ * The library versions are the ones this repository actually pins, because a
+ * made-up version number in a frame about honesty would be a poor joke; every
+ * identifier, hash and count is invented, as every fixture value is.
+ */
+export const standardFacts: StandardFact[] = [
+  {
+    id: 'mcp',
+    facts: ['records-mcp', '@modelcontextprotocol/sdk 1.32.3', '4 tools'],
+    href: '/console/sources',
+    where: 'sources',
+  },
+  {
+    id: 'a2a',
+    facts: ['@a2a-js/sdk 1.3.0', '4 message schemas on the Agent Card'],
+    href: '/sessions',
+    where: 'sessions',
+  },
+  { id: 'spiffe', facts: ['spiffe://clinic.conf-apps.superprotocol.dev/cohort-agent/node/7f3a0b1c2d3e/i-01'] },
+  {
+    id: 'oauth21',
+    facts: ['Task-bound JWT, holder-of-key', 'id.clinic.conf-apps.superprotocol.dev/realms/clinic'],
+  },
+  {
+    id: 'cedar',
+    facts: ['@cedar-policy/cedar-wasm 4.16.0', 'meaning hash b907e4c1', 'generation 4'],
+    href: '/console',
+    where: 'boundary',
+  },
+  { id: 'guardrails', facts: ['NeMo Guardrails 0.19.1', 'config 5c1ab83f'], href: '/sessions', where: 'sessions' },
+  {
+    id: 'rats',
+    facts: ['tdx-azure', 'evidence 7f3a0b1c2d3e', 'last observed by sponsor.conf-apps.superprotocol.dev, 2 h ago'],
+  },
+  {
+    id: 'otel',
+    facts: ['@opentelemetry/sdk-trace-base 2.0.0', 'receipt key 0d7e2a91', '412 receipts'],
+    href: '/receipts',
+    where: 'receipts',
+  },
+];
+
+/** A laboratory: no model in its pack, so no guardrails fact at all. */
+export const standardFactsNoModel: StandardFact[] = standardFacts.map((fact) =>
+  fact.id === 'guardrails' ? { id: fact.id, facts: null } : fact,
+);
+
+/** What the Overview says about the deployment itself. */
+export const deployment = {
+  boundaryVersion: 'v4',
+  peers: '3',
+  sessions: '12',
 };
