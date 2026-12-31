@@ -14,7 +14,11 @@ digest once catalog #152 merged. Amended a fourth time the same day, from what S
 from the CTO's review of it: the three paragraphs below plus the two in-line corrections the review
 asked for — §2.1 on how the signing key reaches the sealed state, and §2.5 step 5a on what a chain
 record actually is — which together are the only places this record said something the
-implementation does not do, or did not say something it does.
+implementation does not do, or did not say something it does. Amended a fifth time the same day
+(SUP-1384, stage 3): §8a's two open items are closed where they were opened — the sidecar reports
+its own library version and the node refuses to start when the pack names another, and §8.4's
+"in every Pod" becomes true with the `0.2.0` listing, the first that can declare a `guardrails`
+image digest.
 
 **What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
 process's** receipts and the store is emptied at start; what survives a restart is
@@ -816,23 +820,42 @@ found by building it.
 builds `POST /internal/console/settings/apply` and the durable state a section write lands in. Until
 it exists, the rails change the way the policy set changes today: a new pack, signed and redeployed.
 
-One gap is left open on purpose and is named here so it is not mistaken for a check: the node holds
-the pack to the rails **configuration hash** and refuses to start when the mounted directory
-differs, but the **library version** in every `agent.model.call` receipt is the one the pack
-declares, not one the node read from the container. A pack left naming an older release records a
-version the image does not run. Closing it means the sidecar reporting its own version on a loopback
-route and the node refusing to start when the pack names another — cheap, but it couples the node's
-start-up to the sidecar's, which this change deliberately does not do. Until then the version in a
-receipt is a claim the officer signed rather than an observation.
+**The declared-versus-observed gap is closed (SUP-1384).** SUP-1394 left one open on purpose: the
+node held the pack to the rails **configuration hash** and refused to start when the mounted
+directory differed, but the **library version** in every `agent.model.call` receipt was the one the
+pack declares, not one the node read from the container — so a pack left naming an older release
+recorded a version the image does not run. The sidecar now answers `GET /internal/version` with the
+release `importlib.metadata` reports for the installed distribution, in both modes (a laboratory's
+inert container runs the same image and says so), and `GuardrailsService.onModuleInit` asks for it
+and refuses to start when the pack names another. The version in a receipt is therefore an
+observation.
 
-One thing §8.4 asks for is **not yet true and is deliberately deferred**: the container is behind
-`guardrails.enabled`, off by default, rather than in every Pod. A chart that rendered it
+Three things about that check are decisions rather than mechanics:
+
+- **It waits.** The two containers start together and the sidecar's own start-up was measured at 4 s
+  at the 250m the listing gives it and 22 s at a tenth of that (Q22), so the node polls to a deadline
+  (`COHORT_GUARDRAILS_START_TIMEOUT_MS`, 120 s) rather than reading once. Reading once would make the
+  check a race the node loses on every cold Pod.
+- **A silent sidecar also stops the node**, which is the coupling SUP-1394 declined to add and this
+  change accepts. The reason it is acceptable is narrower than it looks: the check runs only where
+  the pack **signs rails**, and such a pack admits no model call that skipped them — §8.1's "an
+  unreachable sidecar is an ERROR of the model step" is about a sidecar that has answered and then
+  stopped, not about one that was never there. A pack that signs no rails asks the container nothing.
+- **It reads the version and not the configuration.** The sidecar is still the half of the Pod that
+  may not vouch for itself (`main.py`): the hash is recomputed by the node from the mount, and all
+  the container is trusted to say is which library it is.
+
+**§8.4 is true from the `0.2.0` listing (SUP-1384).** SUP-1394 left the container behind
+`guardrails.enabled`, off by default, rather than in every Pod: a chart that rendered it
 unconditionally would have to name an image digest, `listing/tests/app.sh` requires the declared
 digests to be exactly the rendered ones, and a digest is copied from the build that pushed it and
-never invented. The `0.2.0` listing SUP-1384 measures is the first one that can declare a
-`guardrails` digest, and it is the one that turns the flag on — the same path the dashboard took
-(`dashboard.enabled`). Until then a node whose pack signs rails and whose Pod has no sidecar
-refuses to start, so the two cannot silently disagree.
+never invented. `0.2.0` is the first listing whose images include a `guardrails` digest and it turns
+the flag on, so the container is in the Pod of all five recording organizations — inert in the four
+laboratories, whose packs name no model, exactly as `records-mcp` is inert where a pack names no
+dataset. The flag stays in the chart, because a chart version serves deployments that are not this
+listing; what the listing says is that this version has the sidecar, and therefore one digest.
+Before `0.2.0`, a node whose pack signed rails and whose Pod had no sidecar refused to start, so the
+two could never silently disagree.
 
 ### 9. Node facts for the standards table
 

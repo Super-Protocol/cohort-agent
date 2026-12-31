@@ -11,9 +11,21 @@ import {
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
-import { NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
+import { type GuardrailsLocation, NODE_CONFIG, type NodeConfig } from '../../config/node-config.js';
 import { SessionRecorders } from '../../receipts/session-recorders.service.js';
 import { ModelUnavailableError } from './model.port.js';
+
+/**
+ * The route the sidecar answers its own library version on — `main.py`'s
+ * `VERSION_PATH`, and the one path in that container the library does not serve.
+ */
+const GUARDRAILS_VERSION_PATH = '/internal/version';
+
+/** How often the version is asked for while the sidecar is still coming up, and the timeout of each ask. */
+const VERSION_POLL_INTERVAL_MS = 500;
+
+/** Used where a configuration carries no deadline of its own, which is every test fixture. */
+const DEFAULT_START_TIMEOUT_MS = 120_000;
 
 /** What one rails pass established, as the `agent.model.call` receipt records it. */
 export interface GuardrailsVerdict {
@@ -35,7 +47,7 @@ export type RouterCall = (messages: readonly GuardrailsMessage[]) => Promise<str
 /**
  * NeMo Guardrails, as the node meets it (ADR-010 §8).
  *
- * Three jobs, and the order of them is the point:
+ * Four jobs, and the order of them is the point:
  *
  *  1. **At start-up, check the hash.** The rails configuration is mounted from
  *     the pack's Secret and `trust.model.guardrails.configHash` is the officer's
@@ -43,6 +55,15 @@ export type RouterCall = (messages: readonly GuardrailsMessage[]) => Promise<str
  *     node, as a policy set that does not match its manifest does: a deployment
  *     that ran rails nobody approved would be making the one claim this issue
  *     exists to make, falsely.
+ *  1a. **At start-up, ask the sidecar which library version it runs**, and stop
+ *     the node when the pack names another (ADR-010 §8a, closed by SUP-1384).
+ *     Every `agent.model.call` receipt records that version, and until this check
+ *     existed it was a claim the officer signed rather than an observation — a
+ *     pack left naming an older release recorded a version the image does not
+ *     run. The check waits the sidecar out rather than reading once, because the
+ *     two containers start together; a sidecar that never answers stops the node
+ *     too, because a pack that signs rails is a deployment whose every model call
+ *     has to go through them.
  *  2. **Send each completion through the sidecar.** The sidecar runs the input
  *     rails, asks for the completion through the loopback relay below — which is
  *     the node, on the channel its own evidence check pinned — and runs the
@@ -99,6 +120,8 @@ export class GuardrailsService implements OnModuleInit {
       );
     }
 
+    await this.#assertLibraryVersion(directory, declared.version);
+
     this.#facts = { version: declared.version, configHash: declared.configHash, lastOutcome: null };
     this.#archived = { version: declared.version, configHash: declared.configHash, files };
     // Archived for the same reason the policy set is: a published bundle has to
@@ -110,6 +133,69 @@ export class GuardrailsService implements OnModuleInit {
       `rails loaded: NeMo Guardrails ${declared.version}, configuration ${declared.configHash} ` +
         `(${files.length} file(s)) from ${directory.directory}`,
     );
+  }
+
+  /**
+   * The version the sidecar reports, held to the one the officer signed.
+   *
+   * It polls because the node and the sidecar come up together and the sidecar's
+   * own start-up is seconds rather than milliseconds (ADR-010 Q22). Both failures
+   * stop the node and the messages say which: a version that disagrees is a pack
+   * nobody updated, and a sidecar that never answered is a Pod whose rails half is
+   * not there — and a pack that signs rails admits no model call that skipped
+   * them, so neither is a state to run in.
+   */
+  async #assertLibraryVersion(sidecar: GuardrailsLocation, declared: string): Promise<void> {
+    const deadline = Date.now() + (sidecar.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS);
+    let waited = false;
+    for (;;) {
+      const reported = await this.#reportedVersion(sidecar.url);
+      if (reported !== null) {
+        if (reported !== declared) {
+          throw new ModelUnavailableError(
+            `the guardrails sidecar runs NeMo Guardrails ${reported}, and the officer signed ${declared}; ` +
+              'every model call records the signed version, so a node does not run a library the pack does not name',
+          );
+        }
+        if (waited) this.#logger.log(`the guardrails sidecar at ${sidecar.url} answered NeMo Guardrails ${reported}`);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        throw new ModelUnavailableError(
+          `the guardrails sidecar at ${sidecar.url} did not report its library version within ` +
+            `${sidecar.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS} ms; this pack signs rails, so there is no ` +
+            'model call this node could make without it',
+        );
+      }
+      if (!waited) {
+        waited = true;
+        this.#logger.log(`waiting for the guardrails sidecar at ${sidecar.url} to report its library version`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, VERSION_POLL_INTERVAL_MS));
+    }
+  }
+
+  /**
+   * One ask, or `null` where the sidecar is not up yet or answered something this
+   * route does not answer.
+   *
+   * Every failure collapses to `null` rather than to a message, because the caller
+   * is in a loop whose only question is whether a version arrived; what an
+   * operator needs is the one message the loop writes when it gives up.
+   */
+  async #reportedVersion(url: string): Promise<string | null> {
+    try {
+      const response = await fetch(new URL(GUARDRAILS_VERSION_PATH, url), {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(VERSION_POLL_INTERVAL_MS),
+      });
+      if (!response.ok) return null;
+      const body: unknown = await response.json();
+      const version = (body as { version?: unknown } | null)?.version;
+      return typeof version === 'string' && version !== '' ? version : null;
+    } catch {
+      return null;
+    }
   }
 
   /** The facts the standards table and `verify` state, or `null` where no rails run. */

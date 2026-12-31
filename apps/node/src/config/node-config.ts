@@ -204,6 +204,21 @@ export interface GuardrailsLocation {
   readonly directory: string;
   /** The sidecar's loopback origin inside this Pod, e.g. `http://127.0.0.1:8083`. */
   readonly url: string;
+  /**
+   * How long the node waits for the sidecar to say which library version it runs
+   * before refusing to start (ADR-010 §8a, closed by SUP-1384).
+   *
+   * There is a window to wait out rather than a fact to read once: the two
+   * containers start together, and the sidecar's own start-up was measured at 4 s
+   * on the CPU the listing gives it and 22 s at a tenth of it (Q22). The default
+   * is an order of magnitude above the measured figure because the cost of
+   * waiting is a few seconds of a Pod coming up and the cost of giving up early
+   * is a node that will not start.
+   *
+   * Absent in a configuration that was built in a test: the service's own default
+   * applies.
+   */
+  readonly startTimeoutMs?: number;
 }
 
 export interface DriverConfig {
@@ -337,7 +352,11 @@ function guardrailsLocationOf(env: NodeJS.ProcessEnv): GuardrailsLocation | null
   if (parsed.protocol !== 'http:' || (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')) {
     throw new NodeConfigError(`COHORT_GUARDRAILS_URL must be http:// on 127.0.0.1, got ${url}`);
   }
-  return { directory, url };
+  return {
+    directory,
+    url,
+    startTimeoutMs: integer(env.COHORT_GUARDRAILS_START_TIMEOUT_MS, 120_000, 'COHORT_GUARDRAILS_START_TIMEOUT_MS'),
+  };
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

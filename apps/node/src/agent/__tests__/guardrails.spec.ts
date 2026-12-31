@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,10 +15,34 @@ import { clinicConfig } from './clinic-config.js';
 const VERSION = '0.25.0';
 
 const directories: string[] = [];
+const servers: Server[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const server of servers.splice(0)) await new Promise<void>((resolve) => server.close(() => resolve()));
 });
+
+/**
+ * The sidecar, as the node's start-up meets it: one route, answering the library
+ * version the container runs (`apps/guardrails/.../main.py`, `VERSION_PATH`).
+ *
+ * A real loopback server rather than a stubbed `fetch`, because what is under test
+ * is the node asking a container a question and waiting for it — and a stub that
+ * answered instantly would test neither the waiting nor the URL.
+ */
+async function sidecarReporting(version: string | null): Promise<string> {
+  const server = createServer((request, response) => {
+    if (version === null || request.url !== '/internal/version') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ library: 'nemoguardrails', version }));
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
 
 /** A rails configuration on disk, as the pack's Secret mounts one. */
 function mounted(files: Readonly<Record<string, string>> = { 'config.yml': 'passthrough: true\n' }): string {
@@ -94,7 +120,12 @@ describe('the node refuses to start on rails it cannot vouch for', () => {
   const start = async (options: {
     directory: string | null;
     signed: { version: string; configHash: string } | undefined;
+    /** What the sidecar reports; the signed version where a case does not care. */
+    reports?: string | null;
+    startTimeoutMs?: number;
   }): Promise<GuardrailsService> => {
+    const reports = options.reports === undefined ? (options.signed?.version ?? VERSION) : options.reports;
+    const url = await sidecarReporting(reports);
     const service = new GuardrailsService(
       clinicConfig({
         model: {
@@ -103,7 +134,10 @@ describe('the node refuses to start on rails it cannot vouch for', () => {
           sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 2048 },
           ...(options.signed === undefined ? {} : { guardrails: options.signed }),
         },
-        guardrails: options.directory === null ? null : { directory: options.directory, url: 'http://127.0.0.1:8083' },
+        guardrails:
+          options.directory === null
+            ? null
+            : { directory: options.directory, url, startTimeoutMs: options.startTimeoutMs ?? 2_000 },
       }),
       new RecordingBundle().asRecorders,
     );
@@ -148,6 +182,51 @@ describe('the node refuses to start on rails it cannot vouch for', () => {
 
   it('refuses a mount with no file in it', () => {
     expect(() => readGuardrailsConfig(mounted({}))).toThrow(/holds no file/);
+  });
+
+  /**
+   * The gap ADR-010 §8a left open and SUP-1384 closes: the version in every
+   * `agent.model.call` receipt used to be the one the pack declared, so a pack left
+   * naming an older release recorded a version the image does not run. The node now
+   * asks the container.
+   */
+  it('refuses when the sidecar runs a library version the pack does not name', async () => {
+    const directory = mounted();
+    const signed = { version: '0.24.0', configHash: await hashOf(directory) };
+    await expect(start({ directory, signed, reports: VERSION })).rejects.toThrow(
+      /runs NeMo Guardrails 0\.25\.0, and the officer signed 0\.24\.0/,
+    );
+  });
+
+  /**
+   * A pack that signs rails admits no model call that skipped them, so a sidecar
+   * that never answers is not a state to come up in. The node waits the start-up
+   * window out first — the two containers come up together (Q22).
+   */
+  it('refuses when the sidecar never says which version it runs', async () => {
+    const directory = mounted();
+    const signed = { version: VERSION, configHash: await hashOf(directory) };
+    await expect(start({ directory, signed, reports: null, startTimeoutMs: 1_000 })).rejects.toThrow(
+      /did not report its library version within 1000 ms/,
+    );
+  });
+
+  /** A pack that signs no rails asks the sidecar nothing: there is no version to hold it to. */
+  it('asks no version where the pack signs no rails', async () => {
+    const url = await sidecarReporting(null);
+    const service = new GuardrailsService(
+      clinicConfig({
+        model: {
+          basePath: '/v1',
+          name: 'qwen/qwen3-coder-next',
+          sampling: { temperature: 0, topP: 1, seed: 1248, maxOutputTokens: 2048 },
+        },
+        guardrails: { directory: mounted(), url, startTimeoutMs: 1_000 },
+      }),
+      new RecordingBundle().asRecorders,
+    );
+    await service.onModuleInit();
+    expect(service.facts).toBeNull();
   });
 });
 

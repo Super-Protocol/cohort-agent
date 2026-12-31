@@ -40,6 +40,10 @@ describe('a model call through the rails', () => {
 
   interface Sidecar {
     readonly origin: string;
+    /** The library version this container reports on `GET /internal/version`. */
+    reports: string;
+    /** How many times the node has asked for it. */
+    readonly versionAsks: () => number;
     /** Set once the node is up: the sidecar has one address to call and this is it. */
     nodeOrigin: string;
     /** A prompt or a completion matching this is stopped by the rail named beside it. */
@@ -88,11 +92,23 @@ describe('a model call through the rails', () => {
   const startSidecar = async (): Promise<Sidecar> => {
     const state = {
       nodeOrigin: '',
+      reports: VERSION,
+      versionAsks: 0,
       block: null as RegExp | null,
       rewritePrompt: false,
       relayed: [] as string[],
     };
     const server = createServer((request, response) => {
+      // The one route of this container the library does not serve: the version it
+      // is running, which the node holds the pack's declaration to before it
+      // starts (ADR-010 §8a, closed by SUP-1384). `reports` is what the real
+      // sidecar reads from its installed distribution.
+      if (request.method === 'GET' && request.url === '/internal/version') {
+        state.versionAsks += 1;
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ library: 'nemoguardrails', version: state.reports }));
+        return;
+      }
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -167,6 +183,13 @@ describe('a model call through the rails', () => {
       set nodeOrigin(value: string) {
         state.nodeOrigin = value;
       },
+      get reports() {
+        return state.reports;
+      },
+      set reports(value: string) {
+        state.reports = value;
+      },
+      versionAsks: () => state.versionAsks,
       get block() {
         return state.block;
       },
@@ -286,6 +309,17 @@ describe('a model call through the rails', () => {
 
     it('reads the notes it was given', () => {
       expect(assessment.notesRead).toBeGreaterThan(0);
+    });
+
+    /**
+     * The version in a receipt is an observation and not only a claim (ADR-010 §8a,
+     * closed by SUP-1384). The node asked the container which library it runs before
+     * it started, and a node that had been given a different answer would not have
+     * started at all — `guardrails.spec.ts` is where that refusal is asserted.
+     */
+    it('asked the sidecar which library version it runs before any completion', () => {
+      expect(sidecar.versionAsks()).toBeGreaterThan(0);
+      expect(sidecar.reports).toBe(VERSION);
     });
   });
 
