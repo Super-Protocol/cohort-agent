@@ -100,7 +100,7 @@ describe('the boundary editor on the node', () => {
       body: JSON.stringify({
         slots: boundary.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: minimum } : slot)),
         summaries: Object.fromEntries(boundary.policy.rules.map((rule) => [rule.id, rule.text])),
-        basePolicyHash: boundary.policy.hash,
+        baseGeneration: boundary.generation ?? 0,
         reason: 'applied from another screen',
       }),
     });
@@ -240,7 +240,7 @@ describe('the boundary editor on the node', () => {
   });
 
   describe('a screen drawn against a boundary that has since moved', () => {
-    it('is refused with the hash in force, and the screen says it moved', async () => {
+    it('is refused with the generation in force, and the screen says it moved', async () => {
       await signInAs('officer', '/console');
       await page.getByRole('button', { name: operator.boundary.edit }).waitFor({ timeout: 30_000 });
       /* The floor is 25 after the apply above, so this draft moves it to 40 and
@@ -306,7 +306,7 @@ describe('the boundary editor on the node', () => {
         data: {
           slots: boundary.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '35' } : slot)),
           summaries: {},
-          basePolicyHash: boundary.policy.hash,
+          baseGeneration: boundary.generation ?? 0,
           reason: 'no reading of my own',
         },
       });
@@ -325,7 +325,7 @@ describe('the boundary editor on the node', () => {
         data: {
           slots: boundary.slots,
           summaries: await summariesOnTheNode(),
-          basePolicyHash: boundary.policy.hash,
+          baseGeneration: boundary.generation ?? 0,
           reason: 'not mine to make',
         },
       });

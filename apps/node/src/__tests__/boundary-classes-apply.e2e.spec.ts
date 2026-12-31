@@ -178,7 +178,10 @@ describe('an apply that narrows only the attribute classes', () => {
     it('compiles a sentence whose meaning hash has not moved, because only the catalogue did', async () => {
       const response = await post('/internal/console/boundary/preview', {
         ...(await narrowed()),
-        basePolicyHash: generation0Hash,
+        // The generation this screen is drawn on, which is what the
+        // compare-and-swap compares — and not the meaning hash, which this very
+        // apply leaves where it is (SUP-1414).
+        baseGeneration: 0,
       });
 
       expect(response.status).toBe(200);
@@ -204,7 +207,7 @@ describe('an apply that narrows only the attribute classes', () => {
     it('closes the agreement admitted under the catalogue it narrowed', async () => {
       const response = await post('/internal/console/boundary/apply', {
         ...(await narrowed()),
-        basePolicyHash: generation0Hash,
+        baseGeneration: 0,
         reason: 'the ethics board took a class out of the catalogue',
       });
 

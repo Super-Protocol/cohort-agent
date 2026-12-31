@@ -98,12 +98,13 @@ describe('verify over a boundary an officer applied mid-session', () => {
       body: JSON.stringify({
         slots: page.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
         summaries: summariesOf(page),
-        basePolicyHash: page.policy.hash,
+        baseGeneration: page.generation ?? 0,
         reason: 'the ethics board raised the floor',
       }),
     });
     expect(applied.status).toBe(200);
-    appliedHash = ((await applied.json()) as { policyHash: string }).policyHash;
+    const atFifteen = (await applied.json()) as { generation: number; policyHash: string };
+    appliedHash = atFifteen.policyHash;
 
     // And a handshake under the new one, so both generations are named by the
     // session's own receipts and both have to be replayable from the bundle.
@@ -127,7 +128,7 @@ describe('verify over a boundary an officer applied mid-session', () => {
       body: JSON.stringify({
         slots: page.slots,
         summaries: summariesOf(page),
-        basePolicyHash: appliedHash,
+        baseGeneration: atFifteen.generation,
         reason: 'the board changed its mind',
       }),
     });
@@ -350,7 +351,7 @@ describe('verify over a boundary an officer imported', () => {
       body: JSON.stringify({
         slots: page.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
         summaries: summariesOf(page),
-        basePolicyHash: page.policy.hash,
+        baseGeneration: page.generation ?? 0,
         reason: 'the ethics board raised the floor',
       }),
     });

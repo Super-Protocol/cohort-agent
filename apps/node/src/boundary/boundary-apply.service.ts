@@ -81,8 +81,9 @@ export class ApplyUnavailable extends Error {
  *  2. **Validate** with cedar-wasm, in strict mode, through the very loader the
  *     node refuses to start without: the schema copy, every `@id` and `@summary`,
  *     the file manifest and the meaning hash.
- *  3. **Compare and swap** on `basePolicyHash`. A stale screen is a 409 with the
- *     hash in force, never a change applied to a set that moved underneath it.
+ *  3. **Compare and swap** on `baseGeneration` — the generation the officer's
+ *     screen was drawn from. A stale screen is a 409 with the generation and the
+ *     hash in force, never a change applied on top of somebody else's.
  *  4. **Sign** the manifest with the organization signing key, into the same
  *     `policy-set.json` / `policy-set.sig` layout ADR-003 item 6 fixed, so
  *     `loadPolicySet` and `verifyPolicySet` keep working with the signing key
@@ -142,7 +143,9 @@ export class BoundaryApplyService {
        it against the same stale base and get a 409 one screen later. Nothing is
        written either way, so this is the courtesy and not the guard. */
     const inForce = this.state.inForce;
-    if (request.basePolicyHash !== inForce.set.hash) throw new StaleBoundary(inForce.set.hash);
+    if (request.baseGeneration !== inForce.generation) {
+      throw new StaleBoundary(inForce.generation, inForce.set.hash);
+    }
     const compiled = await this.#compile(request.slots, request.summaries, inForce.generation + 1);
     /* The pair this generation would be in force as, and not its meaning hash
        alone: the `classes` slot compiles into `entities.json`, so a narrowing of
@@ -156,7 +159,10 @@ export class BoundaryApplyService {
       version: '1',
       lines: (compiled.files.get(POLICY_SET_FILE.boundary) as Buffer).toString('utf8').split('\n'),
       policyHash: compiled.set.hash,
-      basePolicyHash: request.basePolicyHash,
+      baseGeneration: inForce.generation,
+      // The set in force at that generation, which the compare-and-swap above has
+      // just established is the one this screen was drawn from.
+      basePolicyHash: inForce.set.hash,
       wouldClose: { agreements: wouldClose.length, sessions: sessionsOf(wouldClose) },
       diff: diffOf(this.state.inForce.slots, compiled.slots),
     } satisfies BoundaryPreviewed);
@@ -174,9 +180,9 @@ export class BoundaryApplyService {
   async apply(args: { request: BoundaryApply; actor: ConsoleActor; token?: string }): Promise<BoundaryApplied> {
     const { request, actor } = args;
     // Compiled once outside the lock, for the one thing that needs it there: the
-    // meaning hash a retry would produce. It does not depend on the generation —
-    // the generation enters the manifest's `version`, which is not in the meaning
-    // hash — so the set `build` compiles inside the lock means the same thing.
+    // pair a retry would produce. Neither half depends on the generation — the
+    // generation enters the manifest's `version`, which is in neither hash — so the
+    // set `build` compiles inside the lock means the same thing.
     const probe = await this.#compile(request.slots, request.summaries, this.state.inForce.generation + 1);
     const reasonHash = await sha256OfText(request.reason);
     const previousHash = this.state.inForce.set.hash;
@@ -192,8 +198,17 @@ export class BoundaryApplyService {
        field the next one could overwrite between this append and this receipt. */
     let built: BuiltGeneration | null = null;
     const appended = await this.state.append({
-      basePolicyHash: request.basePolicyHash,
-      replay: { ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }), policyHash: probe.set.hash },
+      baseGeneration: request.baseGeneration,
+      replay: {
+        ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
+        policyHash: probe.set.hash,
+        // The second half of that pair, from the store `#compile` built rather than
+        // a second one over the same bytes: the `classes` slot compiles into
+        // `entities.json` and not into the policies, so two narrowings of the
+        // catalogue are two different sets under one meaning hash and the hash alone
+        // cannot tell a retry from a second change (SUP-1414).
+        entitiesHash: probe.entities.hash,
+      },
       build: async (generation) => {
         built = await this.#build(request, generation);
         return built;

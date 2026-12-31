@@ -598,7 +598,7 @@ describe('settings an officer and an operator applied', () => {
           {
             slots: boundary.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: '15' } : slot)),
             summaries: summariesOf(boundary),
-            basePolicyHash: boundary.policy.hash,
+            baseGeneration: boundary.generation ?? 0,
             reason: 'raise the floor',
           },
           await officer(),
