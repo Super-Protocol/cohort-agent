@@ -279,7 +279,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     const sent = await this.egress.sendToPeer({
       hostname,
       // The crossing belongs to the session this act is running (ADR-010 §5.1).
-      receipts: this.recorders.forExchange(session.exchangeHash).receipts,
+      receipts: this.recorders.forExchange(session.exchangeHash),
       request: {
         schema: 'CohortCriteria',
         envelope: dataEnvelope(`criteria-${session.exchangeHash}`, criteria),
@@ -588,7 +588,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     });
     const sent = await this.egress.sendToPeer({
       hostname,
-      receipts: this.recorders.forExchange(admitted.exchangeHash).receipts,
+      receipts: this.recorders.forExchange(admitted.exchangeHash),
       request: {
         schema: 'LabRequest',
         envelope: dataEnvelope(`lab-${session.exchangeHash}`, request),
@@ -714,7 +714,7 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     };
     const sent = await this.egress.sendToPeer({
       hostname,
-      receipts: this.recorders.forExchange(outbound.exchangeHash).receipts,
+      receipts: this.recorders.forExchange(outbound.exchangeHash),
       request: {
         schema: 'CohortResult',
         envelope: dataEnvelope(`result-${outbound.exchangeHash}`, draft),

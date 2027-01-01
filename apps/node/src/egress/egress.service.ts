@@ -11,11 +11,11 @@ import {
   type SealedEnvelope,
 } from '@cohort-agent/egress';
 import { hexDigest, PeerVerifier } from '@cohort-agent/peer-attestation';
-import { type ReceiptRecorder, SPAN } from '@cohort-agent/receipts';
+import { SPAN } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
-import { type NodeReceipts, RECEIPT_RECORDER, RECEIPTS } from '../receipts/receipts.port.js';
+import { type SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
 import { SESSION_HEADER } from './session-header.js';
 
 /**
@@ -37,9 +37,8 @@ export class EgressService {
   readonly #logger = new Logger(EgressService.name);
 
   constructor(
-    @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
-    @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
   ) {}
 
@@ -59,8 +58,14 @@ export class EgressService {
      * to the session the exchange belongs to, and this service answers several at
      * once. The default where none is given, which is every deployment that never
      * touches the console.
+     *
+     * The whole session handle rather than its receipts transport alone, because
+     * a crossing writes **two** things that have to land together: the
+     * `egress.message` span and the payload the span's `message.hash` names. Given
+     * the transport only, this service had no way to reach the matching store and
+     * wrote every payload into the rendered session's bundle instead (SUP-1437).
      */
-    receipts?: NodeReceipts;
+    receipts?: SessionReceipts;
   }): Promise<EgressSendResult> {
     const channel = this.verifier.channelFor(args.hostname);
     if (channel === null) {
@@ -98,7 +103,7 @@ export class EgressService {
   async answerCaller(args: {
     request: EgressRequest;
     vocabulary?: Partial<PolicyVocabulary>;
-    receipts?: NodeReceipts;
+    receipts?: SessionReceipts;
   }): Promise<EgressSendResult> {
     return await this.#send(
       args.request,
@@ -121,14 +126,17 @@ export class EgressService {
   async evaluate(args: {
     request: EgressRequest;
     vocabulary?: Partial<PolicyVocabulary>;
-    receipts?: NodeReceipts;
+    receipts?: SessionReceipts;
   }): Promise<EgressEvaluation> {
     const decision = evaluateEgress(args.request, {
       vocabulary: EgressService.vocabularyOf(args.request.session, args.vocabulary ?? {}),
       policyHashInForce: this.#policyHashInForce(),
     });
     if (decision.decision === 'reject') {
-      (args.receipts ?? this.receipts).emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+      (args.receipts ?? this.recorders.default).receipts.emit({
+        name: SPAN.egressMessage,
+        attributes: { ...decision.receipt },
+      });
       this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
       return { decision: 'reject', rule: decision.rule, reason: decision.reason, receipt: decision.receipt };
     }
@@ -156,7 +164,7 @@ export class EgressService {
     request: EgressRequest,
     vocabulary: Partial<PolicyVocabulary> | undefined,
     dispatch: (sealed: SealedEnvelope) => Promise<unknown>,
-    receipts: NodeReceipts = this.receipts,
+    session: SessionReceipts = this.recorders.default,
   ): Promise<EgressSendResult> {
     // Built per send: the vocabulary is the admitted scope of *this* session, and the gateway
     // keeps no state between sends — the session and the budget travel in the request.
@@ -166,7 +174,7 @@ export class EgressService {
         vocabulary: EgressService.vocabularyOf(request.session, vocabulary ?? {}),
         policyHashInForce: this.#policyHashInForce(),
       },
-      onDecision: (decision) => this.#record(decision, receipts),
+      onDecision: (decision) => this.#record(decision, session),
     });
     return await gateway.send(request);
   }
@@ -186,15 +194,23 @@ export class EgressService {
     return hexDigest(this.boundary.policyHash);
   }
 
-  async #record(decision: EgressDecision, receipts: NodeReceipts = this.receipts): Promise<void> {
-    receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
+  /**
+   * The record of one crossing: the span, and — for a message that crossed — the payload it names.
+   *
+   * Both into the **same** session. `verify` step 7 re-hashes `messages/<message.hash>.json` of the
+   * bundle the `egress.message` span is in, so a payload written anywhere else leaves that span
+   * citing a file the reader has not been handed: `INCOMPLETE — N required parts missing`, one part
+   * per admitted message, with the files sitting in another session's bundle (SUP-1437).
+   */
+  async #record(decision: EgressDecision, session: SessionReceipts): Promise<void> {
+    session.receipts.emit({ name: SPAN.egressMessage, attributes: { ...decision.receipt } });
     if (decision.decision === 'reject') {
       this.#logger.warn(`egress refused a ${decision.receipt['message.schema']}: ${decision.rule}`);
       // A refused message is not stored: it may hold exactly what was refused, and the bundle is
       // publishable by construction (ADR-006).
       return;
     }
-    await this.recorder.store.putMessage(decision.messageHash, decision.payload);
+    await session.store.putMessage(decision.messageHash, decision.payload);
   }
 }
 
