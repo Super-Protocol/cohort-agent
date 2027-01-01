@@ -209,6 +209,52 @@ describe('the archive, from one deployment of the Clinic to another', () => {
     await expect(page.locator('#archive-file').count()).resolves.toBe(0);
   }, 180_000);
 
+  /**
+   * A download the node refuses, which until SUP-1447 was a button that did
+   * nothing.
+   *
+   * The answer is mocked at the browser rather than provoked on the node, and
+   * deliberately: the node refuses this route for reasons a healthy stand does not
+   * have, so a case that arranged one would stop exercising anything the day it
+   * was fixed — SUP-1445's 500 is exactly such a reason, and PR #144 removes it.
+   * What has to be true in a real browser is the thing the old flow could not do:
+   * a non-2xx answer reaches the page at all. The body is SUP-1445's own, as QA
+   * measured it.
+   *
+   * It also holds the mechanism. A `page.route` on the relay can only intercept a
+   * request the page makes, so a test that sees this panel is a test in which the
+   * download was fetched and not navigated to.
+   */
+  it('says why, where the node answers the download with something that is not a file', async () => {
+    await signInAs(source, 'officer');
+    await page.route('**/api/console/export*', async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'unavailable', reason: 'Internal server error' }),
+      });
+    });
+
+    try {
+      await page.getByRole('link', { name: operator.organization.exportArchiveAction, exact: true }).click();
+
+      await page.getByText(operator.organization.exportUnservedTitle, { exact: true }).waitFor({ timeout: 30_000 });
+      // The node's own sentence and the code it came with, which is what an
+      // officer hands to whoever runs the node.
+      await page.getByText('Internal server error', { exact: true }).waitFor({ timeout: 30_000 });
+      await page.getByText('HTTP 500', { exact: true }).waitFor({ timeout: 30_000 });
+      // The control is still there: nothing was written, so pressing it again is
+      // the first thing to try.
+      await expect(
+        page.getByRole('link', { name: operator.organization.exportArchiveAction, exact: true }).count(),
+      ).resolves.toBe(1);
+      // And the screen is where it was, which a followed link would not have been.
+      expect(new URL(page.url()).pathname).toBe('/console/settings');
+    } finally {
+      await page.unroute('**/api/console/export*');
+    }
+  }, 180_000);
+
   for (const role of ['operator', 'viewer'] as const) {
     it(`tells ${role === 'operator' ? 'an operator' : 'a viewer'} whose the archive is, in a sentence`, async () => {
       await signInAs(source, role);

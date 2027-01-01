@@ -5,7 +5,8 @@ import { useCallback, useMemo, useState } from 'react';
 
 import {
   applySection,
-  downloadArchive,
+  downloadRefusalOf,
+  exportArchive,
   exportHref,
   importArchive,
   readLedger,
@@ -95,7 +96,20 @@ export function LiveOrganization({
   initialLedger: Ledger | null;
   signInHref: string;
 }) {
-  const live = useWhoAmI();
+  /**
+   * Who is signed in, re-read every thirty seconds and once more the moment the
+   * node says the authentication is stale.
+   *
+   * The step-up gate in front of the private download is drawn from
+   * `authenticatedMinutesAgo`, and React does not re-render on a clock tick: an
+   * officer whose ten minutes run out between the screen being drawn and the
+   * button being pressed meets the refusal with the gate still down. Asking
+   * `whoami` again on that refusal flips the card into the state it would have
+   * been in had it known, now rather than at the next poll (CTO decision on
+   * SUP-1447, constraint 2).
+   */
+  const [authRead, setAuthRead] = useState(0);
+  const live = useWhoAmI('/api/whoami', authRead);
   const identity = live !== null && 'identity' in live ? live.identity : initialIdentity;
 
   const [page, setPage] = useState<ConsoleSettings>(initial);
@@ -206,13 +220,18 @@ export function LiveOrganization({
    */
   const runDownload = useCallback(async (which: DownloadName): Promise<void> => {
     setExportState((before) => ({ ...before, [which]: { stage: 'preparing' } }));
-    const answer = await downloadArchive(exportHref(which === 'withPrivateStore'));
-    if (answer.kind === 'refused') {
-      setExportState((before) => ({ ...before, [which]: { stage: 'refused', refusal: answer.refusal } }));
+    const answer = await exportArchive(which === 'withPrivateStore');
+    if (answer.kind === 'ok') {
+      setExportState((before) => ({ ...before, [which]: {} }));
+      save(answer.blob, answer.filename);
       return;
     }
-    setExportState((before) => ({ ...before, [which]: {} }));
-    save(answer.blob, answer.filename);
+    /* Nothing is re-read: an export writes nothing, so there is no generation to
+       catch up with. `whoami` is, and only on `stale-auth` — the node has just
+       said the ten minutes are up, and the gate in front of this control is drawn
+       from an `auth_time` this screen last read up to thirty seconds ago. */
+    if (answer.kind === 'stale-auth') setAuthRead((before) => before + 1);
+    setExportState((before) => ({ ...before, [which]: { stage: 'refused', refusal: downloadRefusalOf(answer) } }));
   }, []);
 
   /**

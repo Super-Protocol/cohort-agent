@@ -193,19 +193,30 @@ export async function rotateSigningKey(reason: string): Promise<Written> {
  * Still the `href` of a real anchor and not only the argument of a `fetch`: with
  * no JavaScript on the page the browser follows it and `content-disposition`
  * saves the file, which is what the published download was and stays (SUP-1447).
- * {@link downloadArchive} is the enhancement on top of that link, and the reason
+ * {@link exportArchive} is the enhancement on top of that link, and the reason
  * there is one is {@link downloadRefusalOf}.
  */
 export function exportHref(includePrivate: boolean): string {
   return includePrivate ? '/api/console/export?includePrivate=true' : '/api/console/export';
 }
 
-/** The archive as bytes, or the reason no file came back. */
-export type Downloaded = { kind: 'ok'; blob: Blob; filename: string } | { kind: 'refused'; refusal: DownloadRefusal };
+/**
+ * The archive as bytes, or the answer that came instead.
+ *
+ * The refusal half is {@link Written}'s own, not a shape of this function's: a
+ * refused download and a refused apply are the same answer and the screen that
+ * draws each maps it itself — `refusalOf` for an apply, {@link downloadRefusalOf}
+ * for a download (CTO decision on SUP-1447, constraint 1).
+ */
+export type Exported = { kind: 'ok'; blob: Blob; filename: string } | Exclude<Written, { kind: 'ok' }>;
 
 /**
  * `GET /api/console/export` — the archive, fetched so that a refusal of it has
  * somewhere to go (SUP-1447).
+ *
+ * Takes `includePrivate` rather than the href, so that the two downloads and the
+ * link they are still drawn as name the same route through {@link exportHref}
+ * once (CTO decision on SUP-1447, constraint 1).
  *
  * ## Why this is a `fetch` now and was a navigation until 0.2.2
  *
@@ -242,16 +253,16 @@ export type Downloaded = { kind: 'ok'; blob: Blob; filename: string } | { kind: 
  * anchor click, which belongs to the screen's container — and keeping it out
  * leaves this function a plain answer a unit test can read in Node.
  */
-export async function downloadArchive(href: string): Promise<Downloaded> {
+export async function exportArchive(includePrivate: boolean): Promise<Exported> {
   let response: Response;
   try {
-    response = await fetch(href, { cache: 'no-store' });
+    response = await fetch(exportHref(includePrivate), { cache: 'no-store' });
   } catch {
-    /* The relay itself did not answer, which is this container and not the node.
-       No `http` and no sentence, and the panel says whose silence it is. */
-    return { kind: 'refused', refusal: { kind: 'unserved' } };
+    /* The relay itself did not answer, which is this container and not the node:
+       no status and no sentence, and the screen says whose silence it is. */
+    return { kind: 'unavailable' };
   }
-  if (!response.ok) return { kind: 'refused', refusal: downloadRefusalOf(await answeredBy(response)) };
+  if (!response.ok) return await answeredBy(response);
 
   return {
     kind: 'ok',

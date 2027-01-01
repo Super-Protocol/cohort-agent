@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadArchive, downloadRefusalOf, exportHref } from './console-client';
+import { downloadRefusalOf, exportArchive } from './console-client';
 
 /**
  * The browser's half of the archive download (SUP-1447).
@@ -23,7 +23,7 @@ import { downloadArchive, downloadRefusalOf, exportHref } from './console-client
  * by, which is the reason this suite asserts on `kind` rather than on a status:
  * a second reading of a 403 would be the one that drifted.
  */
-describe('downloadArchive', () => {
+describe('exportArchive', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -45,7 +45,7 @@ describe('downloadArchive', () => {
       }),
     );
 
-    const answer = await downloadArchive(exportHref(true));
+    const answer = await exportArchive(true);
 
     expect(fetcher).toHaveBeenCalledWith('/api/console/export?includePrivate=true', { cache: 'no-store' });
     expect(answer.kind).toBe('ok');
@@ -55,37 +55,42 @@ describe('downloadArchive', () => {
   });
 
   it('names the file itself only where the relay named none', async () => {
-    answering(new Response('{}', { status: 200 }));
+    const fetcher = answering(new Response('{}', { status: 200 }));
 
-    const answer = await downloadArchive(exportHref(false));
+    const answer = await exportArchive(false);
 
+    expect(fetcher).toHaveBeenCalledWith('/api/console/export', { cache: 'no-store' });
     expect(answer.kind === 'ok' && answer.filename).toBe('cohort-agent-archive.json');
   });
 
   it('reads a 403 stale-auth as the step-up, not as a retry', async () => {
     answering(Response.json({ status: 'forbidden', requiredRole: 'officer' }, { status: 403 }));
 
-    const answer = await downloadArchive(exportHref(true));
+    const answer = await exportArchive(true);
 
-    expect(answer).toEqual({ kind: 'refused', refusal: { kind: 'stale-auth' } });
+    expect(answer).toEqual({ kind: 'stale-auth' });
+    expect(downloadRefusalOf(answer as never)).toEqual({ kind: 'stale-auth' });
   });
 
   it('keeps a 403 role apart from it, with the role the node named', async () => {
     answering(Response.json({ status: 'forbidden', requiredRole: 'officer', reason: 'role' }, { status: 403 }));
 
-    const answer = await downloadArchive(exportHref(false));
+    const answer = await exportArchive(false);
 
-    expect(answer).toEqual({ kind: 'refused', refusal: { kind: 'forbidden', requiredRole: 'officer' } });
+    expect(answer).toEqual({ kind: 'role', requiredRole: 'officer' });
+    expect(downloadRefusalOf(answer as never)).toEqual({ kind: 'forbidden', requiredRole: 'officer' });
   });
 
   it('carries the node’s own sentence and the code on a 500 — SUP-1445', async () => {
     answering(Response.json({ status: 'unavailable', reason: 'Internal server error' }, { status: 500 }));
 
-    const answer = await downloadArchive(exportHref(true));
+    const answer = await exportArchive(true);
 
-    expect(answer).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'unserved', http: 500, reason: 'Internal server error' },
+    expect(answer).toEqual({ kind: 'unavailable', http: 500, reason: 'Internal server error' });
+    expect(downloadRefusalOf(answer as never)).toEqual({
+      kind: 'unserved',
+      http: 500,
+      reason: 'Internal server error',
     });
   });
 
@@ -93,11 +98,12 @@ describe('downloadArchive', () => {
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
     vi.stubGlobal('fetch', fetcher);
 
-    const answer = await downloadArchive(exportHref(false));
+    const answer = await exportArchive(false);
 
     /* No `http` and no `reason`: the screen draws its own account of the silence
        rather than attributing one to a node that was never reached. */
-    expect(answer).toEqual({ kind: 'refused', refusal: { kind: 'unserved' } });
+    expect(answer).toEqual({ kind: 'unavailable' });
+    expect(downloadRefusalOf(answer as never)).toEqual({ kind: 'unserved' });
   });
 });
 

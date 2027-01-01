@@ -83,7 +83,7 @@ where the difference is the product. Each answer has a screen of its own:
 **One read is not absent either: the archive download** (SUP-1447). Every other read on this surface
 answers a question the screen can ask again, so a failed one is a screen with no document on it. A
 download is an **act** an officer performed, and the answer to it is the file or a reason — so
-`downloadArchive` reads a refused one with the same function a write's is read with, and
+`exportArchive` reads a refused one with the same function a write’s is read with, and
 `OrganizationPage` draws it under the download it belongs to. Three of the rows above are reachable
 on it (403 `stale-auth`, 403 `role`, and *nothing at all*); everything else the node might answer
 folds into one panel that prints the node's own sentence and the code beside it, which is what the

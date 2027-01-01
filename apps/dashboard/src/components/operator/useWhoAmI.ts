@@ -33,9 +33,20 @@ export type WhoAmIRead = { identity: Identity } | { unavailable: Unavailable } |
  */
 export { identityOf } from '@/lib/operator';
 
-export function useWhoAmI(source = '/api/whoami'): WhoAmIRead {
+/**
+ * @param refreshKey Any value a caller changes to ask for one more read now.
+ *
+ * The thirty-second poll is what this hook is for and it stays the rule; this is
+ * the one case where waiting for it would leave a screen contradicting the node.
+ * The organization screen's private download is drawn behind a gate computed from
+ * `auth_time`, and the node refusing that download with `stale-auth` **is** the
+ * answer the next poll would have produced — so the caller bumps this rather than
+ * holding a second, staler idea of who is signed in (SUP-1447).
+ */
+export function useWhoAmI(source = '/api/whoami', refreshKey: unknown = 0): WhoAmIRead {
   const [read, setRead] = useState<WhoAmIRead>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshKey` is not read in the effect and is not meant to be — a dependency nothing uses is how a caller says *run this again*, and dropping it would silently remove the one re-read that is not on the timer
   useEffect(() => {
     let live = true;
     const load = async (): Promise<void> => {
@@ -62,7 +73,7 @@ export function useWhoAmI(source = '/api/whoami'): WhoAmIRead {
       live = false;
       clearInterval(timer);
     };
-  }, [source]);
+  }, [source, refreshKey]);
 
   return read;
 }
