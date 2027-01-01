@@ -6,11 +6,14 @@ import { refusedAnswer } from '@/server/console-write';
  * The archive of everything this organization has applied (ADR-010 §3.7,
  * SUP-1429).
  *
- * A `GET` behind a link rather than a `fetch`, because what the person wants is a
- * file on their disk: the browser saves what this answers and the screen stays
- * where it was. The two downloads the organization screen offers are this one
- * route twice — `?includePrivate=true` is the only difference, and it is the
- * node's to refuse, not this container's to gate.
+ * A `GET` behind a real anchor, whose click the screen takes over where its
+ * script ran (SUP-1447): what the person wants is a file on their disk, and what
+ * they also need is the reason where no file comes. So the browser following this
+ * link is still the whole flow on a page that never hydrated, and a hydrated page
+ * fetches the same route and reads the refusal below back out of it. The two
+ * downloads the organization screen offers are this one route twice —
+ * `?includePrivate=true` is the only difference, and it is the node's to refuse,
+ * not this container's to gate.
  *
  * **The bytes are relayed, not re-serialised.** Every document in the archive is
  * its own evidence and its signatures are checked over canonical text on the far

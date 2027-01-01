@@ -1131,6 +1131,54 @@ export const operator = {
      */
     exportPrivateStepUp:
       'That file carries the access tokens themselves, so the node asks an officer to have authenticated within the last ten minutes before it serves it. The archive above needs no such proof, and downloading it does not sign you out of anything.',
+    /**
+     * While the node is producing the file (SUP-1447).
+     *
+     * A download of this card is a `fetch` since SUP-1447 and an archive is not
+     * instant — the node assembles every generation, both chains and the ledger
+     * bundle before it answers. A control that looked unpressed for those seconds
+     * is a control somebody presses twice, which is the node asked for two
+     * archives.
+     */
+    exportBusy: 'Downloading…',
+    exportBusyNote:
+      'The node is assembling every generation, both chains and the ledger bundle into one document before it answers. Nothing is being written — an export reads.',
+    /**
+     * The three answers a refused download is drawn as (SUP-1447).
+     *
+     * Their own sentences and not {@link settings.staleAuthTitle} and its
+     * siblings, which this card draws for an **apply**: every branch of that
+     * panel says *sign it*, *apply it*, *nothing was applied*, and *the node did
+     * not sign it* under a refused download would be a sentence about a signature
+     * nobody asked for. What is shared with an apply is the thing that has to be —
+     * the taxonomy, read once in `console-client.ts` out of the same
+     * `WriteRefused` body.
+     *
+     * The button lives in the `stale-auth` one only, and the screen draws it only
+     * where the card's own step-up gate is not already up: one remedy, offered
+     * once, which is the rule this card has followed since SUP-1429.
+     */
+    exportStaleAuthTitle: 'Prove who you are again before the node serves this file',
+    exportStaleAuthNote:
+      'The node refused this download and sent nothing. It asks an officer to have authenticated within the last ten minutes before it hands over a file of access tokens, so that a session left open on a desk is not a key — and yours crossed that line between this screen being drawn and the button being pressed. Nothing about this organization has changed, because an export reads and writes nothing. Sign in again and press the same button.',
+    exportForbiddenTitle: 'This archive is not yours to download',
+    exportForbiddenNote:
+      'The node accepted your sign-in and will not serve this archive to this role. It needs {required}, and you are signed in as {role}. Nothing left the node.',
+    /**
+     * The answer SUP-1445 made visible and SUP-1447 exists for: the node answered
+     * and the file is not here.
+     *
+     * *Pressing it again is safe* is the one thing an officer needs said and the
+     * one thing a download cannot say for itself: on an **apply** an answer that
+     * was lost may have landed, which is why that panel sends somebody to re-read
+     * the state. A read has nothing to have landed.
+     */
+    exportUnservedTitle: 'The archive did not arrive',
+    exportUnservedNote:
+      'Nothing about this organization has changed: an export reads and writes nothing, so nothing here is half-applied and there is nothing to undo. Pressing the button again is safe and is the first thing to try. What came back instead of the file:',
+    exportUnservedStatus: 'The answer',
+    exportUnservedSilent:
+      'This console could not reach the node at all, so there is no answer of the node’s to show. That is this screen’s own account and not the node’s.',
     exportRole: 'Downloading the archive is an officer’s. You are signed in as {role}.',
     importTitle: 'Import an archive',
     importNote:

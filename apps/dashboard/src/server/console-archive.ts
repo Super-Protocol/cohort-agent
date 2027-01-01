@@ -60,6 +60,12 @@ export type ArchiveRead = { response: Response } | { refused: WriteRefused };
  * is refused with 403 `stale-auth` behind an authentication older than ten
  * minutes, and that is the one answer the screen has a next step for. A read
  * folded into `null` would make it *the node did not answer*.
+ *
+ * Until SUP-1447 the refusal travelled this far and no further: the browser
+ * followed the download as a navigation, so nothing it answered with reached the
+ * screen and a refused download was indistinguishable from a button that did not
+ * work. The relay's half was right all along; what changed is on the other side
+ * of it (`lib/console-client.ts`).
  */
 export async function readArchive(
   config: DashboardConfig,

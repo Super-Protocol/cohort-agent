@@ -1,9 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { expect } from 'storybook/test';
+import { expect, within } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import {
   archiveAnotherOfficer,
   editableBy,
+  exportForbidden,
+  exportStaleAuth,
+  exportUnreachable,
+  exportUnserved,
   officer,
   operatorIdentity,
   organization,
@@ -49,6 +53,13 @@ const meta = {
         'StaleAuth',
         'Rotating',
         'Rotated',
+        'ExportPreparing',
+        'ExportUnserved',
+        'ExportUnreachable',
+        'ExportStaleAuth',
+        'ExportStaleAuthGated',
+        'ExportForbidden',
+        'ExportUnservedNarrow',
         'ArchiveChosen',
         'Imported',
         'ImportAnotherOfficer',
@@ -228,6 +239,182 @@ export const Rotated: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(operator.organization.rotateDone)).toBeInTheDocument();
+  },
+};
+
+/* ------------------------------------------- the two downloads, and their answers */
+
+/**
+ * The node is producing the archive (SUP-1447).
+ *
+ * A download of this card is a `fetch` since SUP-1447, and an archive is not
+ * instant: the node assembles every generation, both chains and the ledger bundle
+ * before it answers. The note is what those seconds are, because a control that
+ * looks unpressed for them is a control somebody presses twice — which is the
+ * node asked for two archives.
+ */
+export const ExportPreparing: Story = {
+  args: { exportState: { archive: { stage: 'preparing' } } },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.exportBusyNote)).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.organization.exportBusy })).toBeDisabled();
+    // Only the one that was pressed. The other archive is a different file.
+    await expect(canvas.getByRole('button', { name: operator.organization.exportPrivateAction })).toBeEnabled();
+  },
+};
+
+/**
+ * SUP-1445 as QA measured it, with the screen now saying so.
+ *
+ * `500 {"status":"unavailable","reason":"Internal server error"}` on the private
+ * half, followed as a link, left the officer on `/console/settings` with no file
+ * and no message. The node's own sentence is printed and the code beside it,
+ * because the node's sentence was thin and *which* 500 is the next thing an
+ * officer tells whoever runs the node.
+ *
+ * *Pressing the button again is safe* is the line a refused **read** can carry
+ * and a refused apply cannot: an apply whose answer was lost may have landed, and
+ * an export writes nothing.
+ */
+export const ExportUnserved: Story = {
+  args: { exportState: { withPrivateStore: { stage: 'refused', refusal: exportUnserved } } },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.exportUnservedTitle)).toBeInTheDocument();
+    // The node's own sentence, and the code it came with.
+    await expect(canvas.getByText('Internal server error')).toBeInTheDocument();
+    await expect(canvas.getByText('HTTP 500')).toBeInTheDocument();
+    /* The apply's panel says *The node did not sign it* and sends somebody to
+       re-read the state. Neither is true of a download, and neither is here. */
+    await expect(canvas.queryByText(operator.settings.failedTitle)).toBeNull();
+  },
+};
+
+/** No answer at all — this console could not reach the node, which is its own account. */
+export const ExportUnreachable: Story = {
+  args: { exportState: { archive: { stage: 'refused', refusal: exportUnreachable } } },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.exportUnservedSilent)).toBeInTheDocument();
+    // Nothing of the node's is quoted, because the node said nothing.
+    await expect(canvas.queryByText(operator.organization.exportUnservedStatus)).toBeNull();
+  },
+};
+
+/**
+ * The ten minutes crossed between this screen being drawn and the button pressed.
+ *
+ * The one refusal the card could not predict: `stepUpNeeded` is read off the
+ * identity, and React does not re-render on a clock tick. The panel carries the
+ * sign-in button because the card's own step-up gate is **not** up — when the next
+ * `whoami` read puts it up, the sentence above the control and the button at the
+ * foot of the card say the same thing and this panel is suppressed. One remedy,
+ * offered once.
+ */
+export const ExportStaleAuth: Story = {
+  args: {
+    exportState: { withPrivateStore: { stage: 'refused', refusal: exportStaleAuth } },
+    signInHref: '/console/signin',
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    const card = within(canvas.getByRole('region', { name: operator.organization.exports }));
+    await expect(card.getByText(operator.organization.exportStaleAuthTitle)).toBeInTheDocument();
+    // Exactly one way to prove it again on this card. Measured on the card,
+    // because every other officer section has a step-up of its own.
+    await expect(card.getAllByRole('link', { name: operator.settings.staleAuthAction })).toHaveLength(1);
+    // And the control is still there: the node, not this screen, decides again.
+    await expect(card.getByRole('button', { name: operator.organization.exportPrivateAction })).toBeInTheDocument();
+  },
+};
+
+/**
+ * The same refusal under a card whose step-up gate is already up.
+ *
+ * The sentence above the control says why the node asks for a sign-in and the
+ * button stands at the foot of the card. A third copy of that remedy inside the
+ * row would be the card offering it three times, so the panel is not drawn.
+ */
+export const ExportStaleAuthGated: Story = {
+  args: {
+    identity: staleAuthOfficer,
+    exportState: { withPrivateStore: { stage: 'refused', refusal: exportStaleAuth } },
+    signInHref: '/console/signin',
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    const card = within(canvas.getByRole('region', { name: operator.organization.exports }));
+    await expect(card.queryByText(operator.organization.exportStaleAuthTitle)).toBeNull();
+    await expect(card.getByText(operator.organization.exportPrivateStepUp)).toBeInTheDocument();
+    await expect(card.getAllByRole('link', { name: operator.settings.staleAuthAction })).toHaveLength(1);
+  },
+};
+
+/** A role claim that changed under an open screen: accepted, and refused the file. */
+export const ExportForbidden: Story = {
+  args: { exportState: { archive: { stage: 'refused', refusal: exportForbidden } } },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.exportForbiddenTitle)).toBeInTheDocument();
+    // The role this person actually has, which is the half that says what to do.
+    await expect(canvas.getByText(/you are signed in as officer/)).toBeInTheDocument();
+  },
+};
+
+/**
+ * The longest refusal this card can draw, at the narrowest width it is used at.
+ *
+ * A validator's sentence is as long as the validator made it, and the panel is
+ * the first thing on this card wide enough to be cut off by a phone. 390px with
+ * nothing scrolling sideways is the rule; this is where it is measured.
+ */
+export const ExportUnservedNarrow: Story = {
+  args: {
+    exportState: {
+      withPrivateStore: {
+        stage: 'refused',
+        refusal: {
+          kind: 'unserved',
+          http: 500,
+          reason:
+            'the private store for settings generation 3 could not be opened: no authorizing token is filed under that generation, and the slot this build reads has no generation in its name',
+        },
+      },
+    },
+  },
+  render: (args) => (
+    <Stage width={390} height={844}>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    await expect(context.canvas.getByText(operator.organization.exportUnservedTitle)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
 };
 

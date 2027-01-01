@@ -12,6 +12,7 @@ import type {
   SettingsSection,
 } from '@cohort-agent/schemas';
 
+import type { DownloadRefusal } from '@/components/operator/OrganizationPage';
 import type { SectionRefusal } from '@/components/operator/SettingsControl';
 import type { Role } from '@/lib/operator';
 
@@ -48,7 +49,17 @@ export type Written =
    * the fact is what the screen shows.
    */
   | { kind: 'state'; reason?: string }
-  | { kind: 'unavailable' };
+  /**
+   * No document came back, and what is known about why.
+   *
+   * `reason` and `http` are the node's own sentence and the code the relay
+   * answered with, carried rather than dropped for the one answer on this surface
+   * that has nowhere else to put them: a refused **download** has no panel above
+   * it saying what the node checks, so the node's line is the whole message
+   * (SUP-1447). Both are absent where the relay itself did not answer, which is
+   * this container and not the node, and the screens say so.
+   */
+  | { kind: 'unavailable'; reason?: string; http?: number };
 
 /** One write to a console relay route, with the node's own refusal kept whole. */
 export async function post(path: string, body: unknown): Promise<Written> {
@@ -64,7 +75,20 @@ export async function post(path: string, body: unknown): Promise<Written> {
     return { kind: 'unavailable' };
   }
   if (response.ok) return { kind: 'ok', body: await response.json() };
+  return await answeredBy(response);
+}
 
+/**
+ * Which answer a refused console request came back as, read once for every verb.
+ *
+ * It was `post`'s second half until SUP-1447 put a **read** through the same
+ * door: the archive download is refused with the same `WriteRefused` body a write
+ * is, and a second reading of it here would be the one that drifted — the screen
+ * for a 403 `stale-auth` is the step-up and the screen for a 403 `role` is the
+ * page without the control on it, and telling them apart twice is telling them
+ * apart differently eventually.
+ */
+async function answeredBy(response: Response): Promise<Exclude<Written, { kind: 'ok' }>> {
   const refused = (await response.json().catch(() => ({}))) as {
     status?: string;
     reason?: string;
@@ -111,7 +135,11 @@ export async function post(path: string, body: unknown): Promise<Written> {
     return { kind: 'role', ...(isRole(refused.requiredRole) ? { requiredRole: refused.requiredRole } : {}) };
   }
   if (response.status === 401 || response.status === 403) return { kind: 'stale-auth' };
-  return { kind: 'unavailable' };
+  return {
+    kind: 'unavailable',
+    ...(refused.reason === undefined ? {} : { reason: refused.reason }),
+    http: response.status,
+  };
 }
 
 /** `POST /api/console/settings/apply` — one section, with the generation it was drawn against. */
@@ -162,14 +190,128 @@ export async function rotateSigningKey(reason: string): Promise<Written> {
 /**
  * Where the archive is downloaded from (ADR-010 §3.7, SUP-1429).
  *
- * A link and not a `fetch`: what an officer wants is a file on their disk, and
- * the relay answers with `content-disposition` so the browser saves it and the
- * screen stays where it was. Reading a 16 MB archive into a `Blob` here to
- * produce the same download would be this container holding the whole file in
- * memory for nothing.
+ * Still the `href` of a real anchor and not only the argument of a `fetch`: with
+ * no JavaScript on the page the browser follows it and `content-disposition`
+ * saves the file, which is what the published download was and stays (SUP-1447).
+ * {@link downloadArchive} is the enhancement on top of that link, and the reason
+ * there is one is {@link downloadRefusalOf}.
  */
 export function exportHref(includePrivate: boolean): string {
   return includePrivate ? '/api/console/export?includePrivate=true' : '/api/console/export';
+}
+
+/** The archive as bytes, or the reason no file came back. */
+export type Downloaded = { kind: 'ok'; blob: Blob; filename: string } | { kind: 'refused'; refusal: DownloadRefusal };
+
+/**
+ * `GET /api/console/export` — the archive, fetched so that a refusal of it has
+ * somewhere to go (SUP-1447).
+ *
+ * ## Why this is a `fetch` now and was a navigation until 0.2.2
+ *
+ * Until SUP-1447 both downloads were an `<a href download>` and nothing else. The
+ * browser follows such a link, and on any answer that is not 200 it follows it
+ * into nothing: the screen stays on `/console/settings`, no file appears and no
+ * message does either. QA measured exactly that against SUP-1445's 500 — *the
+ * officer clicks and nothing happens* — and it was true of **every** refusal of
+ * that control, not only of that one. The relay has had the answer all along
+ * (`refusedAnswer`, the same `WriteRefused` body every write on this surface
+ * draws a panel from); nothing in a `download` navigation comes back to React to
+ * read it.
+ *
+ * ## What it costs, and why that is the right trade after all
+ *
+ * The decision recorded here until now was that a `fetch` + `Blob` buys the
+ * refusal at the price of holding the whole archive in the browser's memory.
+ * That price is real — 637 kB on the largest recording organization today, and it
+ * grows with the chain and the ledger. What settles it is the other half of the
+ * same card: the **import** already reads an archive of the same size into a
+ * JavaScript string and parses it (`JSON.parse(await archive.text())`), which
+ * costs strictly more than a `Blob` of those bytes — a UTF-16 string plus the
+ * whole object graph, against one immutable buffer. This container has therefore
+ * already accepted a larger cost, in a shipped flow, for the same file travelling
+ * the other way. Holding it once on the way out is not a new class of cost, and a
+ * download an officer cannot see fail is.
+ *
+ * The saved file keeps the name it had: the relay composes it (`filenameOf`) and
+ * sends it in `content-disposition`, and this reads that same header back. The
+ * node serves the document and says nothing about what it is for, so the name was
+ * never the node's to decide.
+ *
+ * No DOM here. Putting the bytes on the disk is an object URL and a synthetic
+ * anchor click, which belongs to the screen's container — and keeping it out
+ * leaves this function a plain answer a unit test can read in Node.
+ */
+export async function downloadArchive(href: string): Promise<Downloaded> {
+  let response: Response;
+  try {
+    response = await fetch(href, { cache: 'no-store' });
+  } catch {
+    /* The relay itself did not answer, which is this container and not the node.
+       No `http` and no sentence, and the panel says whose silence it is. */
+    return { kind: 'refused', refusal: { kind: 'unserved' } };
+  }
+  if (!response.ok) return { kind: 'refused', refusal: downloadRefusalOf(await answeredBy(response)) };
+
+  return {
+    kind: 'ok',
+    blob: await response.blob(),
+    filename: filenameFrom(response.headers.get('content-disposition')),
+  };
+}
+
+/**
+ * The refusal a download is drawn as.
+ *
+ * Three states and not the six a settings apply has, because three is what a
+ * **read** of this route can come back as and a branch for a state the node
+ * cannot produce is a branch nobody will ever see fail. A 409 is a screen drawn
+ * against a generation that moved, which an export is never drawn against; a 422
+ * names a field of a document, and a download sends none; `state` is about a
+ * session. All three fall to `unserved`, whose sentence is true of them.
+ */
+export function downloadRefusalOf(answer: Exclude<Written, { kind: 'ok' }>): DownloadRefusal {
+  if (answer.kind === 'stale-auth') return { kind: 'stale-auth' };
+  if (answer.kind === 'role') {
+    return { kind: 'forbidden', ...(answer.requiredRole === undefined ? {} : { requiredRole: answer.requiredRole }) };
+  }
+  if (answer.kind === 'unavailable') {
+    return {
+      kind: 'unserved',
+      ...(answer.reason === undefined ? {} : { reason: answer.reason }),
+      ...(answer.http === undefined ? {} : { http: answer.http }),
+    };
+  }
+  /* A 409, a 422 or a session's state on a `GET` of this route — which the node
+     does not answer it with. The sentence `unserved` carries is true of any of
+     them and the node's own line is printed under it, so an answer this build did
+     not model is still readable. */
+  return {
+    kind: 'unserved',
+    ...('reason' in answer && answer.reason !== undefined ? { reason: answer.reason } : {}),
+  };
+}
+
+/**
+ * What a saved archive is called where the relay named none.
+ *
+ * The relay always names it (`filenameOf`, which dates it and says which of the
+ * two archives it is), so this is the name of last resort and not a second
+ * opinion about it: a blob URL carries no name of its own, and an anchor with an
+ * empty `download` saves a file called after a UUID.
+ */
+const ARCHIVE_FILENAME = 'cohort-agent-archive.json';
+
+/**
+ * The name the relay gave the file, read back off its own header.
+ *
+ * Only the quoted `filename`: the relay composes one and quotes it, and an
+ * `RFC 5987` `filename*` would be a parser for a header this container writes
+ * itself.
+ */
+function filenameFrom(disposition: string | null): string {
+  if (disposition === null) return ARCHIVE_FILENAME;
+  return /filename="([^"]+)"/.exec(disposition)?.[1] ?? ARCHIVE_FILENAME;
 }
 
 /**

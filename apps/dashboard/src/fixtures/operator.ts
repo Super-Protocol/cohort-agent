@@ -12,6 +12,7 @@
  */
 
 import type { NodeFacts } from '@cohort-agent/schemas';
+import type { DownloadRefusal } from '@/components/operator/OrganizationPage';
 import type { SectionRefusal } from '@/components/operator/SettingsControl';
 import { cedarDiffOf, draftOf, type SlotEdit } from '@/lib/boundary-draft';
 import type {
@@ -562,6 +563,31 @@ export const archiveAnotherOfficer: SectionRefusal = {
   reason:
     'generation 0 of this archive does not verify against the officer key of the pack this node runs with; moving an organization to a different officer is a re-signed pack and not an import',
 };
+
+/**
+ * The three answers a refused **download** comes back as (SUP-1447).
+ *
+ * `exportUnserved` is SUP-1445 as QA measured it on listing `0.2.2`: the node
+ * answered the private half 500 with `Internal server error` on it, the browser
+ * followed the link into nothing, and the officer clicked and nothing happened.
+ * The sentence is thin because the node's was thin — which is the point of
+ * printing the code beside it.
+ */
+export const exportUnserved: DownloadRefusal = { kind: 'unserved', http: 500, reason: 'Internal server error' };
+
+/**
+ * The relay did not answer at all, which is this container and not the node.
+ *
+ * No code and no sentence of the node's, so the panel says whose silence it is
+ * rather than putting this screen's own in the node's mouth.
+ */
+export const exportUnreachable: DownloadRefusal = { kind: 'unserved' };
+
+/** The ten minutes crossed between the screen being drawn and the button pressed. */
+export const exportStaleAuth: DownloadRefusal = { kind: 'stale-auth' };
+
+/** The role claim changed under an open screen: the node accepted it and refused the file. */
+export const exportForbidden: DownloadRefusal = { kind: 'forbidden', requiredRole: 'officer' };
 
 /** What a 422 on the data source looks like. */
 export const uncheckableDataset: SectionRefusal = {

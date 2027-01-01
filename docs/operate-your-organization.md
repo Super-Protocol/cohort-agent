@@ -439,6 +439,15 @@ because reading it authorizes nothing.
 Take one before a planned listing version move. See *What survives a restart*
 below for why it is the only durability across one.
 
+**If no file arrives,** the screen says so under the button you pressed, with the
+node's own sentence and the code it answered with. Pressing the button again is
+safe: an export reads and writes nothing, so nothing is half-done and there is
+nothing to undo. Two of the reasons have a remedy of their own — an authentication
+that crossed the ten minutes while the screen was open asks you to sign in again,
+and a role that changed under an open screen says which role the node wants. Any
+other answer is one for whoever runs the node, and the code beside the sentence is
+what they will ask you for.
+
 ### Import an archive
 
 Choose the file and press *Import this archive*. Your node holds every key in it

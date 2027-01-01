@@ -57,7 +57,7 @@ at all.
 | `GET /internal/console/data-sources` | `GET /api/console/data-sources` | the dataset list, re-read with the settings after a bind — `bound` is on it too, so a stale list would mark the previous dataset beside a receipt saying otherwise |
 | `GET /internal/console/ledger` | `GET /api/console/ledger` | re-read after a rotation **and after an import**, because both move the key the next document is signed with and the list of keys it succeeded |
 | `POST /internal/console/import` | `POST /api/console/import` | `consoleExportSchema` → `setImportedSchema`: both chains back in force as a new generation here, with a `set.imported` receipt. The widest officer write there is, anchored on the officer key of the pack this node runs with |
-| `GET /internal/console/export` | `GET /api/console/export` | the archive, as a download. Not a `fetch` and not parsed — see above |
+| `GET /internal/console/export` | `GET /api/console/export` | the archive, as a download. Not parsed — see above. **Fetched** since SUP-1447, with the anchor left in place: a `download` navigation has nowhere to bring a refusal back to |
 
 **Which role may change which section is served, not written here.** `editableBy` comes with the
 settings document precisely so this container keeps no second table of it (ADR-010 appendix): the
@@ -79,6 +79,16 @@ where the difference is the product. Each answer has a screen of its own:
 | 401, or 403 with no role | the door: `NodeRefused`, and the browser goes back to the sign-in page |
 | 404 `no-identity-provider` / `not-editable` | the read-only screen with *edit the files and re-sign* (ADR-010 Q19). The `editable` flag on the boundary document says so before any write is attempted |
 | nothing at all | the boundary is re-read, because an apply whose answer was lost may have landed. A retried apply is answered by the node with the generation it already applied (§6, replay) |
+
+**One read is not absent either: the archive download** (SUP-1447). Every other read on this surface
+answers a question the screen can ask again, so a failed one is a screen with no document on it. A
+download is an **act** an officer performed, and the answer to it is the file or a reason — so
+`downloadArchive` reads a refused one with the same function a write's is read with, and
+`OrganizationPage` draws it under the download it belongs to. Three of the rows above are reachable
+on it (403 `stale-auth`, 403 `role`, and *nothing at all*); everything else the node might answer
+folds into one panel that prints the node's own sentence and the code beside it, which is what the
+500 of SUP-1445 needed and did not have. Not `SectionRefusalPanel`: every branch of that panel is
+about a signature, and a download asks for none.
 
 Two things this container deliberately does not do on a write: it does not parse the body (the node
 is the only parser that matters, and a second one would answer 400 where the enforcement point would

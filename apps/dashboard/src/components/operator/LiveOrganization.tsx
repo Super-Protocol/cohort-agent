@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import {
   applySection,
+  downloadArchive,
   exportHref,
   importArchive,
   readLedger,
@@ -15,7 +16,13 @@ import {
 import type { Identity, OrganizationState } from '@/lib/operator';
 import { formatMoment } from '@/lib/product/compose';
 import { organizationStateOf } from '@/lib/settings-draft';
-import { type ImportState, OrganizationPage, type OrganizationStage } from './OrganizationPage';
+import {
+  type DownloadName,
+  type ExportState,
+  type ImportState,
+  OrganizationPage,
+  type OrganizationStage,
+} from './OrganizationPage';
 import type { SectionRefusal, SectionState } from './SettingsControl';
 import { useWhoAmI } from './useWhoAmI';
 
@@ -44,6 +51,22 @@ import { useWhoAmI } from './useWhoAmI';
  * refuses with 422 `identityProvider.issuer` — so what this screen does is relay
  * that refusal verbatim and keep the draft, which is the one case where a person
  * is about to need the exact sentence the node produced.
+ *
+ * ## The downloads are fetched, so that a refused one has somewhere to go
+ *
+ * Both were an `<a href download>` and nothing else until SUP-1447, and an answer
+ * that was not 200 left the officer on `/console/settings` with no file and no
+ * message — QA measured exactly that against SUP-1445's 500. The relay had the
+ * node's refusal all along; nothing in a `download` navigation comes back here to
+ * read it. So the click is taken over, the bytes are fetched and put on the disk
+ * from a blob, and the refusal is drawn under the download it belongs to. The
+ * anchor stays an anchor, so a page whose script never ran is the download it
+ * always was.
+ *
+ * It costs holding one archive in memory. The import on the other half of this
+ * card already holds a bigger one — `JSON.parse(await archive.text())` is a
+ * UTF-16 string plus the whole object graph — so this is not a new class of cost,
+ * and a download nobody can see fail is.
  *
  * ## The import reads the file here and parses it here, and nowhere else
  *
@@ -95,6 +118,7 @@ export function LiveOrganization({
   const [rotateBusy, setRotateBusy] = useState(false);
   const [archive, setArchive] = useState<File | null>(null);
   const [importState, setImportState] = useState<ImportState>({});
+  const [exportState, setExportState] = useState<ExportState>({});
 
   const reload = useCallback(async (): Promise<void> => {
     const [next, chain] = await Promise.all([readSettings(), readLedger()]);
@@ -167,6 +191,31 @@ export function LiveOrganization({
   }, [rotateReason, reload]);
 
   /**
+   * One of the two downloads, pressed.
+   *
+   * Three outcomes and each is a state of that one control: the node is producing
+   * the file, the file is on the disk and the screen is where it was, or no file
+   * came back and the reason is under the button. Nothing is re-read on any of
+   * them — an export writes nothing, so there is no generation to catch up with
+   * and a `stale-auth` here is the node saying so rather than something that may
+   * have landed.
+   *
+   * Keyed by which download it was, because an officer may be waiting for both
+   * and the two are refused for different reasons: only the private store is
+   * behind the ten minutes.
+   */
+  const runDownload = useCallback(async (which: DownloadName): Promise<void> => {
+    setExportState((before) => ({ ...before, [which]: { stage: 'preparing' } }));
+    const answer = await downloadArchive(exportHref(which === 'withPrivateStore'));
+    if (answer.kind === 'refused') {
+      setExportState((before) => ({ ...before, [which]: { stage: 'refused', refusal: answer.refusal } }));
+      return;
+    }
+    setExportState((before) => ({ ...before, [which]: {} }));
+    save(answer.blob, answer.filename);
+  }, []);
+
+  /**
    * The archive an officer chose, read, parsed and sent.
    *
    * Two kinds of failure and two different panels, and which is which is the
@@ -233,6 +282,7 @@ export function LiveOrganization({
       rotateBusy={rotateBusy}
       {...(rotateRefusal === undefined ? {} : { rotateRefusal })}
       exportHrefs={{ archive: exportHref(false), withPrivateStore: exportHref(true) }}
+      exportState={exportState}
       importState={importState}
       {...(archive === null ? {} : { importFile: archive.name })}
       signInHref={signInHref}
@@ -306,6 +356,7 @@ export function LiveOrganization({
         setProvider(undefined);
         setProviderState({});
       }}
+      onDownload={(which) => void runDownload(which)}
       onChooseArchive={(file) => {
         setArchive(file);
         setImportState({});
@@ -336,6 +387,29 @@ export function LiveOrganization({
       }}
     />
   );
+}
+
+/**
+ * The bytes, on the officer's disk.
+ *
+ * An object URL and a synthetic anchor click, which is how a file that was
+ * `fetch`ed rather than navigated to reaches a Downloads folder. It is here and
+ * not in `console-client.ts` for two reasons: that module is this browser's half
+ * of the conversation with the relay and this is the DOM, and a `console-client`
+ * with no DOM in it is one the `unit` project can read in plain Node.
+ */
+function save(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  /* Not on this tick: the download is queued off the click, and a URL revoked
+     synchronously after it is a file some browsers queue against nothing. */
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /**
