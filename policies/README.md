@@ -45,6 +45,29 @@ re-signs with the committed demonstration officer key.
 The evidence digests are placeholders derived from a label that says what they
 are. A real one can only be read from a real deployment (ADR-007, consequences).
 
+## The digests and the entity store are one fact, twice
+
+A Cedar principal is `Cohort::Agent::"spiffe://<trust domain>/cohort-agent/node/<first
+12 hex of the deployment digest>"`, so `entities.json` and `trust.approvedDigests`
+are two statements about the same version and have to agree. A re-pinned listing
+moves the second and leaves the first: the pack still verifies, the node still
+starts, the four checks still pass, and then every exchange is refused at the Cedar
+pre-check as a principal nobody described. That is SUP-1417, and it cost the
+recording stand an evening on listing `0.2.1`.
+
+So **a new measured digest means a regenerated and re-signed entity store**, for
+every organization that approves it. Two checks hold the pair together:
+`tools/make-pack.mjs` refuses to assemble a pack whose entity store does not name
+the agent of every peer version the spec approves, and the node refuses to start
+when the set in force does not name its own agent — the first where somebody can
+still regenerate the file, the second because there is no degraded mode to leave it
+in. Both ask the same question through `missingAgentEntities`, so there is one
+answer to it and not two.
+
+An organization's own entry in `approvedDigests` is deliberately not checked: it is
+about nobody, and Laboratory C's pack approves a version it does not run so that the
+refusal can be demonstrated.
+
 ## A deployed pack is not publishable as it stands
 
 A deployment with a model dependency gets two things its template has not.

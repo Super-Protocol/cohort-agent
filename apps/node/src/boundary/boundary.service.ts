@@ -1,4 +1,4 @@
-import { BoundaryEngine, type EntityStore, type PolicySet } from '@cohort-agent/boundary';
+import { BoundaryEngine, type EntityStore, missingAgentEntities, type PolicySet } from '@cohort-agent/boundary';
 import { SPAN } from '@cohort-agent/receipts';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 
@@ -58,6 +58,8 @@ export class BoundaryService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     const inForce = this.state.inForce;
+    this.#assertTheSetNamesThisNode(inForce.entities);
+    this.#warnOfApprovedPeersTheSetDoesNotName(inForce.entities);
     this.#engine = new BoundaryEngine(inForce.set, inForce.entities);
     await this.#record(inForce.set, inForce.generation);
     if (inForce.durable) {
@@ -119,6 +121,64 @@ export class BoundaryService implements OnModuleInit {
     this.#engine = new BoundaryEngine(args.set, args.entities);
     await this.#record(args.set, args.generation);
     this.#log.log(`generation ${args.generation} of ${this.config.organization} is in force (${args.set.hash})`);
+  }
+
+  /**
+   * Refuse to start when the set in force does not name this node's own agent
+   * (SUP-1417).
+   *
+   * The node is the principal of every exchange it requests, and its id is
+   * `spiffe://<this hostname>/cohort-agent/node/<first 12 hex of this pack's own
+   * evidence digest>`. A set that does not name it cannot admit anything: the
+   * engine's pre-check refuses the request as an ERROR, once per attempt, for the
+   * life of the Pod — which is what the recording stand did for an hour and a half
+   * after the listing was re-pinned to `0.2.1` and the entity stores kept the
+   * digest of the version before it.
+   *
+   * It belongs with the refusals this class already makes — an officer signature
+   * that does not verify, a manifest that does not describe the files, a meaning
+   * hash that is not the meaning of the policies read — because it is the same
+   * fault: the pack does not describe this deployment. There is no degraded mode
+   * to fall back to, and a warning in a log is what let this reach a recording.
+   *
+   * The officer cannot repair it from the console either — the agent entities are
+   * under their signature — so the answer really is a re-signed pack, and saying so
+   * at start-up is saying it to the only person who can act on it.
+   */
+  #assertTheSetNamesThisNode(entities: EntityStore): void {
+    const own = { hostname: this.config.hostname, digest: this.config.boundary.evidenceDigest };
+    const [missing] = missingAgentEntities(entities, [own]);
+    if (missing === undefined) return;
+    throw new Error(
+      `the entity store of ${this.config.organization} does not name this node's own agent ${missing}, ` +
+        `so every exchange it requests is refused at the pre-check as an unknown principal. ` +
+        `The pack approves ${own.digest} for ${own.hostname}; entities.json has to name the agent of that ` +
+        `version, and has to be re-signed by the officer.`,
+    );
+  }
+
+  /**
+   * Say which approved peers the set in force does not name, without refusing to
+   * start over one (SUP-1417).
+   *
+   * A peer at a version nobody described is broken for that peer alone, and the
+   * state is legitimately reachable: an officer approving a new version through the
+   * console changes the applied trust and never the entity store, so a deployment
+   * can be mid-rollout with one of two approved digests described. Refusing to
+   * start on it would turn an officer's approval into an outage at the next restart.
+   *
+   * Said once per start, with every missing id, because the alternative is finding
+   * out one handshake at a time.
+   */
+  #warnOfApprovedPeersTheSetDoesNotName(entities: EntityStore): void {
+    const approved = this.config.trust.approvals.filter((entry) => entry.hostname !== this.config.hostname);
+    const missing = missingAgentEntities(entities, approved);
+    if (missing.length === 0) return;
+    this.#log.warn(
+      `the entity store of ${this.config.organization} names none of ${missing.join(', ')}, ` +
+        `which this organization approves: an exchange with a peer running one of those versions is ` +
+        `refused at the pre-check as an unknown principal until entities.json names it`,
+    );
   }
 
   /**

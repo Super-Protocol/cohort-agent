@@ -325,6 +325,34 @@ describe('composing the board from node documents', () => {
       expect(laboratory(board, 'Lab C')?.steps.map((step) => step.state)).toEqual(['pass', 'pass', 'fail', 'skipped']);
     });
 
+    /**
+     * The verifier's own spelling of a stage, on the receipt the verifier wrote
+     * (SUP-1417).
+     *
+     * Both halves of a handshake write an outcome and they name the stage
+     * differently: the node writes `attestation.identity` and the verifier writes
+     * `identity`. A row off the second one matched no branch at all, so a BLOCKED
+     * receipt drew four checks that all read "not started" — the screen saying
+     * nothing had been tried about a handshake that had been refused.
+     */
+    it('marks the step a refusal reached when the stage comes in the bare spelling', () => {
+      const blocked = handshake('lab-a', {
+        outcome: 'BLOCKED',
+        stage: 'identity',
+        reason: 'identity.fetch',
+      });
+
+      const board = composeBoard({ own: own([verified('lab-a')], [blocked]), peers: [] });
+
+      expect(laboratory(board, 'Lab A')?.steps.map((step) => [step.id, step.state])).toEqual([
+        ['evidence', 'pass'],
+        ['chain', 'fail'],
+        ['digest', 'pass'],
+        ['boundary', 'skipped'],
+      ]);
+      expect(laboratory(board, 'Lab A')?.steps[1]?.detail).toBe('identity.fetch');
+    });
+
     it('renders an ERROR without an outcome, because an error is not a decision', () => {
       const errored = handshake('lab-a', {
         outcome: 'ERROR',

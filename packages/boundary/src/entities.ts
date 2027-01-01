@@ -131,3 +131,41 @@ export function peerRoleOf(store: EntityStore, trustDomain: string): string | un
 
 /** The trust domain of a SPIFFE ID, which is the hostname a pack records. */
 const TRUST_DOMAIN = /^spiffe:\/\/([^/]+)\//;
+
+/**
+ * The agents a pack approves and its own entity store does not name
+ * (SUP-1417).
+ *
+ * One signed pack carries two halves that have to agree about the same fact. The
+ * trust section says which digest is approved for which host; the entity store
+ * says who the agent at that host *is* — and the id that joins them embeds the
+ * first twelve hex of the digest ({@link agentSpiffeId}), so an approved version
+ * whose agent nobody described is a principal the engine has never heard of. That
+ * is not a refusal: the engine stops such a request at the pre-check
+ * with an ERROR, because Cedar would otherwise evaluate an attribute-less entity
+ * and **allow** it. Either way no exchange with that host can ever be admitted.
+ *
+ * The two halves are produced at different times — digests are read back from a
+ * deployment, `entities.json` is written and signed with the rules — and nothing
+ * used to hold them to each other. On the recording stand the listing was re-pinned
+ * to `0.2.1`, the trust sections took the new digest and the entity stores kept the
+ * previous one, and every handshake of the stand ran the four checks, passed them,
+ * and then ERRORed at `error.pre-check` on a principal that did not exist.
+ *
+ * The own deployment is in `approved` like any other: a pack approves its own
+ * digest for its own host, and the node is the principal of every exchange it
+ * requests.
+ *
+ * Returns the missing ids, sorted, so a caller can name each of them.
+ */
+export function missingAgentEntities(
+  store: EntityStore,
+  approved: readonly { hostname: string; digest: string }[],
+): string[] {
+  const missing = new Set<string>();
+  for (const { hostname, digest } of approved) {
+    const id = agentSpiffeId({ trustDomain: hostname, component: 'node', evidenceDigest: digest });
+    if (!hasEntity(store, { type: AGENT_TYPE, id })) missing.add(id);
+  }
+  return [...missing].sort();
+}
