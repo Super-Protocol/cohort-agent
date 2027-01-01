@@ -38,11 +38,16 @@ import { verifyBundle } from '../verify/verify.js';
  * cannot do is reach a public hostname, so the fetcher maps each to the gate in this process; what
  * it reaches on the other side is the real controller chain.
  *
- * Two clauses cannot hold for a local run, and are expected to be reported rather than hidden: the
- * fixture roots carry no embedded TEE quote, and Pharma is attested by the Clinic's *gate*, which
- * keeps no receipt store, so nobody archives its evidence bundle. Both arrive as "not proven"
- * lines, which is the point of the distinction — the verdict is FAILED only for a check that ran
- * and came out wrong.
+ * One clause cannot hold for a local run, and is expected to be reported rather than hidden: the
+ * fixture roots carry no embedded TEE quote. It arrives as a "not proven" line, which is the point
+ * of the distinction — the verdict is FAILED only for a check that ran and came out wrong. Lab C is
+ * the other unproven node and for the legitimate reason: it was refused before there was anything
+ * to archive.
+ *
+ * Pharma is attested by the Clinic's *gate*, and the Clinic's **node** is what archives what the
+ * gate forwarded — the identity document, the evidence bundle and the pinned leaf, all three, since
+ * SUP-1453. So a sponsor is re-checkable here whether or not the arc ever turns round and calls it
+ * back, which it does in this suite and did not in the arc the recording stand cut short.
  */
 describe('verify over a session the cohort produced', () => {
   const SESSION_ID = 's-cohort-verify';

@@ -1,3 +1,5 @@
+import { createHash, X509Certificate } from 'node:crypto';
+
 import { NonceStore, verifyIdentityDocument } from '@cohort-agent/peer-attestation';
 import { TOKEN_SIGNER } from '@cohort-agent/peer-attestation/testing';
 import request from 'supertest';
@@ -117,6 +119,37 @@ describe('a caller whose evidence verifies and who proves possession is admitted
       `spiffe://${caller.hostname}/cohort-agent/node/${caller.evidenceDigestHex.slice(0, 12)}`,
     );
     expect(forwarded.caller.instance).toBe('i-01');
+  });
+
+  it("forwards the caller's evidence bundle and pinned leaf, not only the digest it checked", async () => {
+    // The node archives these two into the session bundle the moment an inbound
+    // verdict is reached, so a caller it never calls back is still re-checkable
+    // offline (SUP-1453). A gate that forwarded `evidenceDigest` alone left the
+    // node nothing to archive and `verify --from` read the session INCOMPLETE.
+    const { app, caller, node, exchangeHash } = await given();
+    const hello = await request(app.getHttpServer()).post('/a2a/handshake/hello').send(helloBody(caller, exchangeHash));
+    await request(app.getHttpServer())
+      .post('/a2a/handshake/prove')
+      .send(
+        await proveBody(caller.keys, {
+          nonce: hello.body.challenge.nonce,
+          calleeHost: CALLEE_HOST,
+          callerHost: caller.hostname,
+          exchangeHash,
+        }),
+      )
+      .expect(200);
+
+    const forwarded = node.requests.find((entry) => entry.path === '/internal/exchange')?.body as {
+      caller: { evidenceBundleJson: string; tlsLeafPem: string; tlsFingerprint: string };
+    };
+    // The bundle the host actually served, whole: what `verify` re-checks is the
+    // JWS inside it, so a summary would leave nothing to re-check.
+    expect(JSON.parse(forwarded.caller.evidenceBundleJson)).toEqual(JSON.parse(JSON.stringify(caller.bundle)));
+    // And the leaf the channel it came over was pinned to, which is the very
+    // fingerprint the gate summarised into the envelope beside it.
+    const leaf = new X509Certificate(forwarded.caller.tlsLeafPem);
+    expect(`sha256/${createHash('sha256').update(leaf.raw).digest('base64url')}`).toBe(forwarded.caller.tlsFingerprint);
   });
 
   it('forwards no chain at all when the caller presented none, rather than inventing one', async () => {

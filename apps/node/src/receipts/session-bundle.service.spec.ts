@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,10 +155,11 @@ describe('the identity documents a session bundle archives', () => {
   const PEERS = [{ organization: 'clinic', hostname: 'cohort-rec-clinic.conf-apps.superprotocol.dev' }];
 
   let bundleDir: string;
+  let store: ReceiptStore;
   let service: SessionBundleService;
 
   beforeEach(async () => {
-    const store = await ReceiptStore.open(await mkdtemp(join(tmpdir(), 'cohort-bundle-')), 's-cohort', 'pharma');
+    store = await ReceiptStore.open(await mkdtemp(join(tmpdir(), 'cohort-bundle-')), 's-cohort', 'pharma');
     bundleDir = store.bundleDir;
     service = new SessionBundleService(
       { organization: 'pharma', trust: { peers: PEERS } } as unknown as NodeConfig,
@@ -176,17 +178,39 @@ describe('the identity documents a session bundle archives', () => {
       signature: `signature-of-${evidenceDigest}`,
     }) as unknown as IdentityDocument;
 
+  /** The bytes the Clinic's gate serves at `/.well-known/swarm-evidence` for that deployment. */
+  const evidenceOf = (evidenceDigest: string): string => `{"digest":"${evidenceDigest}"}`;
+  const leafOf = (evidenceDigest: string): string =>
+    `-----BEGIN CERTIFICATE-----\n${evidenceDigest}\n-----END CERTIFICATE-----\n`;
+
+  /** The Clinic as this node verified it on the way **out**. */
   const observe = async (identity: IdentityDocument): Promise<void> => {
     await service.recordPeer({
       hostname: PEERS[0]?.hostname,
       identity,
       identityHash: await identityHashOf(identity),
-      evidenceBundleJson: `{"digest":"${identity.evidenceDigest}"}`,
-      tlsLeafPem: `-----BEGIN CERTIFICATE-----\n${identity.evidenceDigest}\n-----END CERTIFICATE-----\n`,
+      evidenceBundleJson: evidenceOf(identity.evidenceDigest),
+      tlsLeafPem: leafOf(identity.evidenceDigest),
     } as unknown as VerifiedPeer);
   };
 
+  /** The Clinic as the gate attested it calling **in**, which is the same three files. */
+  const admit = async (identity: IdentityDocument): Promise<void> => {
+    await service.recordCaller({
+      hostname: PEERS[0]?.hostname ?? '',
+      identity,
+      evidenceBundleJson: evidenceOf(identity.evidenceDigest),
+      tlsLeafPem: leafOf(identity.evidenceDigest),
+    });
+  };
+
   const observations = () => readdir(join(bundleDir, 'identity', 'observed')).catch(() => [] as string[]);
+  const evidenceFiles = () => readdir(join(bundleDir, 'evidence')).catch(() => [] as string[]);
+  const evidenceObservations = async (): Promise<string[]> =>
+    (await readdir(join(bundleDir, 'evidence', 'observed')).catch(() => [] as string[])).sort();
+  /** The stem an observation of those bytes is filed under, as `verify` reads it. */
+  const stemOf = (evidenceDigest: string): string =>
+    `clinic-${createHash('sha256').update(evidenceOf(evidenceDigest), 'utf8').digest('hex').slice(0, 12)}`;
 
   it('keeps a peer’s document out of the name that peer publishes its own under', async () => {
     const identity = clinicIdentity('1cca0e0501fc1d50', '2026-12-31T21:47:21.000Z');
@@ -213,8 +237,95 @@ describe('the identity documents a session bundle archives', () => {
   it('files the caller a responder served under the same rule', async () => {
     const identity = clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z');
 
-    await service.recordCallerIdentity(PEERS[0]?.hostname ?? '', identity);
+    await admit(identity);
 
     expect(await observations()).toEqual([`clinic-${hexDigest(await identityHashOf(identity)).slice(0, 12)}.json`]);
+  });
+
+  /**
+   * The verdict on an inbound caller is a verdict, and the session it was reached
+   * in is where its evidence belongs (SUP-1453).
+   *
+   * This is the whole of the bug: a responder archived the document it observed of
+   * a caller and not the Deployment Evidence behind it, so a peer that only ever
+   * called *in* — a sponsor whose question was admitted and never answered, because
+   * the responder could not gather from a laboratory that had just revoked it —
+   * left a session `verify --from` read `INCOMPLETE` for a reason that had nothing
+   * to do with what went wrong.
+   */
+  it('archives the evidence and the leaf of a caller this node never calls back', async () => {
+    const identity = clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z');
+
+    await admit(identity);
+
+    const stem = stemOf('6bb70cdfa0272123');
+    expect(await evidenceObservations()).toEqual([`${stem}.bundle.json`, `${stem}.tls-leaf.pem`]);
+    expect(await readFile(join(bundleDir, 'evidence', 'observed', `${stem}.bundle.json`), 'utf8')).toBe(
+      evidenceOf('6bb70cdfa0272123'),
+    );
+    expect(await readFile(join(bundleDir, 'evidence', 'observed', `${stem}.tls-leaf.pem`), 'utf8')).toBe(
+      leafOf('6bb70cdfa0272123'),
+    );
+  });
+
+  /**
+   * And **not** under the name the outbound path writes (SUP-1453).
+   *
+   * `evidence/clinic.bundle.json` is where the node that initiated to the Clinic
+   * archives what it pinned, and the platform re-signs a deployment's evidence
+   * every 60 s. A session in which this node serves the Clinic while another node
+   * calls it — the storyboard's own arc — then has two parts holding different
+   * bytes under one name, which `verify --from` refuses at assembly: a FAILED
+   * verdict on a session in which nothing went wrong, the same contest SUP-1424
+   * settled for identity documents.
+   */
+  it('keeps a caller’s evidence out of the name the node that initiates to it writes', async () => {
+    await admit(clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z'));
+
+    expect(await evidenceFiles()).toEqual(['observed']);
+  });
+
+  /**
+   * Two observations of two deployments are two files, for the reason two observed
+   * identity documents are: a later set of bytes does not contain an earlier one.
+   * Two observations of the **same** bytes are one, because the name is their
+   * digest.
+   */
+  it('carries one file per set of bytes observed, however often they are seen', async () => {
+    await admit(clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z'));
+    await admit(clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z'));
+    await admit(clinicIdentity('1cca0e0501fc1d50', '2026-12-31T21:47:21.000Z'));
+
+    expect(await evidenceObservations()).toEqual(
+      [
+        `${stemOf('1cca0e0501fc1d50')}.bundle.json`,
+        `${stemOf('1cca0e0501fc1d50')}.tls-leaf.pem`,
+        `${stemOf('6bb70cdfa0272123')}.bundle.json`,
+        `${stemOf('6bb70cdfa0272123')}.tls-leaf.pem`,
+      ].sort(),
+    );
+    expect(await observations()).toHaveLength(2);
+  });
+
+  /**
+   * The identity document is filed even when the evidence cannot be: they are
+   * separate claims, and before SUP-1453 the document was the only thing this call
+   * wrote and was written unconditionally.
+   */
+  it('still files the document when the store refuses the evidence', async () => {
+    const identity = clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z');
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    // A store that will not take the evidence — a full volume is the real one. The
+    // document is a separate claim and is not to go down with it.
+    vi.spyOn(store, 'putArtifact').mockImplementation(async (path: string, contents: string | Uint8Array) => {
+      if (path.startsWith(join('evidence', ''))) throw new Error('no space left on device');
+      await ReceiptStore.prototype.putArtifact.call(store, path, contents);
+    });
+
+    await admit(identity);
+
+    expect(await evidenceObservations()).toEqual([]);
+    expect(await observations()).toEqual([`clinic-${hexDigest(await identityHashOf(identity)).slice(0, 12)}.json`]);
+    expect(warn.mock.calls.flat().join(' ')).toContain('no space left on device');
   });
 });

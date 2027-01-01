@@ -16,7 +16,9 @@ import {
   hexDigest,
   type IdentityDocument,
   identityHashOf,
+  sha256Of,
 } from '@cohort-agent/peer-attestation';
+import { buildPki, type Pki } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
 import type { AdmittedCaller, AdmittedPassport, ExchangeRequest, OrganizationPack } from '@cohort-agent/schemas';
 import { organizationPackSchema } from '@cohort-agent/schemas';
@@ -73,6 +75,27 @@ function digestOf(organization: string): string {
 }
 
 /**
+ * A real TLS leaf for a hostname, and the fingerprint of it the envelope carries.
+ *
+ * Real and not a placeholder PEM, because the node checks that the leaf the gate forwarded is the
+ * leaf it fingerprinted (SUP-1453) — the pair is archived into the session bundle and `verify`
+ * re-checks exactly that binding. Built once per hostname: a PKI is the slowest thing in this
+ * suite.
+ */
+const LEAVES = new Map<string, Promise<{ pem: string; fingerprint: string }>>();
+
+function leafOf(hostname: string): Promise<{ pem: string; fingerprint: string }> {
+  const held = LEAVES.get(hostname);
+  if (held !== undefined) return held;
+  const built = (async () => {
+    const pki: Pki = await buildPki(hostname);
+    return { pem: pki.leaf.pem, fingerprint: await sha256Of(new Uint8Array(pki.leaf.cert.rawData)) };
+  })();
+  LEAVES.set(hostname, built);
+  return built;
+}
+
+/**
  * The facts a gate establishes about a caller before anything reaches the node.
  *
  * The identity document is a real signed one, because the node checks the envelope against it:
@@ -87,15 +110,18 @@ async function callerOf(organization: string, overrides: Partial<AdmittedCaller>
   const hostname = overrides.hostname ?? hostnameOf(organization);
   const evidenceDigest = overrides.evidenceDigest ?? digestOf(organization);
   const identity = await documentOf(hostname, evidenceDigest);
+  const leaf = await leafOf(hostname);
   return {
     hostname,
     keyId: identity.keys.identity.kid,
     evidenceDigest,
     identityHash: await identityHashOf(identity),
-    tlsFingerprint: `sha256/${'t'.repeat(43)}`,
+    tlsFingerprint: leaf.fingerprint,
     spiffeId: identity.spiffeId,
     instance: identity.instance,
     identity: identity as unknown as AdmittedCaller['identity'],
+    evidenceBundleJson: `{"digest":"${evidenceDigest}"}`,
+    tlsLeafPem: leaf.pem,
     policyHash: `sha256/${'p'.repeat(43)}`,
     policySigner: pack.officer.kid,
     exchangeHash: `sha256/${'x'.repeat(43)}`,
@@ -224,14 +250,12 @@ describe('the responder-side handshake', () => {
    * side will be asked to justify is archived before it decides anything (ADR-006 decision 5,
    * SUP-1250). A DECLINED exchange is archived exactly like an admitted one.
    */
-  it('archives the request, the entity set, the caller’s document and its proof before deciding', async () => {
+  it('archives the request, the entity set, the caller’s document and evidence, and its proof before deciding', async () => {
     const declined = await decide('clinic', requestFrom('clinic', { minSampleSize: 1 }));
     expect(declined.outcome).toBe('DECLINED');
 
     expect(bundle.kinds('exchange').map((artifact) => artifact.subject)).toContain(declined.exchangeHash);
-    expect(bundle.kinds('caller-identity').map((artifact) => artifact.subject)).toEqual([
-      'clinic.conf-apps.superprotocol.dev',
-    ]);
+    expect(bundle.kinds('caller').map((artifact) => artifact.subject)).toEqual(['clinic.conf-apps.superprotocol.dev']);
     expect(bundle.kinds('proof')).toHaveLength(1);
     expect(bundle.kinds('passports')).toHaveLength(1);
     // Every probe of the counter-proposal search is a real evaluation with its own exchange hash,
@@ -354,6 +378,28 @@ describe('the responder-side handshake', () => {
     expect(decision.outcome).toBe('ERROR');
     expect(decision.stage).toBe('error.pre-check');
     expect(decision.reason).toContain('identity key');
+  });
+
+  it('errors on a forwarded TLS leaf that is not the leaf the envelope fingerprinted', async () => {
+    // The leaf and the evidence beside it are archived into the session bundle and `verify`
+    // re-checks exactly this binding, so a disagreement between the gate and the node is said
+    // here and not as a FAILED verdict on a reader's machine days later (SUP-1453).
+    const other = await leafOf('lab-a.conf-apps.superprotocol.dev');
+    const decision = await decide('clinic', requestFrom('clinic'), { tlsLeafPem: other.pem });
+
+    expect(decision.outcome).toBe('ERROR');
+    expect(decision.stage).toBe('error.pre-check');
+    expect(decision.reason).toContain('the forwarded TLS leaf fingerprints to');
+  });
+
+  it('errors on a forwarded TLS leaf that does not parse at all', async () => {
+    const decision = await decide('clinic', requestFrom('clinic'), {
+      tlsLeafPem: '-----BEGIN CERTIFICATE-----\nnot-a-certificate\n-----END CERTIFICATE-----\n',
+    });
+
+    expect(decision.outcome).toBe('ERROR');
+    expect(decision.stage).toBe('error.pre-check');
+    expect(decision.reason).toContain('does not parse');
   });
 
   it('refuses a request whose principal is somebody else, before the engine', async () => {
