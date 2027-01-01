@@ -21,7 +21,7 @@ import {
 } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
-import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
+import { admittedBy, type LoadedTrust, trustInForceAt } from '../trust.js';
 import { reportIdentityProvider } from './identity-provider.js';
 
 /** How far outside the session window a bundle's `issuedAt` may fall. Producers re-sign every 60 s. */
@@ -197,6 +197,31 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       `trust section of ${trust.organization} signed by officer ${trust.officer.kid}, published in ${anchor.directory}`,
     );
 
+    /* A session whose store outlived a re-signing of the pack (SUP-1458).
+       The officer-signed section above is the one the store was **opened** under
+       — a bundle is append-only, so it cannot be replaced — and the chain in
+       force is the one the node re-anchored to afterwards. Both are true about
+       their own moment, and the officer of the later one has to be anchored in the
+       repository just as the earlier one is: a chain this node published about
+       itself, naming an officer key nothing else names, would be a way in for the
+       very section ADR-001 item 4 keeps off the request path. */
+    const reanchored = trust.reanchored;
+    if (reanchored !== undefined) {
+      if (reanchored.officer.kid !== published.officer.kid || !sameKey(published.officer.jwk, reanchored.officer.jwk)) {
+        step.fail(
+          `${trust.organization} re-anchored its trust chain at a section signed by ${reanchored.officer.kid}, a key ${anchor.directory} does not publish for it`,
+          undefined,
+          fit(
+            `${params.names.ofNode(trust.organization)}: it re-anchored its trust on a key the trust anchor does not publish`,
+          ),
+        );
+        continue;
+      }
+      step.pass(
+        `${trust.organization} re-signed its pack during this session's lifetime: the chain it ran under until ${reanchored.supersededAt} is published beside the one in force, and each exchange is checked against the generation in force when it happened`,
+      );
+    }
+
     /* Which of the two the digest decisions below were checked against, said
        rather than left to be inferred from the presence of the line after it
        (SUP-1452). A bundle from a deployment that applies nothing is the normal
@@ -241,7 +266,11 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       });
     }
 
-    for (const root of trust.roots) {
+    /* Every root either lifetime's officer pinned, not only the list in force at
+       the end of the session (SUP-1458): a root an officer pinned is a root the
+       repository has to publish, whichever generation pinned it, and the evidence
+       of the lifetime it was pinned in chains to it. */
+    for (const root of trust.rootsEver) {
       const anchored = published.rootFingerprints.get(root.cloud) ?? [];
       if (anchored.length === 0) {
         // Not a refuted claim: the anchor simply has nothing to say about this cloud yet. A
@@ -303,8 +332,8 @@ async function pinnedRoots(params: EvidenceCheckParams, gaps: QuoteGap[]): Promi
     }
 
     // Which cloud this root is for is the signed pack's answer, not the file name's.
-    const pinnedBy = trusts.filter((trust) => trust.roots.some((root) => root.fingerprint === fingerprint));
-    const cloud = pinnedBy.flatMap((trust) => trust.roots).find((root) => root.fingerprint === fingerprint)?.cloud;
+    const pinnedBy = trusts.filter((trust) => trust.rootsEver.some((root) => root.fingerprint === fingerprint));
+    const cloud = pinnedBy.flatMap((trust) => trust.rootsEver).find((root) => root.fingerprint === fingerprint)?.cloud;
     if (pinnedBy.length === 0 || cloud === undefined) {
       step.fail(
         `${BUNDLE.root(rootName)} (${fingerprint}) is pinned by no officer-signed trust section in this bundle`,
@@ -604,7 +633,30 @@ async function checkNode(
        still FAILS, because `loadTrustSections` refuses such a section outright
        rather than reporting a gap. */
     if (trust.incomplete !== undefined) continue;
-    const entry = peerEntry(trust, hostname);
+
+    /* The generation in force when this evidence was issued, not the one in force
+       when the session ended (SUP-1458). A session whose receipts span a
+       re-signed pack ran under more than one trust section, and each of its
+       exchanges was admitted or refused by the one in force at the time — the rule
+       SUP-1452 established, applied across the re-anchoring it did not know about.
+       `undefined` on a bundle that publishes no history, where the section in
+       force is the only one there has ever been. */
+    const atIssue = trustInForceAt(trust, issuedAt);
+    if (atIssue !== undefined && atIssue.store === undefined) {
+      /* The same reading as `trust.incomplete`, at the granularity of one
+         exchange: the list this decision was taken under is not here, so neither
+         answer it would give may be reported. */
+      step.notProven(
+        `${node}: ${trust.organization} took this decision under trust generation ${atIssue.generation} (${atIssue.trustHash}), whose section is not in the bundle`,
+        undefined,
+        fit(
+          `${args.names.ofNode(node)}: the trust generation ${args.names.ofNode(trust.organization)} admitted it under is not in the bundle`,
+        ),
+      );
+      continue;
+    }
+    const store = atIssue?.store ?? trust.store;
+    const entry = (atIssue?.peers ?? trust.peers).find((peer) => peer.hostname === hostname);
     if (entry === undefined) continue;
     if (matched !== undefined && entry.cloud !== matched.cloud) {
       step.fail(
@@ -616,7 +668,7 @@ async function checkNode(
       );
       continue;
     }
-    const approved = trust.store.approvedDigests(hostname, entry.cloudBuild);
+    const approved = store.approvedDigests(hostname, entry.cloudBuild);
     if (approved.includes(digest)) {
       const line = `${node} (${hostname}): evidence ${digest} approved by ${trust.organization} for cloud build ${entry.cloudBuild}, signer ${encodeSignerBinding(result.signerBinding)}`;
       // One line per node in the short form, and one per approving organization in the long one.

@@ -22,10 +22,10 @@ import {
 import type {
   ArchivedGuardrails,
   Provenance,
+  PublishedTrustChain,
   SettingsDocument,
   SignedRecord,
   SignedSession,
-  SignedTrustRecord,
   TrustProvenance,
 } from '@cohort-agent/schemas';
 import { provenanceSchema, trustProvenanceSchema } from '@cohort-agent/schemas';
@@ -157,14 +157,28 @@ export class SessionBundleService {
    * re-writing it after a generation was appended cannot lose a record. An empty
    * chain writes nothing — a node that applies nothing has no chain to claim, and
    * an empty document would be a claim.
+   *
+   * It carries the **whole** history since SUP-1458 — the section of every
+   * generation of the chain in force, and every chain a re-signed pack superseded
+   * — and that is what makes a store which outlives a re-anchoring readable. Such
+   * a store is append-only and re-opened at every start: its
+   * `approved-digests.json` is the officer section of the lifetime it was opened
+   * in and cannot be replaced, while this file is replaceable. One file that is
+   * complete is therefore the only place the two lifetimes can be lined up, and a
+   * chain that began at the second pack's generation 0 left the store's own
+   * archived section unloadable — a verdict that reads like a forgery over a node
+   * that did nothing wrong.
    */
-  async recordTrustChain(records: readonly SignedTrustRecord[] = []): Promise<void> {
-    if (records.length === 0) return;
+  async recordTrustChain(chain: PublishedTrustChain = EMPTY_TRUST_CHAIN): Promise<void> {
+    if (chain.records.length === 0) return;
     await this.#attempt('the applied trust chain', async () => {
       const provenance = trustProvenanceSchema.parse({
         version: '1',
         organization: this.config.organization,
-        records: [...records],
+        records: [...chain.records],
+        officer: chain.officer,
+        sections: [...chain.sections],
+        superseded: [...chain.superseded],
       } satisfies TrustProvenance);
       await this.recorder.store.writeDerived(
         join('trust', `${this.config.organization}.provenance.json`),
@@ -589,6 +603,14 @@ export interface BundleSnapshot {
 
 /** How long one capture of the bundle is served before another is taken. */
 const EXPORT_THROTTLE_MS = 2_000;
+
+/** A deployment that applies nothing: no chain, nothing to write. */
+const EMPTY_TRUST_CHAIN: PublishedTrustChain = {
+  records: [],
+  sections: [],
+  officer: { kid: '', jwk: {} },
+  superseded: [],
+};
 
 /** The `jti` of a passport, read from its payload without verifying it: this only names a file. */
 function jtiOf(token: string): string | undefined {

@@ -1222,31 +1222,6 @@ export const trustRecordSchema = z
 export const signedTrustRecordSchema = z.object({ record: trustRecordSchema, signature: z.string().min(1) }).strict();
 
 /**
- * The applied **trust** chain, as the ledger publishes it and as every session
- * bundle carries it (ADR-010 §3.3, §4.4a item 1).
- *
- * The same shape as {@link provenanceSchema} with trust records in it, and a
- * document of its own for the reason the chains are two: a boundary record links
- * to the one before it by `policyHash` and a trust record by the hash of a trust
- * section's canonical form, so a reader walking one file never has to decide per
- * entry which document a link is about.
- *
- * In a session bundle it travels as `trust/<org>.provenance.json`, beside
- * `policies/<org>/provenance.json`, and it is what tells a reader that a
- * generation was in force at all: the applied section of generation N travels in
- * `trust/<org>.applied-trust-gN.json`, and without this file a bundle from which
- * that one is missing reads as a bundle from a deployment that applied nothing
- * (SUP-1452).
- */
-export const trustProvenanceSchema = z
-  .object({
-    version: z.literal('1'),
-    organization: tokenSchema,
-    records: z.array(signedTrustRecordSchema),
-  })
-  .strict();
-
-/**
  * One agreement an applied generation closed, as the document the gate pulls
  * lists it (ADR-010 §4.2, §4.4).
  *
@@ -1301,6 +1276,114 @@ export const appliedTrustSectionSchema = z.looseObject({
   /** Hostnames whose every approval an officer withdrew; the entries stay. */
   revoked: z.array(hostnameSchema).optional(),
 });
+
+/**
+ * One generation's trust section, named by the hash that identifies it
+ * (SUP-1458).
+ *
+ * The generation **number** identifies nothing across a re-anchoring: a re-signed
+ * pack starts a new chain at generation 0, so `applied-trust-g1.json` of the
+ * second lifetime and of the first are two different documents under one name —
+ * and a session store that outlives a re-anchoring is append-only, so the first
+ * write wins and the second is dropped. What identifies a generation is its
+ * `trustHash`, which is why these travel inside the chain document that vouches
+ * for them rather than as files named after a number.
+ */
+export const trustSectionOfGenerationSchema = z
+  .object({
+    generation: z.int().min(0),
+    /** The section itself, in the shape `TrustStore` loads. */
+    trust: appliedTrustSectionSchema,
+    /** `sha256/<base64url>` over the canonical form of `trust`: the generation's identity. */
+    trustHash: sha256Schema,
+    /** The officer's own signature at generation 0, the signing key's after it. */
+    signature: z.string().min(1),
+    signerKid: keyIdSchema,
+  })
+  .strict();
+
+/**
+ * One chain this deployment ran under, with every section it put in force
+ * (SUP-1458).
+ *
+ * A re-signed pack is a deliberate reset and wins: the old chain is archived
+ * under `superseded/<stamp>/` and a new generation 0 is built from the new pack
+ * (ADR-010 §3.4). The chain that ran before it is still what the node ran — the
+ * receipts it took are published, and a session store re-opened at every start
+ * holds the sections of the earlier lifetime beside the records of the later one.
+ * So each chain is published whole, the way a retired receipt key is (SUP-1430):
+ * nothing is re-signed, nothing is dropped, and the list grows once per
+ * re-signing.
+ */
+export const trustEpochSchema = z
+  .object({
+    /**
+     * The officer whose key signed this chain's generation 0.
+     *
+     * Published with the chain because the pack that carried it is gone: a
+     * deployment re-signed with a new officer key cannot otherwise name the key
+     * that anchored the chain it superseded. Absent on a chain archived before
+     * this version, where the reader resolves the officer by `kid` against the
+     * officer-signed section the bundle carries.
+     */
+    officer: z
+      .object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) })
+      .strict()
+      .optional(),
+    records: z.array(signedTrustRecordSchema).min(1),
+    /** Every generation's section, generation 0 — the officer's own — first. */
+    sections: z.array(trustSectionOfGenerationSchema).min(1),
+    /**
+     * The start that observed the re-anchoring, not the moment it happened.
+     *
+     * The same honesty rule as `retiredAt` on a retired key (SUP-1430): a node
+     * learns that its pack was re-signed when it next starts, and claiming the
+     * instant of the re-signing would be claiming something it did not see.
+     */
+    supersededAt: z.iso.datetime(),
+  })
+  .strict();
+
+/**
+ * The applied **trust** chain, as the ledger publishes it and as every session
+ * bundle carries it (ADR-010 §3.3, §4.4a item 1).
+ *
+ * The same shape as {@link provenanceSchema} with trust records in it, and a
+ * document of its own for the reason the chains are two: a boundary record links
+ * to the one before it by `policyHash` and a trust record by the hash of a trust
+ * section's canonical form, so a reader walking one file never has to decide per
+ * entry which document a link is about.
+ *
+ * In a session bundle it travels as `trust/<org>.provenance.json`, beside
+ * `policies/<org>/provenance.json`, and it is what tells a reader that a
+ * generation was in force at all: the applied section of generation N travels in
+ * `trust/<org>.applied-trust-gN.json`, and without this file a bundle from which
+ * that one is missing reads as a bundle from a deployment that applied nothing
+ * (SUP-1452).
+ *
+ * **Since SUP-1458 it carries the whole history, not only the chain in force.**
+ * `sections` is every generation of that chain, reachable by its `trustHash`, and
+ * `superseded` is every chain a re-signed pack replaced, oldest first. The three
+ * fields are optional because this document is also what an export archive
+ * carries and what every recording made before that version holds: a reader that
+ * finds only `records` reads it exactly as it always did.
+ */
+export const trustProvenanceSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    records: z.array(signedTrustRecordSchema),
+    /** The officer whose key signed generation 0 of the chain in force (SUP-1458). */
+    officer: z
+      .object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) })
+      .strict()
+      .optional(),
+    /** Every generation of the chain in force, generation 0 first (SUP-1458). */
+    sections: z.array(trustSectionOfGenerationSchema).optional(),
+    /** The chains a re-signed pack superseded, oldest first (SUP-1458). */
+    superseded: z.array(trustEpochSchema).optional(),
+  })
+  .strict();
 
 /**
  * `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
@@ -1726,6 +1809,19 @@ export type TrustChange = z.infer<typeof trustChangeSchema>;
 export type TrustRecord = z.infer<typeof trustRecordSchema>;
 export type SignedTrustRecord = z.infer<typeof signedTrustRecordSchema>;
 export type TrustProvenance = z.infer<typeof trustProvenanceSchema>;
+export type TrustSectionOfGeneration = z.infer<typeof trustSectionOfGenerationSchema>;
+export type TrustEpoch = z.infer<typeof trustEpochSchema>;
+/**
+ * What a node hands its two publishers — the ledger and every session bundle —
+ * about its applied trust (SUP-1458).
+ *
+ * Derived from {@link trustProvenanceSchema} rather than declared again, and with
+ * the three fields it leaves optional **required** here: they are optional in the
+ * document because every recording made before SUP-1458 and every export archive
+ * holds one without them, and required here because a node that has them and
+ * published only the records is the defect.
+ */
+export type PublishedTrustChain = Required<Pick<TrustProvenance, 'records' | 'officer' | 'sections' | 'superseded'>>;
 export type ClosedAgreement = z.infer<typeof closedAgreementSchema>;
 export type AppliedTrust = z.infer<typeof appliedTrustSchema>;
 export type PeerCheck = z.infer<typeof peerCheckSchema>;

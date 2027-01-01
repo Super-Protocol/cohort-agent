@@ -8,18 +8,23 @@ import type {
   ExportedTrustGeneration,
   ImportedRoot,
   PeersApply,
+  PublishedTrustChain,
   SignedTrustRecord,
   TrustChange,
+  TrustEpoch,
   TrustRecord,
+  TrustSectionOfGeneration,
 } from '@cohort-agent/schemas';
 import {
   appliedTrustSchema,
   exportedTrustGenerationSchema,
   signedTrustRecordSchema,
+  trustEpochSchema,
   trustRecordSchema,
+  trustSectionOfGenerationSchema,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { compactVerify } from 'jose';
+import { compactVerify, importJWK, type JWK } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
@@ -81,6 +86,18 @@ export class AppliedTrustService implements OnModuleInit {
   #opened: Promise<void> | null = null;
   #inForce: TrustGenerationInForce | null = null;
   #records: SignedTrustRecord[] = [];
+  /**
+   * The section of every generation of the chain in force, generation 0 first.
+   *
+   * Held here rather than read back off the claim at publish time because the
+   * published chain is what a reader resolves a generation by its `trustHash`
+   * from, and a store that outlives a re-anchoring cannot resolve it by the
+   * generation **number** — `applied-trust-g1.json` of two lifetimes is one name
+   * over two documents (SUP-1458).
+   */
+  #sections: TrustSectionOfGeneration[] = [];
+  /** The chains a re-signed pack superseded, oldest first (SUP-1458). */
+  #superseded: TrustEpoch[] = [];
   /**
    * One change to this chain at a time, whoever is making it.
    *
@@ -183,6 +200,28 @@ export class AppliedTrustService implements OnModuleInit {
   /** Every record of the chain, generation 0 first. */
   get records(): readonly SignedTrustRecord[] {
     return this.#records;
+  }
+
+  /**
+   * The whole of what this node publishes about its trust: the chain in force,
+   * the section of each of its generations, and every chain a re-signed pack
+   * superseded (SUP-1458).
+   *
+   * Published rather than kept, which is the defect this closes. A re-signed pack
+   * is a deliberate reset and the old chain is archived (ADR-010 §3.4) — but the
+   * receipts the node took under it are published, and a session store re-opened
+   * at every start holds the first lifetime's sections beside the second
+   * lifetime's chain. Publishing the live chain alone made that store's own
+   * archived trust section unloadable: a chain beginning at a generation 0 the
+   * section is not, which reads like a forgery and is a bookkeeping gap.
+   */
+  get chain(): PublishedTrustChain {
+    return {
+      records: [...this.#records],
+      sections: [...this.#sections],
+      officer: { kid: this.config.officer.kid, jwk: this.config.officer.jwk as Record<string, unknown> },
+      superseded: [...this.#superseded],
+    };
   }
 
   /**
@@ -307,7 +346,7 @@ export class AppliedTrustService implements OnModuleInit {
    */
   async #archiveInForce(): Promise<void> {
     await this.recorders.recordAppliedTrust(this.document());
-    await this.recorders.recordTrustChain(this.#records);
+    await this.recorders.recordTrustChain(this.chain);
   }
 
   /** Record what a revoke closed, so the gate drops those sessions on its next read. */
@@ -406,9 +445,10 @@ export class AppliedTrustService implements OnModuleInit {
     }
 
     this.#records.push(signed);
+    this.#sections.push(sectionOf({ generation, trust: args.trust, trustHash, signature, signerKid }));
     if (args.reason !== undefined) this.#reasons.set(generation, args.reason);
     this.#inForce = { generation, durable: true, trust: args.trust, trustHash, signature, signerKid };
-    await this.ledger.publishTrust(this.#records);
+    await this.ledger.publishTrust(this.chain);
     return { generation, signed };
   }
 
@@ -443,7 +483,7 @@ export class AppliedTrustService implements OnModuleInit {
     } satisfies StoredTrustGeneration);
 
     this.#records[index] = signed;
-    await this.ledger.publishTrust(this.#records);
+    await this.ledger.publishTrust(this.chain);
     // Only now, with the span named: the archived document is the one a reader of
     // the ledger can line up with the receipt that applied it.
     await this.#archiveInForce();
@@ -599,6 +639,10 @@ export class AppliedTrustService implements OnModuleInit {
    */
   async #load(sealed: SealedState, anchor: TrustGenerationInForce): Promise<void> {
     await sealed.ensure(`${STATE_VERSION}/trust`);
+    // Before the live chain, because a chain this node superseded is read and
+    // verified on the same terms the live one is, and a start that refuses the
+    // live chain must not be a start that silently published a broken archive.
+    this.#superseded = await this.#loadSuperseded(sealed);
     const anchorHash = anchor.trustHash;
     const generations = (await sealed.list(`${STATE_VERSION}/trust`))
       .map((name) => Number(name.replace(/\.json$/, '')))
@@ -629,23 +673,17 @@ export class AppliedTrustService implements OnModuleInit {
       this.#log.warn(
         `the pack this deployment was mounted with is not the one trust generation 0 on the state volume was built from; archiving the applied trust chain and re-anchoring`,
       );
-      await this.#archive(sealed, generations);
+      const archived = await this.#archive(sealed, stored);
+      if (archived !== undefined) this.#superseded.push(archived);
       await this.#bootstrap(sealed, anchor, anchorHash, 'pack.superseded');
       return;
     }
 
-    let previousHash: string | undefined;
+    await this.#verifyChain(stored, 'the applied trust chain on the state volume');
     for (const entry of stored) {
-      const { record } = entry.signed;
-      if (record.previousHash !== previousHash) {
-        throw new Error(
-          `trust generation ${record.generation} on the state volume follows ${String(record.previousHash)} where generation ${record.generation - 1} means ${String(previousHash)}: the chain is broken and the node will not start on it`,
-        );
-      }
-      await this.#verifyGeneration(entry);
-      previousHash = record.trustHash;
       this.#records.push(entry.signed);
-      if (entry.reason !== undefined) this.#reasons.set(record.generation, entry.reason);
+      this.#sections.push(sectionOf(entry));
+      if (entry.reason !== undefined) this.#reasons.set(entry.generation, entry.reason);
     }
 
     const newest = stored.at(-1) as StoredTrustGeneration;
@@ -662,7 +700,7 @@ export class AppliedTrustService implements OnModuleInit {
     // verifier uses. A `replace` before the chain was checked would be a trust
     // list a host operator wrote.
     if (newest.generation > 0) await this.config.trust.replace(newest.trust);
-    await this.ledger.publishTrust(this.#records);
+    await this.ledger.publishTrust(this.chain);
     this.#log.log(
       `loaded trust generation ${newest.generation} of ${this.config.organization} from the state volume (${newest.trustHash}, signed by ${newest.signerKid})`,
     );
@@ -705,22 +743,122 @@ export class AppliedTrustService implements OnModuleInit {
       signature: anchor.signature,
       signerKid: this.config.officer.kid,
       signed,
+      /* The officer key itself, beside the section it signed, and the only reason
+         it is on the claim: a pack re-signed with a **different** officer key
+         supersedes this chain, and the pack that carried this key is then gone.
+         Published with the archived chain so a reader can still check the
+         signature that anchored it (SUP-1458). */
+      officer: { kid: this.config.officer.kid, jwk: this.config.officer.jwk as Record<string, unknown> },
     };
     await sealed.put(trustPath(0), 0, generation0);
 
     this.#records = [signed];
-    this.#inForce = { ...generation0, durable: true };
-    await this.ledger.publishTrust(this.#records);
+    this.#sections = [sectionOf(generation0)];
+    this.#inForce = {
+      generation: 0,
+      durable: true,
+      trust: generation0.trust,
+      trustHash: generation0.trustHash,
+      signature: generation0.signature,
+      signerKid: generation0.signerKid,
+    };
+    await this.ledger.publishTrust(this.chain);
     this.#log.log(`trust generation 0 of ${this.config.organization} was rebuilt from the pack (${reason})`);
   }
 
-  /** Move a chain the officer superseded under `superseded/<timestamp>/`, never delete it. */
-  async #archive(sealed: SealedState, generations: readonly number[]): Promise<void> {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    for (const generation of generations) {
-      await sealed.reseal(trustPath(generation), `superseded/${stamp}/trust-${generation}.json`, generation);
+  /**
+   * Move a chain the officer superseded under `superseded/<timestamp>/`, never
+   * delete it — and answer it, so it can be published beside the live one
+   * (SUP-1458).
+   *
+   * The chain is verified on the way out on the same terms the live one is. It
+   * is about to become a document this node publishes and vouches for, and a
+   * chain nobody checked is a chain whose records say only that whoever held the
+   * state key wrote them; a volume a host can rewrite is exactly the case the
+   * live chain's own verification exists for. A broken one stops the start,
+   * rather than being quietly published or quietly dropped.
+   */
+  async #archive(sealed: SealedState, stored: readonly StoredTrustGeneration[]): Promise<TrustEpoch | undefined> {
+    const at = new Date();
+    const stamp = at.toISOString().replace(/[:.]/g, '-');
+    await this.#verifyChain(stored, 'the applied trust chain this pack supersedes');
+    for (const entry of stored) {
+      await sealed.reseal(trustPath(entry.generation), supersededTrustPath(stamp, entry.generation), entry.generation);
     }
     this.#log.warn(`the applied trust chain of ${this.config.organization} was archived under superseded/${stamp}`);
+    return epochOf(stored, at.toISOString());
+  }
+
+  /**
+   * Every chain a re-signed pack superseded, oldest first, off the claim
+   * (SUP-1458).
+   *
+   * Read at every start rather than carried forward in memory, for the reason the
+   * live chain is read at every start: the claim is the authority and this process
+   * may not be the one that archived anything. Each chain is held to what the live
+   * chain is held to — contiguous from generation 0, every record signed by a
+   * signing key this node holds or has retired, the section beside each record
+   * being the section the record is about — and a broken one stops the start.
+   *
+   * `superseded/<stamp>/` also holds the **boundary** chain's archives, which are
+   * filed as `<N>.json`; only `trust-<N>.json` is this chain's, which is the
+   * naming `#archive` has always used.
+   */
+  async #loadSuperseded(sealed: SealedState): Promise<TrustEpoch[]> {
+    const epochs: TrustEpoch[] = [];
+    for (const stamp of (await sealed.list('superseded')).sort()) {
+      const generations = (await listOrSkip(sealed, `superseded/${stamp}`))
+        .map((name) => /^trust-(\d+)\.json$/.exec(name)?.[1])
+        .filter((value): value is string => value !== undefined)
+        .map(Number)
+        .sort((left, right) => left - right);
+      if (generations.length === 0) continue;
+
+      const stored: StoredTrustGeneration[] = [];
+      for (const generation of generations) {
+        const entry = await sealed.get<StoredTrustGeneration>(supersededTrustPath(stamp, generation), generation);
+        if (entry === undefined) {
+          throw new Error(
+            `the superseded applied trust chain under superseded/${stamp} lists generation ${generation} and it will not open`,
+          );
+        }
+        stored.push(entry);
+      }
+      await this.#verifyChain(stored, `the applied trust chain archived under superseded/${stamp}`);
+      const epoch = epochOf(stored, supersededAtOf(stamp, stored));
+      if (epoch !== undefined) epochs.push(epoch);
+    }
+    if (epochs.length > 0) {
+      this.#log.log(
+        `${this.config.organization} publishes ${epochs.length} superseded applied trust chain(s) beside the one in force`,
+      );
+    }
+    return epochs;
+  }
+
+  /**
+   * One chain, link by link: contiguous from generation 0, and every generation
+   * held to {@link AppliedTrustService.#verifyGeneration}.
+   *
+   * One function for the live chain, the chain a re-signed pack is about to
+   * supersede and every chain already archived, because all three become
+   * documents this node publishes and a reader holds them to one bar.
+   */
+  async #verifyChain(stored: readonly StoredTrustGeneration[], label: string): Promise<void> {
+    let previousHash: string | undefined;
+    for (const [index, entry] of stored.entries()) {
+      const { record } = entry.signed;
+      if (record.generation !== index) {
+        throw new Error(`${label} holds trust generation ${record.generation} where generation ${index} should be`);
+      }
+      if (record.previousHash !== previousHash) {
+        throw new Error(
+          `${label}: trust generation ${record.generation} follows ${String(record.previousHash)} where generation ${record.generation - 1} means ${String(previousHash)}: the chain is broken and the node will not start on it`,
+        );
+      }
+      await this.#verifyGeneration(entry, label);
+      previousHash = record.trustHash;
+    }
   }
 
   /**
@@ -733,8 +871,8 @@ export class AppliedTrustService implements OnModuleInit {
    * much as the first — moving a later section under an earlier record is the one
    * edit that leaves every signature intact.
    */
-  async #verifyGeneration(entry: StoredTrustGeneration): Promise<void> {
-    const label = `the record of trust generation ${entry.generation}`;
+  async #verifyGeneration(entry: StoredTrustGeneration, chain = 'the applied trust chain'): Promise<void> {
+    const label = `${chain}: the record of trust generation ${entry.generation}`;
     const canonical = jcs(entry.trust as unknown as JsonValue);
     const hash = await sha256OfText(canonical);
     if (hash !== entry.signed.record.trustHash || hash !== entry.trustHash) {
@@ -743,10 +881,15 @@ export class AppliedTrustService implements OnModuleInit {
       );
     }
     if (entry.generation === 0) {
-      /* Generation 0 is the officer's, and `#load` has already compared its hash
-         with the section the pack carries — which is the comparison that matters:
-         a pack whose officer section differs is a re-anchor, not a bad record. */
+      /* Generation 0 is the officer's, and for the chain in force `#load` has
+         already compared its hash with the section the pack carries — which is
+         the comparison that matters: a pack whose officer section differs is a
+         re-anchor, not a bad record. For a chain the pack superseded there is no
+         such comparison left to make, so the officer's own signature is checked
+         against the officer key the claim kept beside the section, where this
+         store holds one (SUP-1458). */
       await this.#verifyRecordSignature(entry.signed, label);
+      await this.#verifyOfficerSection(entry, canonical, label);
       return;
     }
     await this.#verifyRecordSignature(entry.signed, label);
@@ -763,6 +906,34 @@ export class AppliedTrustService implements OnModuleInit {
       }
     } catch (cause) {
       throw new Error(`the applied trust of generation ${entry.generation} does not verify: ${messageOf(cause)}`);
+    }
+  }
+
+  /**
+   * The officer's own signature over generation 0, against the officer key the
+   * claim kept beside it (SUP-1458).
+   *
+   * Only for a chain whose pack is gone — the chain in force is anchored by the
+   * hash comparison in `#load`, which is a stronger statement: it says the
+   * section is the one the pack **this deployment is mounted with** carries.
+   * Skipped where the store holds no officer key, which is every chain archived
+   * before this version: the record's own signature by this node's signing key
+   * still holds, and a check that cannot be made is not a check that failed.
+   */
+  async #verifyOfficerSection(entry: StoredTrustGeneration, canonical: string, label: string): Promise<void> {
+    const officer = entry.officer;
+    if (officer === undefined) return;
+    if (officer.kid !== entry.signerKid) {
+      throw new Error(`${label} names officer ${entry.signerKid} and the key kept beside it is ${officer.kid}`);
+    }
+    try {
+      const key = await importJWK({ ...officer.jwk, kid: undefined } as JWK, 'ES256');
+      const verified = await compactVerify(entry.signature, key as never, { algorithms: ['ES256'] });
+      if (new TextDecoder().decode(verified.payload) !== canonical) {
+        throw new Error('the signature covers another section');
+      }
+    } catch (cause) {
+      throw new Error(`${label}: the officer's signature over its trust section does not verify: ${messageOf(cause)}`);
     }
   }
 
@@ -842,10 +1013,102 @@ interface StoredTrustGeneration {
   signerKid: string;
   signed: SignedTrustRecord;
   reason?: string;
+  /**
+   * The officer key that signed this section, on generation 0 and nowhere else
+   * (SUP-1458).
+   *
+   * Absent on every generation written before this version, and on every
+   * generation above 0 — those are signed by this node's own signing key, which
+   * `identity.json` publishes.
+   */
+  officer?: { kid: string; jwk: Record<string, unknown> };
 }
 
 function trustPath(generation: number): string {
   return `${STATE_VERSION}/trust/${generation}.json`;
+}
+
+/**
+ * One directory under `superseded/`, or nothing where it is not a directory.
+ *
+ * `superseded/` is shared with the boundary chain's archives and is on a volume a
+ * host can write to, so a stray file there is a name `readdir` refuses with
+ * `ENOTDIR`. That is "there is no chain filed here" and is an answer; every other
+ * failure is not, and still stops the start.
+ */
+async function listOrSkip(sealed: SealedState, directory: string): Promise<string[]> {
+  try {
+    return await sealed.list(directory);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'ENOTDIR') return [];
+    throw cause;
+  }
+}
+
+/**
+ * Where a chain a re-signed pack superseded is kept (ADR-010 §3.4).
+ *
+ * Outside `${STATE_VERSION}/`, beside the boundary chain's own archives, and with
+ * `trust-` in the name because one stamp directory holds both chains: the
+ * boundary's generations are `<N>.json` there and this chain's are `trust-<N>.json`.
+ */
+function supersededTrustPath(stamp: string, generation: number): string {
+  return `superseded/${stamp}/trust-${generation}.json`;
+}
+
+/** One generation's published section, as the chain document carries it (SUP-1458). */
+function sectionOf(entry: {
+  generation: number;
+  trust: PackTrust;
+  trustHash: string;
+  signature: string;
+  signerKid: string;
+}): TrustSectionOfGeneration {
+  return trustSectionOfGenerationSchema.parse({
+    generation: entry.generation,
+    trust: entry.trust,
+    trustHash: entry.trustHash,
+    signature: entry.signature,
+    signerKid: entry.signerKid,
+    /* No `satisfies`: `trust` is a `PackTrust`, an interface, and the schema's
+       field is a loose object, which infers an index signature an interface does
+       not satisfy. The `parse` is the structural check. */
+  });
+}
+
+/**
+ * One superseded chain, as the node publishes it beside the one in force
+ * (SUP-1458).
+ *
+ * `undefined` on an empty list, because an epoch with no records is not a chain
+ * this node ran and publishing one would be a claim about nothing.
+ */
+function epochOf(stored: readonly StoredTrustGeneration[], supersededAt: string): TrustEpoch | undefined {
+  const origin = stored[0];
+  if (origin === undefined) return undefined;
+  return trustEpochSchema.parse({
+    ...(origin.officer === undefined ? {} : { officer: origin.officer }),
+    records: stored.map((entry) => entry.signed),
+    sections: stored.map((entry) => sectionOf(entry)),
+    supersededAt,
+  });
+}
+
+/**
+ * When this deployment observed a chain being superseded, from the directory it
+ * was archived under.
+ *
+ * The stamp is an ISO instant with `:` and `.` replaced, which is what `#archive`
+ * writes, so reading it back is how a chain archived by an earlier version still
+ * names its moment. A directory whose name is not one — a hand-made copy, a
+ * future layout — falls back to the `at` of the newest record it holds, which is
+ * the last moment the chain is known to have been in force. Never invented: both
+ * are instants this node signed or named.
+ */
+function supersededAtOf(stamp: string, stored: readonly StoredTrustGeneration[]): string {
+  const parsed = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(stamp);
+  if (parsed !== null) return `${parsed[1]}T${parsed[2]}:${parsed[3]}:${parsed[4]}.${parsed[5]}Z`;
+  return stored.at(-1)?.signed.record.at ?? new Date(0).toISOString();
 }
 
 /**
