@@ -52,21 +52,40 @@ measured in the same version.
 
 ## `evidence.expectedDigest`
 
-Measured on 2026-12-31, on the recording clouds, and declared:
+Measured on 2027-01-01, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.2.1 | `6bb70cdfa027212b03fffda4103a8ece639ea98a644445bac0758561e14f4e47` |
-| `cohort-agent` 0.2.1-labc.2 | `367075385d65a8a43cfd26c55e4135555c0811f54c7daa88ee2d12fa35bd4b86` |
+| `cohort-agent` 0.2.2 | `2342f35d5aa78a39567cc6d6020ea7566de511ea29627f2ad173cfd1c46ac069` |
+| `cohort-agent` 0.2.2-labc.1 | `3ac62c54187eb9b2ecfb82a9b26d7464e2f352d5df0864f2bba313ef0dbd6513` |
 
-Pinned to `main` at `670ef3d` (Images run 53048041268) and, for the Lab C
-version, to `demo/lab-c-patch` at `469e573` (run 53048167381) — the same trunk
+Pinned to `main` at `62b4afc` (Images run 53077908749) and, for the Lab C
+version, to `demo/lab-c-patch` at `4a23afd` (run 53078494793) — the same trunk
 plus the one line. Each digest is also what the build-provenance attestation
 pushed beside it names, resolving to the commit its own run built (SUP-1305),
-checked before the pin was written.
+checked before the pin was written: all nine distinct manifests verify with `gh
+attestation verify --bundle-from-oci`, the four that moved on each branch naming
+that branch's commit and `guardrails` naming twenty-four, its own among them.
 
-**`0.2.1` exists for one line**, and the two numbers above are four image
-references apart from `0.2.0`'s and `0.2.0-labc.1`'s respectively. `0.2.0` was
+**`0.2.2` is the version the session chapters can be filmed on.** `0.2.1` could
+not be: every exchange of the recording cohort ERRORed at the Cedar pre-check,
+because a `Cohort::Agent` id embeds the first twelve hex of the deployment digest
+and the re-pin had moved `trust.approvedDigests` while leaving every entity store
+naming the version before it (SUP-1417). The pack still verified, the node still
+started, the four checks still passed. Two checks now hold the pair together, and
+both are in these images: `tools/make-pack.mjs` refuses a store that does not name
+the agent of every peer version the pack approves, and the node refuses to start on
+one that does not name its own. Beside that fix this version carries the peers
+screen (SUP-1419), the Sessions screen (SUP-1420), the sign-in page's own copy
+(SUP-1418), the retired receipt keys a restarted node publishes (SUP-1430) and the
+ledger store that survives one (SUP-1431).
+
+Earlier numbers: 0.2.1 measured `6bb70cdf…` and `367075385d…` on the images built
+from `670ef3d`, and is the record of what the stand ran between 22:43 UTC on
+2026-12-31 and this version's redeploy.
+
+**`0.2.1` existed for one line**, and its two numbers were four image references
+apart from `0.2.0`'s and `0.2.0-labc.1`'s respectively. `0.2.0` was
 measured and deployed to all five recording organizations and then could not be
 signed in to at all — the console asked the realm for `scope=openid profile` and
 `organization-identity` 0.1.2 refuses it (below, and ADR-010 §7a item 4). The
@@ -174,19 +193,47 @@ sponsor — never runs an arc at all; what settles the version's own verdict the
 is `verify --from` over the recording set once it is redeployed, which is where
 0.1.8's VERIFIED below comes from.
 
-**0.2.1 has no session verdict of its own yet.** The five recording organizations
-were migrated to it on 2026-12-31 (below) and each bootstrapped generation 0, but
-no arc has run on the migrated set: a session is SUP-1385's to record. What 0.2.1
-has is four measurement deployments and five migrated ones, every one of them
-reporting `matchesExpected: true` against the number its own listing version
+**0.2.2 has four measurement deployments and five migrated ones**, every one of
+them reporting `matchesExpected: true` against the number its own listing version
 declares, and **fifteen sign-ins** — officer, operator and viewer on each of the
-five — which is the acceptance 0.2.0 could not pass.
+five, with the role read back from the node's `/api/whoami` rather than off the
+screen.
 
-**The next version's dashboard and node have to move together** (SUP-1420).
+**The cohort exchanges again, and that is what this version exists for.** One arc
+on the migrated set replays 14 of 14 Cedar decisions and every exchange the
+storyboard needs: the sponsor and Laboratory A ADMITTED, Laboratory B DECLINED on
+`within-passport-ceiling` and once more because no boundary policy permits the
+exchange it proposed, and Laboratory C BLOCKED on `attestation.digest` naming
+`3ac62c54…`, the digest its own version publishes and nobody approved. On `0.2.1`
+not one of those was reached.
+
+**`verify --from` over that session is INCOMPLETE, and for a reason in the product
+rather than in the pin.** Two things about a session a console started, both found
+here and neither fixed by a re-pin:
+
+- its admitted messages' payloads are written to the store of the rendered
+  `COHORT_SESSION_ID` rather than to the session's own, so the bundle names one
+  required part per admitted message that is in `s-cohort`'s bundle instead
+  (`apps/node/src/egress/egress.service.ts` files the span on the caller's
+  per-session recorder and the payload on the injected one);
+- after a Pod restart the node serves only the rendered session's bundle: the
+  console-started id answers 404, although `COHORT_RECEIPTS_DIR` is on the state
+  claim and its receipts are still there.
+
+The arc a node runs on its own start-up, filed under `s-cohort`, carries its own
+messages and is served after a restart; so the session acceptance of SUP-1430 is
+met for that session and not for one an operator starts.
+
+**After one restart each, all five publish their retired per-process keys.**
+`identity.json` carries `keys.retiredIdentity[]` and `keys.retiredReceipt[]` with
+one entry per earlier lifetime, and `verify` re-checks spans a retired process
+wrote against the key the document publishes for it (SUP-1430).
+
+**This version's dashboard and node moved together, and had to** (SUP-1420).
 `sessionSummarySchema` gains two **required** fields — `open`, what a stop would
 close, and `stoppable`, which is `false` for the session everything unbound files
-into — so the sessions list a `0.2.1` node serves no longer parses against the
-schema a later dashboard reads it with, and that container renders the list as a
+into — so the sessions list a `0.2.1` node serves does not parse against the
+schema this version's dashboard reads it with, and that container renders the list as a
 node it could not read rather than as a node with no sessions. Every image of a
 listing version is pinned to one commit and deployed as one Pod, so nothing in
 this application can reach that mixture on purpose; what it rules out is the
@@ -341,8 +388,8 @@ above when the seed left it where it was.
 
 ## The migration of the five recording organizations
 
-Done twice on 2026-12-31 (SUP-1384) — to `0.2.0` and then to `0.2.1` — in the order
-ADR-010 §7 item 3 sets. A reconfigure re-renders the version a deployment was
+Done twice on 2026-12-31 (SUP-1384) — to `0.2.0` and then to `0.2.1` — and again on
+2027-01-01 to `0.2.2` (SUP-1421), in the order ADR-010 §7 item 3 sets. A reconfigure re-renders the version a deployment was
 created from and `POST …/deployments` takes no version at all, so moving listing
 version is delete and create, from whichever version is **current** at that moment,
 on the **same two hostnames**, which are immutable and pinned by the other four
@@ -352,11 +399,11 @@ Where they are now:
 
 | | cloud | listing | published evidence |
 |---|---|---|---|
-| Pharma | `cohort-rec-a` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
-| Clinic | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
-| Laboratory A | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
-| Laboratory B | `cohort-rec-b` | **0.2.1** | `6bb70cdf…`, `matchesExpected: true` |
-| Laboratory C | `cohort-rec-b` | **0.2.1-labc.2** | `3670753…`, `matchesExpected: true` |
+| Pharma | `cohort-rec-a` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
+| Clinic | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
+| Laboratory A | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
+| Laboratory B | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
+| Laboratory C | `cohort-rec-b` | **0.2.2-labc.1** | `3ac62c54…`, `matchesExpected: true` |
 
 Six facts worth keeping.
 
@@ -402,14 +449,22 @@ Six facts worth keeping.
   e2e realm was an export of 0.1.1 and still had `profile`, which is why the suite
   passed while the product could not sign in; it carries 0.1.2's two changes now and
   fails on the old scope.
-- **Fifteen sign-ins on 0.2.1.** Officer, operator and viewer on each of the five,
-  in a real browser against each organization's own realm, with the role read back
-  from the node's `/api/whoami` rather than off the screen — the node's answer to the
-  token is the only thing that says the token was accepted rather than merely
-  issued. Every officer enrolled a second factor at the first sign-in, which is the
-  conditional OTP of §1 arriving as a required action.
+- **Fifteen sign-ins, on 0.2.1 and again on 0.2.2.** Officer, operator and viewer on
+  each of the five, in a real browser against each organization's own realm, with the
+  role read back from the node's `/api/whoami` rather than off the screen — the
+  node's answer to the token is the only thing that says the token was accepted
+  rather than merely issued. Every officer enrolled a second factor at the first
+  sign-in, which is the conditional OTP of §1 arriving as a required action.
+- **An enrolment nobody wrote down is an account only its enroller can use.** The
+  realms are their own deployments and survive a listing-version move, so the
+  officers' second factors do too — and the secret Keycloak shows once, on the
+  CONFIGURE_TOTP page, is the only thing a later round can compute a code from. The
+  `0.2.2` round had to delete five `otp` credentials through the admin API and
+  enrol again because the enrolment before it was not kept. The secret is written
+  down beside the officer keys now; deleting the credential and setting
+  `requiredActions: [CONFIGURE_TOTP]` is the way back in when it is not.
 
-### The trap this round paid for
+### The traps these rounds paid for
 
 `listing/versions/labc/app.yaml` is regenerated from `listing/app.yaml`, so the
 `expectedDigest` it inherits is whatever the honest definition held at that moment.
@@ -422,6 +477,28 @@ deployments — which is exactly why the runbook reads the number back from the 
 after declaring it instead of trusting the file. The number is declared on
 `0.2.1-labc.2`; `labc.1` stays published on the stand, nothing deploys from it, and
 this repository names `labc.2`.
+
+**A re-pin is a regenerated entity store, and nothing in a pack says so.** This is
+SUP-1417, and it cost the stand the whole of `0.2.1`: `trust.approvedDigests` moved
+and `entities.json` did not, so every `Cohort::Agent` named the version before the
+pin, every exchange was refused at the Cedar pre-check as an unknown principal, and
+not one of the four start-up checks noticed — the pack verifies, the node starts,
+the console works. The two guards of `0.2.2` make that unrepeatable, and the
+sequence the rollout runs in is now: regenerate the stores against the digests the
+new packs will approve, re-sign each set with the recorded officer key, **then**
+assemble. Only `entities.json` is rewritten, so the meaning hash generation 0
+records does not move — `sha256/W18uro1h…` for four of them and
+`sha256/oesYNkwB…` for Laboratory B, the same values the 2026-12-30 bundle names.
+
+**Seeding a version that is already published leaves the current version where it
+is and rewrites the card anyway**, in both directions. On this round the Lab C
+version had been seeded during the measurement, so seeding it again before Lab C's
+own deployment left `currentVersion: 0.2.2` while rewriting the app's title to
+`Cohort Agent [demo: egress threshold disabled]` — the SUP-1328 combination with
+the two halves swapped, and a Lab C created then would have rendered the honest
+images. Both moves in this round's order therefore end with
+`POST …/versions/<id>/publish`, whose argument is the version's **id**, and with
+reading `currentVersion` and the card's title back.
 
 ## The Lab C version
 
