@@ -1,4 +1,12 @@
-import type { ConsoleDataSources, ConsoleSettings, Ledger, SettingsSection } from '@cohort-agent/schemas';
+import type {
+  ConsoleDataSources,
+  ConsoleSessionTemplate,
+  ConsoleSettings,
+  Ledger,
+  SessionList,
+  SessionParameters,
+  SettingsSection,
+} from '@cohort-agent/schemas';
 
 import type { SectionRefusal } from '@/components/operator/SettingsControl';
 import type { Role } from '@/lib/operator';
@@ -25,6 +33,17 @@ export type Written =
   | { kind: 'stale'; currentGeneration?: number }
   | { kind: 'role'; requiredRole?: Role }
   | { kind: 'stale-auth' }
+  /**
+   * The node holds this id and refuses the act in the state it is in
+   * (ADR-010 §5.1, SUP-1420).
+   *
+   * Stopping the session this deployment falls back to, and stopping an id this
+   * node holds no store for. Its own kind rather than a `stale`, because `stale`
+   * says *the screen was drawn against a state that has moved, re-read it* and
+   * neither of these moved: the node answered with a fact about the session, and
+   * the fact is what the screen shows.
+   */
+  | { kind: 'state'; reason?: string }
   | { kind: 'unavailable' };
 
 /** One write to a console relay route, with the node's own refusal kept whole. */
@@ -49,6 +68,15 @@ export async function post(path: string, body: unknown): Promise<Written> {
     requiredRole?: string;
     currentGeneration?: number;
   };
+  /* Two answers the node gives about a session's own state, each with its own
+     sentence and neither of them a re-read (§5.1): the bootstrap session cannot
+     end while everything unbound still files into it, and an id this node holds no
+     store for is a stop against nothing. They are told apart by the node's own
+     `status`, which is why `console-write.ts` relays it rather than the code
+     alone. */
+  if (refused.status === 'bootstrap-session' || refused.status === 'unknown-session') {
+    return { kind: 'state', ...(refused.reason === undefined ? {} : { reason: refused.reason }) };
+  }
   if (response.status === 409) {
     return {
       kind: 'stale',
@@ -134,6 +162,9 @@ export async function importArchive(archive: unknown): Promise<Written> {
 export function refusalOf(answer: Exclude<Written, { kind: 'ok' }>): SectionRefusal {
   if (answer.kind === 'stale') return { kind: 'stale' };
   if (answer.kind === 'stale-auth') return { kind: 'stale-auth' };
+  if (answer.kind === 'state') {
+    return { kind: 'state', ...(answer.reason === undefined ? {} : { reason: answer.reason }) };
+  }
   if (answer.kind === 'uncheckable') {
     return {
       kind: 'uncheckable',
@@ -166,6 +197,37 @@ export async function readLedger(): Promise<Ledger | undefined> {
  */
 export async function readDataSources(): Promise<ConsoleDataSources | undefined> {
   return await read<ConsoleDataSources>('/api/console/data-sources');
+}
+
+/* ------------------------------------------------------------------ sessions */
+
+/**
+ * `POST /api/console/sessions` — a session, with the parameters an operator
+ * stated (ADR-010 §5.1).
+ *
+ * No `requestedBy`: who started a session is the token's subject, as an opaque
+ * hash the node takes off the token it verified, and a name in this body would be
+ * the one field §2.3 keeps out of the record appearing in the request that makes
+ * it. `parameters` is absent for a start that runs the signed brief's own, which
+ * is what the node does with a body that names none.
+ */
+export async function startSession(parameters?: SessionParameters): Promise<Written> {
+  return await post('/api/console/sessions', parameters === undefined ? {} : { parameters });
+}
+
+/** `POST /api/console/sessions/<id>/stop` — the agreements closed, and the end recorded. */
+export async function stopSession(sessionId: string): Promise<Written> {
+  return await post(`/api/console/sessions/${encodeURIComponent(sessionId)}/stop`, {});
+}
+
+/** `GET /api/console/sessions` — the rows this node holds, newest first. */
+export async function readSessionList(): Promise<SessionList | undefined> {
+  return await read<SessionList>('/api/console/sessions');
+}
+
+/** `GET /api/console/sessions/template` — what a start may be built out of. */
+export async function readSessionTemplate(): Promise<ConsoleSessionTemplate | undefined> {
+  return await read<ConsoleSessionTemplate>('/api/console/sessions/template');
 }
 
 async function read<T>(path: string): Promise<T | undefined> {

@@ -11,6 +11,8 @@
  * drew the sponsor as a perimeter.
  */
 
+import type { SessionSummary as SessionSummaryView } from '@cohort-agent/schemas';
+
 import type { PeerRow } from '@/lib/product/compose';
 import {
   type ActId,
@@ -463,6 +465,49 @@ export const sessions: SessionSummary[] = [
     verdict: 'INCOMPLETE',
     startedAt: '27 Dec 2026, 09:48 UTC',
     duration: '0 m 41 s',
+  },
+];
+
+/**
+ * The same three sessions as the node serves them, before anything is rendered.
+ *
+ * `sessions` above is the list a screen draws — a formatted start, a rendered
+ * duration, a verdict that is the `verify` report's. This is the document those
+ * come out of (`sessionSummarySchema`), which is what a `ProductState` carries:
+ * instants, the counts the node wrote, what is open under each session and
+ * whether a stop of it is one the node would carry out (ADR-010 §5.1). Keeping
+ * both is the point — a fixture that stood for the document *and* the rendering
+ * is a fixture that cannot show `sessionSummariesOf` doing anything.
+ */
+export const nodeSessions: SessionSummaryView[] = [
+  {
+    id: '3f1c7a9b4e2d6058',
+    participants: ['Pharma', 'Clinic', 'Lab A', 'Lab B', 'Lab C'],
+    end: 'range',
+    outcomes: { admitted: 2, declined: 1, blocked: 1 },
+    startedAt: '2026-12-28T20:39:04.000Z',
+    endedAt: '2026-12-28T20:43:42.000Z',
+    open: { agreements: 0, gateSessions: 0 },
+    stoppable: true,
+  },
+  {
+    id: '9d04b1c62e7a3f85',
+    participants: ['Pharma', 'Clinic', 'Lab B'],
+    end: 'suppressed',
+    outcomes: { admitted: 2, declined: 0, blocked: 0 },
+    startedAt: '2026-12-27T11:02:11.000Z',
+    endedAt: '2026-12-27T11:03:23.000Z',
+    open: { agreements: 0, gateSessions: 0 },
+    stoppable: true,
+  },
+  {
+    id: 'c7e2a05b93d16f4a',
+    participants: ['Pharma', 'Clinic', 'Lab C'],
+    end: 'none',
+    outcomes: { admitted: 1, declined: 0, blocked: 1 },
+    startedAt: '2026-12-27T09:48:30.000Z',
+    open: { agreements: 2, gateSessions: 1 },
+    stoppable: true,
   },
 ];
 

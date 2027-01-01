@@ -22,6 +22,16 @@ export const LAB_A_DATASET = join(repoRoot, 'data', 'synthetic', 'lab-a-assays')
 export const LAB_A_SHARED_WITH_CLINIC = 31;
 
 /**
+ * Laboratory B's own assay corpus (`data/synthetic/generate.mjs`).
+ *
+ * Named beside A's because a suite that asks **two** laboratories has to give
+ * each of them a dataset of its own: two Pods pointed at one corpus would be two
+ * organizations holding the same identifiers, which is the one thing a private
+ * set intersection is there to be about (SUP-1420).
+ */
+export const LAB_B_DATASET = join(repoRoot, 'data', 'synthetic', 'lab-b-assays');
+
+/**
  * The records server's own functions, called in process.
  *
  * For the unit tests: the three tools are the same code the MCP server registers,

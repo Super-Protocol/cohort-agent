@@ -166,7 +166,77 @@ restart** — a span is signed by a receipt key that exists only in the process
 that wrote it. The signed record in the hash column outlives every restart and
 is what `verify` replays.
 
-## 4. Bind a dataset
+## 4. Run a session
+
+**Sessions** in the nav. Operator.
+
+The list is one row per session your node holds a receipt store for, newest
+first: the session it falls back to, every session an operator started here, and
+every session a peer opened by naming its id in a hello — your node files its own
+half of those, so the row is what **it** saw and never what it was told.
+
+*Start a session* opens the question. Four things are yours to choose and every
+option offered is one your signed set admits, because the form is built from what
+your node serves rather than from a list the console keeps:
+
+| Field | Where the options come from |
+| --- | --- |
+| **Kind of answer** | the output kinds a `permit` policy of the boundary in force names |
+| **Attribute classes** | what the signed entity set declares |
+| **Who to ask** | the peers your officer-signed pack approves |
+| **What to ask about** | your study brief's criteria, narrowed to the members the published vocabulary closes each domain with |
+
+A class your boundary no longer declares, or a peer your pack no longer approves,
+is shown on its row and cannot be chosen: being told *your boundary does not
+declare this* is the point, and a row that quietly disappeared would leave you
+looking for it.
+
+**Smallest group is stated and not asked.** It is your study brief's floor — the
+number the boundary tests before anything leaves — and the passport bound beside
+it is what your pack grants a request of its own. Lowering either is a boundary
+change your officer applies; a session does not move it.
+
+*Start the session* mints `s-<ulid>`, signs the parameters into
+`sessions/<id>.json`, writes `session.started` and runs the act. The answer comes
+back before the act finishes, because a handshake per organization plus a model
+call per note is minutes of work: what you get is the id, and everything after
+that is the **Session Room**, which opens on the session your node reports as in
+force. Every participant files its receipts under that id, which is what
+`verify --from` merges a bundle by.
+
+### Watch, stop, run again
+
+The card for the session that is running is drawn from the list and not from
+having just started it, so it is still there after a reload and it is there for
+somebody who was not the person who pressed Start.
+
+- **Stop** asks first and says what it closes, counted by the store the stop will
+  empty: *this closes 2 agreements and stops 1 run half-way*. After it, nothing
+  new is admitted or sent under that session — see *What a session stops being
+  able to do* below.
+- **The session your deployment falls back to cannot be stopped.** Everything not
+  bound to an exchange keeps filing into it, so it has no end to write. Its row
+  is served as not stoppable, the control is not drawn, and the reason is on the
+  screen.
+- **Run again** starts a new session with the same parameters and a new id. The
+  old one keeps its own receipts. It is offered for the question this screen
+  asked and no other: your node publishes a session's parameters as a hash rather
+  than as a document, so a row it did not start here has nothing to ask again
+  from.
+
+### What it refuses
+
+- **422** names the parameter and the field it is on — a class the entity set
+  does not declare, an output kind no policy permits, a peer the pack does not
+  approve, a criterion the vocabulary does not carry. Nothing is minted.
+- **403** is two different facts and two different screens: a **viewer** may read
+  this page and not start anything, and an authentication your node wants proved
+  again is its own panel with the step-up on it.
+- **Nothing started** is an answer and not a fault: a deployment with no study
+  brief has no question to ask, and a node already running an act runs one at a
+  time.
+
+## 5. Bind a dataset
 
 **Data sources** in the nav. Operator.
 
@@ -201,7 +271,7 @@ Two rows it does bind and labels, because what reads the dataset is worth saying
 Attribute classes and the synthetic flag come from the signed entity set, not
 from this screen.
 
-## 5. Move the agent settings
+## 6. Move the agent settings
 
 **Agent settings** in the nav. Two sections, two roles.
 
@@ -220,7 +290,7 @@ generation counter is one counter for the whole organization: a boundary apply,
 a peers apply and a settings apply all move it, so a settings screen drawn before
 somebody else's boundary change is refused with the generation in force.
 
-## 6. Organization settings
+## 7. Organization settings
 
 **Settings** in the nav. Officer, except where noted.
 
@@ -283,7 +353,7 @@ refusal says why — changing officers is a re-signed pack
 different act from an import. The node's own sentence is what the screen shows,
 whatever it refuses.
 
-## 7. What survives a restart, and what does not
+## 8. What survives a restart, and what does not
 
 Every generation is written sealed to a `PersistentVolumeClaim` of its own and
 verified back on the next start. A restart loads the newest generation and the
@@ -314,22 +384,25 @@ peers and the history are what they were.
 
 ## What is not in the console yet
 
-Said here rather than left to be discovered. The node applies both and signs and
-records each one; the console draws no control for them, and a nav item with
-nowhere to go is deliberately not drawn
+Said here rather than left to be discovered. One thing is left: the node applies
+it and signs and records it, the console draws no control for it, and a nav item
+with nowhere to go is deliberately not drawn
 (`apps/dashboard/src/app/console/hrefs.ts`).
 
 - **Peers.** `POST /internal/console/peers/inspect` and `…/peers/apply` inspect
   a host's evidence, approve a version and revoke one. Until there is a screen,
   approving a peer is a re-signed pack, as in
   [Deploy your own organization](deploy-your-organization.md).
-- **Starting a session.** `POST /internal/console/sessions` mints `s-<ulid>`,
-  signs the parameters and runs the act; `…/sessions/<id>/stop` closes it. The
-  **Sessions** screen lists what the node holds and starts nothing.
 
-Both are on the node's loopback surface, which is reachable from inside the
-Pod and from nowhere on the network. So this is a statement about where the work
+It is on the node's loopback surface, which is reachable from inside the Pod and
+from nowhere on the network. So this is a statement about where the work
 stands, not a way around the console.
+
+One thing the console does and only for one session: a row opens the **Session
+Room** when it is the session your node reports as in force, which is the newest
+one it has written a receipt in. `GET /internal/session` and its receipt stream
+are each one document about that session, so a room per session id is a node
+change and not a missing link.
 
 ## What a session stops being able to do
 

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect, waitFor } from 'storybook/test';
 import { SceneFrame } from '@/components/board/SceneFrame';
 import { product } from '@/copy/product';
-import { roomAnswer, sessionReceipts, sessions } from '@/fixtures/product';
+import { nodeSessions, roomAnswer, sessionReceipts } from '@/fixtures/product';
 import { verifyTranscript } from '@/fixtures/verify-transcript';
 import type { ProductState } from '@/lib/product/stream';
 import type { VerifyLine } from '@/lib/session';
@@ -84,7 +84,7 @@ const report = (lines: { camera?: VerifyLine[] }): VerifyReportRead => ({
 const state = (verify: VerifyReportRead): ProductState => ({
   board: roomAnswer,
   receipts: sessionReceipts,
-  sessions,
+  sessions: nodeSessions,
   spans: [],
   participants: ['clinic'],
   bundleStartedAt: '2026-12-28T20:34:08.000Z',

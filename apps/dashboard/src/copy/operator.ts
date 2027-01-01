@@ -624,24 +624,56 @@ export const operator = {
     classesUndeclared: 'not declared in the boundary',
     minimum: 'Smallest group',
     bounds: 'The passport allows {kMin} to {kMax}',
+    /**
+     * Why the floor is a figure and not a field (SUP-1420).
+     *
+     * `sessionParametersSchema` carries no `minSampleSize`, on purpose: it is the
+     * floor the boundary tests, and an operator who could lower it on the way into
+     * a session would be editing the boundary from the session screen. The
+     * approved frame drew a number input here; the node takes no such parameter,
+     * and a control with nothing behind it is the one thing this surface may not
+     * draw. The card says what is true instead.
+     */
+    minimumNote:
+      'The floor your study brief states, and not something a session changes: lowering it is a boundary change your officer applies.',
     peers: 'Who to ask',
     peersUnapproved: 'not approved',
+    criteria: 'What to ask about',
+    criteriaNote:
+      'Your brief’s own criteria. Which of them this session asks is yours; how each is compared is the study’s, and where the published vocabulary closes a criterion’s domain you choose among its members.',
+    criteriaUnnamed: 'not in the published vocabulary',
     launch: 'Start the session',
     launching: 'The node is signing the session',
     launchingNote:
       'It mints the session id, signs the parameters you chose and writes the first receipt. Everything after that is the Session Room.',
+    cancel: 'Discard this question',
+    /** What the node's own `min(1)` would refuse, said before the control is pressed. */
+    missing: {
+      peers: 'Choose at least one organization to ask.',
+      classes: 'Choose at least one attribute class this session is about.',
+      criteria: 'Choose at least one criterion, and at least one member of each criterion you ask.',
+    } as Record<string, string>,
     running: 'Running',
     runningNote: 'Started {when}. The Session Room shows every step as its receipt is written.',
+    /** What the node answered the start with: the id it minted, and whom it is asking. */
+    startedNote: 'Your node minted {id} and is asking {asking}. Every participant files its receipts under that id.',
     open: 'Open the Session Room',
     stop: 'Stop',
+    /** ADR-010 §5.1: the one session that cannot end, and why. */
+    notStoppable:
+      'This is the session this deployment falls back to. Everything not bound to an exchange keeps filing into it — a start-up record, a malformed envelope’s refusal — so it has no end to write, and your node refuses to write one.',
     stopTitle: 'Stop this session',
+    /** Counted by the store the stop will empty, never by this screen. */
+    stopImpact: 'This closes {agreements} and stops {runs} half-way.',
     stopNote:
       'Stopping closes what was agreed and writes a receipt saying so. Everything that already crossed stays recorded, and nothing is undone.',
     stopConfirm: 'Stop the session',
     stopConfirmNote: 'Your node signs and records it.',
     stopCancel: 'Let it run',
     rerun: 'Run again',
-    rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
+    rerunNote:
+      'Starts a new session with the same parameters. The old one keeps its own receipts and its own id. Your node serves a session’s parameters as a hash and not as a document, so this re-runs the question this screen asked and never another row’s.',
+    rerunAction: 'Ask the same question again',
     /** The agent itself, which is two settings with two different owners. */
     agentTitle: 'Agent settings',
     agentNote:
@@ -753,6 +785,19 @@ export const operator = {
     staleAuthNote:
       'The node refused this change and applied nothing: it asks an officer to have authenticated within the last ten minutes before it signs anything, so that a session left open on a desk is not an authorization. Nothing was written and nothing is half-applied. Sign in again and apply the same change — it is still on this screen.',
     staleAuthAction: 'Prove it again',
+    /**
+     * The node holds the thing and refuses the act in the state it is in
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * Stopping the session this deployment falls back to, and stopping an id it
+     * has no store for. Its own sentence and not {@link staleTitle}, which would
+     * send somebody to re-read a screen that is perfectly current, and not
+     * {@link failedTitle}, which would claim the node might not have answered. The
+     * node's own line is printed under it, because the reason is the whole answer.
+     */
+    stateTitle: 'This session cannot be stopped',
+    stateNote:
+      'The node answered and changed nothing. Nothing about this screen is out of date and nothing of yours is half-applied — what it refused is the state, and this is the node’s own answer:',
     /** The node did not answer, or the answer was lost on the way back. */
     failedTitle: 'The node did not sign it',
     failedNote:

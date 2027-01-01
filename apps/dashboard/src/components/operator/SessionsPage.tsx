@@ -1,11 +1,13 @@
 import { SessionsList } from '@/components/console/SessionsList';
 import { operator } from '@/copy/operator';
 import { cn } from '@/lib/cn';
-import { type Identity, may, type SessionTemplate } from '@/lib/operator';
-import { fill } from '@/lib/product/compose';
+import { type Identity, may, type SessionCriterion, type SessionTemplate } from '@/lib/operator';
+import { fill, plural } from '@/lib/product/compose';
 import type { SessionSummary } from '@/lib/room';
+import { missingOf } from '@/lib/session-draft';
 import { Action, ActionLink, Confirm, RoleNote } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
+import { type SectionRefusal, SectionRefusalPanel } from './SettingsControl';
 import { SessionBanner } from './SignedInAs';
 
 /**
@@ -26,8 +28,29 @@ import { SessionBanner } from './SignedInAs';
  * organization's rule by being refused by it. The bounds are stated on the field
  * rather than enforced silently, so the reason a value is missing is on the
  * screen and not in a validator.
+ *
+ * The catalogue the options come from is the **node's**
+ * (`GET /internal/console/sessions/template`, SUP-1420) and never this surface's:
+ * a second list of what may be asked is a list that can disagree with the
+ * enforcement point, which is the same fault `editableBy` exists to prevent on
+ * the settings screens.
+ *
+ * ## The running card is a fact, not a stage
+ *
+ * What is running is the node's answer and not something this screen remembers
+ * doing: an operator who reloads the page, or who opens the console on a session
+ * a peer started under an id of its own, has to see it — so the card is drawn
+ * whenever the list has an open session in it, and the start stays beside it
+ * (SUP-1420). It was a `stage` in the approved frame, and a stage is exactly what
+ * a reload loses.
+ *
+ * ## It holds no state
+ *
+ * Every control takes a handler and a handler that is absent is a frame rather
+ * than a control — the rule every component of this console follows. The
+ * conversation with the node is `LiveSessions`'s.
  */
-export type SessionsStage = 'list' | 'template' | 'starting' | 'running' | 'stopping';
+export type SessionsStage = 'list' | 'template' | 'starting' | 'stopping';
 
 export function SessionsPage({
   identity,
@@ -35,20 +58,62 @@ export function SessionsPage({
   template,
   stage = 'list',
   running,
+  refusal,
+  started,
   sessionHrefs,
   roomHref,
   boundaryHref,
+  signInHref,
+  onStart,
+  onOutputKind,
+  onClass,
+  onPeer,
+  onCriterion,
+  onCriterionValue,
+  onLaunch,
+  onDiscard,
+  onStop,
+  onConfirmStop,
+  onCancelStop,
+  onRerun,
+  onReload,
 }: {
   identity: Identity;
   sessions: readonly SessionSummary[];
   /** What a new session would be started with. */
   template?: SessionTemplate;
   stage?: SessionsStage;
-  /** The session the `running` and `stopping` stages are about. */
-  running?: { id: string; startedAt: string };
+  /**
+   * The session that is running, and what a stop of it would close.
+   *
+   * `stoppable` is `false` for the session this deployment falls back to, which
+   * cannot end while everything unbound still files into it (ADR-010 §5.1). The
+   * control is then absent and the reason is on the screen, because a disabled
+   * button with a `title` on it is a reason that does not exist in a recording.
+   */
+  running?: { id: string; startedAt: string; stoppable?: boolean; open?: { agreements: number; gateSessions: number } };
+  /** How the node refused the last start or stop, drawn as the state it is. */
+  refusal?: SectionRefusal;
+  /** What the node answered the last start with: the id it minted and whom it asks. */
+  started?: { id: string; asking: readonly string[] };
   sessionHrefs?: Readonly<Record<string, string | undefined>>;
   roomHref?: string;
   boundaryHref?: string;
+  /** Where authenticating again happens. Absent in a story, where this is a frame. */
+  signInHref?: string;
+  onStart?: () => void;
+  onOutputKind?: (kind: string) => void;
+  onClass?: (id: string, selected: boolean) => void;
+  onPeer?: (organization: string, selected: boolean) => void;
+  onCriterion?: (id: string, selected: boolean) => void;
+  onCriterionValue?: (id: string, value: string, selected: boolean) => void;
+  onLaunch?: () => void;
+  onDiscard?: () => void;
+  onStop?: () => void;
+  onConfirmStop?: () => void;
+  onCancelStop?: () => void;
+  onRerun?: () => void;
+  onReload?: () => void;
 }) {
   const operatorMay = may(identity.role, 'sessions.run');
   const copy = operator.sessions;
@@ -57,42 +122,103 @@ export function SessionsPage({
     <ConsoleMain>
       <SessionBanner identity={identity} />
       <PageHead title={copy.title} lede={copy.lede}>
-        {operatorMay && stage === 'list' ? <Action tone="quiet">{copy.start}</Action> : null}
+        {operatorMay && stage === 'list' ? (
+          <Action tone="quiet" {...(onStart === undefined ? {} : { onClick: onStart })}>
+            {copy.start}
+          </Action>
+        ) : null}
       </PageHead>
 
       {operatorMay ? null : <RoleNote note={copy.startNote} role={identity.role} />}
 
       {(stage === 'template' || stage === 'starting') && template !== undefined ? (
-        <TemplateForm template={template} starting={stage === 'starting'} boundaryHref={boundaryHref} />
+        <TemplateForm
+          template={template}
+          starting={stage === 'starting'}
+          {...(boundaryHref === undefined ? {} : { boundaryHref })}
+          {...(onOutputKind === undefined ? {} : { onOutputKind })}
+          {...(onClass === undefined ? {} : { onClass })}
+          {...(onPeer === undefined ? {} : { onPeer })}
+          {...(onCriterion === undefined ? {} : { onCriterion })}
+          {...(onCriterionValue === undefined ? {} : { onCriterionValue })}
+          {...(onLaunch === undefined ? {} : { onLaunch })}
+          {...(onDiscard === undefined ? {} : { onDiscard })}
+        />
       ) : null}
 
-      {stage === 'running' && running !== undefined ? (
+      {stage === 'list' && running !== undefined ? (
         <section className="rounded-xl border border-primary-border bg-surface-1 p-6" aria-label={copy.running}>
           <h2 className="text-xl leading-tight font-semibold">{copy.running}</h2>
           <p className="mt-2 text-sm text-muted-foreground">{fill(copy.runningNote, { when: running.startedAt })}</p>
+          {started === undefined ? null : (
+            <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">
+              {fill(copy.startedNote, { id: started.id, asking: started.asking.join(', ') })}
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-3">
             {roomHref === undefined ? null : <ActionLink href={roomHref}>{copy.open}</ActionLink>}
-            <Action tone="undo">{copy.stop}</Action>
+            {running.stoppable === false ? null : (
+              <Action tone="undo" {...(onStop === undefined ? {} : { onClick: onStop })}>
+                {copy.stop}
+              </Action>
+            )}
           </div>
+          {/* A session that cannot be stopped says so where the control would have
+              been, and says which session it is: the one everything unbound files
+              into, which is a fact about this deployment and not a permission
+              (ADR-010 §5.1). */}
+          {running.stoppable === false ? (
+            <p className="mt-4 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">{copy.notStoppable}</p>
+          ) : null}
         </section>
       ) : null}
 
-      {stage === 'stopping' ? (
+      {stage === 'stopping' && running !== undefined ? (
         <Confirm
           title={copy.stopTitle}
+          {...(running.open === undefined
+            ? {}
+            : {
+                impact: fill(copy.stopImpact, {
+                  agreements: plural(running.open.agreements, 'agreement'),
+                  runs: plural(running.open.gateSessions, 'run'),
+                }),
+              })}
           note={copy.stopNote}
           confirm={copy.stopConfirm}
           confirmNote={copy.stopConfirmNote}
           cancel={copy.stopCancel}
+          {...(onConfirmStop === undefined ? {} : { onConfirm: onConfirmStop })}
+          {...(onCancelStop === undefined ? {} : { onCancel: onCancelStop })}
         />
       ) : null}
 
-      <SessionsList sessions={sessions} hrefs={sessionHrefs} />
+      {refusal === undefined ? null : (
+        <SectionRefusalPanel
+          refusal={refusal}
+          identity={identity}
+          {...(signInHref === undefined ? {} : { signInHref })}
+          {...(onReload === undefined ? {} : { onReload })}
+        />
+      )}
+
+      {/* The page head already reads *Sessions*; the table does not say it twice. */}
+      <SessionsList sessions={sessions} hrefs={sessionHrefs} heading={false} />
 
       {operatorMay && sessions.length > 0 ? (
         <div className="rounded-xl border border-border bg-surface-1 p-4">
           <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.rerun}</p>
           <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.rerunNote}</p>
+          {/* Only where there is something to run again: the parameters of the
+              session this screen started. The node serves a session's parameters
+              as a hash and not as a document, so a row this browser did not start
+              has nothing here to re-run from, and a control that claimed otherwise
+              would be re-running the brief under another session's name. */}
+          {onRerun === undefined ? null : (
+            <Action tone="quiet" className="mt-3" onClick={onRerun}>
+              {copy.rerunAction}
+            </Action>
+          )}
         </div>
       ) : null}
     </ConsoleMain>
@@ -100,23 +226,45 @@ export function SessionsPage({
 }
 
 /**
- * The template, which is four questions and the bound each of them has.
+ * The template, which is five questions and the bound each of them has.
  *
- * Native controls — a radio group, checkboxes, a number field — rather than
- * anything built out of a `div`. Every one of them is reachable by keyboard
- * before a line of this file is written, and the one a person uses most is the
- * one whose bound is on the label beside it.
+ * Native controls — a radio group, checkboxes — rather than anything built out of
+ * a `div`. Every one of them is reachable by keyboard before a line of this file
+ * is written, and the one a person uses most is the one whose bound is on the
+ * label beside it.
+ *
+ * The smallest group is **not** one of the five. It is the brief's floor, which
+ * `sessionParametersSchema` carries no field for, and an operator who could lower
+ * it here would be editing the boundary from the session screen. It is stated,
+ * beside the passport bound that holds it, exactly as the agent settings state
+ * what the node serves nothing for.
  */
 function TemplateForm({
   template,
   starting,
   boundaryHref,
+  onOutputKind,
+  onClass,
+  onPeer,
+  onCriterion,
+  onCriterionValue,
+  onLaunch,
+  onDiscard,
 }: {
   template: SessionTemplate;
   starting: boolean;
   boundaryHref?: string;
+  onOutputKind?: (kind: string) => void;
+  onClass?: (id: string, selected: boolean) => void;
+  onPeer?: (organization: string, selected: boolean) => void;
+  onCriterion?: (id: string, selected: boolean) => void;
+  onCriterionValue?: (id: string, value: string, selected: boolean) => void;
+  onLaunch?: () => void;
+  onDiscard?: () => void;
 }) {
   const copy = operator.sessions;
+  const missing = missingOf(template);
+
   return (
     <section className="rounded-xl border border-primary-border bg-surface-1 p-6" aria-label={copy.parameters}>
       <h2 className="text-xl leading-tight font-semibold">{copy.parameters}</h2>
@@ -132,7 +280,9 @@ function TemplateForm({
                   type="radio"
                   name="output-kind"
                   value={kind}
-                  defaultChecked={kind === template.outputKind}
+                  checked={kind === template.outputKind}
+                  readOnly={onOutputKind === undefined}
+                  onChange={onOutputKind === undefined ? undefined : () => onOutputKind(kind)}
                   className="size-4 accent-primary"
                 />
                 <span className="font-mono">{kind}</span>
@@ -141,24 +291,20 @@ function TemplateForm({
           </div>
         </fieldset>
 
-        <div>
-          <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor="session-minimum">
-            {copy.minimum}
-          </label>
-          <div className="mt-2.5 flex flex-wrap items-center gap-3">
-            <input
-              id="session-minimum"
-              type="number"
-              min={template.kMin}
-              max={template.kMax}
-              defaultValue={template.minimum}
-              className="h-9 w-28 rounded-[0.5625rem] border border-border bg-surface-2 px-3 font-mono text-sm tabular-nums text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            />
-            <span className="text-sm text-muted-foreground">
-              {fill(copy.bounds, { kMin: template.kMin, kMax: template.kMax })}
-            </span>
+        {/* Stated, not asked. `minimum` is the brief's floor and `kMin`/`kMax` are
+            the passport scope that holds it; a deployment with no brief has
+            neither and the block is absent rather than zero. */}
+        {template.minimum === undefined ? null : (
+          <div>
+            <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.minimum}</p>
+            <p className="mt-2.5 font-mono text-sm tabular-nums">{template.minimum}</p>
+            <p className="mt-1.5 max-w-[60ch] text-sm leading-relaxed text-muted-foreground">
+              {template.kMin === undefined || template.kMax === undefined
+                ? copy.minimumNote
+                : `${fill(copy.bounds, { kMin: template.kMin, kMax: template.kMax })}. ${copy.minimumNote}`}
+            </p>
           </div>
-        </div>
+        )}
 
         <fieldset>
           <legend className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.classes}</legend>
@@ -168,8 +314,12 @@ function TemplateForm({
                 <label className={cn('flex items-center gap-2 text-sm', !attribute.declared && 'opacity-60')}>
                   <input
                     type="checkbox"
-                    defaultChecked={attribute.selected}
+                    checked={attribute.selected}
                     disabled={!attribute.declared}
+                    readOnly={onClass === undefined}
+                    onChange={
+                      onClass === undefined ? undefined : (event) => onClass(attribute.id, event.target.checked)
+                    }
                     className="size-4 accent-primary"
                   />
                   <span className="font-mono">{attribute.id}</span>
@@ -186,12 +336,16 @@ function TemplateForm({
           <legend className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.peers}</legend>
           <ul className="mt-2.5 grid gap-2">
             {template.peers.map((peer) => (
-              <li key={peer.hostname}>
+              <li key={peer.organization}>
                 <label className={cn('flex items-center gap-2 text-sm', !peer.approved && 'opacity-60')}>
                   <input
                     type="checkbox"
-                    defaultChecked={peer.selected}
+                    checked={peer.selected}
                     disabled={!peer.approved}
+                    readOnly={onPeer === undefined}
+                    onChange={
+                      onPeer === undefined ? undefined : (event) => onPeer(peer.organization, event.target.checked)
+                    }
                     className="size-4 accent-primary"
                   />
                   <span>{peer.name}</span>
@@ -201,19 +355,112 @@ function TemplateForm({
             ))}
           </ul>
         </fieldset>
+
+        <fieldset className="col-span-2">
+          <legend className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.criteria}</legend>
+          <p className="mt-1.5 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">{copy.criteriaNote}</p>
+          <ul className="mt-2.5 grid gap-3">
+            {template.criteria.map((criterion) => (
+              <li key={criterion.id} className="rounded-[0.5625rem] border border-border bg-surface-2 p-3">
+                <CriterionRow
+                  criterion={criterion}
+                  {...(onCriterion === undefined ? {} : { onCriterion })}
+                  {...(onCriterionValue === undefined ? {} : { onCriterionValue })}
+                />
+              </li>
+            ))}
+          </ul>
+        </fieldset>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-5">
-        <Action tone="signing" disabled={starting} aria-busy={starting || undefined}>
+        <Action
+          tone="signing"
+          disabled={starting || missing !== undefined}
+          aria-busy={starting || undefined}
+          {...(onLaunch === undefined ? {} : { onClick: onLaunch })}
+        >
           {starting ? copy.launching : copy.launch}
         </Action>
+        {starting || onDiscard === undefined ? null : (
+          <Action tone="quiet" onClick={onDiscard}>
+            {copy.cancel}
+          </Action>
+        )}
         {boundaryHref === undefined ? null : (
           <ActionLink href={boundaryHref} tone="quiet">
             {operator.sources.openBoundary}
           </ActionLink>
         )}
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground">{copy.launchingNote}</p>
+        {/* What the node's own `min(1)` would refuse, said before the control is
+            pressed rather than discovered from a 400. */}
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+          {missing === undefined ? copy.launchingNote : copy.missing[missing]}
+        </p>
       </div>
     </section>
+  );
+}
+
+/**
+ * One criterion: whether this session asks it, and which members of its closed
+ * domain.
+ *
+ * A criterion the published vocabulary does not name cannot be asked at all — it
+ * is the fourth thing the node checks, and a row that offered it would be a row
+ * whose submit is a 422 on `parameters.criteria`. One the vocabulary names but
+ * closes no domain for is shown as the brief states it: a range is a range, and
+ * members drawn under it would change what the comparison is.
+ */
+function CriterionRow({
+  criterion,
+  onCriterion,
+  onCriterionValue,
+}: {
+  criterion: SessionCriterion;
+  onCriterion?: (id: string, selected: boolean) => void;
+  onCriterionValue?: (id: string, value: string, selected: boolean) => void;
+}) {
+  const copy = operator.sessions;
+  const asked = criterion.selected && criterion.named;
+
+  return (
+    <>
+      <label className={cn('flex flex-wrap items-center gap-2 text-sm', !criterion.named && 'opacity-60')}>
+        <input
+          type="checkbox"
+          checked={criterion.selected}
+          disabled={!criterion.named}
+          readOnly={onCriterion === undefined}
+          onChange={onCriterion === undefined ? undefined : (event) => onCriterion(criterion.id, event.target.checked)}
+          className="size-4 accent-primary"
+        />
+        <span className="font-mono font-medium">{criterion.id}</span>
+        <span className="text-xs text-muted-foreground">{criterion.op}</span>
+        {criterion.literal === undefined ? null : <span className="font-mono text-xs">{criterion.literal}</span>}
+        {criterion.named ? null : <span className="text-xs text-muted-foreground">{copy.criteriaUnnamed}</span>}
+      </label>
+      {criterion.values.length === 0 ? null : (
+        <div className={cn('mt-2.5 flex flex-wrap gap-4 pl-6', !asked && 'opacity-60')}>
+          {criterion.values.map((member) => (
+            <label key={member.value} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={member.selected}
+                disabled={!asked}
+                readOnly={onCriterionValue === undefined}
+                onChange={
+                  onCriterionValue === undefined
+                    ? undefined
+                    : (event) => onCriterionValue(criterion.id, member.value, event.target.checked)
+                }
+                className="size-4 accent-primary"
+              />
+              <span className="font-mono">{member.value}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

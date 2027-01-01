@@ -215,6 +215,39 @@ export const sessionSummarySchema = z
     parametersHash: sha256Schema.optional(),
     /** When an operator stopped it. Absent on a session nobody stopped. */
     stoppedAt: z.iso.datetime().optional(),
+    /**
+     * What is open under this session right now — what a stop would close
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * Served beside the row for the reason `ConsolePeer.open` is (appendix, #88):
+     * the confirmation an operator reads before stopping says *this closes two
+     * agreements and stops one run*, and the number has to come from the very
+     * store the stop will empty, not from a screen's arithmetic over a list.
+     *
+     * `gateSessions` and not `sessions`, beside an `id` that means the other thing
+     * entirely: an agreement binds a **gate** session on its first message, while
+     * the id above is the cohort session a reader merges a bundle by
+     * (`SessionStopped.closed` keeps the same pair under the same names). Zero on
+     * a session this node admitted nothing under, which is a fact and not an
+     * absence.
+     */
+    open: z.object({ agreements: z.int().min(0), gateSessions: z.int().min(0) }).strict(),
+    /**
+     * Whether a stop of this session is a stop the node would carry out
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * `false` for exactly one row: the session this deployment falls back to
+     * (`COHORT_SESSION_ID`), which cannot end while everything unbound keeps
+     * filing into it — a start-up record, a malformed envelope's refusal, a
+     * `0.1.8` caller's exchange. A stop of it is refused with 409
+     * `bootstrap-session` whatever a screen offers, and this is the same answer
+     * served **before** the control is drawn, for the reason `editableBy` is
+     * served with the settings: a console that decided from its own copy of which
+     * id that is would draw a button the enforcement point refuses. A stopped
+     * session stays `true` — it was stoppable, and it was stopped; `stoppedAt` is
+     * what says so.
+     */
+    stoppable: z.boolean(),
   })
   .strict();
 
@@ -1297,6 +1330,68 @@ export const sessionParametersSchema = z
   .strict();
 
 /**
+ * What a start may be built out of (ADR-010 §5.1, SUP-1420).
+ *
+ * The four questions `POST /internal/console/sessions` checks, answered by the
+ * documents it checks them against: the peers the officer-signed pack approves,
+ * the attribute classes the signed entity set declares, the output kinds some
+ * permit policy of the set in force names, and the criterion ids the published
+ * vocabulary carries. Plus the brief's own parameters, which are what a start
+ * that names none runs with and therefore what a form opens on.
+ *
+ * **Served by the node rather than composed by the console**, for the reason
+ * `editableBy` is (§5.2): the node is the enforcement point, and a form built
+ * from a catalogue a screen assembled itself would offer a value the node
+ * answers 422 to — the person filling it in learning their own organization's
+ * rule by being refused by it. Every field here is read off the same object
+ * `ConsoleSessionsService.#check` reads, so an option offered is an option that
+ * would be admitted.
+ *
+ * Two facts on it are **not** parameters and are served because the screen says
+ * them rather than asks them: `minSampleSize` is the brief's floor, and
+ * `passportScope` is the root passport this node may issue for a request of its
+ * own. An operator who could move either from a session screen would be editing
+ * the boundary from it, so the form states the bound and offers no field.
+ */
+export const consoleSessionTemplateSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    /**
+     * The brief's own parameters — what a start that names none runs with.
+     *
+     * Absent on a deployment that carries no study brief, which is every
+     * laboratory: such a node answers a start with `accepted: false` and
+     * `no-study-brief`, and a form on it would be a form with nothing to ask.
+     */
+    parameters: sessionParametersSchema.optional(),
+    /** The attribute classes the signed entity set declares (`attributeClassesOf`). */
+    attributeClasses: z.array(z.string().min(1)),
+    /** The output kinds the set in force permits for anybody, off Cedar's own JSON form. */
+    outputKinds: z.array(tokenSchema),
+    /** The peers the pack approves, by the token a parameter names them with. */
+    peers: z.array(z.object({ organization: tokenSchema, displayName: z.string().min(1) }).strict()),
+    /**
+     * The criterion ids the published vocabulary carries, each with its closed
+     * domain where this build declares one.
+     *
+     * `values` is empty for a criterion whose domain is open — the vocabulary
+     * names the id and nothing constrains what it may be compared against — and a
+     * screen draws such a criterion as the brief states it rather than as a list
+     * of members it would have made up.
+     */
+    criteria: z.array(z.object({ id: tokenSchema, values: z.array(z.string().min(1)) }).strict()),
+    /** The smallest sample the brief asks for. The floor the boundary tests, not a parameter. */
+    minSampleSize: z.int().min(1).optional(),
+    /** The root passport this node may issue: `k` is bounded by it (`passportScope`). */
+    passportScope: z
+      .object({ kMin: z.int().min(0), kMax: z.int().min(0) })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/**
  * Start a session (ADR-010 §5.1).
  *
  * `parameters` is optional, and its absence means the brief's own: a deployment
@@ -1305,13 +1400,17 @@ export const sessionParametersSchema = z
  * parameters" — the brief's are written into the signed document and hashed onto
  * the receipt either way, so every session says what it was run with.
  *
- * `requestedBy` is kept for the client that already sends it and is not what the
- * receipt records: who started a session is the token's subject, as an opaque
- * hash, and never a name a body carried (§1.4, §2.3).
+ * `requestedBy` is **optional**, and the operator console sends none (SUP-1420).
+ * It is kept for the clients that already send it — the verify walkthrough and
+ * the node's own suites — and it is not what the receipt records: who started a
+ * session is the token's subject, as an opaque hash, and never a name a body
+ * carried (§1.4, §2.3). A console that filled it in would be putting the one
+ * field §2.3 keeps out of the record into the request that makes it, and a relay
+ * that invented a value for it would be inventing an author.
  */
 export const sessionStartRequestSchema = z
   .object({
-    requestedBy: z.string().min(1).max(200),
+    requestedBy: z.string().min(1).max(200).optional(),
     parameters: sessionParametersSchema.optional(),
   })
   .strict();
@@ -1440,6 +1539,7 @@ export type PeerApprovalChangeRequest = z.infer<typeof peerApprovalChangeRequest
 export type ConsolePeers = z.infer<typeof consolePeersSchema>;
 export type SessionCriterion = z.infer<typeof sessionCriterionSchema>;
 export type SessionParameters = z.infer<typeof sessionParametersSchema>;
+export type ConsoleSessionTemplate = z.infer<typeof consoleSessionTemplateSchema>;
 export type SessionDocument = z.infer<typeof sessionDocumentSchema>;
 export type SignedSession = z.infer<typeof signedSessionSchema>;
 export type ConsolePackPeer = z.infer<typeof packPeerSchema>;

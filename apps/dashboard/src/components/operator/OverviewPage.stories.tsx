@@ -29,7 +29,7 @@ const meta = {
   component: OverviewPage,
   parameters: {
     layout: 'fullscreen',
-    review: { order: ['Standards', 'AsServed', 'NoModel', 'Loading', 'AsViewer', 'Laptop1440'] },
+    review: { order: ['Standards', 'SessionsRecorded', 'AsServed', 'NoModel', 'Loading', 'AsViewer', 'Laptop1440'] },
     docs: {
       description: {
         component:
@@ -89,6 +89,30 @@ export const Standards: Story = {
  * column read as four faults. That is what this story is for (Design Engineer,
  * 2026-12-31).
  */
+/**
+ * The page as it ships: one figure, because one of the three has something true
+ * in it (SUP-1420).
+ *
+ * `Sessions recorded` is the node's own row count, which stopped being one the
+ * moment an operator could start a session from the console. The other two cards
+ * are not drawn rather than drawn empty, and the row keeps the card size the rest
+ * of the console uses.
+ */
+export const SessionsRecorded: Story = {
+  args: { deployment: { sessions: '12' } },
+  render: (args) => (
+    <Stage>
+      <OverviewPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.overview.sessions)).toBeInTheDocument();
+    await expect(canvas.getByText('12')).toBeInTheDocument();
+    await expect(canvas.queryByText(operator.overview.generation)).toBeNull();
+    await expect(canvas.queryByText(operator.overview.peers)).toBeNull();
+  },
+};
+
 export const AsServed: Story = {
   args: { facts: standardFactsOf(servedFacts, new Date('2026-12-31T14:09:00.000Z')), deployment: undefined },
   render: (args) => (

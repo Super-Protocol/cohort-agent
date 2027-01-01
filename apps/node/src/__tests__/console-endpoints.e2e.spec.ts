@@ -295,7 +295,21 @@ describe('the console and the receipt stream a product frontend reads', () => {
       const response = await post('pharma', '/internal/console/sessions', { by: 'operator' });
 
       expect(response.status).toBe(400);
-      expect(JSON.stringify(await response.json())).toContain('requestedBy');
+      /* The key it does not recognise, and not a missing `requestedBy`: since
+         SUP-1420 the console sends no name at all, so an absent one is a start
+         with the brief's own parameters and the only thing wrong with this body is
+         the field nobody declared. */
+      expect(JSON.stringify(await response.json())).toContain('by');
+    });
+
+    it('starts with the brief’s own parameters when the body names nobody', async () => {
+      // What the operator console sends: who started a session is the token's
+      // subject, as an opaque hash, and never a name a body carried (§2.3).
+      const response = await post('pharma', '/internal/console/sessions', {});
+
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ accepted: true, asking: ['Clinic'] });
+      await cohort.peer('pharma').driver.opening;
     });
   });
 
