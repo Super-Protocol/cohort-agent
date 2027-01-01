@@ -1293,10 +1293,22 @@ be established is absent rather than defaulted.
 - The console cannot pin a cloud root: `policy pin-root` stays a CLI step because the quote
   verifier is BUSL-1.1 code confined to `apps/verify`. Approving a peer in a cloud with no pinned
   root is: run `pin-root` on an operator's machine, import the pinned-root document through
-  `POST /internal/console/roots/import` (officer), then approve. The node checks the document's
-  shape and the pin-time verdict's hash and cannot re-verify the quote; the `root.imported`
-  receipt says `quote.verified_by: cli`, and the peers screen says "pinned with the CLI" rather
-  than implying the console verified a quote.
+  `POST /internal/console/roots/import` (officer), then approve. **What the node checks is the
+  document, and never the cloud** (`RootsImportService.#validate`, SUP-1419): the shape, against
+  `pinnedRootSchema`; that the `fingerprint` recorded in it is the fingerprint of the certificate
+  beside it; that `quoteVerdict.verified` is true and `quoteVerdict.networkType` is `trusted` —
+  the two assertions `TrustStore.load` holds a pack's own roots to; and that this organization
+  does not already pin that root for that cloud. Each refusal is a 422 naming the field. It cannot
+  re-verify the quote and does not re-derive `verdictHash`, which the schema leaves optional and
+  which travels onto the receipt as the pin-time run recorded it; the `root.imported` receipt
+  therefore says `quote.verified_by: cli`, and the peers screen says "pinned with the
+  command-line tool" rather than implying the console verified a quote.
+  **The body wraps the document rather than being it** (SUP-1419): an import is a generation of
+  the trust chain like any other, so `baseGeneration` is its compare-and-swap — without one, two
+  imports read at the same moment both land on one generation number — and `reason` is what every
+  other link of that chain carries. The document itself travels verbatim inside it, which is the
+  part that matters: a console that re-authored it would be a console deciding something about a
+  root.
 - The receipt store gains retention (`bundle.pruned`); `verify --from` of a pruned session reads
   the ledger's manifest hash and reports `missing`, not `failed`.
 - The chart gains a PVC, moves receipts onto it, mounts the pack into the dashboard container and
@@ -1361,7 +1373,7 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `POST /internal/console/settings/apply` | officer for `organization`, `model.endpoint`, `identityProvider`; operator for `model.sampling`, `dataSource` | `settingsApplySchema {section, value, baseGeneration, reason}` | `settings/<g>.json`, `settings.applied` |
 | `GET /internal/console/data-sources` | operator | `{datasets: [{datasetId, declaredInBoundary, attributeClasses, synthetic, noteCount?, identifierCount?}]}` from `records.listDatasets`, joined to the signed set and to the identifier set `node` loaded (§5a) | — |
 | `POST /internal/console/keys/rotate` | officer | `{reason}` → `{kid, previousKid, receiptSpanId}` | `keys.json`, `key.rotated` |
-| `POST /internal/console/roots/import` | officer | `pinnedRootSchema` as `policy pin-root` writes it | `trust/<g>.json`, `root.imported` (`quote.verified_by: cli`) |
+| `POST /internal/console/roots/import` | officer, fresh | `rootImportSchema {root, baseGeneration, reason}`, where `root` is `pinnedRootSchema` exactly as `policy pin-root` writes the file → 200 `rootImportedSchema {generation, trustHash, previousHash, receiptSpanId, cloud, fingerprint}`; 409 on a stale base and 422 with the field, as the peers apply answers them (SUP-1419) | `trust/<g>.json`, `root.imported` (`quote.verified_by: cli`) |
 | `GET /internal/console/facts` | viewer | `nodeFactsSchema` (§9) | — |
 | `GET /internal/console/export?includePrivate=` | officer | `consoleExportSchema` — one archive (`application/json`, §3.7a item 1); `?includePrivate=true` adds the private store and needs a fresh authentication (§3.7a item 3) | — |
 | `POST /internal/console/import` | officer | `consoleExportSchema` → 200 `setImportedSchema {generation, trustGeneration, policyHash, source, adoptedKeys, receiptSpanId}`; 422 `{field}` with `officer` for an archive another officer's generation 0 signed | `applied/<g>.json`, `trust/<g>.json`, `set.imported` |

@@ -410,6 +410,10 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // difference between an officer's download and a public one (ADR-010 §3.7).
       '/internal/console/export',
       '/internal/console/import',
+      // The root import SUP-1419 added. A root is what every future verification of
+      // a cloud chains to, so a route that could add one from the network would be
+      // the widest surface this Pod has (ADR-010 §4.4).
+      '/internal/console/roots/import',
       // The rails sidecar's one address. Open to the sidecar only while the node is
       // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
       '/internal/model/complete',

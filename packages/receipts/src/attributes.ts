@@ -31,6 +31,11 @@ export const SPAN = {
   sessionStopped: 'session.stopped',
   keyRotated: 'key.rotated',
   setImported: 'set.imported',
+  /* A cloud root an officer pinned with the command-line tool and imported here.
+     `quote.verified_by: cli` on every one of them: the quote verifier is confined
+     to `apps/verify`, so the enclave checks the document's shape and the pin-time
+     verdict and never the quote itself (ADR-010 §4.4). */
+  rootImported: 'root.imported',
   handshakePeerTls: 'handshake.peer.tls',
   handshakePeerEvidence: 'handshake.peer.evidence',
   handshakePeerDigest: 'handshake.peer.digest',

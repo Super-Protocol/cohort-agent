@@ -34,6 +34,7 @@ import { SettingsApplyService } from './settings/settings-apply.service.js';
 import { SettingsViewService } from './settings/settings-view.service.js';
 import { StateModule } from './state/state.module.js';
 import { PeersApplyService } from './trust/peers-apply.service.js';
+import { RootsImportService } from './trust/roots-import.service.js';
 import { TrustModule } from './trust/trust.module.js';
 
 /**
@@ -98,6 +99,7 @@ import { TrustModule } from './trust/trust.module.js';
     SettingsApplyService,
     SettingsViewService,
     PeersApplyService,
+    RootsImportService,
     NodeIdentityService,
     PassportStore,
     PassportService,
@@ -123,6 +125,7 @@ import { TrustModule } from './trust/trust.module.js';
     SettingsApplyService,
     SettingsViewService,
     PeersApplyService,
+    RootsImportService,
     NodeIdentityService,
     PassportService,
     PassportStore,

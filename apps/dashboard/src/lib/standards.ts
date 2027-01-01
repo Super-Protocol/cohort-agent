@@ -59,22 +59,23 @@ const POSITION: Record<StandardId, number> = {
 /**
  * Where each standard acts, as far as this release serves a screen for it.
  *
- * The operator console grows a page at a time (SUP-1381 the peers, SUP-1382 the
- * data sources, the sessions and the settings), so five of the eight have nowhere
+ * The operator console grows a page at a time, so four of the eight have nowhere
  * to go yet and are deliberately absent here rather than pointed at a page that
- * would 404. The three that are here are the screens this product ships today.
+ * would 404. The four that are here are the screens this product ships today.
  *
- * `rats` is the fifth of them, and it had a link until SUP-1400: `/console#peers`, the
- * fragment the read-only console's peer table answers to. A deployment with an
- * identity provider now has the operator console's boundary editor on that path
- * and no peer table on it, so the fragment would name an element the screen does
- * not have — and a label that sends a reader looking for something is the thing
- * SUP-1387 removed. SUP-1381's peers screen is what the row points at when there
- * is one.
+ * `rats` had a link until SUP-1400: `/console#peers`, the fragment the read-only
+ * console's peer table answers to. A deployment with an identity provider has the
+ * operator console's boundary editor on that path and no peer table on it, so the
+ * fragment named an element the screen does not have — and a label that sends a
+ * reader looking for something is the thing SUP-1387 removed. SUP-1419 gives it
+ * somewhere to go: `/console/peers` is the screen where an inspection's four
+ * checks are read, which is exactly what this row is about.
  */
 const WHERE: Partial<Record<StandardId, { href: string; where: StandardFact['where'] }>> = {
   /** The boundary sentence and the Cedar beside it, with the editor on it. */
   cedar: { href: '/console', where: 'boundary' },
+  /** The four checks of an inspection, and the versions this organization approved. */
+  rats: { href: '/console/peers', where: 'peers' },
   /** Every envelope that crossed, by schema, on the sessions this node took part in. */
   a2a: { href: '/sessions', where: 'sessions' },
   /** The receipts themselves, and what `verify` concluded over them. */

@@ -6,6 +6,7 @@ import type {
   ClosedAgreement,
   ExportedPrivateStore,
   ExportedTrustGeneration,
+  ImportedRoot,
   PeersApply,
   SignedTrustRecord,
   TrustChange,
@@ -63,11 +64,37 @@ import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
  * trust in force is the pack's, the generation is 0, nothing is sealed and
  * nothing is signed by this node. That is every deployment before stage 2.
  */
+/**
+ * What one generation of this chain changed.
+ *
+ * The three a peers apply names, plus the root an import pins: the roots are in
+ * the same signed section the peers are (ADR-001 item 4), so importing one is a
+ * generation of this very chain rather than a side table, and a delta that could
+ * not carry it would produce a link whose record says nothing happened.
+ */
+export type TrustDelta = Pick<PeersApply, 'add' | 'approve' | 'revoke'> & { pinnedRoot?: ImportedRoot };
+
 @Injectable()
 export class AppliedTrustService implements OnModuleInit {
   readonly #log = new Logger(AppliedTrustService.name);
   #inForce: TrustGenerationInForce | null = null;
   #records: SignedTrustRecord[] = [];
+  /**
+   * One change to this chain at a time, whoever is making it.
+   *
+   * The compare-and-swap is over the generation in force, and {@link append} has
+   * several awaits between reading it and assigning the next one — so two
+   * changes that both read generation N would both pass the swap and both write
+   * N+1, over one sealed slot and one published chain. A queue per *service*
+   * does not close that: a peers apply and a root import are two services and
+   * one chain, which is exactly the pair that used to race (CTO review of
+   * SUP-1419). It lives here because this object is the chain.
+   *
+   * A promise chain is enough — a change is one signature and a handful of
+   * writes, there is one officer, and a queue of two is a correct outcome for
+   * both.
+   */
+  #changing: Promise<unknown> = Promise.resolve();
   #reasons = new Map<number, string>();
   #found = false;
   /**
@@ -159,6 +186,7 @@ export class AppliedTrustService implements OnModuleInit {
         ...(signed.record.added === undefined ? {} : { added: signed.record.added }),
         ...(signed.record.approved === undefined ? {} : { approved: signed.record.approved }),
         ...(signed.record.revoked === undefined ? {} : { revoked: signed.record.revoked }),
+        ...(signed.record.pinnedRoot === undefined ? {} : { pinnedRoot: signed.record.pinnedRoot }),
       }))
       .reverse();
   }
@@ -260,6 +288,19 @@ export class AppliedTrustService implements OnModuleInit {
   }
 
   /**
+   * Run one change to this chain with nothing else changing it.
+   *
+   * Everything from reading {@link inForce} for the compare-and-swap to the
+   * {@link append} that moves it has to be inside `run`: the swap is only a swap
+   * if nothing can land between the two.
+   */
+  async change<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.#changing.then(run, run);
+    this.#changing = next.catch(() => undefined);
+    return await next;
+  }
+
+  /**
    * Append a generation: the new trust section, signed, with the record that
    * links it to the one before it.
    *
@@ -272,7 +313,7 @@ export class AppliedTrustService implements OnModuleInit {
    */
   async append(args: {
     trust: PackTrust;
-    change: Pick<PeersApply, 'add' | 'approve' | 'revoke'>;
+    change: TrustDelta;
     record: Pick<TrustRecord, 'name' | 'at' | 'actor' | 'reasonHash' | 'importedFrom'>;
     /** The officer's own words, kept in the private store and never published. */
     reason?: string;
@@ -298,6 +339,7 @@ export class AppliedTrustService implements OnModuleInit {
       ...(args.change.add === undefined ? {} : { added: args.change.add }),
       ...(args.change.approve === undefined ? {} : { approved: args.change.approve }),
       ...(args.change.revoke === undefined ? {} : { revoked: args.change.revoke }),
+      ...(args.change.pinnedRoot === undefined ? {} : { pinnedRoot: args.change.pinnedRoot }),
     } satisfies TrustRecord);
     const signed = signedTrustRecordSchema.parse({
       record,
@@ -374,10 +416,7 @@ export class AppliedTrustService implements OnModuleInit {
    * officer who revokes a digest and approves it again inside one token's life
    * would otherwise have the second change swallowed as a retry of nothing.
    */
-  alreadyApplied(args: {
-    tokenJti?: string;
-    change: Pick<PeersApply, 'add' | 'approve' | 'revoke'>;
-  }): SignedTrustRecord | undefined {
+  alreadyApplied(args: { tokenJti?: string; change: TrustDelta }): SignedTrustRecord | undefined {
     if (args.tokenJti === undefined) return undefined;
     const newest = this.#records.at(-1);
     if (newest === undefined || newest.record.actor?.tokenJti !== args.tokenJti) return undefined;
@@ -385,6 +424,7 @@ export class AppliedTrustService implements OnModuleInit {
       ...(newest.record.added === undefined ? {} : { add: newest.record.added }),
       ...(newest.record.approved === undefined ? {} : { approve: newest.record.approved }),
       ...(newest.record.revoked === undefined ? {} : { revoke: newest.record.revoked }),
+      ...(newest.record.pinnedRoot === undefined ? {} : { pinnedRoot: newest.record.pinnedRoot }),
     };
     return jcs(recorded as unknown as JsonValue) === jcs(args.change as unknown as JsonValue) ? newest : undefined;
   }

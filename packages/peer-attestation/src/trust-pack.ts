@@ -400,12 +400,25 @@ function parsePack(raw: unknown): OrganizationPackTrustSection {
   return pack as unknown as OrganizationPackTrustSection;
 }
 
+/**
+ * `sha256/<base64url>` over a root certificate's DER, which is what a pinned root records as its
+ * `fingerprint`.
+ *
+ * Exported because the node's root import checks the same number before it signs a generation
+ * carrying the root (ADR-010 §4.4), and a second hasher over one certificate would be a second
+ * answer to whether a document is about the certificate beside it. Throws what `X509Certificate`
+ * throws for a PEM that is not one.
+ */
+export async function fingerprintOfRootPem(pem: string): Promise<string> {
+  return await sha256Of(new Uint8Array(new X509Certificate(pem).rawData));
+}
+
 /** A root whose recorded fingerprint is not the fingerprint of the PEM beside it is a tampered pack. */
 async function assertRootFingerprints(roots: PinnedRoot[]): Promise<void> {
   for (const root of roots) {
     let fingerprint: string;
     try {
-      fingerprint = await sha256Of(new Uint8Array(new X509Certificate(root.pem).rawData));
+      fingerprint = await fingerprintOfRootPem(root.pem);
     } catch (error) {
       throw new UnsignedPackError(`root ${root.name} of ${root.cloud} does not parse: ${(error as Error).message}`);
     }

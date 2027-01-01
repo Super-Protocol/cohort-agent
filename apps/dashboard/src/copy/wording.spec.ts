@@ -89,6 +89,24 @@ const BANNED: { pattern: RegExp; why: string }[] = [
     pattern: /independently verified(?!.*collateral)/i,
     why: 'ADR-008: only ever with "with the collateral cached at pin time"',
   },
+  {
+    /**
+     * The claim the peers screen exists to keep honest (ADR-010 §4.4, SUP-1419).
+     *
+     * The quote verifier is BUSL-1.1 code confined to `apps/verify`, so the
+     * enclave cannot re-verify a root's embedded TEE quote and never says it
+     * did. Saying the **command-line tool** verified it is the whole point of the
+     * sentence and is not banned — what is banned is putting this node, this
+     * console or the enclave in the subject position of that verb.
+     */
+    pattern: /quote (was )?verified by (this|the) (node|console|enclave|deployment)/i,
+    why: 'ADR-010 §4.4: the quote is verified by the command-line tool at pin time, not by this enclave',
+  },
+  {
+    /** The same claim in the other direction: a console that could pin a root. */
+    pattern: /(this|the) console (can |may |will )?pins?\b|pin a (cloud )?root (here|from here|in this console)/i,
+    why: 'ADR-010 item 6: pinning a cloud root is a command-line step, outside this console',
+  },
 ];
 
 /** Every string value in a copy tree, with the path it sits at. */
@@ -441,5 +459,75 @@ describe('what the organization screen reports rather than decides', () => {
     expect(operator.sessions.apiKeyNote).toContain('cannot tell you whether one is set');
     expect(operator.sessions).not.toHaveProperty('apiKeySet');
     expect(operator.sessions).not.toHaveProperty('apiKeyUnset');
+  });
+});
+
+/**
+ * The peers screen's own two claims, which are the ones the product is most
+ * tempted to overstate (ADR-010 §4.4, SUP-1419).
+ *
+ * A console that decides whom to trust has exactly two sentences it must not get
+ * wrong: *what an inspection answered*, and *who verified the root*. Both are
+ * easy to round up — four checks with two of them grey look like a screen that
+ * failed to finish, and a root arriving as a file looks like a root this enclave
+ * checked. The first cost the design a review item; the second is a claim no part
+ * of this system can support.
+ */
+describe('what the peers screen may and may not claim', () => {
+  const peers = operator.peers;
+
+  it('says the two checks an inspection cannot answer are not yet, and never passed', () => {
+    expect(peers.decidedByYou).toBe('Your decision');
+    expect(peers.decidedLater).toBe('At handshake');
+    expect(peers.decidedLaterNote).toContain('Neither is drawn as passed');
+    expect(peers.decidedLaterNote).toContain('between the two enclaves at the handshake');
+  });
+
+  it('says where a root is pinned, and that it is not here', () => {
+    expect(peers.rootMissingNote).toContain('cannot pin a cloud root');
+    expect(peers.rootMissingNote).toContain('command-line tool');
+  });
+
+  /**
+   * The line under the import, which is the positive half of the banned claim.
+   *
+   * The node checks the document's shape, the fingerprint against the certificate
+   * in it and the pin-time verdict, and it cannot re-verify the quote — which is
+   * why the receipt records `quote.verified_by: cli`. A note that merely said
+   * "the node checks it" would pass every banned pattern and still let a reader
+   * take the import for an attestation.
+   */
+  it('names who verified the quote, and says this enclave did not', () => {
+    expect(peers.importVerifiedBy).toContain('command-line tool');
+    expect(peers.importVerifiedBy).toContain('not by this enclave');
+    expect(peers.importNote).toContain('cannot re-verify the quote');
+  });
+
+  it('never claims the document it imports carries a signature this node checks', () => {
+    // `policy pin-root` writes a plain document; there is no signature over it,
+    // and the earlier draft of this copy said the node verified one.
+    for (const text of [peers.importNote, peers.importVerifiedBy, peers.importSummary]) {
+      expect(text).not.toMatch(/signature|signed document|the officer signed/i);
+    }
+  });
+
+  it('keeps a revoked peer a peer, and says what its next handshake meets', () => {
+    expect(peers.notApproved).toBe('Not approved');
+    expect(peers.notApprovedNote).toContain('third check');
+    expect(peers.notApprovedNote).not.toMatch(/\berror\b/i);
+  });
+
+  it('says a revoke closes what was agreed, counted, before it says what it means', () => {
+    expect(peers.revokeCloses).toContain('{agreements}');
+    expect(peers.revokeCloses).toContain('{sessions}');
+    expect(peers.revokeClosesNothing).not.toMatch(/0 /);
+  });
+
+  /* Append-only is the one property the history table is for: a row that
+     disappeared when somebody undid a change would be a history that cannot be
+     audited. */
+  it('says the change history is append-only', () => {
+    expect(peers.historyNote).toContain('Append-only');
+    expect(peers.historyNote).toContain('new receipt');
   });
 });

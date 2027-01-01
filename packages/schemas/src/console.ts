@@ -928,6 +928,88 @@ export const packPeerSchema = z
   })
   .strict();
 
+/**
+ * A cloud root a human pinned, as `cohort-agent policy pin-root` writes the file
+ * (ADR-010 §4.4, ADR-001 item 4).
+ *
+ * The same shape `PinnedRoot` has in `@cohort-agent/peer-attestation`, written
+ * here because `POST /internal/console/roots/import` takes one as a body and the
+ * trust section it lands in is a document this node signs and parses on the way
+ * in and out.
+ *
+ * **The node cannot re-verify the quote and this schema is why the document
+ * exists.** The quote verifier is BUSL-1.1 code confined to `apps/verify`, so
+ * pinning a root stays a command-line step taken on an operator's machine against
+ * a live control plane; what arrives here is that run's verdict, and the node
+ * checks the document's shape, that the recorded fingerprint is the fingerprint
+ * of the certificate beside it, and that the verdict says `verified` on a
+ * `trusted` network. The `root.imported` receipt therefore records
+ * `quote.verified_by: cli` rather than claiming this enclave checked anything
+ * about the quote.
+ */
+export const pinnedRootSchema = z
+  .object({
+    cloud: tokenSchema,
+    /** The certificate's subject, as the tool read it off the root. */
+    name: z.string().min(1).max(200),
+    pem: z.string().min(1).max(20_000),
+    /** `sha256/<base64url>` over the root certificate DER. */
+    fingerprint: sha256Schema,
+    quoteVerdict: z
+      .object({
+        verified: z.boolean(),
+        kind: z.string().min(1).max(64),
+        networkType: z.string().min(1).max(64),
+        mrEnclave: z.string().min(1).max(128).optional(),
+        /** Every policy clause `pin-root` evaluated, by name, as the officer signed it off. */
+        checks: z.record(z.string().min(1).max(64), z.union([z.boolean(), z.literal('not-evaluated')])).optional(),
+        /** `sha256/<base64url>` over the canonical form of the verifier's verdict at pin time. */
+        verdictHash: sha256Schema.optional(),
+      })
+      .strict(),
+    pinnedBy: z.string().min(1).max(200),
+    pinnedAt: z.iso.datetime(),
+  })
+  .strict();
+
+/**
+ * `POST /internal/console/roots/import` — the pinned-root document, with the
+ * generation it was read against and the officer's reason (ADR-010 §4.4).
+ *
+ * The document travels **verbatim**, as `policy pin-root` wrote the file, which
+ * is the appendix's own contract for this route: a console that re-authored it
+ * would be a console deciding something about a root, and the one thing this
+ * route exists to say is that it decides nothing.
+ *
+ * `baseGeneration` and `reason` are around it rather than in it, and both are
+ * there because this is a generation of the trust chain like any other. The
+ * compare-and-swap is what stops two imports racing onto one generation; the
+ * reason is what the chain's every other link carries, and a generation whose
+ * record could not say why it exists would be the one link an auditor cannot
+ * read.
+ */
+export const rootImportSchema = z
+  .object({ root: pinnedRootSchema, baseGeneration: z.int().min(0), reason: z.string().min(1).max(500) })
+  .strict();
+
+/**
+ * What importing a pinned root answers with.
+ *
+ * A generation of the trust chain like any other, because that is what it is: the
+ * roots live in the same signed section the peers do, so a root arriving is a new
+ * section, a new signature and a published receipt — not a side table.
+ */
+export const rootImportedSchema = z
+  .object({
+    generation: z.int().min(1),
+    trustHash: sha256Schema,
+    previousHash: sha256Schema,
+    receiptSpanId: z.string().min(1).max(64),
+    cloud: tokenSchema,
+    fingerprint: sha256Schema,
+  })
+  .strict();
+
 /** One version approved for one peer on one collecting-cloud API build (ADR-007 item 6). */
 export const approvedDigestSchema = z
   .object({
@@ -1003,6 +1085,20 @@ export const peersAppliedSchema = z
   })
   .strict();
 
+/**
+ * The root a `root.imported` generation pinned, named rather than repeated
+ * (ADR-010 §4.4).
+ *
+ * The cloud, the subject and the fingerprint and **not** the PEM or the verdict:
+ * the whole document is in the trust section this record's `trustHash` covers, so
+ * a reader who wants the certificate reads it there. What a record is for is
+ * saying what this generation changed, and for a root that is *which* root — the
+ * fingerprint being the thing an auditor lines up with the pin-time report.
+ */
+export const importedRootSchema = z
+  .object({ cloud: tokenSchema, name: z.string().min(1).max(200), fingerprint: sha256Schema })
+  .strict();
+
 /** What one applied trust generation changed, as the history screen reads it. */
 export const trustChangeSchema = z
   .object({
@@ -1021,6 +1117,8 @@ export const trustChangeSchema = z
     added: packPeerSchema.optional(),
     approved: approvedDigestSchema.optional(),
     revoked: peerRevokeSchema.optional(),
+    /** The root this generation pinned, on a `root.imported` generation. */
+    pinnedRoot: importedRootSchema.optional(),
   })
   .strict();
 
@@ -1058,6 +1156,15 @@ export const trustRecordSchema = z
     added: packPeerSchema.optional(),
     approved: approvedDigestSchema.optional(),
     revoked: peerRevokeSchema.optional(),
+    /**
+     * The root this generation pinned (§4.4).
+     *
+     * A fourth thing a generation of this chain can change, beside the three a
+     * peers apply names — the roots are in the same signed section the peers are,
+     * so importing one is a generation of this very chain and a record that could
+     * not say so would be a link in it that says nothing changed.
+     */
+    pinnedRoot: importedRootSchema.optional(),
     /** Why generation 0 was rebuilt, on a re-anchored chain (§3.4). */
     reason: z.enum(['pack.superseded', 'state.absent']).optional(),
     /**
@@ -1548,6 +1655,10 @@ export type ConsoleApprovedDigest = z.infer<typeof approvedDigestSchema>;
 export type PeerRevoke = z.infer<typeof peerRevokeSchema>;
 export type PeersApply = z.infer<typeof peersApplySchema>;
 export type PeersApplied = z.infer<typeof peersAppliedSchema>;
+export type ImportedRoot = z.infer<typeof importedRootSchema>;
+export type PinnedRootDocument = z.infer<typeof pinnedRootSchema>;
+export type RootImport = z.infer<typeof rootImportSchema>;
+export type RootImported = z.infer<typeof rootImportedSchema>;
 export type TrustChange = z.infer<typeof trustChangeSchema>;
 export type TrustRecord = z.infer<typeof trustRecordSchema>;
 export type SignedTrustRecord = z.infer<typeof signedTrustRecordSchema>;

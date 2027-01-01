@@ -478,7 +478,8 @@ is ever rewound.
   screen adds is that it is never green either. The checks are the Session Room's own component and
   its own four names. **This console cannot pin a cloud root** (ADR-010 item 6): a host whose
   evidence chains to an unpinned root is not approvable, the reason is on the frame, and the
-  signed pinned-root document is imported beside it rather than discovered from a refusal.
+  pinned-root document the command-line tool wrote is imported beside it rather than discovered
+  from a refusal. (It carries no signature, and SUP-1419 corrected this copy where it said so.)
 - **Sessions** — the template offers only what the applied sentence permits, with k inside the
   passport's own floor and ceiling, and states the bound on the label rather than enforcing it
   silently. The list is the read-only console's own `SessionsList`, unchanged; what this release
@@ -794,7 +795,7 @@ Two things the screen says that it could not have said honestly any other way:
 the read-only console's peer table answers to. A deployment with an identity provider now has the
 boundary editor on that path and no peer table on it, so the row draws no link until SUP-1381's
 peers screen exists — a label that sends a reader looking for something is the thing SUP-1387
-removed.
+removed. SUP-1419 gave it that screen and the link back.
 
 ## What SUP-1420 mounted (the Sessions screen on the node)
 
@@ -879,3 +880,53 @@ Five decisions worth naming, because each is a thing the screen could have got w
 `PageHead` reading *Sessions*: two first-level headings with one word between them, which a screen
 reader announces as two screens. `SessionsList` takes `heading={false}` inside the console and stays
 a named region by the same word; the read-only console is unchanged.
+
+
+## What SUP-1419 mounted (the peers screen on the node)
+
+SUP-1389 drew the screen and SUP-1381 built the endpoints; `0.2.1` shipped with neither joined, so
+`/console/peers` was a 404 on every board and `CONSOLE_HREFS` had no key for it — found by QA on the
+live stand while filming SUP-1385. This is the wiring, on the division the boundary editor keeps:
+**`PeersPage` holds no state**, every control takes its handler as a prop, a handler that is absent
+is a frame rather than a control, and the conversation lives in `components/operator/LivePeers.tsx`.
+
+| Screen | Route | What it reads and writes |
+|---|---|---|
+| `app/console/peers/page.tsx` | `/console/peers` | reads `whoami` and `GET /internal/console/peers` **on the server**, so the screen opens on the trust that is in force rather than on a skeleton. Unlike `/console`, a deployment with no identity provider is sent to the sign-in: this path did not exist before this release, so there is nothing for such a deployment to keep |
+
+Five decisions worth naming, because each is a thing the screen could have got wrong:
+
+1. **The four checks are the node's verdicts, carried through.** The approved frame derived the
+   strip from three booleans on the evidence card; a mounted screen cannot. `inspect` runs a real
+   verification and reports *which* check stopped it with the stable `AttestationReason` behind it,
+   and `chain` is red for an untrusted root, a chain that does not build, a cloud with no pinned
+   root **and** a signer that is not bound to measured hardware. A console that recomputed the strip
+   from the fields beside it would colour a different check than the node refused at — the role
+   table's mistake (SUP-1405), on the screen where somebody decides whom to trust. The node's own
+   sentence is rendered verbatim under the strip, because *which* is a bar and *why* is the next
+   step.
+2. **Adding and approving are one request.** A host the trust in force does not name gets two extra
+   fields on its card, and the button sends `add` and `approve` together: one generation, one
+   receipt, and a peer that is either askable or absent. An `add` on its own leaves a peer whose
+   first handshake is the verifier's `pack.no-approved-digests` — an error about a misconfigured
+   deployment rather than a decision about the peer (ADR-010 §4a item 4).
+3. **A peer with no approved version is a row, not an absence.** The trust section keeps the entry
+   and drops the digests, which is what makes the next handshake BLOCKED at the digest stage. A
+   table that filtered those out would hide exactly the peer an officer came to re-approve, so the
+   row stays and says what its next handshake meets.
+4. **The answer panel is at page level, not inside the card it came from.** Applying clears the
+   draft — the card's version is now a row of the table, the confirmation's approval is gone — so a
+   panel nested in either unmounts at the one moment it has something to say. The first build of
+   this screen applied a generation and showed nothing for it.
+5. **The import says who verified the quote.** `policy pin-root` writes a plain document; there is
+   no signature over it and the enclave cannot re-verify the quote, so the console reads four fields
+   of the file to show the officer what they chose, sends every byte of it unchanged, and prints the
+   sentence that the command-line tool verified it *and this enclave did not*. The earlier draft of
+   this copy said the node verified a signature, which is a claim no part of this system can
+   support; `wording.spec.ts` now fails the build on it.
+
+**One thing it reuses rather than redraws.** A peers apply is refused the same five ways a settings
+apply is — 409 on the one generation counter the whole organization shares, 422 with the validator's
+sentence and its field, 403 that keeps `role` and `stale-auth` apart, and an answer that was lost —
+so it draws `SectionRefusalPanel` and reads `operator.settings`'s words. Two renderings of one
+refusal would be two readings of it, and the one that drifted would be the one nobody looked at.

@@ -30,6 +30,7 @@ export interface WriteRefused {
   /** The node's own `status`, as the appendix fixes it. */
   status:
     | 'stale-boundary'
+    | 'stale-trust'
     | 'stale-generation'
     | 'uncheckable'
     | 'forbidden'
@@ -208,13 +209,15 @@ export async function refusalFrom(
  * The status code is the fallback and not the answer: 404 is two different
  * deployments (`no-identity-provider` and `not-editable`) and the console draws
  * the same read-only screen for both, but it is the node that knows which. And
- * 409 is two different conflicts — a boundary hash and a shared generation
- * counter — which carry two different numbers to re-read against, so the route
- * being written to is what names the one a bare 409 means.
+ * 409 is three different conflicts — a boundary hash, the trust chain's own
+ * generation and the shared settings counter — which carry different numbers to
+ * re-read against, so the route being written to is what names the one a bare 409
+ * means.
  */
 function statusOf(status: unknown, http: number, conflict: WriteRefused['status']): WriteRefused['status'] {
   const named = [
     'stale-boundary',
+    'stale-trust',
     'stale-generation',
     'uncheckable',
     'forbidden',
