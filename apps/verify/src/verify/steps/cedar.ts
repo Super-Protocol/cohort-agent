@@ -19,6 +19,7 @@ import { BUNDLE, type Bundle, isDirectory, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { count, list, type Receipt, text } from '../spans.js';
 import type { LoadedTrust } from '../trust.js';
+import { reportIdentityProvider } from './identity-provider.js';
 
 export interface CedarCheckParams {
   bundle: Bundle;
@@ -434,23 +435,19 @@ async function checkProvenance(args: {
       fit(`${name}: boundary restored by an officer from an export — signed in the deployment it was exported from`),
     );
   }
-  if (newest.actor.idpEvidenceDigest === undefined) {
-    step.notProven(
-      `${organization}: the chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
-      undefined,
-      fit(`${name}: identity provider: not attested`),
-    );
-  } else {
-    /* The other half of the same sentence, said out loud (SUP-1422).
-       The digest is on the record because the node verified the provider's own
-       Deployment Evidence on a pinned channel before it read the key that
-       verified the officer's token — so the record names a deployment that was
-       observed, and a reader who is told nothing about a present digest would be
-       left to assume it was copied from a setting, which is what it used to be. */
-    step.pass(
-      `${organization}: the provider that authorized this change attested to deployment ${hexDigest(newest.actor.idpEvidenceDigest).slice(0, 12)}, which ${organization} had approved for it`,
-    );
-  }
+  /* Which provider authorized it, and whether this bundle can hold that number
+     to anything (SUP-1422). The comparison is the point: the first version of
+     this passed on the mere presence of a digest, which said "the version
+     <org> had approved" about a number nothing had been checked against
+     (CTO review of PR #128). */
+  reportIdentityProvider({
+    step,
+    organization,
+    name,
+    observed: newest.actor.idpEvidenceDigest,
+    pinned: args.trust.store.identityProvider,
+    chain: 'the chain',
+  });
   return true;
 }
 

@@ -146,6 +146,19 @@ same freshness an officer's own authentication needs. The pinned host has to be
 the issuer's own: a pin aimed at another hostname would have the node attesting
 one deployment and reading keys from another.
 
+Where evidence is pinned, **a token is accepted only with the digest that
+justifies the receipt its change will be written with.** A node built with no way
+to run the check, and a momentary gap where a concurrent refusal has dropped the
+observation, both refuse rather than accept and publish a receipt with nothing on
+it.
+
+A provider that *answers* the evidence path and publishes nothing is refused as a
+version nobody approved, not reported as an outage. For a peer a 404 there is the
+environment — a cluster space that has just been published serves one for a
+moment — but a Keycloak replaced by a deployment that is not on the platform at
+all answers 404 forever, and telling the organization to wait would be the wrong
+sentence. A 5xx stays an outage.
+
 What it proves is about the **deployment** and not about the socket the keys then
 arrive on: discovery and the key set are read with an ordinary request to the same
 host, not over the pinned channel. That gap is written down in ADR-010 §6a.1 and
@@ -201,9 +214,13 @@ Three verdicts fall out of that, and the difference between them matters:
   node signed and never applied;
 - a chain whose **origin the anchor's pack does not sign** is `NOT VERIFIED`;
 - a chain that is present but whose identity provider is **not pinned** prints
-  `identity provider: not attested` among the things the run could not prove, and
-  a chain that names a digest prints the deployment the provider attested to as a
-  pass — the digest is there because the node looked.
+  `identity provider: not attested` among the things the run could not prove;
+- a chain that names a provider digest is compared with the pin the trust section
+  in force carries, and passes **only if the two are the same number**. A record
+  that names another version is "not proven" with both numbers in the line, not
+  `NOT VERIFIED`: every record written before 0.2.2 carries the digest the
+  settings *declared* rather than one the node observed, and an officer may have
+  moved the pin since.
 
 The parenthesis in that line is the whole honest reading. The deployment that
 signed is attested by hardware. The person who authorized is attested by an

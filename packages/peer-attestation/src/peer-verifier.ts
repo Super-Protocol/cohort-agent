@@ -659,6 +659,11 @@ export class PeerVerifier {
             stage,
             stage === 'identity' ? 'identity.fetch' : 'evidence.fetch',
             `unexpected status ${response.status} from ${url}`,
+            // Carried rather than left in the prose: a host that *answers* and
+            // publishes no evidence is a different fact from a host that does not
+            // answer, and only a caller with the number can tell them apart
+            // (SUP-1422, ADR-010 §6a.1).
+            response.status,
           ),
         };
       }

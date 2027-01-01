@@ -82,11 +82,31 @@ function attestorOf(moduleRef: ModuleRef, log: Logger): IdentityProviderAttestor
  * (no root pinned for the provider's cloud, a digest that is not a digest). It is
  * `provider-unattested` too, because the node cannot tell anybody this provider
  * is the approved one — which is the only claim the refusal makes.
+ *
+ * **One departure from that split, and it is the provider's alone.** A host that
+ * *answered* the evidence path with a 4xx is `evidence.fetch`, an environment
+ * reason, because for a **peer** that is right: a cluster space that has just
+ * been published serves a 404 for a moment and the handshake asks again
+ * (SUP-1281). For the provider it is wrong in the one direction that matters —
+ * a Keycloak replaced by a deployment that is not on the platform at all answers
+ * 404 forever, and classing it as the environment tells every operator of the
+ * organization to wait for an outage that is not one (CTO review of PR #128).
+ * So a client error here is `provider-unattested`; 5xx stays the environment,
+ * because a gateway that is failing is a gateway that may stop failing.
+ *
+ * Decided on the **status carried by the refusal** and never on its prose: a
+ * caller that matched on `detail` would be one rewording away from sending an
+ * outage to the wrong screen.
+ *
+ * Exported because it is the classification and not the wiring: which screen an
+ * operator is sent to is decided here, and it is checked directly in
+ * `__tests__/provider-attestation.spec.ts` rather than through a Nest module.
  */
-function attestationOf(verdict: EndpointVerdict): ProviderAttestation {
+export function attestationOf(verdict: EndpointVerdict): ProviderAttestation {
   if (verdict.outcome === 'VERIFIED') return { ok: true, evidenceDigest: verdict.endpoint.evidenceDigest };
   const detail = `${verdict.stage}/${verdict.reason}: ${verdict.detail}`;
-  return isEnvironmentReason(verdict.reason)
+  const answered = verdict.status !== undefined && verdict.status >= 400 && verdict.status < 500;
+  return isEnvironmentReason(verdict.reason) && !answered
     ? { ok: false, refusal: 'provider-unreachable', detail }
     : { ok: false, refusal: 'provider-unattested', detail };
 }

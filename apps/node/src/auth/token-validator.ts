@@ -314,6 +314,24 @@ export class TokenValidator {
     if (role === undefined) return { ok: false, refusal: 'no-role' };
     if (payload.exp === undefined || payload.sub === undefined) return { ok: false, refusal: 'malformed' };
 
+    /* **Pinned evidence implies an observed digest, or there is no actor.**
+     *
+     * `#attested` has already run and raised on everything it can conclude, so
+     * reaching here with a pin and no observation means the observation was
+     * dropped in between — a concurrent request whose own attestation was refused
+     * clears the memo, and the verdict this call is about to return was computed
+     * against a key set read before that. Rather than reason about the window,
+     * the invariant is checked where the actor is assembled: a token is only ever
+     * accepted with the digest that justifies the `idp.evidence_digest` its
+     * change will be receipted with (CTO review of PR #128). The cost of the
+     * false refusal this can produce is one retry; the cost of the alternative is
+     * a published receipt that states a deployment nobody looked at.
+     */
+    const observed = this.observedEvidenceDigest;
+    if (this.#provider.evidence !== undefined && observed === undefined) {
+      return { ok: false, refusal: 'provider-unattested' };
+    }
+
     return {
       ok: true,
       actor: {
@@ -331,10 +349,11 @@ export class TokenValidator {
         ...(stringsAt(payload, '/amr') === undefined ? {} : { amr: stringsAt(payload, '/amr') }),
         /* What the provider's own deployment attested to when this node last read
            the key set that verified this token — the number a receipt of the
-           change this token authorizes carries (ADR-010 §2.3). Absent where the
-           signed document pins no evidence for the provider, which is the absence
-           `verify` prints rather than a zero it hides. */
-        ...(this.observedEvidenceDigest === undefined ? {} : { idpEvidenceDigest: this.observedEvidenceDigest }),
+           change this token authorizes carries (ADR-010 §2.3). Absent only where
+           the signed document pins no evidence for the provider, which the check
+           above has just made the only way to reach this line with nothing here:
+           that absence is what `verify` prints rather than a zero it hides. */
+        ...(observed === undefined ? {} : { idpEvidenceDigest: observed }),
       },
     };
   }
@@ -430,16 +449,23 @@ export class TokenValidator {
    *
    * A node whose signed document pins no evidence has nothing to check and says
    * so by answering `undefined`, which is what leaves `idp.evidence_digest` off
-   * the receipt.
+   * the receipt. A node whose document pins one and that has **no attestor** is
+   * the opposite case and is refused: it is a process built without the check,
+   * and letting it through is how a receipt comes to carry a digest nobody
+   * observed — which is the defect this issue is about (CTO review of PR #128).
    */
   async #attested(force: boolean): Promise<string | undefined> {
     const attest = this.#attest;
     const evidence = this.#provider.evidence;
-    if (attest === undefined || evidence === undefined) {
-      // A pin with no attestor is a node that was built without one, not a node
-      // that may skip the check: it would publish a digest it never observed.
+    if (evidence === undefined) {
       this.#attestation = undefined;
       return undefined;
+    }
+    if (attest === undefined) {
+      this.#attestation = undefined;
+      throw new ProviderUnattested(
+        'this deployment pins evidence for its identity provider and was built with no way to check it',
+      );
     }
 
     const held = this.#attestation;

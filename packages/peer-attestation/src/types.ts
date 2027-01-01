@@ -250,6 +250,20 @@ export interface AttestationRefused {
   /** Prose for a human; never parsed. */
   detail: string;
   hostname: string;
+  /**
+   * The HTTP status the host answered a fetch with, where one was answered
+   * (SUP-1422).
+   *
+   * Here and not read out of `detail`, because `detail` is prose and a caller
+   * that matched on it would be a caller one rewording away from a wrong
+   * decision. It exists because 404 and a connection refused are the same
+   * `evidence.fetch` reason and are not the same fact about the host: a host that
+   * answers and publishes no Deployment Evidence is not an outage, and the
+   * identity provider's pass reads it that way (ADR-010 §6a.1). Nothing in the
+   * handshake path looks at it — a peer keeps the environment classification
+   * SUP-1281 settled.
+   */
+  status?: number;
 }
 
 export type AttestationVerdict = AttestationVerified | AttestationRefused;
@@ -292,8 +306,9 @@ export function blocked(
   stage: AttestationStage,
   reason: AttestationReason,
   detail: string,
+  status?: number,
 ): AttestationRefused {
-  return { outcome: 'BLOCKED', stage, reason, detail, hostname };
+  return { outcome: 'BLOCKED', stage, reason, detail, hostname, ...(status === undefined ? {} : { status }) };
 }
 
 export function errored(

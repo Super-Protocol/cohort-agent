@@ -24,7 +24,9 @@ all five deployments. Amended a seventh time on 2027-01-01 (SUP-1422): §1.3, §
 identity-provider rows of §6 said the provider's own Deployment Evidence was checked against the
 running provider and it was not — the pinned digest was read and stamped onto every change receipt
 — and §6a.1 records the check as built, its cadence, what a receipt now carries, and the residual
-that is left.
+that is left — including, from the CTO's review of PR #128, what `verify` compares that number
+against, the invariant that pinned evidence implies an observed digest, and why a provider that
+answers the evidence path with a 4xx is not an outage.
 
 **What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
 process's** receipts and the store is emptied at start; what survives a restart is
@@ -265,11 +267,15 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
      (identity attested by the identity provider, not by hardware); signed inside deployment
      <digest>`. A set signed by the signing key with no chain is FAILED; a chain whose origin the
      anchor's pack does not sign is FAILED; a chain that is present but whose identity provider
-     evidence is not pinned prints `identity provider: not attested` in the "not proven" section,
-     and a chain that names one prints the deployment the provider attested to as a pass — the
-     digest is on the record because the node observed it (§6a.1), so silence about a present
-     digest would leave a reader to assume it had been copied from a setting, which is what it was
-     until SUP-1422.
+     evidence is not pinned prints `identity provider: not attested` in the "not proven" section.
+     Where the chain **does** name a provider digest, `verify` compares it with the pin the trust
+     section in force carries for the identity provider and passes **only on equality** — a record
+     that names another version, or one the section pins nothing for, is "not proven" with both
+     numbers in the line and is not FAILED, because a record written before 0.2.2 carries the
+     digest the settings *declared* rather than one the node observed and an officer may have moved
+     the pin since (§6a.1). Both chains say this sentence through one function
+     (`apps/verify/src/verify/steps/identity-provider.ts`), because the first version of it said
+     the sentence in two places and compared nothing in either.
    - **The signer announced on the wire follows the set in force.** `callerPolicySigner` in the
      hello (`outbound-handshake.service.ts:347`), `policy.signer` in every passport
      (`passport.service.ts:232`) and `policy.signer_kid` on `policy.loaded` all read
@@ -796,6 +802,31 @@ and reading keys from another, while the screen said a replaced provider was ref
 the key read that verified the token, carried on `ConsoleActor` and read from there by every receipt
 site. It is no longer derivable from the settings, which is the point: a receipt states what the
 node saw.
+
+**Pinned evidence implies an observed digest, or there is no actor.** Two paths could have produced
+a token accepted with a pin in force and no observation behind it — a process built with no attestor
+at all, and a memo cleared by a concurrent request whose own attestation was refused — and both
+would have published a receipt with no `idp.evidence_digest` while the screen said a replaced
+provider is refused. The first is now `provider-unattested` in `#attested`; the second is checked
+where the actor is assembled, so the invariant holds by construction rather than by reasoning about
+the window. The cost is at most one retry; the cost of the alternative is a published receipt that
+states a deployment nobody looked at.
+
+**A provider that answers and publishes nothing is not an outage.** `evidence.fetch` is an
+`ENVIRONMENT_REASONS` member, which is right for a **peer**: a cluster space that has just been
+published serves a 404 at the evidence path for a moment and the handshake asks again (SUP-1281).
+For the provider it is wrong in the one direction that matters — a Keycloak replaced by a deployment
+that is not on the platform at all answers 404 forever, and under the peer's rule every operator of
+the organization was told to wait for an outage that was not one. So a **4xx** at the provider's
+evidence path is `provider-unattested` and a 5xx stays the environment. The decision is taken on
+`AttestationRefused.status`, which the refusal now carries, and never on its prose; the handshake
+path does not read it and peers keep the SUP-1281 behaviour exactly.
+
+**What `verify` says about an older receipt.** Every record written before 0.2.2 carries the digest
+the settings *declared* — that is what the node stamped — so on a bundle that spans the upgrade the
+line reads "not attested" with both numbers rather than as a pass, and that is the honest answer: the
+number is there and nothing observed it. It is not a FAILED bundle, for the same reason a moved pin
+is not.
 
 **Residual, written down rather than rounded up.** The node reads discovery and the key set with
 `jose`'s own `fetch` to the same host and **not** over the pinned channel, so the claim is "the

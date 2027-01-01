@@ -461,6 +461,46 @@ describe('the identity provider’s own deployment', () => {
   });
 
   /**
+   * A pin and no way to check it is a **process built without the check**, not a
+   * process that may skip it (CTO review of PR #128).
+   *
+   * It is reachable — `attestProvider` is an option — and what it used to do was
+   * accept every token and leave `idp.evidence_digest` off the receipt, which is
+   * the quiet half of the same defect: the screen says a replaced provider is
+   * refused and nothing is refused. Refused instead, so that pinned evidence and
+   * an observed digest cannot come apart.
+   */
+  it('refuses every token where the pin is there and nothing can check it', async () => {
+    const validator = new TokenValidator(pinned(), { jwksCooldownMs: 0 });
+
+    expect(await validator.verify(await idp.token({ roles: ['officer'] }))).toEqual({
+      ok: false,
+      refusal: 'provider-unattested',
+    });
+    expect(validator.observedEvidenceDigest).toBeUndefined();
+  });
+
+  /**
+   * The same invariant from the other end: **an accepted token always carries the
+   * digest that justifies the receipt its change will be written with.** Checked
+   * where the actor is assembled rather than reasoned about, because a concurrent
+   * request whose own attestation was refused clears the memo and this verdict
+   * was computed against a key set read before that.
+   */
+  it('never builds an actor without a digest while evidence is pinned', async () => {
+    const digests = ['f'.repeat(64), 'a'.repeat(64)];
+    const { attest } = attestor(() => ({ ok: true, evidenceDigest: digests.shift() ?? 'a'.repeat(64) }));
+    const validator = new TokenValidator(pinned(), { attestProvider: attest, jwksCooldownMs: 0 });
+
+    for (const role of ['viewer', 'operator', 'officer'] as const) {
+      const verdict = await validator.verify(await idp.token({ roles: [role] }));
+      expect(verdict.ok).toBe(true);
+      if (!verdict.ok) return;
+      expect(verdict.actor.idpEvidenceDigest).toBeDefined();
+    }
+  });
+
+  /**
    * A deployment whose officer pinned nothing. Nothing is checked, nobody is
    * refused, and the absence is what `verify` prints as "identity provider: not
    * attested" — which is the honest answer and not a default that hides.

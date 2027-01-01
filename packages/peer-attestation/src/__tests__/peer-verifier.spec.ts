@@ -466,13 +466,22 @@ describe('PeerVerifier — the identity provider is a deployment, not a URL', ()
     });
   });
 
-  it('refuses a provider that serves no evidence at all', async () => {
+  /**
+   * A host that answers and publishes no Deployment Evidence, which is what a
+   * Keycloak replaced by a deployment that is not on the platform at all looks
+   * like. The **status** travels on the refusal, because `evidence.fetch` is the
+   * same reason code as a connection that would not open and the two are not the
+   * same fact about the host — the node's own classification reads this number
+   * and never the prose beside it (SUP-1422, CTO review of PR #128).
+   */
+  it('refuses a provider that serves no evidence at all, and carries the status it answered with', async () => {
     const { peer, verifier } = await harness({ asIdentityProvider: {} });
     peer.stopServingEvidence();
 
     expect(await verifier.verifyIdentityProvider()).toMatchObject({
       outcome: 'BLOCKED',
       reason: 'evidence.fetch',
+      status: 404,
     });
   });
 
