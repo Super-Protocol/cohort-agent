@@ -53,8 +53,6 @@ import { StaleTrust } from './peers-apply.service.js';
 @Injectable()
 export class RootsImportService {
   readonly #log = new Logger(RootsImportService.name);
-  /** One import at a time, for the reason {@link PeersApplyService} serialises. */
-  #importing: Promise<unknown> = Promise.resolve();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -67,13 +65,16 @@ export class RootsImportService {
     return this.config.identityProvider?.evidence?.digest;
   }
 
+  /**
+   * Serialised by {@link AppliedTrustService.change} — **the chain's** queue and
+   * not this service's.
+   *
+   * An import and a peers apply write the same chain, so a lock per service
+   * would let the two read one generation, both pass the compare-and-swap and
+   * both write the next number over one sealed slot.
+   */
   async import(args: { request: RootImport; actor: ConsoleActor; token?: string }): Promise<RootImported> {
-    const run = this.#importing.then(
-      () => this.#import(args),
-      () => this.#import(args),
-    );
-    this.#importing = run.catch(() => undefined);
-    return await run;
+    return await this.applied.change(() => this.#import(args));
   }
 
   async #import(args: { request: RootImport; actor: ConsoleActor; token?: string }): Promise<RootImported> {

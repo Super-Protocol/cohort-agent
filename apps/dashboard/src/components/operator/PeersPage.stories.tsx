@@ -159,6 +159,12 @@ export const StaleEvidence: Story = {
     await expect(canvas.getByText(stalePeer.details.evidence ?? '')).toBeInTheDocument();
     // Nothing was observed, so there is nothing to approve.
     await expect(canvas.queryByRole('button', { name: operator.peers.approve })).toBeNull();
+    /* And nothing is said about the root: the verification stopped at the first
+       check, so this inspection established nothing about it. Drawing *chains to
+       a root we have not pinned* here would send an officer to import a root for
+       a cloud whose root is already pinned. */
+    await expect(canvas.queryByText(operator.peers.rootMissing)).toBeNull();
+    await expect(canvas.queryByText(operator.peers.rootPinned)).toBeNull();
   },
 };
 
@@ -225,12 +231,18 @@ export const StaleGeneration: Story = {
  * Asked **before** the draft rather than after it: the node re-checks `auth_time`
  * on every officer write, and letting somebody compose a whole approval and meet
  * the refusal at the end is choosing the worst place to ask (ADR-010 §6).
+ *
+ * What it does **not** take away is the inspection. `peers/inspect` is
+ * `@RequiresRole('officer')` without `fresh`, because asking a host what it is
+ * authorizes nothing — so the form stays and the writes go.
  */
 export const StepUp: Story = {
   args: { identity: staleAuthOfficer },
   render: frame,
   play: async ({ canvas }) => {
-    await expect(canvas.queryByRole('button', { name: operator.peers.fetch })).toBeNull();
+    await expect(canvas.getByRole('button', { name: operator.peers.fetch })).toBeInTheDocument();
+    await expect(canvas.queryByRole('button', { name: operator.peers.revoke })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: operator.peers.importAction })).toBeNull();
   },
 };
 

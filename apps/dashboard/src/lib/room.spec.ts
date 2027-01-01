@@ -450,3 +450,42 @@ describe('nodeNameOf', () => {
     expect(nodeNameOf(board())).toBe('');
   });
 });
+
+/**
+ * Every organization-level receipt the node can publish has a sentence on the
+ * rail (ADR-010 §3.8, SUP-1419).
+ *
+ * `timeline.spans` is a `Record<string, string>` — it has to be, because
+ * `sentenceOf` looks a span name up in it — so a span name that is in `SPAN` and
+ * not in the map is not a type error. It is a receipt that lands on the rail with
+ * a blank description, which is how `root.imported` shipped unnamed for the
+ * length of one review.
+ *
+ * The list is read off `packages/receipts/src/attributes.ts` rather than imported:
+ * `lib/` is the layer the stories reach and that package's entry point is not in
+ * the dashboard's own dependency graph, which is the same reason
+ * `standards.ts` imports its schemas type-only.
+ */
+describe('the rail can name every change receipt the node publishes', () => {
+  const attributes = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../../../packages/receipts/src/attributes.ts',
+  );
+  const source = readFileSync(attributes, 'utf8');
+  const table = source.slice(source.indexOf('export const SPAN'), source.indexOf('} as const;'));
+  /* The organization-level ones alone: the handshake, agent and PSI spans are
+     folded into sentences of their own by `sentenceOf` or drawn by the act rail,
+     and a flat sentence for `handshake.peer.tls` would be a second answer. */
+  const CONSOLE = /^(boundary|peers|settings|session|key|console|state|set|root)\./;
+  const names = [...table.matchAll(/'([a-z.]+)'/g)]
+    .map((match) => match[1] as string)
+    .filter((name) => CONSOLE.test(name));
+
+  it('has something to check', () => {
+    expect(names.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it.each(names)('names %s', (name) => {
+    expect(product.timeline.spans[name]).toBeDefined();
+  });
+});

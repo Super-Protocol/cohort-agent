@@ -69,16 +69,6 @@ export class StaleTrust extends Error {
 @Injectable()
 export class PeersApplyService {
   readonly #log = new Logger(PeersApplyService.name);
-  /**
-   * One apply at a time.
-   *
-   * The compare-and-swap is over the generation in force, and two concurrent
-   * applies that both read the same base would both pass it: the second would be
-   * writing generation N+1 over a chain the first had already moved. A promise
-   * chain is enough — an apply is one signature and a handful of writes, there is
-   * one officer, and a queue of two is a correct outcome for both.
-   */
-  #applying: Promise<unknown> = Promise.resolve();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -182,14 +172,16 @@ export class PeersApplyService {
     });
   }
 
-  /** The officer's authorized change to who may ask, applied. */
+  /**
+   * The officer's authorized change to who may ask, applied.
+   *
+   * Serialised by {@link AppliedTrustService.change}, which is the chain's own
+   * queue rather than this service's: a root import writes the same chain, so a
+   * lock per service would let the two race past one compare-and-swap onto one
+   * generation number.
+   */
   async apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {
-    const run = this.#applying.then(
-      () => this.#apply(args),
-      () => this.#apply(args),
-    );
-    this.#applying = run.catch(() => undefined);
-    return await run;
+    return await this.applied.change(() => this.#apply(args));
   }
 
   async #apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {

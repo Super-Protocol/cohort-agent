@@ -79,6 +79,22 @@ export class AppliedTrustService implements OnModuleInit {
   readonly #log = new Logger(AppliedTrustService.name);
   #inForce: TrustGenerationInForce | null = null;
   #records: SignedTrustRecord[] = [];
+  /**
+   * One change to this chain at a time, whoever is making it.
+   *
+   * The compare-and-swap is over the generation in force, and {@link append} has
+   * several awaits between reading it and assigning the next one — so two
+   * changes that both read generation N would both pass the swap and both write
+   * N+1, over one sealed slot and one published chain. A queue per *service*
+   * does not close that: a peers apply and a root import are two services and
+   * one chain, which is exactly the pair that used to race (CTO review of
+   * SUP-1419). It lives here because this object is the chain.
+   *
+   * A promise chain is enough — a change is one signature and a handful of
+   * writes, there is one officer, and a queue of two is a correct outcome for
+   * both.
+   */
+  #changing: Promise<unknown> = Promise.resolve();
   #reasons = new Map<number, string>();
   #found = false;
   /**
@@ -269,6 +285,19 @@ export class AppliedTrustService implements OnModuleInit {
     const live = this.#closed.filter((closed) => now - closed.at < ADMITTED_EXCHANGE_TTL_MS);
     if (live.length !== this.#closed.length) this.#closed.splice(0, this.#closed.length, ...live);
     return live.map((closed) => closed.entry);
+  }
+
+  /**
+   * Run one change to this chain with nothing else changing it.
+   *
+   * Everything from reading {@link inForce} for the compare-and-swap to the
+   * {@link append} that moves it has to be inside `run`: the swap is only a swap
+   * if nothing can land between the two.
+   */
+  async change<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.#changing.then(run, run);
+    this.#changing = next.catch(() => undefined);
+    return await next;
   }
 
   /**

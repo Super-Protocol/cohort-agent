@@ -131,13 +131,47 @@ describe('an inspection', () => {
     expect(refused.details.chain).toBe('no root for swarm-ap-south');
   });
 
-  /* `rootPinned` is read off the root the node **named** and not off the `chain`
-     check's outcome: that check is red for an untrusted root, a chain that does
-     not build and a signer that is not hardware-bound as well, and only one of
-     those is answered by the import beside the card. */
-  it('reads “we pinned this root” off the root the node named, not off the chain check', () => {
-    expect(evidenceOf(inspection).rootPinned).toBe(true);
-    expect(evidenceOf({ ...inspection, rootFingerprint: undefined, rootName: undefined }).rootPinned).toBe(false);
+  /* Three answers and not two. The node names a root only for evidence that
+     verified, so its absence is *two* facts: "we have not pinned one for this
+     cloud", which the import beside the card answers, and a verification that
+     stopped before the root was reached — a stale bundle, a host that did not
+     answer — which it does not. A boolean collapsed them, and the card then told
+     an officer to import a root for a cloud whose root is already pinned. */
+  it('reads “we pinned this root” off the root the node named', () => {
+    expect(evidenceOf(inspection).root).toBe('pinned');
+  });
+
+  it('says the root is missing only where the node said so', () => {
+    const unpinned = evidenceOf({
+      ...inspection,
+      rootFingerprint: undefined,
+      rootName: undefined,
+      checks: [
+        { id: 'evidence', outcome: 'pass' },
+        { id: 'chain', outcome: 'fail', reason: 'pack.no-root-for-cloud', detail: 'no root for swarm-ap-south' },
+        { id: 'digest', outcome: 'pending' },
+        { id: 'boundary', outcome: 'pending' },
+      ],
+    });
+
+    expect(unpinned.root).toBe('missing');
+  });
+
+  it('says nothing about the root where the verification never reached it', () => {
+    const stale = evidenceOf({
+      ...inspection,
+      rootFingerprint: undefined,
+      rootName: undefined,
+      observedDigest: undefined,
+      checks: [
+        { id: 'evidence', outcome: 'fail', reason: 'evidence.stale', detail: 'published 9 days ago' },
+        { id: 'chain', outcome: 'pending' },
+        { id: 'digest', outcome: 'pending' },
+        { id: 'boundary', outcome: 'pending' },
+      ],
+    });
+
+    expect(stale.root).toBe('unknown');
   });
 
   it('reads the keys the host published, in the order the card reads them out', () => {

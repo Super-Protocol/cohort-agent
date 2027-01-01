@@ -270,7 +270,7 @@ export const fetchedPeer: PeerEvidence = {
   details: {},
   observedDigest: '5a1c7e30b9d24f86c0b7a3e1d82f4059c6b7d8e9f0a1b2c3d4e5f60718293a4b',
   tlsFingerprint: 'sha256/Nt9Kz1Qy7Xb3Wc5Vd8Ef0Gh2Ij4Kl6Mn8Op0Qr2St4',
-  rootPinned: true,
+  root: 'pinned',
   rootName: 'CN=swarm-eu-west-root',
   rootFingerprint: 'sha256/Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4',
   hardwareBound: true,
@@ -303,6 +303,11 @@ export const stalePeer: PeerEvidence = {
       'lab-d.conf-apps.superprotocol.dev published its evidence 9 days ago, and this organization accepts evidence no older than 7 days',
   },
   observedDigest: undefined,
+  /* The verification stopped at the first check, so nothing was established
+     about the root and the card says nothing about it. */
+  root: 'unknown',
+  rootName: undefined,
+  rootFingerprint: undefined,
   keys: [],
   spiffeId: undefined,
 };
@@ -317,7 +322,7 @@ export const unpinnedPeer: PeerEvidence = {
     chain:
       'this organization pins no attestation root for swarm-ap-south, so nothing served by lab-e.conf-apps.superprotocol.dev could be verified; import a root for that cloud first',
   },
-  rootPinned: false,
+  root: 'missing',
   rootName: undefined,
   rootFingerprint: undefined,
   observedDigest: undefined,

@@ -439,8 +439,22 @@ export interface PeerEvidence {
   listingVersion?: string;
   /** `sha256/<base64url>` of the TLS leaf the channel was pinned to. */
   tlsFingerprint?: string;
-  /** Whether the evidence chained to a root this organization pins. */
-  rootPinned: boolean;
+  /**
+   * What the inspection established about the root this host's evidence chains
+   * to — **three** answers and not two.
+   *
+   * `pinned` is a root the node named, which it does only for evidence that
+   * verified. `missing` is the node saying so: `pack.no-root-for-cloud`,
+   * `evidence.untrusted-root` or a host whose cloud nothing could be established
+   * for. `unknown` is everything else — a bundle that was stale, a host that did
+   * not answer — where the verification stopped before the root was reached.
+   *
+   * A boolean collapsed the last two, and the screen then told an officer to
+   * import a root for a cloud whose root is already pinned, because the evidence
+   * happened to be a day old (CTO review of SUP-1419). Absence is drawn as
+   * absence: an unknown root is no row at all.
+   */
+  root: 'pinned' | 'missing' | 'unknown';
   /**
    * Which root, when there is one.
    *

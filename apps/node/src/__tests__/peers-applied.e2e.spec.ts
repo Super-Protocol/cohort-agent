@@ -813,6 +813,62 @@ describe('a version an officer approved on the console', () => {
       await expect(response.json()).resolves.toMatchObject({ field: 'root.fingerprint' });
     });
 
+    /**
+     * One chain, one queue — whichever service is writing it (CTO review of
+     * SUP-1419).
+     *
+     * The compare-and-swap is over the generation in force and `append` has
+     * several awaits between reading it and assigning the next one, so two
+     * changes that both read generation N would both pass the swap and both
+     * write N+1: one sealed slot written twice, one published chain with a
+     * duplicate in it, and a receipt attached to whichever of the two lost. A
+     * lock per *service* does not close it, because a peers apply and a root
+     * import are two services and one chain — which is exactly this pair.
+     */
+    it('does not let a peers apply and a root import land on one generation', async () => {
+      const pki = await buildPki('control-plane.swarm-eu-4.test', { rootName: 'swarm-eu-4-root' });
+      const base = clinic.node.get(AppliedTrustService).generation;
+      const token = await officer();
+
+      const [imported, approved] = await Promise.all([
+        post(
+          '/internal/console/roots/import',
+          {
+            root: {
+              ...pinned,
+              cloud: 'swarm-eu-4',
+              name: pki.root.cert.subject,
+              pem: pki.root.pem,
+              fingerprint: await fingerprintOfRootPem(pki.root.pem),
+            },
+            baseGeneration: base,
+            reason: 'two changes against one generation',
+          },
+          token,
+        ),
+        post(
+          '/internal/console/peers/apply',
+          {
+            baseGeneration: base,
+            approve: {
+              hostname: labC.hostname,
+              cloudBuild: 'api-6d36444',
+              listingVersion: 'v0.4.0',
+              digest: 'f'.repeat(64),
+            },
+            reason: 'two changes against one generation',
+          },
+          await officer(),
+        ),
+      ]);
+
+      // One of them read the generation the other had already moved.
+      expect([imported.status, approved.status].sort()).toEqual([200, 409]);
+      const generations = clinic.node.get(AppliedTrustService).records.map((signed) => signed.record.generation);
+      expect(generations).toEqual([...new Set(generations)]);
+      expect(generations).toEqual([...Array(generations.length).keys()]);
+    });
+
     it('answers a retried import with what it did, rather than with a 409 about an import that happened', async () => {
       const pki = await buildPki('control-plane.swarm-eu-3.test', { rootName: 'swarm-eu-3-root' });
       const second: PinnedRootDocument = {

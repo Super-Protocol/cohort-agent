@@ -319,6 +319,9 @@ export const product = {
       'console.initialised': 'The console started from the set and the peers in the signed pack',
       'state.restored': 'The applied state was restored and its chain was checked',
       'set.imported': 'A signed archive of this organization was imported',
+      /* The one console receipt whose quote was checked somewhere else, and the
+         sentence says so: the enclave cannot re-verify it (ADR-010 §4.4). */
+      'root.imported': 'A cloud root pinned with the command-line tool was imported',
     } as Record<string, string>,
     /** What has not happened yet, one line per act still ahead. */
     ahead: {

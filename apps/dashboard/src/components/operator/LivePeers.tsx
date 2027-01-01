@@ -218,7 +218,10 @@ export function LivePeers({
 
   const chooseFile = useCallback(async (chosen: File): Promise<void> => {
     setFile({ name: chosen.name, size: `${Math.max(1, Math.round(chosen.size / 1024))} kB` });
-    setImportState({});
+    /* The stage and the refusal are about the last import and this is a new one;
+       the reason is the officer's own words about the change they are making, and
+       choosing a second file does not unmake them. */
+    setImportState((before) => ({ ...(before.reason === undefined ? {} : { reason: before.reason }) }));
     try {
       const parsed = JSON.parse(await chosen.text()) as PinnedRootDocument;
       /* Only the four fields the summary names are read, and only so the officer

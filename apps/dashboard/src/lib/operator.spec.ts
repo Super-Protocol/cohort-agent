@@ -29,7 +29,7 @@ const fetched: PeerEvidence = {
   checks: ['pass', 'pass', 'pending', 'pending'],
   details: {},
   observedDigest: '1'.repeat(64),
-  rootPinned: true,
+  root: 'pinned',
   keys: [],
 };
 

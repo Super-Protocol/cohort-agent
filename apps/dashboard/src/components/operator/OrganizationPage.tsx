@@ -540,7 +540,6 @@ function RotateConfirm({
   onCancel?: () => void;
 }) {
   const copy = operator.organization;
-  const settings = operator.settings;
   if (stage === 'rotated' && rotated !== undefined) {
     return (
       <section

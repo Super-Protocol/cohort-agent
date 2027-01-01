@@ -72,13 +72,8 @@ function approvedPeerOf(peer: ConsolePeer, moment: (at: string) => string): Appr
 /**
  * What the node reported about a host, as the evidence card reads it.
  *
- * `rootPinned` is read off the root the node **named** and not off a flag it does
- * not serve: an inspection that chained to a pinned root carries that root's
- * subject and fingerprint, and one that did not carries neither and a `chain`
- * check that says why (`pack.no-root-for-cloud`). Deriving it from the check's
- * outcome would be the other way round — the check is red for four other reasons
- * too, and "we have no root for this cloud" is the only one the import beside it
- * answers.
+ * The one derivation here is {@link rootOf}, and it is the one the first build
+ * got wrong.
  */
 export function evidenceOf(inspection: PeerInspection): PeerEvidence {
   const details: PeerEvidence['details'] = {};
@@ -96,7 +91,7 @@ export function evidenceOf(inspection: PeerInspection): PeerEvidence {
     ...(inspection.observedDigest === undefined ? {} : { observedDigest: inspection.observedDigest }),
     ...(inspection.listingVersion === undefined ? {} : { listingVersion: inspection.listingVersion }),
     ...(inspection.tlsFingerprint === undefined ? {} : { tlsFingerprint: inspection.tlsFingerprint }),
-    rootPinned: inspection.rootFingerprint !== undefined,
+    root: rootOf(inspection),
     ...(inspection.rootName === undefined ? {} : { rootName: inspection.rootName }),
     ...(inspection.rootFingerprint === undefined ? {} : { rootFingerprint: inspection.rootFingerprint }),
     ...(inspection.hardwareBound === undefined ? {} : { hardwareBound: inspection.hardwareBound }),
@@ -105,6 +100,28 @@ export function evidenceOf(inspection: PeerInspection): PeerEvidence {
     ...spiffeOf(inspection.identity),
     ...(inspection.refusal === undefined ? {} : { refusal: inspection.refusal }),
   };
+}
+
+/**
+ * What this inspection established about the root — three answers, not two.
+ *
+ * The node names a root only for evidence that verified, so `rootFingerprint`
+ * is "we pinned this one". Its absence is **two** different facts: the node
+ * having said there is no root for this cloud, and the verification having
+ * stopped before it got there — a bundle that was stale, a host that did not
+ * answer, a signer that is not hardware-bound.
+ *
+ * A boolean collapsed them, and the screen then drew *chains to a root we have
+ * not pinned* and told an officer to import one, for a cloud whose root is
+ * already pinned and a host whose evidence was simply a day old (CTO review of
+ * SUP-1419). The node's own reason is what tells the two apart, so it is what is
+ * read.
+ */
+function rootOf(inspection: PeerInspection): PeerEvidence['root'] {
+  if (inspection.rootFingerprint !== undefined) return 'pinned';
+  const chain = inspection.checks.find((check) => check.id === 'chain');
+  const missing: readonly string[] = ['pack.no-root-for-cloud', 'pack.peer-not-in-pack', 'evidence.untrusted-root'];
+  return chain?.outcome === 'fail' && missing.includes(chain.reason ?? '') ? 'missing' : 'unknown';
 }
 
 /**

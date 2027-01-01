@@ -171,7 +171,10 @@ export function PeersPage({
      that let an officer compose a whole approval and meet the refusal at the one
      moment it costs the most would be choosing the worst place to ask. */
   const stepUp = officer && editable && stepUpNeeded(identity, 'peers.apply');
-  const writable = officer && editable && !stepUp;
+  /** Who may ask a host what it is: `peers/inspect` is an officer's **read**. */
+  const inspecting_ = officer && editable;
+  /** Who may change who may ask: an officer's write, with the step-up on it. */
+  const writable = inspecting_ && !stepUp;
 
   return (
     <ConsoleMain>
@@ -181,21 +184,24 @@ export function PeersPage({
       {editable ? null : <ReadOnlyDeployment />}
       {officer || !editable ? null : <RoleNote note={copy.addNote} role={identity.role} />}
 
-      {officer && editable ? (
+      {inspecting_ ? (
         <InspectForm
-          identity={identity}
-          stepUp={stepUp}
           hostname={hostname}
           cloud={inspectCloud}
           build={inspectBuild}
           inspecting={inspecting}
-          {...(signInHref === undefined ? {} : { signInHref })}
           {...(onHostname === undefined ? {} : { onHostname })}
           {...(onInspectCloud === undefined ? {} : { onCloud: onInspectCloud })}
           {...(onInspectBuild === undefined ? {} : { onBuild: onInspectBuild })}
           {...(onInspect === undefined ? {} : { onInspect })}
         />
       ) : null}
+
+      {/* After the inspect form rather than before it, for two reasons that agree:
+          an inspection is still open to this officer and the panel is about the
+          writes that are not, and the panel's heading is an `h3` that needs the
+          form's `h2` in front of it (ADR-010 §6, SUP-1405's placement rule). */}
+      {stepUp ? <StepUpNote identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} /> : null}
 
       {/* An inspection the node refused is not the same thing as a host that did
           not answer, and only one of them is about the person: a 403 naming the
@@ -303,46 +309,33 @@ export interface PeersFlow {
 /**
  * Asking a host what it is. Nothing here applies anything.
  *
- * The step-up stands **inside** this section rather than above it, which is where
- * `StepUpNote` says it belongs — where the control would have been. It is also
- * what keeps the heading order right: that panel is an `h3`, and a page whose
- * `h1` were followed straight by one would be a page axe fails and a screen-reader
- * user navigates into a level that is not there.
+ * Drawn for an officer whose authentication has aged past the step-up as well,
+ * and that is the node's own split: `peers/inspect` is
+ * `@RequiresRole('officer')` **without** `fresh`, because an inspection
+ * authorizes nothing and a step-up in front of a question would be a step-up in
+ * front of reading (ADR-010 §4.4). The first build of this screen hid the form
+ * behind the same flag as the applies and took that read away.
  */
 function InspectForm({
-  identity,
-  stepUp,
   hostname,
   cloud,
   build,
   inspecting,
-  signInHref,
   onHostname,
   onCloud,
   onBuild,
   onInspect,
 }: {
-  identity: Identity;
-  stepUp: boolean;
   hostname: string;
   cloud: string;
   build: string;
   inspecting: boolean;
-  signInHref?: string;
   onHostname?: (value: string) => void;
   onCloud?: (value: string) => void;
   onBuild?: (value: string) => void;
   onInspect?: () => void;
 }) {
   const copy = operator.peers;
-  if (stepUp) {
-    return (
-      <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.add}>
-        <h2 className="text-xl leading-tight font-semibold">{copy.add}</h2>
-        <StepUpNote identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} className="mt-4" />
-      </section>
-    );
-  }
   return (
     <section className="@container rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.add}>
       <h2 className="text-xl leading-tight font-semibold">{copy.add}</h2>
@@ -426,7 +419,7 @@ function EvidenceCard({
      fields an `add` needs only where the host is not a peer yet (§4a item 4). */
   const adding = !evidence.approved;
   const missing = adding && (organization.trim() === '' || displayName.trim() === '');
-  const approvable = evidence.rootPinned && evidence.observedDigest !== undefined;
+  const approvable = evidence.root === 'pinned' && evidence.observedDigest !== undefined;
 
   return (
     <section
@@ -469,18 +462,24 @@ function EvidenceCard({
             nothing at all. The fact a reader needs is **which** root, because
             that is the thing somebody pinned out of band and the thing an
             auditor asks about. */}
-        <Fact label={evidence.rootPinned ? copy.rootPinned : copy.rootMissing} className="col-span-full">
-          {evidence.rootPinned ? (
-            <span className="flex flex-wrap items-center gap-2">
-              <span>{evidence.rootName ?? '—'}</span>
-              {evidence.rootFingerprint === undefined ? null : (
-                <Identifier value={evidence.rootFingerprint} kind="fingerprint" size="sm" tone="muted" />
-              )}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">{copy.rootMissingNote}</span>
-          )}
-        </Fact>
+        {/* Three answers and not two. A root the node did not name is either
+            "we have not pinned this one" — which the import below answers — or a
+            verification that stopped before it reached the root at all, which
+            this card knows nothing about and therefore says nothing about. */}
+        {evidence.root === 'unknown' ? null : (
+          <Fact label={evidence.root === 'pinned' ? copy.rootPinned : copy.rootMissing} className="col-span-full">
+            {evidence.root === 'pinned' ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{evidence.rootName ?? '—'}</span>
+                {evidence.rootFingerprint === undefined ? null : (
+                  <Identifier value={evidence.rootFingerprint} kind="fingerprint" size="sm" tone="muted" />
+                )}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">{copy.rootMissingNote}</span>
+            )}
+          </Fact>
+        )}
       </dl>
 
       <div className="mt-5 border-t border-border pt-5">
