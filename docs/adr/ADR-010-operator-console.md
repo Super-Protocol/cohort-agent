@@ -696,8 +696,14 @@ found by building it.
    organization — because it is what says a generation was in force **at all**: without it a
    bundle the section was left out of is indistinguishable from a bundle of a deployment that
    applied nothing. Where the chain names a generation whose section is not in the bundle,
-   `verify` reports a missing part and the verdict is INCOMPLETE; a bundle with no chain is read
-   exactly as before, which is what keeps every recording made before this version valid.
+   `verify` reports a missing part and the verdict is INCOMPLETE — and that organization decides
+   nothing else in the run: neither the per-peer digest check of step 2 nor the entity-set
+   rebuild of step 5 is taken against the list that is still there, because it is not the list
+   the node used and both answers it gives would be untrue (a peer admitted under the missing
+   generation failed as a tampered bundle, a peer it revoked passed as approved). A chain that is
+   broken, re-anchored or missing behind a section that *is* in the bundle still FAILS, as item 10
+   says. A bundle with no chain at all is read exactly as before, which is what keeps every
+   recording made before this version valid.
 
 Two further corrections, both outside §4, were forced by writing the suite:
 

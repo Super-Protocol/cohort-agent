@@ -175,11 +175,14 @@ step 2 says in so many words which of the two it checked the session's digest
 decisions against. The chain is what makes the absence of a section visible: where
 it names a generation whose file is not in the bundle, `verify` reports a missing
 part and the verdict is INCOMPLETE — never a clean verdict reached against the
-pack, because a peer admitted under generation N whose digest the pack does not
-name would then read as `digest.not-approved` over a node that acted correctly,
-and a peer generation N revoked would verify clean. A bundle that carries no chain
-is a bundle from a deployment that applies nothing, where the officer's own
-section is the whole of its trust.
+pack, and never a failure either. That organization then decides **nothing** about
+a digest or an entity set: the list still in the bundle is not the one the node
+used, so a peer it admitted under the missing generation is not failed as though
+the bundle had been tampered with, and a peer that generation revoked is not
+passed as approved. A stripped bundle and a forged one are different accusations,
+and a chain that is broken, re-anchored or absent behind a section that *is* here
+still FAILS. A bundle that carries no chain at all is a bundle from a deployment
+that applies nothing, where the officer's own section is the whole of its trust.
 
 ## A session older than the Pod that started it
 

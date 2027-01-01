@@ -598,6 +598,14 @@ async function rebuildsFromWhatIsPublished(args: {
      it this check could only guess, and a guess here reads a correct bundle as a
      forged one. */
   if (trust === undefined) return true;
+  /* And nothing said about an organization whose trust **in force** is not in the
+     bundle, for the same reason and one step further in (SUP-1452). The approvals
+     that are here are not the ones the evaluated set was derived from: an agent
+     the applied generation approved is an agent the officer-signed section
+     accounts for nowhere, so holding the snapshot to what is left would report a
+     correct bundle as a forged one. Step 2 has said which generation is missing,
+     and that is a missing part rather than a refuted claim. */
+  if (trust.incomplete !== undefined) return true;
   const hostname = args.documents.get(organization)?.hostname;
   if (hostname === undefined) return true;
 

@@ -586,6 +586,19 @@ async function checkNode(
   }
   let approvedAnywhere = false;
   for (const trust of admitters) {
+    /* An organization whose trust in force is not in the bundle decides nothing
+       here (SUP-1452).
+
+       The list that *is* in the bundle is not the one this node took its digest
+       decisions under, so neither answer it gives may be reported: a peer
+       admitted under the missing generation would be failed as though the bundle
+       had been tampered with, and a peer that generation revoked would be passed
+       as approved. `anchorTrustSections` has already written the one true
+       sentence — the generation in force is not here — and that is a missing part,
+       not a refuted claim. A forged or broken chain is a different thing and
+       still FAILS, because `loadTrustSections` refuses such a section outright
+       rather than reporting a gap. */
+    if (trust.incomplete !== undefined) continue;
     const entry = peerEntry(trust, hostname);
     if (entry === undefined) continue;
     if (matched !== undefined && entry.cloud !== matched.cloud) {
