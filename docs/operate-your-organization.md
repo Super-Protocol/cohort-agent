@@ -104,10 +104,10 @@ apply something, even though you are already signed in.
    a value read out of the signed set — the kind of answer, the attribute
    classes, the smallest group, raw records, free text. The heading says
    *Draft — not signed, not recorded*, and it means it.
-3. **Watch the preview.** The node recompiles on every edit: the Cedar both
-   engines will evaluate, the meaning hash the set would have, what moved, and
-   how many agreements applying it would close. All of it is the node's answer,
-   not the screen's arithmetic.
+3. **Watch the preview.** The node recompiles on every edit: the Cedar this
+   node's engine will evaluate, the meaning hash the set would have, what
+   moved, and how many agreements applying it would close. All of it is the
+   node's answer, not the screen's arithmetic.
 4. **Rewrite the readings that went stale.** `@summary` is your own reading of a
    rule and travels inside the hashed Cedar AST. The node will not rewrite one
    and refuses an apply that leaves one out, so the fields appear for every rule

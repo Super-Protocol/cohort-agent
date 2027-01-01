@@ -107,6 +107,27 @@ const BANNED: { pattern: RegExp; why: string }[] = [
     pattern: /(this|the) console (can |may |will )?pins?\b|pin a (cloud )?root (here|from here|in this console)/i,
     why: 'ADR-010 item 6: pinning a cloud root is a command-line step, outside this console',
   },
+  {
+    /**
+     * The claim three strings made about whose engine reads this policy text
+     * (SUP-1457).
+     *
+     * ADR-003 §4 is dual evaluation of one *request*: the requester evaluates
+     * the canonical request against its own set before sending, the responder
+     * evaluates the same request against its own on receipt, and ADMITTED needs
+     * Permit on both sides. Neither engine loads the other side's policy text —
+     * what crosses is the meaning hash, which the two compare at the handshake.
+     * So a pane that says both engines evaluate *this rule* has the peer running
+     * the Clinic's boundary inside Laboratory A's perimeter.
+     *
+     * Narrow on the verb, because the outcome claim is the true one and the
+     * product says it in several places: `Both rules agree` is the fourth check,
+     * and `no version of the request both boundaries permit` is a refusal. Both
+     * are about two verdicts on one request and stay.
+     */
+    pattern: /both (engines|enclaves)\s+(\w+\s+){0,2}evaluat|evaluated (in|by) both\b/i,
+    why: 'ADR-003 §4: each side evaluates the same request against its own set; neither engine loads the other’s text',
+  },
 ];
 
 /** Every string value in a copy tree, with the path it sits at. */
@@ -529,5 +550,40 @@ describe('what the peers screen may and may not claim', () => {
   it('says the change history is append-only', () => {
     expect(peers.historyNote).toContain('Append-only');
     expect(peers.historyNote).toContain('new receipt');
+  });
+});
+
+/**
+ * Whose engine evaluates the text on screen, which is one engine (ADR-003 §4,
+ * SUP-1457).
+ *
+ * The banned pattern above stops *“both engines evaluate this rule”* coming
+ * back; it does not make the three surfaces say what does happen. These are the
+ * positive half, and each one has to carry two facts a shortened rewrite would
+ * drop: that the engine reading this text is **this node's**, and that the peer
+ * evaluates **the same request** against **its own** set.
+ */
+describe('whose engine evaluates the policy text on screen', () => {
+  it('names one engine in the Cedar pane heading, and the peer’s own rule in the note under it', () => {
+    const review = operator.boundary.review;
+    expect(review.cedar).toBe('The rule this node’s engine evaluates');
+    // The heading alone would leave a reader to guess what the other side runs,
+    // and guessing it wrong is the defect this pair replaced.
+    expect(review.cedarNote).toContain('the same request against its own rule');
+    expect(review.cedarNote).toContain('never loads this text');
+  });
+
+  it('says the standard is the language each side evaluates the same request in', () => {
+    expect(operator.standards.cedar.what).toBe(
+      'Cedar — the policy language each side’s engine evaluates the same request in',
+    );
+  });
+
+  it('keeps the Session Room note on this node’s engine and names the peer’s own set', () => {
+    const note = product.console.sourceNote;
+    // "character for character" is the claim worth keeping: the signature covers
+    // this exact text. What it may not say is that two engines read it.
+    expect(note).toContain('This node’s engine evaluates this text, character for character');
+    expect(note).toContain('the peer’s engine evaluates the same request against its own');
   });
 });

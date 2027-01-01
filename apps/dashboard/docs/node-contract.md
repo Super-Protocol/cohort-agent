@@ -49,7 +49,7 @@ at all.
 | Route | Relay | Body / answer |
 |---|---|---|
 | `POST /internal/console/boundary/preview` | `POST /api/console/boundary/preview` | `boundaryPreviewSchema` → `boundaryPreviewedSchema`: the compiled Cedar, the hash the set would have, what applying it would close. Nothing is signed and nothing is written |
-| `POST /internal/console/boundary/apply` | `POST /api/console/boundary/apply` | `boundaryApplySchema` → `boundaryAppliedSchema`: 200 means the generation is on the state volume, the receipt is in the ledger and both engines evaluate the new set |
+| `POST /internal/console/boundary/apply` | `POST /api/console/boundary/apply` | `boundaryApplySchema` → `boundaryAppliedSchema`: 200 means the generation is on the state volume, the receipt is in the ledger and this node’s engine evaluates the new set (a peer compares meaning hashes at its next handshake, ADR-003 §4) |
 | `POST /internal/console/settings/apply` | `POST /api/console/settings/apply` | `settingsApplySchema` → `settingsAppliedSchema`: one **section**, with `baseGeneration`. 200 means the signed document is on the state volume, the receipt is in the ledger and the next model call reads it |
 | `POST /internal/console/keys/rotate` | `POST /api/console/keys/rotate` | `keyRotationRequestSchema` → `keyRotatedSchema`: a generation of its own, carrying both keys' signatures. Nothing is re-signed |
 | `GET /internal/console/boundary` | `GET /api/console/boundary` | the same document the page rendered on the server, re-read in the browser after a 409, after an apply, and after a write whose answer was lost |

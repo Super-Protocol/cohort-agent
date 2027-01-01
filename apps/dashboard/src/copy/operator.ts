@@ -311,7 +311,22 @@ export const operator = {
     review: {
       title: 'What you are about to apply',
       note: 'The node compiled this set, checked it against the organization’s schema and computed the hash below. Nothing is signed until you apply.',
-      cedar: 'The rule both engines will evaluate',
+      /**
+       * Whose engine this text is for, which is one engine (ADR-003 §4, SUP-1457).
+       *
+       * It read *“The rule both engines will evaluate”*, and no peer ever loads
+       * this text: the requester evaluates the canonical request against its own
+       * set before sending and the responder evaluates the same request against
+       * its own on receipt, so what both engines evaluate is the *request*. A
+       * reader who took the pane at its word had the peer running this rule
+       * inside its own perimeter.
+       *
+       * The heading names the one engine and the note under it answers the
+       * question the heading now raises — rather than both halves in one
+       * uppercase eyebrow, which is where “THE RULE BOTH EN…” came from.
+       */
+      cedar: 'The rule this node’s engine evaluates',
+      cedarNote: 'The peer’s engine evaluates the same request against its own rule; it never loads this text.',
       added: 'added',
       removed: 'removed',
       diffCount: '{added} added · {removed} removed',
@@ -1242,7 +1257,7 @@ export const operator = {
    * reading `RATS` with nothing behind it is an acronym, not a fact.
    */
   standards: {
-    cedar: { label: 'Cedar', what: 'Cedar — the policy language both enclaves evaluate this rule in' },
+    cedar: { label: 'Cedar', what: 'Cedar — the policy language each side’s engine evaluates the same request in' },
     rats: { label: 'IETF RATS', what: 'IETF RATS — the remote attestation this proof is checked under' },
     oauth: { label: 'OAuth 2.1 · OIDC', what: 'OAuth 2.1 and OpenID Connect — how your token was issued and checked' },
     otel: { label: 'OpenTelemetry', what: 'OpenTelemetry — the span format every receipt is written in' },
