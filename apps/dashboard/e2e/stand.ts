@@ -111,9 +111,14 @@ export async function startStand(options: StandOptions): Promise<Stand> {
       .map((organization) => `${cohort.peer(organization).gateOrigin}/public/status`)
       .join(','),
     ...(options.order === undefined ? {} : { COHORT_BOARD_ORDER: options.order.join(',') }),
-    // The board is read every 250ms here rather than every second: a test that
-    // drives five nodes should not spend most of its time waiting for a poll.
-    COHORT_BOARD_POLL_MS: '250',
+    /* The board is read every 250ms here rather than every second: a test that
+       drives five nodes should not spend most of its time waiting for a poll.
+       `COHORT_STAND_POLL_MS` widens it on demand, and it is the lever a suite
+       that claims to be independent of the poll is checked with: the arc
+       recorded in `screens-whole.spec.ts` missed the laboratories act on CI and
+       once in 28 local runs, and at `COHORT_STAND_POLL_MS=3000` it missed it on
+       every run, with the same message (SUP-1461). */
+    COHORT_BOARD_POLL_MS: process.env.COHORT_STAND_POLL_MS ?? '250',
     ...(options.oidc === undefined
       ? {}
       : {
