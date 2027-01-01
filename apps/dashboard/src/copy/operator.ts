@@ -750,7 +750,25 @@ export const operator = {
   /** Where the records come from. */
   sources: {
     title: 'Where the records come from',
-    lede: 'The agent never reads a record. It asks this source for a count or a range over a class of attributes, inside the perimeter, and the boundary decides whether the answer may leave.',
+    /**
+     * What this screen may claim about reading, which is narrower than it read
+     * until 0.2.2 (SUP-1423).
+     *
+     * It said *"The agent never reads a record. It asks this source for a count
+     * or a range over a class of attributes"* — and two lines below it the card
+     * draws the records server's own tool names, as the client negotiated them:
+     * `search_notes`, `read_note`, `list_cohort_candidates`, `list_datasets`.
+     * There is no count tool and no range tool: the agent reads notes through
+     * this server and derives the count itself, and it is the egress gateway
+     * (ADR-004 §3) that turns what leaves into a bucketed range. A reader who
+     * compared the sentence with the list underneath it was right to conclude the
+     * sentence was false.
+     *
+     * What is true, and what it says now: nothing the agent reads is a file it
+     * opened — every read is a tool call to this server, inside the perimeter —
+     * and a record is not what crosses the boundary, an envelope is.
+     */
+    lede: 'The agent reads no record from disk. Everything it reads comes through this records server, over MCP, inside the perimeter — and what leaves is an envelope the boundary admits, never a record.',
     server: 'Records server',
     serverNote:
       'A container of this deployment’s own Pod, reachable from inside the perimeter only. Its address is part of the measured spec and is not a setting.',
