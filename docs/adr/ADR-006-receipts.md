@@ -112,8 +112,13 @@ over the span object alone would not cover Resource attributes; and
       a session an operator stops by hand is open for longer than that, so one late
       `session.stopped` expired every chain in the bundle (SUP-1441). The receiving side's
       acceptance and never the issuer's `passport.issue`, which sits at `iat` and would make a
-      chain unexpirable at its own issuance. Where no acceptance names a chain it is held to the
-      end of the window, which is the stricter instant, and the step says so;
+      chain unexpirable at its own issuance. A chain **no node accepted** — one a peer refused, one
+      a retry superseded before it was ever presented — records no acceptance by construction, and
+      is judged where the bundle records its life **ending**: the refusal `passport.verify` for its
+      exchange, or the `passport.issue` of the passport that replaced it, whichever is earlier, and
+      never a span naming a link of the chain itself (SUP-1448). Where the bundle names neither an
+      acceptance nor an end the chain is held to the end of the window, which is the stricter
+      instant, and the step counts both groups;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two
