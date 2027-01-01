@@ -225,9 +225,10 @@ somebody else's boundary change is refused with the generation in force.
 **Settings** in the nav. Officer, except where noted.
 
 - **Name** — what peers see in a handshake and receipts carry.
-- **People and roles** — read-only. Roles are granted and revoked in your
-  identity provider. This console records who used a role; it does not decide who
-  has one.
+- **Officers of this organization** — read-only and informational. Roles are
+  granted and revoked in your identity provider; authority comes from the role
+  claim on a verified token and from nothing on this list. This console records
+  who used a role; it does not decide who has one.
 - **Identity provider** — issuer, client id, role claim, and whether the
   provider's own deployment evidence is pinned. Changing it is an officer change,
   recorded like every other, and the node re-points its own validator at the new
@@ -241,8 +242,46 @@ somebody else's boundary change is refused with the generation in force.
 - **Scheduled export** — off, daily or weekly, optionally including the private
   store. It writes onto the state volume, so it is not durability on its own;
   see below.
-- **Officers** — informational. Authority comes from the role claim on a verified
-  token and from nothing on this list.
+- **Export and import** — the archive out and the archive back in. Both are an
+  officer's, and the card is absent on a deployment that applies nothing.
+
+### Export the archive
+
+*Download the archive* gives you one JSON document: every generation this
+organization has applied, with its signatures and the chain between them, the
+public halves of the keys those signatures resolve against, the two published
+provenance documents and the ledger bundle as it is served. No private key
+material is in it — a retired key checks what it signed and signs nothing ever
+again, so the public half is all an import needs.
+
+*Download it with the private store* gives you the same archive and, with it, the
+access tokens the receipts carry hashes of and the names behind the subject
+hashes. That is a file of bearer credentials, so the node serves it only to an
+officer who authenticated within the last ten minutes; the screen says so before
+it sends you back to your provider. The archive above needs no such proof,
+because reading it authorizes nothing.
+
+Take one before a planned listing version move. See *What survives a restart*
+below for why it is the only durability across one.
+
+### Import an archive
+
+Choose the file and press *Import this archive*. Your node holds every key in it
+to its own thumbprint, checks every record's signature, walks both chains and
+loads every generation's set through the loader a start uses — all before
+anything is in force. Then the newest generation of each chain is applied as a new
+generation here, with a `set.imported` receipt naming the deployment it came from,
+and the archive's signing keys are adopted as **retired** keys of this node: the
+screen lists them under the signing key, and everything they signed keeps
+verifying.
+
+What it is anchored on is the officer, not a key id: generation 0 of the archive
+has to verify against the officer key of the pack **this** node runs with. So an
+archive another officer signed is refused with `officer` as the field, and the
+refusal says why — changing officers is a re-signed pack
+([Deploy your own organization](deploy-your-organization.md)), which is a
+different act from an import. The node's own sentence is what the screen shows,
+whatever it refuses.
 
 ## 7. What survives a restart, and what does not
 
@@ -268,18 +307,16 @@ What sealing does not stop is somebody truncating the chain to an earlier
 generation, which is detected from outside the volume —
 [Identity and authorization](identity-and-authorization.md) says where.
 
-**The export and import controls are not drawn in this release.** The node
-serves both routes, and the settings screen draws a control only where the
-dashboard has somewhere to send it
-(`apps/dashboard/src/components/operator/OrganizationPage.tsx`). Until it does,
-a lost volume is a node that comes back on generation 0 of whichever pack it is
-mounted with, and the applied history does not come back with it.
+Both controls are on the **Settings** screen — *Export and import*, described
+under section 6 above. An officer takes the archive before a version move and
+imports it on the deployment that comes back, and the boundary in force, the
+peers and the history are what they were.
 
 ## What is not in the console yet
 
-Said here rather than left to be discovered. The node applies all three and
-signs and records each one; the console draws no control for them, and a nav
-item with nowhere to go is deliberately not drawn
+Said here rather than left to be discovered. The node applies both and signs and
+records each one; the console draws no control for them, and a nav item with
+nowhere to go is deliberately not drawn
 (`apps/dashboard/src/app/console/hrefs.ts`).
 
 - **Peers.** `POST /internal/console/peers/inspect` and `…/peers/apply` inspect
@@ -289,10 +326,8 @@ item with nowhere to go is deliberately not drawn
 - **Starting a session.** `POST /internal/console/sessions` mints `s-<ulid>`,
   signs the parameters and runs the act; `…/sessions/<id>/stop` closes it. The
   **Sessions** screen lists what the node holds and starts nothing.
-- **Export and import.** `GET /internal/console/export` and
-  `POST /internal/console/import`, covered under *What survives a restart* above.
 
-All three are on the node's loopback surface, which is reachable from inside the
+Both are on the node's loopback surface, which is reachable from inside the
 Pod and from nowhere on the network. So this is a statement about where the work
 stands, not a way around the console.
 

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import {
+  archiveAnotherOfficer,
   editableBy,
   officer,
   operatorIdentity,
@@ -48,6 +49,10 @@ const meta = {
         'StaleAuth',
         'Rotating',
         'Rotated',
+        'ArchiveChosen',
+        'Imported',
+        'ImportAnotherOfficer',
+        'ImportUnreadable',
         'StepUp',
         'AsOperator',
         'AsViewer',
@@ -75,6 +80,12 @@ export const AsOfficer: Story = {
     await expect(context.canvas.getByText(operator.organization.approvalsOff)).toBeInTheDocument();
     // The officers list, labelled as informational in those words.
     await expect(context.canvas.getByText(operator.organization.officersNote)).toBeInTheDocument();
+    /* Both downloads, and the file control: the node serves one export route and
+       one import route, and an officer signed in inside ten minutes reaches all
+       three (SUP-1429). */
+    await expect(context.canvas.getByText(operator.organization.exportArchive)).toBeInTheDocument();
+    await expect(context.canvas.getByText(operator.organization.exportPrivate)).toBeInTheDocument();
+    await expect(context.canvas.getByLabelText(operator.organization.importFile)).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
   },
 };
@@ -220,6 +231,105 @@ export const Rotated: Story = {
   },
 };
 
+/**
+ * An archive chosen and not yet sent.
+ *
+ * The file control is the one place on this surface where what the node will act
+ * on is a byte string the browser holds: the name is echoed back so an officer
+ * who picked the wrong export of two can see which one is about to go.
+ */
+export const ArchiveChosen: Story = {
+  args: { importFile: 'cohort-agent-archive-2026-12-31.json' },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/cohort-agent-archive-2026-12-31\.json/)).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.organization.importAction })).toBeEnabled();
+  },
+};
+
+/**
+ * 200: both chains are on the state volume and the receipt is in the ledger.
+ *
+ * The generation, the deployment it came from and the generation it stopped at —
+ * the three numbers an officer lines their own history up against — and the
+ * receipt the `set.imported` record is findable by.
+ */
+export const Imported: Story = {
+  args: {
+    importState: {
+      stage: 'imported',
+      imported: {
+        generation: 5,
+        source: 'clinic.conf-apps.superprotocol.dev',
+        sourceGeneration: 4,
+        receiptSpanId: 'a91c3b85f46a0c7e',
+      },
+    },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.importDoneTitle)).toBeInTheDocument();
+    await expect(canvas.getByText(/This change is receipt /)).toBeInTheDocument();
+  },
+};
+
+/**
+ * 422 `field: officer` — the refusal this route exists to be readable about.
+ *
+ * An archive whose generation 0 another officer signed is refused by design: the
+ * import is anchored on the officer key of the pack **this** node runs with, so
+ * the widest thing it can do is restore what this organization's own officer
+ * signature already covers. The node's sentence is rendered verbatim, because
+ * *it does not import* is useless beside it.
+ */
+export const ImportAnotherOfficer: Story = {
+  args: {
+    importFile: 'somebody-elses-archive.json',
+    importState: { stage: 'refused', refusal: archiveAnotherOfficer },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.uncheckableTitle)).toBeInTheDocument();
+    // The field, as the node named it — not as this screen guessed it.
+    await expect(canvas.getByText('officer')).toBeInTheDocument();
+  },
+};
+
+/**
+ * A file this console could not read, which is **not** the node's refusal.
+ *
+ * Nothing was sent. The uncheckable panel ends on *"this is the node's own
+ * answer"*, and showing a local parse failure through it would attribute a
+ * sentence to a node that was never asked.
+ */
+export const ImportUnreadable: Story = {
+  args: {
+    importFile: 'receipts.zip',
+    importState: { stage: 'unreadable', unreadable: 'Unexpected token \'P\', "PK..." is not valid JSON' },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.importUnreadableTitle)).toBeInTheDocument();
+    await expect(canvas.queryByText(operator.settings.uncheckableTitle)).toBeNull();
+  },
+};
+
 /** An officer whose authentication is older than the ten minutes the node wants. */
 export const StepUp: Story = {
   args: { identity: staleAuthOfficer },
@@ -231,6 +341,15 @@ export const StepUp: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getAllByText(operator.session.stepUpTitle)[0]).toBeInTheDocument();
     await expect(canvas.queryByRole('button', { name: operator.organization.saveName })).toBeNull();
+    /* The published archive is still there, because an export authorizes nothing
+       and the node puts no step-up in front of it. The private store and the
+       import are gated, and each says why before the provider round-trip rather
+       than after it (SUP-1429). */
+    await expect(canvas.getByRole('button', { name: operator.organization.exportArchiveAction })).toBeInTheDocument();
+    await expect(canvas.queryByRole('button', { name: operator.organization.exportPrivateAction })).toBeNull();
+    await expect(canvas.getByText(operator.organization.exportPrivateStepUp)).toBeInTheDocument();
+    await expect(canvas.getByText(operator.organization.importStepUp)).toBeInTheDocument();
+    await expect(canvas.queryByLabelText(operator.organization.importFile)).toBeNull();
   },
 };
 
@@ -246,6 +365,11 @@ export const AsOperator: Story = {
     await expect(canvas.queryByRole('button', { name: operator.organization.saveName })).toBeNull();
     await expect(canvas.queryByRole('button', { name: operator.organization.rotate })).toBeNull();
     await expect(canvas.getByText(/Rotating the signing key is an officer/)).toBeInTheDocument();
+    // The archive is an officer's at both halves, and an operator is told so.
+    await expect(canvas.queryByRole('button', { name: operator.organization.exportArchiveAction })).toBeNull();
+    await expect(canvas.queryByLabelText(operator.organization.importFile)).toBeNull();
+    await expect(canvas.getByText(/Downloading the archive is an officer/)).toBeInTheDocument();
+    await expect(canvas.getByText(/Importing an archive is an officer/)).toBeInTheDocument();
   },
 };
 
@@ -272,6 +396,10 @@ export const ReadOnlyDeployment: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByText(operator.settings.readOnlyTitle)).toBeInTheDocument();
     await expect(canvas.queryByRole('button', { name: operator.organization.rotate })).toBeNull();
+    /* No archive card at all: this deployment's pack names no identity provider,
+       so the node answers both routes 404 and there is nothing to take or to
+       bring back. A card with two dead downloads is what SUP-1344 removed. */
+    await expect(canvas.queryByText(operator.organization.exportsNote)).toBeNull();
   },
 };
 

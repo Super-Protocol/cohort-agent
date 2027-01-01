@@ -50,8 +50,7 @@ const RANK: Record<Role, number> = { viewer: 0, operator: 1, officer: 2 };
  * {@link mayChange} is what the three settings screens ask. What is left in this
  * table is the writes the node does **not** describe in a served document: the
  * two applies whose role is on the route, the sessions it starts, the key
- * rotation, and the exports and the import, which this release serves no
- * endpoint for at all.
+ * rotation, the two exports and the import.
  */
 export const REQUIRED = {
   /** `POST /internal/console/boundary/apply`. */
@@ -69,10 +68,24 @@ export const REQUIRED = {
    * has no row for it to be drawn from.
    */
   'keys.rotate': 'officer',
-  /** `GET /internal/console/export` of the receipts alone. */
-  'export.receipts': 'operator',
-  /** `GET /internal/console/export` of the signed set and the state archive. */
-  'export.state': 'officer',
+  /**
+   * `GET /internal/console/export` — the published archive.
+   *
+   * An officer and not an operator, which is the node's own split and not a
+   * tightening invented here: the archive is every document this deployment holds
+   * in one file, and a surface a viewer or an operator could pull the whole
+   * sealed chain through is a wider surface than reading the pages it was taken
+   * from (`console.controller.ts`, `@RequiresRole('officer')` with no `fresh`).
+   *
+   * Until SUP-1429 this table named three exports — the signed set, the receipts
+   * alone at `operator`, and the state archive — against a node that serves one
+   * route. Two of the three were a design for endpoints that never landed, and
+   * the `operator` row would have drawn an operator a control the node answers
+   * 403 to.
+   */
+  'export.archive': 'officer',
+  /** `GET /internal/console/export?includePrivate=true` — the same archive, with the private store. */
+  'export.private': 'officer',
   /** `POST /internal/console/import`. */
   'import.set': 'officer',
 } as const satisfies Record<string, Role>;
@@ -153,18 +166,41 @@ export function sessionStateOf(identity: Identity): SessionState {
 const STEP_UP_AFTER_MINUTES = 10;
 
 /**
+ * The capabilities the node re-checks `auth_time` on, named rather than inferred.
+ *
+ * It used to be inferred — *every* officer capability was treated as one the node
+ * wants a fresh authentication for — and that held while every officer capability
+ * was a write. The published archive broke it: `GET /internal/console/export` is
+ * an officer's and carries **no** `fresh`, because an export authorizes nothing
+ * and a step-up in front of reading would be a step-up in front of reading
+ * (ADR-010 §3.7a). Asking for one would have sent an officer back through the
+ * provider to download a file the node would have served them.
+ *
+ * So the set is the route decorators, listed: `@RequiresRole('officer', { fresh:
+ * true })` on the two applies, the rotation and the import, and
+ * `StateArchiveService`'s own check on the private half of the export,
+ * which a route decorator cannot carry because it hangs off a query parameter.
+ */
+const FRESH = new Set<Capability>(['boundary.apply', 'peers.apply', 'keys.rotate', 'export.private', 'import.set']);
+
+/**
  * Whether this person has to authenticate again before the node will sign.
  *
- * Only for an officer write, and only on `auth_time`: the node re-checks it on
- * the apply, so a console that did not ask first would let an officer compose a
- * whole change and meet the refusal at the one moment it costs the most. A role
- * that cannot do the thing at all is not "stepping up" — it is the wrong person,
- * and `may` is what says so.
+ * Only for a write the node wants it for ({@link FRESH}), and only on
+ * `auth_time`: the node re-checks it on the apply, so a console that did not ask
+ * first would let an officer compose a whole change and meet the refusal at the
+ * one moment it costs the most. A role that cannot do the thing at all is not
+ * "stepping up" — it is the wrong person, and `may` is what says so.
  */
 export function stepUpNeeded(identity: Identity, capability: Capability): boolean {
-  if (REQUIRED[capability] !== 'officer') return false;
+  if (!FRESH.has(capability)) return false;
   if (!may(identity.role, capability)) return false;
   return identity.authenticatedMinutesAgo > STEP_UP_AFTER_MINUTES;
+}
+
+/** Whether the node re-checks `auth_time` on this capability at all. */
+export function needsFreshAuthentication(capability: Capability): boolean {
+  return FRESH.has(capability);
 }
 
 /**

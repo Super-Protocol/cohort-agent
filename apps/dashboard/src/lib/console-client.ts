@@ -98,6 +98,30 @@ export async function rotateSigningKey(reason: string): Promise<Written> {
 }
 
 /**
+ * Where the archive is downloaded from (ADR-010 §3.7, SUP-1429).
+ *
+ * A link and not a `fetch`: what an officer wants is a file on their disk, and
+ * the relay answers with `content-disposition` so the browser saves it and the
+ * screen stays where it was. Reading a 16 MB archive into a `Blob` here to
+ * produce the same download would be this container holding the whole file in
+ * memory for nothing.
+ */
+export function exportHref(includePrivate: boolean): string {
+  return includePrivate ? '/api/console/export?includePrivate=true' : '/api/console/export';
+}
+
+/**
+ * `POST /api/console/import` — the archive, back in force.
+ *
+ * The document is sent as the officer's file parsed once and no further: the node
+ * is the only parser whose answer matters, and a schema here would answer about a
+ * field before the enforcement point had a chance to name it.
+ */
+export async function importArchive(archive: unknown): Promise<Written> {
+  return await post('/api/console/import', archive);
+}
+
+/**
  * The refusal a screen draws for this answer.
  *
  * Only `unavailable` lands on `failed`, and that is the point: `failed` says the

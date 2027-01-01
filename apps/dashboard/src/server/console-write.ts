@@ -113,6 +113,16 @@ export async function write<T>(
   fetcher: typeof fetch,
   /** Which conflict a 409 with no `status` on it is, which only the caller knows. */
   conflict: 'stale-boundary' | 'stale-generation',
+  /**
+   * How long this one write may take, where an apply's ceiling is not its
+   * ceiling.
+   *
+   * The import is the one such write: it holds every key to its thumbprint,
+   * checks every record's signature, walks both chains and loads every
+   * generation's set through the loader a start uses — a whole claim's worth of
+   * verification rather than one apply's (ADR-010 §3.7).
+   */
+  timeoutMs: number = WRITE_TIMEOUT_MS,
 ): Promise<Written<T>> {
   let response: Response;
   try {
@@ -124,7 +134,7 @@ export async function write<T>(
         authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
   } catch {
@@ -137,7 +147,26 @@ export async function write<T>(
   }
 
   if (response.ok) return { document: parse(await response.json()) };
+  return { refused: await refusalFrom(response, conflict) };
+}
 
+/**
+ * The node's refusal of a console request, read once and the same way everywhere.
+ *
+ * Shared with the archive export, which is a **read** and is the one read on this
+ * surface that may not be folded into `null`: a 403 `stale-auth` on
+ * `?includePrivate=true` is the node asking an officer to prove who they are
+ * again, and a download that silently produced nothing would be the screen
+ * answering a question the node had answered for it (SUP-1429).
+ *
+ * A 401 or a 403 that names no role is not a refusal of the request but of the
+ * person: it is `NodeRefused`, thrown, so the route answers the door.
+ */
+export async function refusalFrom(
+  response: Response,
+  /** Which conflict a 409 with no `status` on it is, which only the caller knows. */
+  conflict: 'stale-boundary' | 'stale-generation',
+): Promise<WriteRefused> {
   const answered = (await bodyOf(response)) ?? {};
   /* A 403 that names the role the path needs is about the **role** and not about
      the token: the node accepted this person and will not let them do this. It is
@@ -150,15 +179,13 @@ export async function write<T>(
   }
 
   return {
-    refused: {
-      status: statusOf(answered.status, response.status, conflict),
-      ...(typeof answered.currentHash === 'string' ? { currentHash: answered.currentHash } : {}),
-      ...(typeof answered.currentGeneration === 'number' ? { currentGeneration: answered.currentGeneration } : {}),
-      ...(typeof answered.field === 'string' ? { field: answered.field } : {}),
-      ...(typeof answered.requiredRole === 'string' ? { requiredRole: answered.requiredRole } : {}),
-      ...reasonOf(answered),
-      http: response.status,
-    },
+    status: statusOf(answered.status, response.status, conflict),
+    ...(typeof answered.currentHash === 'string' ? { currentHash: answered.currentHash } : {}),
+    ...(typeof answered.currentGeneration === 'number' ? { currentGeneration: answered.currentGeneration } : {}),
+    ...(typeof answered.field === 'string' ? { field: answered.field } : {}),
+    ...(typeof answered.requiredRole === 'string' ? { requiredRole: answered.requiredRole } : {}),
+    ...reasonOf(answered),
+    http: response.status,
   };
 }
 

@@ -3,11 +3,19 @@
 import type { ConsoleSettings, Ledger } from '@cohort-agent/schemas';
 import { useCallback, useMemo, useState } from 'react';
 
-import { applySection, readLedger, readSettings, refusalOf, rotateSigningKey } from '@/lib/console-client';
+import {
+  applySection,
+  exportHref,
+  importArchive,
+  readLedger,
+  readSettings,
+  refusalOf,
+  rotateSigningKey,
+} from '@/lib/console-client';
 import type { Identity, OrganizationState } from '@/lib/operator';
 import { formatMoment } from '@/lib/product/compose';
 import { organizationStateOf } from '@/lib/settings-draft';
-import { OrganizationPage, type OrganizationStage } from './OrganizationPage';
+import { type ImportState, OrganizationPage, type OrganizationStage } from './OrganizationPage';
 import type { SectionRefusal, SectionState } from './SettingsControl';
 import { useWhoAmI } from './useWhoAmI';
 
@@ -36,6 +44,21 @@ import { useWhoAmI } from './useWhoAmI';
  * refuses with 422 `identityProvider.issuer` — so what this screen does is relay
  * that refusal verbatim and keep the draft, which is the one case where a person
  * is about to need the exact sentence the node produced.
+ *
+ * ## The import reads the file here and parses it here, and nowhere else
+ *
+ * A file control hands this component a `File`; the node takes a JSON document.
+ * So the text is read in the browser and parsed once, and a file that is not JSON
+ * at all is refused **by this screen**, in its own words — the node was never
+ * asked, and the uncheckable panel's sentence about *the node's own answer* would
+ * be attributing one to it. Everything the node does refuse — the 422
+ * `field: officer` above all — travels back whole.
+ *
+ * Both documents are re-read after an import, for the reason they are re-read
+ * after a rotation and one more: the import adopts the archive's signing keys as
+ * **retired** keys of this node and republishes `identity.json`, so the keys the
+ * screen lists under the signing key are wrong until the chain is read again
+ * (§3.7).
  */
 export function LiveOrganization({
   identity: initialIdentity,
@@ -70,6 +93,8 @@ export function LiveOrganization({
   );
   const [rotateRefusal, setRotateRefusal] = useState<SectionRefusal | undefined>(undefined);
   const [rotateBusy, setRotateBusy] = useState(false);
+  const [archive, setArchive] = useState<File | null>(null);
+  const [importState, setImportState] = useState<ImportState>({});
 
   const reload = useCallback(async (): Promise<void> => {
     const [next, chain] = await Promise.all([readSettings(), readLedger()]);
@@ -141,6 +166,56 @@ export function LiveOrganization({
     setRotateRefusal(refusalOf(answer));
   }, [rotateReason, reload]);
 
+  /**
+   * The archive an officer chose, read, parsed and sent.
+   *
+   * Two kinds of failure and two different panels, and which is which is the
+   * point: a file this console could not read or could not parse is **its own**
+   * answer, because nothing left the container, and everything else is whatever
+   * the node says about an archive it did read, relayed verbatim.
+   */
+  const runImport = useCallback(async (): Promise<void> => {
+    if (archive === null) return;
+    setImportState({ stage: 'sending' });
+
+    let document: unknown;
+    try {
+      document = JSON.parse(await archive.text());
+    } catch (cause) {
+      setImportState({ stage: 'unreadable', unreadable: cause instanceof Error ? cause.message : String(cause) });
+      return;
+    }
+
+    const answer = await importArchive(document);
+    if (answer.kind === 'ok') {
+      const body = answer.body as {
+        generation: number;
+        source: { organization: string; generation: number; hostname?: string };
+        receiptSpanId: string;
+      };
+      /* Both documents, and the ledger for a reason of its own: the import adopts
+         the archive's signing keys as retired ones of this node, so the list
+         under the signing key is a generation behind until the chain is read
+         again. */
+      await reload();
+      setImportState({
+        stage: 'imported',
+        imported: {
+          generation: body.generation,
+          source: body.source.hostname ?? body.source.organization,
+          sourceGeneration: body.source.generation,
+          receiptSpanId: body.receiptSpanId,
+        },
+      });
+      return;
+    }
+    /* Not on `stale-auth`, which the node answered with nothing applied; on
+       everything else the archive may have landed, and the honest next step is to
+       read which generation is in force. */
+    if (answer.kind !== 'stale-auth') await reload();
+    setImportState({ stage: 'refused', refusal: refusalOf(answer) });
+  }, [archive, reload]);
+
   return (
     <OrganizationPage
       identity={identity}
@@ -157,6 +232,9 @@ export function LiveOrganization({
       rotateReason={rotateReason}
       rotateBusy={rotateBusy}
       {...(rotateRefusal === undefined ? {} : { rotateRefusal })}
+      exportHrefs={{ archive: exportHref(false), withPrivateStore: exportHref(true) }}
+      importState={importState}
+      {...(archive === null ? {} : { importFile: archive.name })}
       signInHref={signInHref}
       onName={(value) => {
         setOrganizationState((before) => ({ ...before, stage: 'read' }));
@@ -228,6 +306,11 @@ export function LiveOrganization({
         setProvider(undefined);
         setProviderState({});
       }}
+      onChooseArchive={(file) => {
+        setArchive(file);
+        setImportState({});
+      }}
+      onImport={() => void runImport()}
       onRotate={() => {
         setRotated(undefined);
         setRotateRefusal(undefined);

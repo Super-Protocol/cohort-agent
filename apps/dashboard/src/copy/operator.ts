@@ -935,25 +935,68 @@ export const operator = {
     officersEmptyNote:
       'A subject hash is something a token produced, and this organization’s pack was written before anybody had signed in — so the list starts empty and stays empty until the signed settings name somebody. This console reports the list; it does not write it, because a console that added people to it would be claiming to decide who may authorize a change.',
     officerUnnamed: 'No name in this deployment’s records',
-    exports: 'Exports',
+    /**
+     * The archive, and the way it comes back (ADR-010 §3.7, SUP-1429).
+     *
+     * Two downloads and not three. Until 0.2.1 this screen described *the signed
+     * set*, *the receipts* and *the state archive* as three exports, against a
+     * node that serves one route: the archive carries the chain, the receipts
+     * bundle and the set of every generation in one JSON document, and the only
+     * thing a second request changes is whether the private store travels with
+     * it (`?includePrivate=true`).
+     */
+    exports: 'Export and import',
     exportsNote:
-      'Each is served by the node with the signatures that cover it. None of them is produced by this screen.',
-    exportSet: 'The signed set',
-    exportSetNote: 'The policy set in force, its manifest and its signature.',
-    exportReceipts: 'The receipts',
-    exportReceiptsNote: 'Every receipt this node has written, as the bundle a verify run reads.',
-    exportState: 'The state archive',
-    exportStateNote:
-      'Every generation this organization has applied, with its signatures and the chain between them. It is what lets this organization come back on another deployment.',
-    exportStateRole: 'Exporting the state archive is an officer’s. You are signed in as {role}.',
-    importTitle: 'Import a signed pack',
+      'Everything this organization has applied, in one file, with every signature that covers it. The node produces it; this screen asks for it. It is the only durability across a listing version move and a boot of the confidential VM, so take one before a planned version move.',
+    exportArchive: 'The state archive',
+    exportArchiveNote:
+      'Every generation this organization has applied, with its signatures and the chain between them, the public halves of the keys those signatures resolve against, the two published provenance documents and the ledger bundle as it is served. One JSON document, and what lets this organization come back on another deployment.',
+    exportArchiveAction: 'Download the archive',
+    exportPrivate: 'The archive with the private store',
+    exportPrivateNote:
+      'The same archive, and with it the access tokens the receipts carry hashes of and the names behind the subject hashes. No private key material is in either — a retired key checks what it signed and signs nothing ever again, so the public half is all an import needs.',
+    exportPrivateAction: 'Download it with the private store',
+    /**
+     * Why the second download asks for a sign-in and the first does not — said
+     * before the provider round-trip rather than after it.
+     *
+     * An export authorizes nothing, so the archive itself carries no step-up
+     * (`@RequiresRole('officer')`, no `fresh`). The private store is a file of
+     * bearer credentials, and the node refuses that one behind an authentication
+     * older than ten minutes. An officer who met that as a bare refusal after
+     * pressing a button would have no way of knowing the other button works.
+     */
+    exportPrivateStepUp:
+      'That file carries the access tokens themselves, so the node asks an officer to have authenticated within the last ten minutes before it serves it. The archive above needs no such proof, and downloading it does not sign you out of anything.',
+    exportRole: 'Downloading the archive is an officer’s. You are signed in as {role}.',
+    importTitle: 'Import an archive',
     importNote:
-      'An archive this organization produced, here or on another deployment whose signing keys this node already knows. The node verifies every signature and the whole chain before it applies the newest generation as a new one here.',
-    importAction: 'Choose the archive',
-    importSubmit: 'Import',
-    importSubmitNote: 'Your node verifies every signature and the whole chain before it applies anything.',
-    importRefused:
-      'That archive is signed by keys this node does not know. Moving an organization to a new deployment goes through a re-signed pack, not through an import.',
+      'An archive this organization produced, here or on a deployment of the same pack. The node holds every key to its own thumbprint, checks every record’s signature, walks both chains and loads every generation’s set the way a start does — all before anything is in force. The newest generation of each chain is then applied as a new generation here, and the archive’s signing keys are adopted as retired ones of this node.',
+    importFile: 'Archive file',
+    importFileNote: 'One JSON document, as the download above produced it.',
+    importChosen: 'Ready to send: {file}.',
+    importAction: 'Import this archive',
+    importActionNote: 'Your node verifies the whole archive, then signs and records the generation it applies.',
+    importRole: 'Importing an archive is an officer’s. You are signed in as {role}.',
+    importStepUp:
+      'The node asks an officer to have authenticated within the last ten minutes before it puts a boundary in force out of a file.',
+    importSendingTitle: 'The node is verifying the archive',
+    importSendingNote:
+      'Every key to its own thumbprint, every record’s signature, every link of both chains, and every generation’s set through the loader a start uses. Nothing is in force until all of it has passed.',
+    importDoneTitle: 'The archive is in force',
+    importDoneNote:
+      'Generation {generation} is what this node now runs under, taken from {source} at its generation {sourceGeneration}. The boundary in force, the peers and the history are what they were there, and the keys that archive was signed under are listed under the signing key above as retired.',
+    /**
+     * A file this console could not read, which is not a refusal of the node's.
+     *
+     * The uncheckable panel ends on *“this is the node’s own answer”*, and a
+     * local parse failure said through it would be attributing a sentence to a
+     * node that was never asked. Nothing left this container, and the panel says
+     * whose answer it is.
+     */
+    importUnreadableTitle: 'This file is not an archive',
+    importUnreadableNote:
+      'An archive is one JSON document the node produced. Nothing was sent to the node, and this is this screen’s own answer rather than the node’s:',
     /**
      * What survives a restart, in one paragraph, on the screen (deliverable 6).
      *
@@ -964,7 +1007,7 @@ export const operator = {
      */
     recoveryTitle: 'What survives a restart',
     recoveryNote:
-      'Every generation this organization applies is written, sealed, to a volume of its own and verified back on the next start: a restart loads the newest generation and the chain behind it, and the boundary that was in force is in force again. The volume is sealed with a key that exists only inside the perimeter, so a host operator can destroy it but cannot rewrite it — and a destroyed one is why the state archive above exists. If the pack is ever re-signed with a different officer key, that pack wins: the node archives the old chain and starts again from it, which is the officer’s way back in when everything else is lost.',
+      'Every generation this organization applies is written, sealed, to a volume of its own and verified back on the next start: a restart loads the newest generation and the chain behind it, and the boundary that was in force is in force again. The volume is sealed with a key that exists only inside the perimeter, so a host operator can destroy it but cannot rewrite it — and a destroyed one is why the state archive below exists. If the pack is ever re-signed with a different officer key, that pack wins: the node archives the old chain and starts again from it, which is the officer’s way back in when everything else is lost.',
   },
 
   /**
