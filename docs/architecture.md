@@ -350,11 +350,21 @@ unconstrained `forbid` policies included (measured, SUP-1240).
 
 The exchange request is the **context** of a Cedar request, not an entity: it is per handshake,
 hashed, and never stored as an entity in either engine. The entities are slow-changing facts
-each organization holds about itself and about its approved peers (their trust domains and
-digests come from the pack). The `Agent` principal is the **stable** identity
-`spiffe://<trust-domain>/cohort-agent/<role>/<digest12>` — derivable from the pack's trust domain
-and approved digest, so it is always in the pack-sourced entity store. The per-process `instance`
-segment of a node's SPIFFE ID (section 6) is not part of the principal.
+each organization holds about itself and about its approved peers (their trust domains come from
+the pack). The `Agent` principal is the **stable** identity
+`spiffe://<trust-domain>/cohort-agent/<role>/<digest12>`, and since SUP-1428 it is *derived* rather
+than merely derivable: the set a decision is taken against is the **signed entity store plus one
+`Cohort::Agent` per approved `(hostname, digest)`**, synthesized at load time from the trust in
+force (ADR-003, amendment). So the principal of an admitted request is always an entity the trust
+already approves, approving a version on the console takes effect at the next handshake with nothing
+re-signed, and a listing re-pin cannot strand an entity store that restates digests it cannot know.
+The per-process `instance` segment of a node's SPIFFE ID (section 6) is not part of the principal.
+
+What the signed store keeps is what only the officer can say and what a re-pin does not move: one
+`Cohort::Organization` per approved trust domain — the parent of every agent derived for it — the
+datasets, and the attribute classes. The **role** of a trust domain is in the officer-signed trust
+section, `trust.boundary.role` for this deployment and `trust.peers[].role` for a peer, and it is
+the `role` attribute each derived agent carries.
 
 ### 4.2 Clinic's policy set, as the storyboard shows it
 
@@ -471,7 +481,7 @@ A policy set is a directory:
 policies/<org>/
   schema.cedarschema
   *.cedar
-  entities.json           # organization, datasets, attribute classes, approved peer agents
+  entities.json           # organizations, datasets, attribute classes — no agents (SUP-1428)
   policy-set.json         # version, author, approvedBy, approvedAt, cedarLangVersion, files with sha256, meaningHash
   policy-set.sig          # JWS (ES256) by the privacy officer over JCS(policy-set.json)
 ```
@@ -746,7 +756,10 @@ intersection. `packages/psi` implements `PsiParty` with exactly this configurati
 - **SPIFFE ID**: the stable identity `spiffe://<trust-domain>/cohort-agent/<role>/<digest12>` is
   the Cedar principal and the AuthZEN `subject.id`; the per-instance SVID and the passport `sub`
   append `/<instance>`, random per process start, so the instance travels in `subject.properties`
-  and in tokens, never in the entity store. The trust domain is the node's public hostname;
+  and in tokens, never in the entity store. The Cedar entity behind that id is **derived** from the
+  approved digests at load time and is not written in `entities.json` (SUP-1428, ADR-003's
+  amendment), which is what makes "the principal is always an entity the trust already approves"
+  true by construction rather than by two files being kept in step. The trust domain is the node's public hostname;
   `digest12` is the first 12 hex characters of the deployment's evidence digest. SVID formats
   follow the SPIFFE X509-SVID and JWT-SVID specifications; the issuer is the node itself, with the
   workload identity key published in `identity.json`. There is no SPIRE: a SPIRE agent cannot

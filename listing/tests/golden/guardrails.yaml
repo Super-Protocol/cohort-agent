@@ -435,6 +435,9 @@ metadata:
     # version, and a digest that varied with it would be a digest nobody else
     # could ever match (ADR-007 item 6).
     swarm.io/exclude-evidence-fields: "/spec/rules/0/host"
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
 spec:
   ingressClassName: nginx
   rules:

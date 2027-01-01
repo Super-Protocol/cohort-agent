@@ -64,9 +64,12 @@ hash. Overwriting the set in place would have left half a session's decisions un
 only the first would have left the other half.
 
 **The sealed envelope defends the slot, not the head of the chain.** §3.2 and §6 said the AAD binds
-"path and generation" and read as a replay defence; the generation binds one thing — a token to the
-generation it authorized, the one slot with no generation in its name — and nothing else, because
-every other slot already carries it in the path or carries a constant 0. What the envelope does
+"path and generation" and read as a replay defence; the generation binds nothing the path does not
+already bind, in any slot. It used to bind one thing — a token to the generation it authorized, the
+then only slot with no generation in its name — and binding it *there alone* is what let the second
+apply of a console session seal over the first one's file and break the private export (SUP-1445);
+the pairing is in the path now, and every other slot always carried it in the path or carries a
+constant 0. What the envelope does
 not stop is **truncation** — removing the newest `applied/<N>.json`, or restoring an older copy of
 the volume, leaves a chain that opens and verifies all the way through and starts the node on the
 earlier, wider boundary. §3.2 and §6's residual now say so, and detection is named where it
@@ -342,8 +345,14 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    generates (`tools/make-pack.mjs`), and the node writes the state as AES-256-GCM envelopes
    keyed by `HKDF(stateKey, "cohort-agent/state/v1")`, with **the file's own path** as additional
    authenticated data so an envelope cannot be moved into another slot. The generation number is in
-   the AAD beside it and is load-bearing in exactly one slot: `private/tokens/<jti>.json` carries no
-   generation in its name, so the AAD is what binds a token to the generation it authorized. In every
+   the AAD beside it and is load-bearing in no slot at all. It used to be in one — the private token
+   stores were `private/tokens/<jti>.json` and the AAD was what bound a token to the generation it
+   authorized — and that made the AAD the only thing *distinguishing* two generations one token
+   authorized: a console session spends one token on every apply of its five minutes, the second
+   write sealed over the first one's file, and the export of the earlier generation could not open
+   what it found there and answered 500 (corrected from the implementation, SUP-1445). A pairing a
+   store exists to record belongs in the **name**, where a second entry is a second file, so the
+   stores are now `private/tokens/<N>/<jti>.json` and `private/trust-tokens/<N>/<jti>.json`. In every
    other slot the generation is already in the path (`applied/<N>.json`,
    `superseded/<stamp>/<N>.json`) or is a constant 0 (`keys.json`, `private/actors.json`), and there
    it buys nothing — kept against a future layout that reuses a slot across generations, which the
@@ -365,8 +374,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    history screen only — the access token carries the username and no e-mail: the realm maps the
    e-mail into the ID token and userinfo alone (SUP-1397's realm contract), and the node records
    only what it verified;
-   `private/tokens/<jti>.jwt` — the tokens that authorized changes, for the organization's
-   auditor. Generations are monotonic and append-only; nothing is ever deleted.
+   `private/tokens/<generation>/<jti>.json` and `private/trust-tokens/<generation>/<jti>.json` — the
+   tokens that authorized changes, one entry per token-and-generation pairing because one token
+   authorizes every change of a console session (SUP-1445), for the organization's auditor. Generations are monotonic and append-only; nothing is ever deleted.
 4. **The pack is generation 0 and remains the anchor.** On first start with an empty claim the
    node bootstraps: the officer-signed policy set and the pack's `trust` section become
    generation 0, the signing key is generated, `console.initialised` is emitted. On every later
@@ -377,7 +387,12 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    deliberate reset by the organization and **wins**: the node archives the old chain under
    `superseded/<timestamp>/`, starts a new generation 0 from the pack, and emits `state.restored`
    with `reason: pack.superseded`. This is the out-of-band officer's emergency path and the only
-   path that discards applied state.
+   path that discards applied state. **Amended by SUP-1428**: "a different origin set" includes a
+   different **signed entity store**. The comparison was the meaning hash and the officer kid only,
+   so a pack re-signed with a corrected `entities.json` was not a superseded anchor and reached no
+   engine on a node with durable state — the five stand nodes each needed one no-op apply to pick
+   theirs up. A change to the entities the officer still signs is now a new origin; derived agents
+   are not in that file and never re-anchor anything (ADR-003, amendment item 6).
 5. **The evidence digest does not change with content.** The claim, its name and its mount are
    in the spec; its contents are not. `listing/tests/run.sh` gains the invariant "the state claim
    is the same object in both golden renders".
@@ -457,6 +472,26 @@ Items 7 and 8 came out of the CTO's review of #112.
    own, after four generations, is 118 kB. A node that answered 413 to its own export would be a
    node whose recovery path works until the first organization uses it. 16 MB, bounded because an
    unbounded body on a route that parses inside the enclave is an allocation a caller sizes.
+
+   **And the node's limit is only half of the bound.** The ingress in front of the dashboard has one
+   of its own, and the nginx controller's defaults — 1 MB of body, 60 s of answer — are both below
+   this route: Laboratory A's archive crossed the first after six applied generations and was refused
+   in front of the node, with an HTML page the console has no schema for and no `set.imported` span
+   on the ledger, because the request never arrived (SUP-1446). The chart therefore pins
+   `proxy-body-size` to the node's own figure — the two have to refuse the same archive, so raising
+   either is raising both — and the proxy timeouts above `IMPORT_TIMEOUT_MS`, since an ingress that
+   gave up first would answer 504 over an import that did land. Both annotations are in the evidence:
+   how large an archive a deployment accepts is this listing version's answer, not a per-deployment
+   one. What remains unfixed by any figure is that an archive grows without bound, which is an upload
+   that is not one JSON body in one request and is not this change.
+
+   The console's half of it is that **a refusal that is not the node's JSON is its own answer.** Every
+   route of this surface answers `Response.json`, so an HTML body came from a hop in front of the
+   node: a 413 from any of them is `too-large`, whose panel says nothing was parsed and offers no
+   re-read, and any other non-JSON refusal keeps the lost-answer panel with the status code printed on
+   it. The browser's writes also carry a ceiling of their own, above the relay's, because a request
+   that never answers was the one failure this screen could not draw — the officer who reported
+   SUP-1446 saw a screen that simply sat there.
 
 5. **An import re-signs the trust section and does not re-sign the set.** The boundary set crosses
    verbatim, under the source deployment's `signerKid`, because a set this node signed is a set this

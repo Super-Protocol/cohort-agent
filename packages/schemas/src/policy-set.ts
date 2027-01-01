@@ -291,6 +291,23 @@ export const organizationPackSchema = z
                  * rather than from the peer's own claim (SUP-1249).
                  */
                 displayName: z.string().min(1).max(40),
+                /**
+                 * The role this organization's officer gives that peer —
+                 * `laboratory`, `sponsor`, `clinic` (SUP-1428).
+                 *
+                 * Under the officer's signature beside `boundary.role`, which is
+                 * the same statement about this deployment, because it is the
+                 * organization's own word about who its peers are and never a
+                 * peer's word about itself (SUP-1352). The node writes it into the
+                 * `role` attribute of every `Cohort::Agent` it derives for an
+                 * approved version of that host.
+                 *
+                 * Optional, because a pack signed before it existed carries none
+                 * and such a pack still verifies and still runs: no policy
+                 * dereferences `principal.role`, so its absence costs a label on a
+                 * screen and never a decision.
+                 */
+                role: tokenSchema.optional(),
                 cloud: tokenSchema,
                 cloudBuild: tokenSchema,
               })

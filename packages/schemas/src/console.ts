@@ -923,10 +923,48 @@ export const packPeerSchema = z
     hostname: hostnameSchema,
     organization: tokenSchema,
     displayName: z.string().min(1).max(40),
+    /**
+     * The role this organization's officer gives the peer (SUP-1428).
+     *
+     * The `role` attribute of every `Cohort::Agent` the node derives for an
+     * approved version of that host, and the word the Session Room names it by.
+     * Optional for the reason it is optional in `PackPeer`: a pack signed before
+     * it existed carries none, a stored `peers.applied` record written before it
+     * existed carries none, and no policy dereferences `principal.role` — so its
+     * absence is a label a screen renders as absent rather than a refusal.
+     */
+    role: tokenSchema.optional(),
     cloud: tokenSchema,
     cloudBuild: tokenSchema,
   })
   .strict();
+
+/**
+ * How long the certificate in a pinned-root document may be, in characters.
+ *
+ * What it has to hold is **one certificate with one quote and that quote's
+ * collateral chain**. A Swarm cloud root is not a plain CA certificate: the TEE
+ * quote is embedded in it, which is the whole reason `pin-root` exists, and for
+ * `TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE` that quote carries Intel's PCK certificate
+ * chain with it. The roots of the recording clouds are 15,833 DER bytes — 14,680
+ * of them that one extension — and 21,495 characters as PEM. This bound used to
+ * be 20,000, a plain-CA number chosen with no such document in front of it, so
+ * the one import path ADR-010 §4.4 gives an officer refused every file the tool
+ * has ever written (SUP-1442).
+ *
+ * 64,000 is about three times the largest root any of our network types produces
+ * today; SGX DCAP, SEV-SNP with its VCEK/ASK/ARK chain and Nitro attestation
+ * documents are all smaller than the TDX-Azure one measured here. The headroom is
+ * the point — a bound sized to today's 21,495 would be met again by the next
+ * Intel collateral revision.
+ *
+ * It stays a bound rather than being removed: ADR-010 §3.7 item 4 is explicit
+ * that a body parsed inside the enclave is an allocation the caller sizes, and
+ * the route's 16 MB JSON limit is not a substitute for a per-field one. It is
+ * hygiene and not a check — `RootsImportService#validate` parses the certificate
+ * and matches its fingerprint before any other field of the document is read.
+ */
+export const ROOT_PEM_MAX_CHARS = 64_000;
 
 /**
  * A cloud root a human pinned, as `cohort-agent policy pin-root` writes the file
@@ -952,7 +990,7 @@ export const pinnedRootSchema = z
     cloud: tokenSchema,
     /** The certificate's subject, as the tool read it off the root. */
     name: z.string().min(1).max(200),
-    pem: z.string().min(1).max(20_000),
+    pem: z.string().min(1).max(ROOT_PEM_MAX_CHARS),
     /** `sha256/<base64url>` over the root certificate DER. */
     fingerprint: sha256Schema,
     quoteVerdict: z
@@ -2478,11 +2516,11 @@ export const exportedTrustGenerationSchema = z
  * which is why asking for it is a separate query parameter and a fresh
  * authentication.
  *
- * The tokens carry the generation they authorized beside them because that is
- * what binds them: `private/tokens/<jti>.json` has no generation in its name, so
- * the sealed envelope's additional authenticated data is the only thing pairing
- * the two, and an archive that dropped the number would be an archive nothing
- * could file back.
+ * The tokens carry the generation they authorized beside them because the pairing
+ * is what the store records — one access token authorizes every change an officer
+ * makes inside its five minutes, so a token without its generation is a token an
+ * import could not file back, and a store keyed on the `jti` alone could not hold
+ * the second pairing at all (SUP-1445).
  */
 export const exportedPrivateStoreSchema = z
   .object({

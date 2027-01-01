@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,7 +20,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { type FakeIdentityProvider, startIdentityProvider } from '../testing/identity-provider.js';
-import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
+import { CLINIC_PROPOSAL, Cohort, type Peer, policySetNaming, repoRoot } from '../testing/index.js';
+
+/**
+ * A real pinned-root document, read from the one copy this repository keeps.
+ *
+ * The root of cloud `cohort-rec-b` as `cohort-agent policy pin-root` wrote it:
+ * 21,495 characters, because the TEE quote and Intel's PCK chain are inside the
+ * certificate. The import block below runs on this rather than on a generated
+ * root, since a root built here carries no quote and is a twentieth of the length
+ * of anything the route is given — which is how the schema came to cap the
+ * certificate under every real document with this suite green (SUP-1442). The
+ * schema contract parses the same file; one copy, two bars it has to clear.
+ */
+const PINNED_ROOT = JSON.parse(
+  readFileSync(join(repoRoot, 'packages/schemas/src/__tests__/fixtures/root-cohort-rec-b.json'), 'utf8'),
+) as PinnedRootDocument;
 
 /**
  * A version an officer approved on the console, and a version they revoked — end
@@ -45,6 +60,8 @@ import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
  * and the only stand-in is the provider's login page.
  */
 describe('a version an officer approved on the console', () => {
+  /** The sixth organization: named by the Clinic's officer, approved for nothing. */
+  const LAB_E = 'lab-e.conf-apps.superprotocol.dev';
   let cohort: Cohort;
   let clinic: Peer;
   let labC: Peer;
@@ -58,6 +75,20 @@ describe('a version an officer approved on the console', () => {
   beforeAll(async () => {
     idp = await startIdentityProvider({ displayName: 'Clinic identity' });
     cohort = await Cohort.start(['clinic', 'lab-c', 'pharma'], {
+      /* The Clinic's officer has named Laboratory E's organization and has
+         approved no version of it — which is the state an officer adds a peer
+         from (SUP-1428). Every derived agent is a child of the organization entry
+         of its trust domain, so an add of a host the signed store describes
+         nowhere is refused: the committed set names the five of the storyboard and
+         nothing else, and a suite that wants to exercise the add needs a set whose
+         officer named the sixth. Re-signed with the committed demonstration key;
+         the meaning hash does not move. */
+      policySets: {
+        clinic: await policySetNaming({
+          organization: 'clinic',
+          organizations: [{ id: 'lab-e', trustDomain: LAB_E }],
+        }),
+      },
       identityProviders: { clinic: idp.pack },
       oidcClientSecrets: { clinic: 'the-dashboards-secret' },
       stateDirectories: { clinic: mkdtempSync(join(tmpdir(), 'cohort-state-clinic-')) },
@@ -652,9 +683,9 @@ describe('a version an officer approved on the console', () => {
    */
   describe('importing a cloud root an officer pinned out of band', () => {
     /** A cloud this organization's pack pins nothing for. */
-    const cloud = 'swarm-eu-2';
-    const newcomer = 'lab-e.conf-apps.superprotocol.dev';
-    let pinned: PinnedRootDocument;
+    const cloud = PINNED_ROOT.cloud;
+    const newcomer = LAB_E;
+    const pinned = PINNED_ROOT;
     let imported: RootImported;
 
     const addLabE = async (token: string, baseGeneration: number): Promise<Response> =>
@@ -683,25 +714,14 @@ describe('a version an officer approved on the console', () => {
         token,
       );
 
-    beforeAll(async () => {
-      const pki = await buildPki('control-plane.swarm-eu-2.test', { rootName: 'swarm-eu-2-root' });
-      pinned = {
-        cloud,
-        name: pki.root.cert.subject,
-        pem: pki.root.pem,
-        fingerprint: await fingerprintOfRootPem(pki.root.pem),
-        quoteVerdict: {
-          verified: true,
-          kind: 'tdx',
-          networkType: 'trusted',
-          mrEnclave: 'b'.repeat(96),
-          checks: { 'tcb.up-to-date': true, 'mrsigner.expected': true },
-          verdictHash: `sha256/${'d'.repeat(43)}`,
-        },
-        pinnedBy: 'privacy-officer@clinic.example',
-        pinnedAt: new Date('2026-12-30T09:00:00Z').toISOString(),
-      };
-    }, 60_000);
+    /* The checked-in document, held to the one thing the node checks about it
+       before anything else: the recorded fingerprint is the fingerprint of the
+       certificate beside it. A file re-encoded or trimmed on its way into the
+       repository fails here rather than somewhere downstream. */
+    it('is the file the tool wrote — 21,495 characters, and the fingerprint is the certificate’s', async () => {
+      expect(pinned.pem).toHaveLength(21_495);
+      await expect(fingerprintOfRootPem(pinned.pem)).resolves.toBe(pinned.fingerprint);
+    });
 
     it('refuses a peer on a cloud this organization pins no root for, naming the field', async () => {
       const response = await addLabE(await officer(), clinic.node.get(AppliedTrustService).generation);
@@ -766,6 +786,10 @@ describe('a version an officer approved on the console', () => {
     });
 
     it('pins it as a generation of the trust chain, with a receipt that says the CLI verified the quote', async () => {
+      // The document is the one the tool wrote, at the length a pinned root is —
+      // over the twenty thousand characters `pinnedRootSchema` used to cap the
+      // certificate at and refuse every real one on (SUP-1442).
+      expect(pinned.pem).toHaveLength(21_495);
       const before = clinic.node.get(AppliedTrustService).generation;
       const response = await importRoot(await officer());
 

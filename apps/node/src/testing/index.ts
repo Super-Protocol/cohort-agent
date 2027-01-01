@@ -42,7 +42,7 @@ export {
   startIdentityProvider,
   type TokenClaims,
 } from './identity-provider.js';
-export { policySetWithout } from './policy-sets.js';
+export { policySetNaming, policySetWithout } from './policy-sets.js';
 export { type RecordedArtifact, RecordingBundle } from './recording-bundle.js';
 export { RecordingReceipts } from './recording-receipts.js';
 export { SigningRecordingReceipts } from './signing-recording-receipts.js';

@@ -40,7 +40,7 @@ import { compactVerify } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { LedgerService } from './ledger.service.js';
-import type { SealedState } from './sealed-state.js';
+import { type SealedState, SealedStateError } from './sealed-state.js';
 import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
 
 /**
@@ -100,10 +100,10 @@ type CedarEntities = Parameters<typeof buildStore>[0];
  * The node's applied state: the generations, their chain, and the one in force
  * (ADR-010 §3).
  *
- * Generation 0 **is the pack**, always: the officer-signed policy set and the
- * trust section the deployment was mounted with. Every later generation is a set
- * the node compiled and signed on an officer's authorized request, linked to the
- * one before it by `previousHash`. The chain is what makes a signing-key
+ * Generation 0 **is the pack**, always: the officer-signed policy set, its signed
+ * entity store and the trust section the deployment was mounted with. Every later
+ * generation is a set the node compiled and signed on an officer's authorized
+ * request, linked to the one before it by `previousHash`. The chain is what makes a signing-key
  * signature worth anything — a set signed by the signing key with no chain behind
  * it is not a set this node ever ran, and `verify` says so (§2.4).
  *
@@ -113,7 +113,7 @@ type CedarEntities = Parameters<typeof buildStore>[0];
  * |---|---|
  * | nothing | generation 0 is rebuilt from the pack; `console.initialised` with `state.found: false` |
  * | a chain whose generation 0 is this pack's set | the newest generation is loaded and put in force |
- * | a chain whose generation 0 is **another** officer's or another origin set | the chain is archived under `superseded/`, generation 0 is rebuilt, `state.restored` with `reason: pack.superseded` |
+ * | a chain whose generation 0 is **another** officer's, another origin set or another signed entity store | the chain is archived under `superseded/`, generation 0 is rebuilt, `state.restored` with `reason: pack.superseded` |
  * | bytes it cannot open, or a chain with a broken link | **the node refuses to start** |
  *
  * The third row is the out-of-band officer's emergency path and the only path
@@ -802,9 +802,10 @@ export class OrganizationStateService implements OnModuleInit {
    *
    * Only ever reached through `?includePrivate=true`. The tokens are found by
    * walking the chain rather than by listing the directory, because what pairs a
-   * token with a generation is the record that names its `jti` — the file name
-   * carries no generation, and the sealed envelope's additional authenticated
-   * data is keyed on the pair, so a listing alone could not open one.
+   * token with a generation is the record that names its `jti`: the store is
+   * keyed on the pair ({@link tokenPath}), and one token authorizes every change
+   * of a console session, so a `jti` read off a file name says nothing about
+   * which generations it authorized.
    *
    * A `jti` the chain names and the store does not hold is skipped and not an
    * error: `#putToken` declines a `jti` that is not a file name and says so, and
@@ -1084,12 +1085,36 @@ export class OrganizationStateService implements OnModuleInit {
     return inForce.set.hash === replay.policyHash && inForce.entities.hash === replay.entitiesHash ? newest : undefined;
   }
 
-  /** The access token a generation was authorized by, for the organization's auditor. */
+  /**
+   * The access token a generation was authorized by, for the organization's
+   * auditor.
+   *
+   * Two paths, because the store used to file a token under its `jti` alone and
+   * the organizations on the stand have files there still: the current name
+   * carries the generation ({@link tokenPath}), and where it holds nothing the
+   * older name is tried under the same pairing. An envelope that will not open
+   * under it is one the collision this fixes already overwrote — the token itself
+   * is gone and no later read can bring it back — so it is said out loud and
+   * skipped, exactly as a `jti` the store never filed is (SUP-1445). The chain
+   * still records the change and `actor.token_hash` still identifies the token;
+   * refusing the whole archive over one unrecoverable entry is the failure this
+   * issue was.
+   */
   async tokenOf(jti: string, generation: number): Promise<string | undefined> {
     const sealed = this.keys.sealed;
     if (sealed === null) return undefined;
-    const stored = await sealed.get<{ token: string }>(tokenPath(jti), generation);
-    return stored?.token;
+    const stored = await sealed.get<{ token: string }>(tokenPath(jti, generation), generation);
+    if (stored !== undefined) return stored.token;
+
+    try {
+      return (await sealed.get<{ token: string }>(legacyTokenPath(jti), generation))?.token;
+    } catch (cause) {
+      if (!(cause instanceof SealedStateError)) throw cause;
+      this.#log.warn(
+        `the token that authorized generation ${generation} was filed under its jti alone and a later change of the same token sealed over it; the generation keeps its record and its token hash, and the token itself is not in the archive (SUP-1445)`,
+      );
+      return undefined;
+    }
   }
 
   /** Remember the display name a token carried. Console only; never published. */
@@ -1118,16 +1143,13 @@ export class OrganizationStateService implements OnModuleInit {
          still records the change and `actor.token_hash` still identifies the token,
          so what is missing is the token itself, and whoever later finds one
          generation with no token beside it is owed the reason here rather than a
-         gap. (Nothing reads the store yet — `tokenOf` is what §3.7's
-         `export?includePrivate=true` will serve, and that endpoint is not this
-         stage's. It is written now because the token exists now and will not
-         later.) */
+         gap — which is what `tokenOf` hands the archive for such a generation. */
       this.#log.warn(
         `generation ${generation} was authorized by a token whose jti is not a file name; it is recorded in the chain and the token itself is not kept`,
       );
       return;
     }
-    await sealed.put(tokenPath(jti), generation, { token });
+    await sealed.put(tokenPath(jti, generation), generation, { token });
   }
 
   #sealed(): SealedState {
@@ -1174,7 +1196,11 @@ export class OrganizationStateService implements OnModuleInit {
     const origin = stored[0] as StoredGeneration;
     // The pack is the anchor. A pack re-signed with a different officer key or a
     // different origin set is a deliberate reset by the organization and wins.
-    if (origin.signed.record.policyHash !== anchor.hash || origin.signed.record.signerKid !== anchor.signerKid) {
+    if (
+      origin.signed.record.policyHash !== anchor.hash ||
+      origin.signed.record.signerKid !== anchor.signerKid ||
+      !(await this.#originEntitiesAreTheAnchors(origin))
+    ) {
       this.#log.warn(
         `the pack this deployment was mounted with is not the one generation 0 on the state volume was built from; archiving the applied chain and re-anchoring`,
       );
@@ -1237,6 +1263,40 @@ export class OrganizationStateService implements OnModuleInit {
       await sealed.reseal(appliedPath(generation), `superseded/${stamp}/${generation}.json`, generation);
     }
     this.#log.warn(`the applied chain of ${this.config.organization} was archived under superseded/${stamp}`);
+  }
+
+  /**
+   * Whether generation 0 on the claim was built from **this** pack's entity store
+   * (SUP-1428, from the stand repair on SUP-1417).
+   *
+   * The meaning hash and the officer kid answer the question for the policies and
+   * for who signed them, and for a long time that was taken to be the whole of
+   * "is this the same origin". It is not: `entities.json` is under the officer's
+   * signature and outside the meaning hash, so a pack re-signed with a corrected
+   * entity store was not a superseded anchor — it reached no engine at all on a
+   * node with durable state, because generation 0 was rebuilt from the claim's own
+   * copy. The five stand nodes each needed one no-op apply to pick up their
+   * corrected stores, and that workaround is what this retires.
+   *
+   * What counts as a change is what the officer still signs: the organizations,
+   * the datasets and the attribute classes. The derived agents are not in this
+   * file and never make an origin new — which is the whole point of deriving them,
+   * and why approving a version survives a restart with nothing re-anchored.
+   *
+   * A generation 0 carrying no readable entity store is treated as **not** this
+   * pack's and re-anchors: generation 0 always stores the set's files, so bytes
+   * that will not parse are not a chain this node wrote, and the alternative is
+   * keeping an origin nothing can be compared against.
+   */
+  async #originEntitiesAreTheAnchors(origin: StoredGeneration): Promise<boolean> {
+    const encoded = origin.files?.[POLICY_SET_FILE.entities];
+    if (encoded === undefined) return false;
+    try {
+      const entities = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as CedarEntities;
+      return (await buildStore(entities)).hash === (this.#anchorEntities as EntityStore).hash;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether this start found applied state. `console.initialised` reports it. */
@@ -1613,7 +1673,32 @@ function settingsPath(generation: number): string {
   return `${STATE_VERSION}/settings/${generation}.json`;
 }
 
-function tokenPath(jti: string): string {
+/**
+ * Where the token that authorized a generation is filed (§3.3).
+ *
+ * **The generation is in the name**, not only in the envelope's additional
+ * authenticated data. One access token authorizes every change an officer makes
+ * inside its five minutes — the replay guard above exists precisely because it
+ * does — so the store holds one entry per *pairing* and not one per token. Filed
+ * under the `jti` alone, the second apply of a token's life sealed a new envelope
+ * over the first one's file, and the export then found bytes that would not open
+ * under the earlier generation and answered 500: every organization that had
+ * applied more than one thing could no longer take the archive with the private
+ * store, which is the archive the documented procedure asks for before a version
+ * move (SUP-1445). {@link trustTokenPath} files the other chain's apart for the
+ * same reason between chains.
+ */
+function tokenPath(jti: string, generation: number): string {
+  return `${STATE_VERSION}/private/tokens/${generation}/${jti}.json`;
+}
+
+/**
+ * Where the store filed a token before the generation was in the name.
+ *
+ * Read and never written: the deployments on the stand hold these, and for the
+ * newest generation a token authorized the file is still the token (SUP-1445).
+ */
+function legacyTokenPath(jti: string): string {
   return `${STATE_VERSION}/private/tokens/${jti}.json`;
 }
 

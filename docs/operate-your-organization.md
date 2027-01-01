@@ -333,8 +333,10 @@ somebody who was not the person who pressed Start.
   does not declare, an output kind no policy permits, a peer the pack does not
   approve, a criterion the vocabulary does not carry. Nothing is minted.
 - **403** is two different facts and two different screens: a **viewer** may read
-  this page and not start anything, and an authentication your node wants proved
-  again is its own panel with the step-up on it.
+  this page and neither start a session nor stop one — both are the same
+  `operator` your node names in the refusal, so the page draws neither control
+  and says so where each would have been — and an authentication your node wants
+  proved again is its own panel with the step-up on it.
 - **Nothing started** is an answer and not a fault: a deployment with no study
   brief has no question to ask, and a node already running an act runs one at a
   time.

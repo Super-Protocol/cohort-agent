@@ -3,7 +3,10 @@ import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import {
   archiveAnotherOfficer,
+  archiveTooLarge,
+  archiveTooLargeForTheNode,
   editableBy,
+  gatewayRefusal,
   officer,
   operatorIdentity,
   organization,
@@ -239,7 +242,7 @@ export const Rotated: Story = {
  * who picked the wrong export of two can see which one is about to go.
  */
 export const ArchiveChosen: Story = {
-  args: { importFile: 'cohort-agent-archive-2026-12-31.json' },
+  args: { importFile: { name: 'cohort-agent-archive-2026-12-31.json', size: '1.1 MB' } },
   render: (args) => (
     <Stage>
       <OrganizationPage {...args} />
@@ -247,6 +250,8 @@ export const ArchiveChosen: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(/cohort-agent-archive-2026-12-31\.json/)).toBeInTheDocument();
+    // The size beside the name, which is what a refusal for size is read against.
+    await expect(canvas.getByText(/1\.1 MB/)).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: operator.organization.importAction })).toBeEnabled();
   },
 };
@@ -292,7 +297,7 @@ export const Imported: Story = {
  */
 export const ImportAnotherOfficer: Story = {
   args: {
-    importFile: 'somebody-elses-archive.json',
+    importFile: { name: 'somebody-elses-archive.json', size: '204 kB' },
     importState: { stage: 'refused', refusal: archiveAnotherOfficer },
   },
   render: (args) => (
@@ -308,6 +313,85 @@ export const ImportAnotherOfficer: Story = {
 };
 
 /**
+ * 413 — the archive was refused for its size, in front of the node (SUP-1446).
+ *
+ * The refusal that made this issue: Laboratory A's archive crossed nginx's 1 MB
+ * default after six applied generations, and the ingress answered an HTML page
+ * this surface has no schema for. Nothing was parsed, nothing was applied, and
+ * the generation in force never moved — so the panel offers no re-read and no
+ * sign-in, and the size beside the file name is the number an officer takes to
+ * the operator who can raise the cap.
+ */
+export const ImportTooLarge: Story = {
+  args: {
+    importFile: { name: 'cohort-agent-archive-lab-a.json', size: '1.1 MB' },
+    importState: { stage: 'refused', refusal: archiveTooLarge },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.tooLargeTitle)).toBeInTheDocument();
+    await expect(canvas.getByText(/1\.1 MB/)).toBeInTheDocument();
+    /* Not the panel that says the node may have signed it and offers the
+       re-read: nothing reached the node, and the generation never moved. */
+    await expect(canvas.queryByText(operator.settings.failedTitle)).toBeNull();
+    await expect(canvas.queryByRole('button', { name: operator.settings.staleAction })).toBeNull();
+  },
+};
+
+/**
+ * The same refusal, with the node's own sentence on it (SUP-1446).
+ *
+ * An archive above the node's `JSON_BODY_LIMIT` is refused by its body parser
+ * before a line of the import runs. The sentence is what tells the two refusals
+ * apart on screen: one for size that carries the node's words came from the node,
+ * and one that carries none came from a hop in front of it.
+ */
+export const ImportTooLargeForTheNode: Story = {
+  args: {
+    importFile: { name: 'cohort-agent-archive-lab-a.json', size: '21.4 MB' },
+    importState: { stage: 'refused', refusal: archiveTooLargeForTheNode },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.tooLargeTitle)).toBeInTheDocument();
+    await expect(canvas.getByText('request entity too large')).toBeInTheDocument();
+  },
+};
+
+/**
+ * 502 — something in front of the node answered for it (SUP-1446).
+ *
+ * The other half of *the answer was not the node's*: a gateway, a proxy or a
+ * balancer answering with a page of its own. `failed` is still the right state —
+ * over a 502 the import may have landed and the re-read is what says which — and
+ * the status code is the line that stops an operator looking at a node that was
+ * never asked.
+ */
+export const ImportGatewayRefused: Story = {
+  args: {
+    importFile: { name: 'cohort-agent-archive-lab-a.json', size: '1.1 MB' },
+    importState: { stage: 'refused', refusal: gatewayRefusal },
+  },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.settings.failedTitle)).toBeInTheDocument();
+    await expect(canvas.getByText(/answered 502 with a page of its own/)).toBeInTheDocument();
+  },
+};
+
+/**
  * A file this console could not read, which is **not** the node's refusal.
  *
  * Nothing was sent. The uncheckable panel ends on *"this is the node's own
@@ -316,7 +400,7 @@ export const ImportAnotherOfficer: Story = {
  */
 export const ImportUnreadable: Story = {
   args: {
-    importFile: 'receipts.zip',
+    importFile: { name: 'receipts.zip', size: '12 kB' },
     importState: { stage: 'unreadable', unreadable: 'Unexpected token \'P\', "PK..." is not valid JSON' },
   },
   render: (args) => (
