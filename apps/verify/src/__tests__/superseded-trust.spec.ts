@@ -1,11 +1,14 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { anchorPackFrom, loadTrustAnchor } from '../verify/anchor.js';
 import { BUNDLE, Bundle } from '../verify/bundle.js';
+import { renderText } from '../verify/render.js';
 import { type LoadedTrust, loadTrustSections, type TrustLoad, trustInForceAt } from '../verify/trust.js';
+import { verifyBundle } from '../verify/verify.js';
 import {
   APPLIED_DIGEST,
   AT,
@@ -215,6 +218,67 @@ describe('a session whose store outlived a re-signing of the pack', () => {
     // resolving the trust in force at that instant is told nothing rather than the
     // wrong thing.
     expect(trustInForceAt(trust, Date.parse(AT.secondApplied) + 60_000)?.store).toBeUndefined();
+  });
+
+  /**
+   * A chain the node published, anchored at an officer key the node also
+   * published, checked against that same key: a node agreeing with itself
+   * (CTO review of #158).
+   *
+   * The whole history holds internally here — the records are signed by the
+   * node's real signing key and the alien chain's generation 0 is signed by the
+   * alien officer — so `loadTrustSections` has nothing to refuse, which is the
+   * point: every epoch's officer has to be held to the repository, and before
+   * this only the bundle's own section was. The sections of such an epoch would
+   * otherwise reach `approvedEver`, `peersEver` and the generations a digest
+   * decision is resolved over, with approvals no real officer made.
+   */
+  describe('a superseded chain anchored at an officer key the repository does not publish', () => {
+    let alienDir: string;
+    let alienKid: string;
+
+    beforeAll(async () => {
+      const alien = await writeSupersededTrust({ alienSupersededOfficer: true });
+      copies.push(alien.dir);
+      alienDir = alien.dir;
+      alienKid = alien.alienOfficerKid;
+    });
+
+    it('loads: nothing inside the bundle contradicts it, which is why the repository has to', async () => {
+      const loaded = await loadOf(alienDir);
+
+      expect(loaded.ok, loaded.ok === false ? loaded.reason : '').toBe(true);
+      // Both officers are on the load, so step 2 has each of them to check.
+      expect(loaded.ok === true ? loaded.trust.officers.map((officer) => officer.kid).sort() : []).toEqual(
+        [alienKid, loaded.ok === true ? loaded.trust.officer.kid : ''].sort(),
+      );
+    });
+
+    it('FAILS the run, naming the key the trust anchor does not publish', async () => {
+      const anchorDir = await mkdtemp(join(tmpdir(), 'cohort-anchor-alien-officer-'));
+      copies.push(anchorDir);
+      await mkdir(join(anchorDir, ORGANIZATION), { recursive: true });
+      // The repository publishes the one officer of this organization — the key
+      // the bundle's own section is signed by, and nothing else.
+      const pack = JSON.parse(
+        await readFile(join(alienDir, ...BUNDLE.approvedDigests(ORGANIZATION).split('/')), 'utf8'),
+      );
+      await writeFile(
+        join(anchorDir, ORGANIZATION, 'pack.json'),
+        `${JSON.stringify(anchorPackFrom(pack), null, 2)}\n`,
+        'utf8',
+      );
+
+      const report = await verifyBundle(alienDir, { anchor: await loadTrustAnchor(anchorDir) });
+
+      expect(
+        report.failures.some(
+          (line) => line.includes(`anchored at officer ${alienKid}`) && line.includes('does not publish for it'),
+        ),
+        renderText(report, { verbose: true }),
+      ).toBe(true);
+      expect(report.verdict, renderText(report, { verbose: true })).toBe('FAILED');
+    });
   });
 
   it('refuses an archived applied-trust document that contradicts the chain it names', async () => {

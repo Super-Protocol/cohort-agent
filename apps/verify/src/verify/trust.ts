@@ -128,6 +128,21 @@ export interface LoadedTrust {
    */
   reanchored?: { supersededAt: string; officer: { kid: string; jwk: JWK } };
   /**
+   * The officer key every chain this bundle publishes is anchored at, the one in
+   * force last (SUP-1458).
+   *
+   * One entry on a bundle that publishes no history, which is the officer of its
+   * own section; one per chain otherwise. They are here because **each** of them
+   * has to be held to the key the trust anchor publishes, and only the bundle's
+   * own section was. A chain the node published, anchored at a key the node also
+   * published and checked against that same key, is a node agreeing with itself —
+   * and its sections reach {@link LoadedTrust.approvedEver},
+   * {@link LoadedTrust.peersEver} and {@link LoadedTrust.generations}, so it is a
+   * way in for approvals no officer made. Step 2 is where that is refused,
+   * because naming the repository is its business and not this module's.
+   */
+  officers: readonly PublishedOfficer[];
+  /**
    * The role this organization's officer gave its own deployment
    * (`trust.boundary.role`), where the published section carries one.
    *
@@ -146,6 +161,14 @@ export interface LoadedTrust {
    * set and therefore needs the same number (SUP-1428).
    */
   boundaryEvidenceDigest?: string;
+}
+
+/** The officer key one published chain is anchored at (SUP-1458). */
+export interface PublishedOfficer {
+  kid: string;
+  jwk: JWK;
+  /** The start that observed this chain being superseded. Absent on the chain in force. */
+  supersededAt?: string;
 }
 
 /** What an applied trust generation says about itself, once its chain has held. */
@@ -181,23 +204,44 @@ export interface TrustGenerationFacts {
 }
 
 /**
- * The generation that was in force at an instant (SUP-1458).
+ * Every generation in force at any instant of a span, oldest first (SUP-1458).
  *
- * The newest generation whose record is not after `at`, across every chain the
- * bundle publishes. `undefined` where the bundle publishes no history, or where
- * `at` is unreadable or precedes every generation — a caller then holds the
- * section in force at the end of the session, which is what every step did before
- * this and stays correct for the ordinary session that saw no re-signing.
+ * The one in force at `from`, plus every one that came into force before `to`.
+ * Empty where the bundle publishes no history, or where `from` is unreadable or
+ * precedes every generation — a caller then holds the section in force at the end
+ * of the session, which is what every step did before this and stays correct for
+ * the ordinary session that saw no re-signing.
+ *
+ * A span and not an instant, because the two ends of the comparison are two
+ * clocks. What a step holds about an exchange is the **peer's** evidence and its
+ * `issuedAt`, minted by the node being checked; what a generation carries is the
+ * `at` of a record the **admitting** organization signed. Neither converts to the
+ * other, and a point resolved across them would silently pick one side of a
+ * boundary it cannot actually see. So the caller names the span the evidence could
+ * have been presented in and asks which generations that span covers.
+ */
+export function trustInForceAcross(
+  trust: LoadedTrust,
+  from: number | undefined,
+  to: number,
+): readonly TrustGenerationFacts[] {
+  const generations = trust.generations;
+  if (generations === undefined || from === undefined || Number.isNaN(from)) return [];
+  let before: TrustGenerationFacts | undefined;
+  const after: TrustGenerationFacts[] = [];
+  for (const entry of generations) {
+    if (entry.at <= from) before = entry;
+    else if (entry.at <= to) after.push(entry);
+  }
+  return before === undefined ? after : [before, ...after];
+}
+
+/**
+ * The generation that was in force at an instant — {@link trustInForceAcross}
+ * over a span of none.
  */
 export function trustInForceAt(trust: LoadedTrust, at: number | undefined): TrustGenerationFacts | undefined {
-  const generations = trust.generations;
-  if (generations === undefined || at === undefined || Number.isNaN(at)) return undefined;
-  let found: TrustGenerationFacts | undefined;
-  for (const entry of generations) {
-    if (entry.at > at) continue;
-    found = entry;
-  }
-  return found;
+  return at === undefined ? undefined : trustInForceAcross(trust, at, at)[0];
 }
 
 export type TrustLoad =
@@ -240,6 +284,7 @@ async function loadTrustSection(bundle: Bundle, organization: string): Promise<T
   const officerSigned: LoadedTrust = {
     organization,
     officer: raw.officer,
+    officers: [{ kid: raw.officer.kid, jwk: raw.officer.jwk }],
     store,
     roots: raw.trust.roots,
     rootsEver: raw.trust.roots,
@@ -335,6 +380,11 @@ function fromPublishedHistory(
     ...officerSigned,
     ...reanchored,
     generations,
+    officers: epochs.map((epoch) => ({
+      kid: epoch.officer.kid,
+      jwk: epoch.officer.jwk,
+      ...(epoch.supersededAt === undefined ? {} : { supersededAt: epoch.supersededAt }),
+    })),
     rootsEver: mergeRoots([pack.trust.roots, ...[...sections.values()].map((entry) => entry.trust.roots)]),
     peersEver: mergePeers([pack.trust.peers, ...[...sections.values()].map((entry) => entry.trust.peers)]),
     approvedEver: mergeApprovals([

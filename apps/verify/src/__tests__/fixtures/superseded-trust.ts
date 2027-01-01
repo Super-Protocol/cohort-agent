@@ -96,14 +96,39 @@ export interface SupersededTrust {
    * must not be able to mean.
    */
   unrelatedPackJson: string;
+  /** The officer key the alien-officer variant anchors its superseded chain at. */
+  alienOfficerKid: string;
+}
+
+export interface SupersededTrustOptions {
+  /**
+   * Anchor the chain the pack superseded at an officer key of this node's own,
+   * and leave the **second** pack in `approved-digests.json` (SUP-1458).
+   *
+   * The bundle's own section then anchors the chain in **force**, so nothing about
+   * it is a re-anchoring a reader can see from that section alone — and the chain
+   * beside it is anchored at a key the node published, checked against that same
+   * key. Internally it all holds: the records are signed by the node's real
+   * signing key and the alien chain's generation 0 is signed by the alien officer,
+   * so `loadTrustSections` has nothing to refuse. The only thing that can refuse
+   * it is the repository, which publishes one officer per organization.
+   */
+  alienSupersededOfficer?: boolean;
 }
 
 /** The bundle on disk, with a manifest that covers it. */
-export async function writeSupersededTrust(): Promise<SupersededTrust> {
+export async function writeSupersededTrust(options: SupersededTrustOptions = {}): Promise<SupersededTrust> {
   const dir = await mkdtemp(join(tmpdir(), 'cohort-verify-superseded-trust-'));
-  const [keys, signing, officer] = await Promise.all([generateNodeKeys(), generateNodeKey(), generateNodeKey()]);
+  const [keys, signing, officer, alien] = await Promise.all([
+    generateNodeKeys(),
+    generateNodeKey(),
+    generateNodeKey(),
+    generateNodeKey(),
+  ]);
+  /** Who signed the chain the pack superseded: this organization's officer, or nobody's. */
+  const earlier = options.alienSupersededOfficer === true ? alien : officer;
 
-  const first = await packOf(officer, FIRST_DIGEST, 'v0.2.4');
+  const first = await packOf(earlier, FIRST_DIGEST, 'v0.2.4');
   const second = await packOf(officer, SECOND_DIGEST, 'v0.2.5');
   const unrelated = await packOf(officer, '7'.repeat(64), 'v0.1.0');
 
@@ -119,7 +144,7 @@ export async function writeSupersededTrust(): Promise<SupersededTrust> {
 
   const firstEpoch = await epochOf({
     signing,
-    officer,
+    officer: earlier,
     pack: first.pack.trust,
     packSignature: first.pack.trustSignature,
     applied: widened(first.pack.trust, APPLIED_DIGEST, 'v0.2.5'),
@@ -138,15 +163,22 @@ export async function writeSupersededTrust(): Promise<SupersededTrust> {
     anchorReason: 'pack.superseded',
   });
 
+  /* The **first** pack, and the first lifetime's sections under the colliding
+     names: the store was opened in that lifetime and those paths are
+     append-only, so the second lifetime's writes of them were dropped. That is
+     the whole shape of the defect. The alien-officer variant is the other case —
+     a store opened in the **second** lifetime, whose own section therefore
+     anchors the chain in force, with a chain beside it that nobody else vouches
+     for. */
+  const opened =
+    options.alienSupersededOfficer === true
+      ? { pack: second.pack, epoch: secondEpoch }
+      : { pack: first.pack, epoch: firstEpoch };
   const files: Record<string, string> = {
     [BUNDLE.identity(ORGANIZATION)]: `${jcs(identity as never)}\n`,
-    /* The **first** pack: the store was opened in that lifetime and the path is
-       append-only, so the second lifetime's write of it was dropped. This is the
-       whole shape of the defect. */
-    [BUNDLE.approvedDigests(ORGANIZATION)]: `${jcs(first.pack as never)}\n`,
-    // And the first lifetime's sections under the colliding names, for the same reason.
-    [BUNDLE.appliedTrust(ORGANIZATION, 0)]: appliedDocument(firstEpoch, 0),
-    [BUNDLE.appliedTrust(ORGANIZATION, 1)]: appliedDocument(firstEpoch, 1),
+    [BUNDLE.approvedDigests(ORGANIZATION)]: `${jcs(opened.pack as never)}\n`,
+    [BUNDLE.appliedTrust(ORGANIZATION, 0)]: appliedDocument(opened.epoch, 0),
+    [BUNDLE.appliedTrust(ORGANIZATION, 1)]: appliedDocument(opened.epoch, 1),
     // The chain document is replaceable, so it is the second lifetime's — and it
     // carries both chains whole.
     [BUNDLE.trustProvenance(ORGANIZATION)]: `${jcs({
@@ -157,7 +189,7 @@ export async function writeSupersededTrust(): Promise<SupersededTrust> {
       sections: secondEpoch.sections,
       superseded: [
         {
-          officer: { kid: officer.kid, jwk: officer.publicJwk },
+          officer: { kid: earlier.kid, jwk: earlier.publicJwk },
           records: firstEpoch.records,
           sections: firstEpoch.sections,
           supersededAt: AT.supersededAt,
@@ -176,6 +208,7 @@ export async function writeSupersededTrust(): Promise<SupersededTrust> {
   return {
     dir,
     officerKid: officer.kid,
+    alienOfficerKid: alien.kid,
     signing,
     firstAnchorHash: firstEpoch.sections[0]?.trustHash ?? '',
     firstAppliedHash: firstEpoch.sections[1]?.trustHash ?? '',

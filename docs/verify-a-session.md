@@ -203,12 +203,22 @@ generation of the chain in force, each reachable by its `trustHash`, and every
 chain a re-signed pack superseded, with the start that observed the re-signing.
 Nothing is re-signed and nothing is dropped. `verify` matches the bundle's
 officer-signed section against **any** chain the node has published rather than
-against the chain in force alone, and judges each exchange against the generation
-that was in force when it happened — resolved over the node's own signed records,
-which is the same trust the chain already places in it. A bundle whose
-officer-signed section anchors none of the published chains still FAILS, as does a
-broken link inside any of them; a generation the session ran under whose section is
-nowhere in the bundle is still the missing part above, not a pass.
+against the chain in force alone, and judges each exchange against the generations
+that were in force while its evidence could have been presented. Every one of
+those chains is anchored at an officer key, and step 2 holds each of them to the
+key the trust anchor repository publishes for that organization — a chain checked
+against the key the node published beside it proves nothing, and its approvals
+would otherwise reach the lists a later step reads. A bundle whose officer-signed
+section anchors none of the published chains still FAILS, as does a broken link
+inside any of them; a generation the session ran under whose section is nowhere in
+the bundle is still the missing part above, not a pass.
+
+A span and not an instant, because the two ends of that comparison are two clocks:
+the evidence's `issuedAt` is the checked node's, and a generation's `at` is the
+admitting organization's. The span runs to the age at which a deployment's own
+verifier refuses an evidence bundle, so nothing outside it can have been the list
+in force for the exchange — and being bounded is what keeps it from meaning
+"approved at some point in this deployment's history".
 
 It is the generation **number** that identifies nothing across a re-signing: each
 chain starts again at 0, so `trust/<org>.applied-trust-g1.json` of two lifetimes is

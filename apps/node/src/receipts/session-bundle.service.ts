@@ -155,8 +155,8 @@ export class SessionBundleService {
    * Written with `writeDerived`, the same exception the boundary chain takes: the
    * file is derived from the sealed state, which stays the authority, so
    * re-writing it after a generation was appended cannot lose a record. An empty
-   * chain writes nothing — a node that applies nothing has no chain to claim, and
-   * an empty document would be a claim.
+   * chain writes nothing, and so does no chain at all — a node that applies
+   * nothing has none to claim, and an empty document would be a claim.
    *
    * It carries the **whole** history since SUP-1458 — the section of every
    * generation of the chain in force, and every chain a re-signed pack superseded
@@ -169,8 +169,8 @@ export class SessionBundleService {
    * archived section unloadable — a verdict that reads like a forgery over a node
    * that did nothing wrong.
    */
-  async recordTrustChain(chain: PublishedTrustChain = EMPTY_TRUST_CHAIN): Promise<void> {
-    if (chain.records.length === 0) return;
+  async recordTrustChain(chain?: PublishedTrustChain): Promise<void> {
+    if (chain === undefined || chain.records.length === 0) return;
     await this.#attempt('the applied trust chain', async () => {
       const provenance = trustProvenanceSchema.parse({
         version: '1',
@@ -603,14 +603,6 @@ export interface BundleSnapshot {
 
 /** How long one capture of the bundle is served before another is taken. */
 const EXPORT_THROTTLE_MS = 2_000;
-
-/** A deployment that applies nothing: no chain, nothing to write. */
-const EMPTY_TRUST_CHAIN: PublishedTrustChain = {
-  records: [],
-  sections: [],
-  officer: { kid: '', jwk: {} },
-  superseded: [],
-};
 
 /** The `jti` of a passport, read from its payload without verifying it: this only names a file. */
 function jtiOf(token: string): string | undefined {

@@ -732,24 +732,40 @@ found by building it.
    chains, and nothing lined them up. The node now publishes the whole history (§3.4 as amended),
    and three things follow for `verify`. First, the bundle's officer-signed section is matched
    against the generation 0 of **any** chain the node has published, not against the chain in force
-   alone — a bundle whose section anchors none of them is still a FAIL, which is the check that
-   keeps a published history from being a node agreeing with itself, and a broken link inside any
-   chain is still a FAIL. Second, a generation is resolved **by its `trustHash`** and not by its
+   alone — a bundle whose section anchors none of them is still a FAIL, and a broken link inside any
+   chain is still a FAIL. What keeps a published history from being a node agreeing with itself is
+   the repository, and it has to be asked about **every** chain: each one is anchored at an officer
+   key the node publishes beside it, and a chain checked against the very key it came with proves
+   nothing, while its sections reach `approvedEver`, the peers and roots a step reads, and the
+   generations a digest decision is resolved over. So step 2 holds each epoch's officer to the
+   officer the anchor publishes for that organization, exactly as it holds the bundle's own section
+   (corrected from the implementation, CTO review of #158). On a deployment that re-signs with the
+   same officer — every rollout — all the epochs share one key and this says nothing new. Second, a generation is resolved **by its `trustHash`** and not by its
    number: each chain restarts at 0, so `trust/<org>.applied-trust-g1.json` of two lifetimes is one
    name over two documents and the append-only store keeps the first — which is why the sections
    travel inside the chain document, the one file that can be complete for such a store. Those
    files stay and are still held to what item 10 holds them to, because a file of an append-only
    bundle that contradicts the chain it names is tampering whichever lifetime it belongs to; a
    recording made before this version reads exactly as it did. Third, the per-peer digest check of
-   step 2 is taken against the section in force at the instant the evidence was issued, resolved
-   over the chains' own signed `at`, and `approvedEver` and the peers and roots a step may read
-   widen to every generation of every chain — a peer admitted, or a root pinned, under the earlier
+   step 2 is taken against the generations in force while the evidence could have been presented,
+   and `approvedEver` and the peers and roots a step may read widen to every generation of every
+   chain — a peer admitted, or a root pinned, under the earlier
    pack is not a peer the later one failed to list. SUP-1452's `incomplete` semantics are
    unchanged: a generation the session ran under whose section is reachable nowhere is a gap
-   reported as such, never a forgery verdict and never a pass. The residual is stated rather than
-   hidden: resolving "which generation was in force then" trusts the node's own signed `at`, which
-   is the trust the chain already places in it, and what catches a back-dated record is the ledger
-   its peers observed over time.
+   reported as such, never a forgery verdict and never a pass. A **span** and not an instant,
+   because the two ends of that comparison are two clocks: the evidence's `issuedAt` is the checked
+   node's, written when its producer minted the bundle, and a generation's `at` is the admitting
+   organization's, written when its officer applied. Neither converts to the other, and `issuedAt`
+   alone is up to the producer's re-signing interval older than the moment the peer saw it — around
+   a re-signed pack that is enough to pick the chain the node had already left. The span is
+   `issuedAt` to `issuedAt + 5 min`, the age at which a deployment's own verifier refuses an
+   evidence bundle (`pin-root.ts`, `maxBundleAge`): nothing was ever admitted on evidence staler
+   than that, so nothing outside the span can have been the list in force for the exchange. It is
+   bounded, which is what makes it narrower than "approved at some point in this deployment's
+   history" — an approval the organization had already withdrawn when the evidence was minted, and
+   one it only made later, are both outside it. The residual is stated rather than hidden: the
+   resolution trusts the node's own signed `at`, which is the trust the chain already places in it,
+   and what catches a back-dated record is the ledger its peers observed over time.
 
 Two further corrections, both outside §4, were forced by writing the suite:
 
