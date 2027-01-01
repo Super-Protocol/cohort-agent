@@ -4,7 +4,13 @@ import { join } from 'node:path';
 
 import type { PolicySet } from '@cohort-agent/boundary';
 import { hexDigest, type IdentityDocument, type VerifiedEndpoint } from '@cohort-agent/peer-attestation';
-import { createReceiptRecorder, decodeReceipt, type ReceiptRecorder, SPAN } from '@cohort-agent/receipts';
+import {
+  createReceiptRecorder,
+  decodeReceipt,
+  type ReceiptRecorder,
+  type ReceiptStore,
+  SPAN,
+} from '@cohort-agent/receipts';
 import type { ArchivedGuardrails, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -27,6 +33,18 @@ export interface SessionReceipts {
   readonly sessionId: string;
   /** The tapped transport: the span is signed into this session's store. */
   readonly receipts: NodeReceipts;
+  /**
+   * That same store, for the one thing a span cannot carry: the payload of an
+   * admitted boundary message (SUP-1437).
+   *
+   * An `egress.message` receipt names a `message.hash` and `verify` step 7
+   * re-hashes `messages/<hash>.json` of **this** session's bundle against it, so
+   * the bytes have to be written beside the span that cites them. Exposed here
+   * rather than reached through {@link SessionReceipts.bundle} because it is the
+   * store and not a bundle document: it is written once, it throws where the
+   * bundle logs, and it belongs to the same recorder `receipts` signs through.
+   */
+  readonly store: ReceiptStore;
   readonly bundle: SessionBundleService;
   readonly projection: SessionProjection;
   readonly startedAt: Date;
@@ -48,6 +66,7 @@ export interface SessionReceipts {
 interface SessionRecord {
   sessionId: string;
   receipts: NodeReceipts;
+  store: ReceiptStore;
   bundle: SessionBundleService;
   projection: SessionProjection;
   startedAt: Date;
@@ -135,6 +154,7 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
     const session: SessionRecord = {
       sessionId: config.sessionId,
       receipts: bootstrapReceipts,
+      store: bootstrap.store,
       bundle: bootstrapBundle,
       projection: bootstrapProjection,
       startedAt: new Date(),
@@ -218,10 +238,9 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
    */
   async #rehydrate(sessionId: string): Promise<void> {
     const session = this.#sessions.get(sessionId);
-    const store = this.#recorders.get(sessionId)?.store;
-    if (session === undefined || store === undefined) return;
+    if (session === undefined) return;
 
-    const entries = await store.readReceipts();
+    const entries = await session.store.readReceipts();
     if (entries.length === 0) return;
     const observed = new Set(session.projection.receipts.map((receipt) => receipt.spanId));
 
@@ -448,6 +467,7 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
     const session: SessionRecord = {
       sessionId,
       receipts: new TappedReceipts(new TracerReceipts(recorder), projection),
+      store: recorder.store,
       bundle,
       projection,
       startedAt: new Date(),
