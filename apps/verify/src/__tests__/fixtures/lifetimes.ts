@@ -88,12 +88,19 @@ export interface LifetimeOptions {
   publishHistory?: boolean;
   /** Archive the first lifetime's document as an observation, as a peer of this build does. */
   archiveFirstLifetime?: boolean;
+  /**
+   * Write the first lifetime's `HandshakeProve`. Turned off for the shape the recording stand's
+   * `s-cohort` actually has: a passport bound to that lifetime's identity key, minted for a leg the
+   * callee turned away before the prove round, so no proof of that key exists anywhere (SUP-1450).
+   */
+  handshakeProof?: boolean;
 }
 
 /** The bundle on disk, with a manifest that is honest about it. */
 export async function writeTwoLifetimes(options: LifetimeOptions = {}): Promise<TwoLifetimes> {
   const publishHistory = options.publishHistory ?? true;
   const archiveFirstLifetime = options.archiveFirstLifetime ?? true;
+  const handshakeProof = options.handshakeProof ?? true;
 
   const [firstKeys, secondKeys, labKeys] = await Promise.all([
     generateNodeKeys(),
@@ -236,7 +243,14 @@ export async function writeTwoLifetimes(options: LifetimeOptions = {}): Promise<
     'identity/clinic.json': `${jcs(secondDocument as never)}\n`,
     'identity/lab-a.json': `${jcs(labDocument as never)}\n`,
     ...(archiveFirstLifetime ? { [archiveKey]: `${jcs(firstDocument as never)}\n` } : {}),
-    [`handshake/clinic-${createHash('sha256').update(proof, 'utf8').digest('hex').slice(0, 12)}.prove.jws`]: `${proof}\n`,
+    ...(handshakeProof
+      ? {
+          [`handshake/clinic-${createHash('sha256')
+            .update(proof, 'utf8')
+            .digest('hex')
+            .slice(0, 12)}.prove.jws`]: `${proof}\n`,
+        }
+      : {}),
     [`tokens/${passport.claims.jti}.jwt`]: `${passport.token}\n`,
   };
 

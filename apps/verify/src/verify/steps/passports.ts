@@ -49,6 +49,13 @@ interface ArchivedToken {
  * instant the bundle records its life ending, the refusal or the supersession, for the same
  * reason: an instant the bundle names beats one derived from the extent of unrelated spans
  * (SUP-1448). `clockOf` is the whole rule.
+ *
+ * The holder binding is asked of a chain the bundle records being **presented**, for the same
+ * reason. A `HandshakeProve` is signed only once the callee has answered the hello with a challenge,
+ * and `HandshakeHello` carries the exchange *hash* while the request body travels with the proof
+ * (architecture 2.5) — so a chain minted for a handshake that was turned away before the prove round
+ * exists with no proof anywhere, in any bundle, for ever. Holding such a chain to one is a missing
+ * part no node could supply; `proofFor` is where that line is drawn (SUP-1450).
  */
 export async function checkPassports(params: PassportCheckParams): Promise<void> {
   const { step } = params;
@@ -72,12 +79,14 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
   const depths: number[] = [];
   let ended = 0;
   let unnamed = 0;
+  let unpresented = 0;
   for (const chain of chains) {
     const clock = clockOf(chain, params.receipts, params.window);
     if (clock.from === 'refused' || clock.from === 'superseded') ended += 1;
     if (clock.from === 'window') unnamed += 1;
-    const depth = await checkChain({ ...params, chain, proofs, clock });
-    if (depth !== undefined) depths.push(depth);
+    const outcome = await checkChain({ ...params, chain, proofs, clock });
+    if (outcome.unpresented) unpresented += 1;
+    if (outcome.depth !== undefined) depths.push(outcome.depth);
   }
 
   // The chains no node accepted, counted once rather than named one by one: a session retries,
@@ -97,6 +106,18 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
       `${unnamed} of ${chains.length} passport chain(s) carry no passport.verify receipt accepting them and nothing in the bundle ends their life either, so each is held to the end of the session window ${new Date(params.window.endedAt).toISOString()}`,
       undefined,
       fit(`${unnamed} passport chain(s) with no acceptance on record, held to the end of the session window`),
+    );
+  }
+
+  // And the one line the chains with no record of being presented fold to. Their own lines name the
+  // key and the exchange in `--verbose`; what a frame needs is that there are such chains and why no
+  // bundle will ever carry a proof for them (SUP-1450).
+  if (unpresented > 0) {
+    step.notProven(
+      `${unpresented} of ${chains.length} passport chain(s) carry no HandshakeProve signed by the key their leaf is bound to, and no record of them being presented either — the exchange request travels with the proof, so a chain turned away before the prove round was never presented and no proof for it was ever signed`,
+      { unpresented, chains: chains.length },
+      fit(`${unpresented} passport chain(s) with no record of being presented, so no HandshakeProve was ever signed`),
+      UNPRESENTED,
     );
   }
 
@@ -508,7 +529,97 @@ function endOfLifeAt(chain: readonly ArchivedToken[], receipts: readonly Receipt
   return earliest;
 }
 
-/** The leaf's delegation depth when the chain verified and narrowed, and nothing otherwise. */
+/** The fold the per-chain "no record of it being presented" lines name, and their counted line. */
+const UNPRESENTED = 'chains-never-presented';
+
+/**
+ * The stored `HandshakeProve` the leaf's holder key signed for the leaf's exchange, and the
+ * finding where there is none.
+ *
+ * The holder is the key the leaf is bound to, and for a chain a node **served** it must be the key
+ * that signed the stored proof **for this exchange**: a passport is only worth anything in the
+ * hands of the workload it names, for the request it names. One workload proves itself once per
+ * round of every handshake it opens, so the key alone does not identify a proof — a chain matched
+ * on the key would be matched against whichever leg happened to be filed first.
+ *
+ * A chain the bundle records **no presentation of** is a different question, and demanding a proof
+ * of it was a finding no bundle could ever settle (SUP-1450). The order of one leg is fixed by
+ * architecture 2.5: the requester mints the passport for the round *before* the hello
+ * (`outbound-handshake.service.ts` archives the chain, then posts the hello), `HandshakeHello`
+ * carries only the exchange hash, and the request body travels with `HandshakeProve` — which is
+ * signed and archived only after the callee has answered that hello with a challenge. So a
+ * handshake turned away before the prove round leaves the minted chain archived, as a refusal a
+ * reader can replay must be, and no proof of it anywhere: not lost, never signed. On the recording
+ * stand's `s-cohort` that is Pharma's three passports for one exchange, each a leg the Clinic
+ * refused at the hello because it could not attest Pharma back, and each reported as a missing part
+ * of a bundle that was complete.
+ *
+ * So the proof is required wherever the bundle records the chain reaching the prove round, and
+ * `Clock.from` is the record:
+ *
+ * - **accepted** and **refused** both say it was presented. The acceptance is self-evident; a
+ *   refusal is the callee's `passport.verify` with `narrowing.ok: false`, written by
+ *   `PassportService` *after* `inbound-handshake.service.ts` archived the caller's proof, so for a
+ *   refused chain the proof provably existed in two parts of the bundle and its absence is a lost
+ *   artefact of the SUP-1438 kind. Both stay a missing part. A refusal names no `token.jti`, so it
+ *   is matched on the exchange — and it lands on *this* chain only when no later issuance for that
+ *   exchange came between, because `endOfLifeAt` takes the earliest of the two and a chain
+ *   presented in another chain's place is a supersession. So a refused clock does say this chain
+ *   was the one presented.
+ * - **superseded** and **window** say nothing of the kind: a retry replaced the chain before it was
+ *   presented, or the bundle records nothing about it at all. There the absence is a clause this
+ *   bundle cannot reach, reported as one and folded into the count in `checkPassports`.
+ *
+ * Nothing is taken on trust by that: the chain is still verified, still held to narrowing, and still
+ * judged at the instant the bundle names — and a chain nothing records being presented is one no
+ * node acted on, so there is no grant for an unproven holder to have obtained. The residual is that
+ * dropping the acceptance or refusal span turns a missing part into a reported clause; it is not a
+ * new capability, because that span, the refusal and the proof file are written by the same node
+ * into the same manifest-hashed part, so whoever can drop one can drop the other (SUP-1450 review).
+ */
+function proofFor(
+  args: {
+    step: StepRecorder;
+    proofs: ReadonlyMap<string, { kid: string; callerHost: string; exchangeHash: string }>;
+    clock: Clock;
+  },
+  leaf: ArchivedToken,
+  where: string,
+  shown: string,
+): { proof?: { kid: string; callerHost: string; exchangeHash: string }; unpresented: boolean } {
+  const proof = [...args.proofs.values()].find(
+    (candidate) => candidate.kid === leaf.claims.cnf.jkt && candidate.exchangeHash === leaf.claims.exchange.hash,
+  );
+  if (proof !== undefined) return { proof, unpresented: false };
+
+  const sameKey = [...args.proofs.values()].some((candidate) => candidate.kid === leaf.claims.cnf.jkt);
+  const line = sameKey
+    ? `${where}: the key the leaf is bound to signed a proof in this bundle, but none for exchange ${leaf.claims.exchange.hash}`
+    : `${where}: no stored HandshakeProve is signed by ${leaf.claims.cnf.jkt}, the key the leaf is bound to`;
+  const brief = sameKey
+    ? fit(`${shown}: no stored HandshakeProve for exchange ${handle(leaf.claims.exchange.hash)}`)
+    : fit(`${shown}: no stored HandshakeProve signed by the key the leaf is bound to`);
+
+  if (args.clock.from === 'accepted' || args.clock.from === 'refused') {
+    args.step.missing(line, undefined, brief);
+    return { unpresented: false };
+  }
+  args.step.notProven(
+    `${line}, and nothing in this bundle records the chain being presented, so none was ever signed`,
+    undefined,
+    false,
+    UNPRESENTED,
+  );
+  return { unpresented: true };
+}
+
+interface ChainOutcome {
+  /** The leaf's delegation depth where the chain verified and narrowed, and nothing otherwise. */
+  readonly depth?: number;
+  /** Whether the bundle records no presentation of this chain, so it carries no proof (SUP-1450). */
+  readonly unpresented: boolean;
+}
+
 async function checkChain(
   args: PassportCheckParams & {
     chain: readonly ArchivedToken[];
@@ -516,7 +627,7 @@ async function checkChain(
     /** The instant this chain is judged at, and where in the bundle it was read from. */
     clock: Clock;
   },
-): Promise<number | undefined> {
+): Promise<ChainOutcome> {
   const { step, chain } = args;
   const leaf = chain[chain.length - 1] as ArchivedToken;
   const where = `task ${leaf.claims.task.id} (${chain.map((link) => link.jti).join(' -> ')})`;
@@ -539,29 +650,10 @@ async function checkChain(
         ? fit(`${shown}: the links name each other in a cycle, so there is no chain to walk back`)
         : fit(`${shown}: the chain's root is not in the bundle, so narrowing cannot be checked back`),
     );
-    return undefined;
+    return { unpresented: false };
   }
 
-  // The holder is the key the leaf is bound to, and it must be the key that signed the stored
-  // HandshakeProve **for this exchange**: a passport is only worth anything in the hands of the
-  // workload it names, for the request it names. One workload proves itself once per round of
-  // every handshake it opens, so the key alone does not identify a proof — a chain matched on the
-  // key would be matched against whichever leg happened to be filed first.
-  const proof = [...args.proofs.values()].find(
-    (candidate) => candidate.kid === leaf.claims.cnf.jkt && candidate.exchangeHash === leaf.claims.exchange.hash,
-  );
-  if (proof === undefined) {
-    const sameKey = [...args.proofs.values()].some((candidate) => candidate.kid === leaf.claims.cnf.jkt);
-    step.missing(
-      sameKey
-        ? `${where}: the key the leaf is bound to signed a proof in this bundle, but none for exchange ${leaf.claims.exchange.hash}`
-        : `${where}: no stored HandshakeProve is signed by ${leaf.claims.cnf.jkt}, the key the leaf is bound to`,
-      undefined,
-      sameKey
-        ? fit(`${shown}: no stored HandshakeProve for exchange ${handle(leaf.claims.exchange.hash)}`)
-        : fit(`${shown}: no stored HandshakeProve signed by the key the leaf is bound to`),
-    );
-  }
+  const holder = proofFor(args, leaf, where, shown);
 
   // The receipts of this chain, read once: a link no receipt names at all is reported below.
   const named = receiptsNaming(chain, args.receipts);
@@ -575,7 +667,7 @@ async function checkChain(
     chain: chain.map((link) => link.token),
     audience: leaf.claims.aud,
     exchangeHash: leaf.claims.exchange.hash,
-    holderKid: proof?.kid ?? leaf.claims.cnf.jkt,
+    holderKid: holder.proof?.kid ?? leaf.claims.cnf.jkt,
     resolveIssuer: async (svid, kid) => {
       // The SVID carries the per-process instance (ADR-005 item 1), so a passport issued in an
       // earlier lifetime of a deployment names an instance its current document no longer
@@ -612,7 +704,7 @@ async function checkChain(
       undefined,
       fit(`${shown}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`),
     );
-    return undefined;
+    return { unpresented: holder.unpresented };
   }
 
   // `verifyPassportChain` already refuses a widened link; saying which bound moved is what makes
@@ -627,7 +719,7 @@ async function checkChain(
         undefined,
         fit(`${shown}: link ${index} widens the scope it was delegated`),
       );
-      return undefined;
+      return { unpresented: holder.unpresented };
     }
     moves.push(`k≥${child.kMin} width≥${child.roundingWidthMin}`);
   }
@@ -657,7 +749,7 @@ async function checkChain(
     }
   }
 
-  return leaf.claims.task.depth;
+  return { depth: leaf.claims.task.depth, unpresented: holder.unpresented };
 }
 
 /** The instant a chain was judged at, and where it came from. */

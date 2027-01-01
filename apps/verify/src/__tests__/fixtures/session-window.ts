@@ -106,6 +106,12 @@ export interface LateStopOptions {
    * recording stand are this shape (SUP-1448).
    */
   supersededAfterSeconds?: number;
+  /**
+   * Write the root's `HandshakeProve`. Turned off for the one shape the holder binding cannot be
+   * asked of: a leg the callee turned away before the prove round, where the requester minted and
+   * archived the passport and no proof was ever signed by anybody (SUP-1450).
+   */
+  handshakeProof?: boolean;
 }
 
 export interface LateStopSession {
@@ -130,6 +136,7 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
   const reissuedRootAfter = options.reissuedRootAfterSeconds ?? 0;
   const refusedAfter = options.refusedAfterSeconds ?? 0;
   const supersededAfter = options.supersededAfterSeconds ?? 0;
+  const handshakeProof = options.handshakeProof ?? true;
 
   const [clinicKeys, labKeys] = await Promise.all([generateNodeKeys(), generateNodeKeys()]);
 
@@ -376,7 +383,14 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
     'identity/clinic.json': `${jcs(clinicDocument as never)}\n`,
     'identity/lab-a.json': `${jcs(labDocument as never)}\n`,
     [archiveKey]: `${jcs(clinicDocument as never)}\n`,
-    [`handshake/clinic-${createHash('sha256').update(proof, 'utf8').digest('hex').slice(0, 12)}.prove.jws`]: `${proof}\n`,
+    ...(handshakeProof
+      ? {
+          [`handshake/clinic-${createHash('sha256')
+            .update(proof, 'utf8')
+            .digest('hex')
+            .slice(0, 12)}.prove.jws`]: `${proof}\n`,
+        }
+      : {}),
     [`tokens/${passport.claims.jti}.jwt`]: `${passport.token}\n`,
     ...(superseding === undefined ? {} : { [`tokens/${superseding.claims.jti}.jwt`]: `${superseding.token}\n` }),
     ...(delegated === undefined

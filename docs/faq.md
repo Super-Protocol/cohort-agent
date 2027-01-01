@@ -277,7 +277,14 @@ records a node accepting it, not at the end of the window — a link lives fifte
 minutes, and a session stays open as long as its operator leaves it open. A chain
 nobody accepted, because a peer refused it or a retry replaced it, is judged
 where the spans record its life ending instead; only a chain the bundle says
-nothing about at all is held to the end of the window.
+nothing about at all is held to the end of the window. A chain the bundle has no
+record of being presented — superseded by a retry, or unmentioned — is not asked
+for the `HandshakeProve` its holder key signed either: the request body travels
+with that proof, so a leg turned away before the prove round was never presented
+and no proof of it was ever signed. The chain is still verified and still held to
+narrowing, and `verify` counts the ones it could not ask on one line. A chain a
+peer accepted or refused was presented, so its proof is still required of the
+bundle.
 
 ## Why was one laboratory `BLOCKED` and another `DECLINED`?
 
