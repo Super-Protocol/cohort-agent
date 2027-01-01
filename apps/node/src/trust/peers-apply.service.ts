@@ -1,4 +1,4 @@
-import { sha256OfText } from '@cohort-agent/boundary';
+import { organizationOf, sha256OfText } from '@cohort-agent/boundary';
 import { type PackTrust, PeerVerifier } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
@@ -13,6 +13,7 @@ import { peerInspectionSchema, peersAppliedSchema } from '@cohort-agent/schemas'
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import type { ConsoleActor } from '../auth/console-actor.js';
+import { BoundaryService } from '../boundary/boundary.service.js';
 import { ApplyUnavailable, UncheckableChange } from '../boundary/boundary-apply.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
@@ -57,6 +58,14 @@ export class StaleTrust extends Error {
  * pins no root for is refused here with the field that is wrong, and the answer
  * is to import a root first (§4.4's `POST /internal/console/roots/import`).
  *
+ * It cannot name an organization either (SUP-1428). Every `Cohort::Agent` the node
+ * derives for an approved version is a child of the `Cohort::Organization` entry of
+ * its trust domain, so adding a peer the signed entity store describes nowhere
+ * would add a peer that can never be a principal — and would leave the next start
+ * refusing to come up on an approved host its store does not describe. Which
+ * organization a host is part of is a fact about the cohort that only the officer
+ * can state, in a re-signed entity store, out of band.
+ *
  * ## No new outcome
  *
  * A revoke produces no new handshake outcome and no new stage. The peer's entry
@@ -75,6 +84,7 @@ export class PeersApplyService {
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(AppliedTrustService) private readonly applied: AppliedTrustService,
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
+    @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
     @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
@@ -251,6 +261,16 @@ export class PeersApplyService {
        and a failure would leave a generation on the claim that the next start
        loads, which is the boundary apply's rule and the right thing to lose. */
     await this.config.trust.replace(next);
+    /* And the engine's derived agents with it, in the same breath and for the same
+       reason (SUP-1428). One `Cohort::Agent` per approved `(hostname, digest)` is
+       synthesized from this section, so an approval that reached the verifier and
+       not the engine is a peer that passes the digest check and is then refused at
+       the pre-check as a principal nobody described — which is SUP-1417, reached
+       from the console instead of from a re-pin. A revoke is the same fact
+       backwards: the agent goes, and the next handshake is BLOCKED at the digest
+       step on both sides. Nothing about the boundary moved, so no `policy.loaded`
+       is written and the meaning hash a peer sees is where it was. */
+    await this.boundary.reviseApprovals();
 
     // Only now: the generation is on the claim and in force, so this receipt is a
     // receipt of a section that **is** in force. The record is then re-sealed
@@ -387,6 +407,22 @@ export class PeersApplyService {
         throw new UncheckableChange(
           'add.cloud',
           `this organization pins no attestation root for ${add.cloud}, so nothing served by ${add.hostname} could be verified; import a root for that cloud first`,
+        );
+      }
+      /* A peer whose organization the officer never signed (SUP-1428). Every agent
+         derived for an approved version is a child of the `Cohort::Organization`
+         entry of its trust domain, so a host with no entry gets no principal:
+         nothing served by it could ever be admitted, and the next restart would
+         refuse to start on an approved host the store does not describe. Refused
+         here for the reason everything else in this method is — the **signed**
+         documents make it uncheckable — and the answer is the same shape as for a
+         missing root: a re-signed entity store naming the organization, which is
+         this organization's own statement about who a peer is and never a value an
+         operator types (SUP-1352). */
+      if (organizationOf(this.state.inForce.entities, add.hostname) === undefined) {
+        throw new UncheckableChange(
+          'add.hostname',
+          `the signed entity store of ${this.config.organization} names no organization for ${add.hostname}, so nothing it runs could be a Cedar principal; the officer has to name that trust domain, with the role they give it, in a re-signed entity store first`,
         );
       }
       peers.push(add);

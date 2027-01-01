@@ -77,6 +77,8 @@ export type TrustDelta = Pick<PeersApply, 'add' | 'approve' | 'revoke'> & { pinn
 @Injectable()
 export class AppliedTrustService implements OnModuleInit {
   readonly #log = new Logger(AppliedTrustService.name);
+  /** The one start, shared by every caller of {@link AppliedTrustService.ensure}. */
+  #opened: Promise<void> | null = null;
   #inForce: TrustGenerationInForce | null = null;
   #records: SignedTrustRecord[] = [];
   /**
@@ -115,7 +117,28 @@ export class AppliedTrustService implements OnModuleInit {
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
+  /**
+   * Open the chain, once, whoever asks first.
+   *
+   * `BoundaryService` asks before it builds its engine, because since SUP-1428 the
+   * `Cohort::Agent` entities it evaluates against are derived from the section in
+   * force: an engine built while this still held the pack's section would be
+   * missing every version an officer has approved since, and every such peer would
+   * be refused at the pre-check as an unknown principal. Idempotent for the same
+   * reason `SigningKeyService.ensure` is — three services need each other's
+   * start-up to have happened and the container does not order `@Global()`
+   * providers by their dependency graph.
+   */
+  async ensure(): Promise<void> {
+    this.#opened ??= this.#open();
+    await this.#opened;
+  }
+
   async onModuleInit(): Promise<void> {
+    await this.ensure();
+  }
+
+  async #open(): Promise<void> {
     // Both are idempotent and both are needed before a generation can be read or
     // written: the same reason `OrganizationStateService` calls them explicitly
     // rather than trusting Nest to order two `@Global()` providers.

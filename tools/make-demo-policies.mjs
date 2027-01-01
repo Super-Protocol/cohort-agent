@@ -130,7 +130,6 @@ const ORGS = [
 
 const trustDomain = (org) => `${org}.conf-apps.superprotocol.dev`;
 const hostname = (org) => `${org}.conf-apps.superprotocol.dev`;
-const spiffeId = (org, digest) => `spiffe://${trustDomain(org)}/cohort-agent/node/${digest.slice(0, 12)}`;
 const byId = (id) => ORGS.find((org) => org.id === id);
 
 function boundaryCedar(org) {
@@ -200,13 +199,26 @@ forbid (principal, action, resource) when { context.minSampleSize < context.pass
 }
 
 /**
- * The entity store of one organization.
+ * The entity store of one organization: what only its officer can say.
  *
- * Peer agents are derived from the digests this organization's pack **approves**,
- * never from what a peer runs: a principal whose deployment digest nobody
- * approved is not an entity here, so it is `principal-missing` to the engine as
- * well as BLOCKED to attestation. The two refusals agree because they read the
- * same list.
+ * **No agent entities** (SUP-1428). A `Cohort::Agent` id embeds the first twelve
+ * hex of a deployment digest, and a digest is read back from a deployment long
+ * after an officer signs their rules — so the agents are derived from the approved
+ * digests at load time and this file carries only the facts that do not move when
+ * a listing is re-pinned: one organization per trust domain, the datasets, and the
+ * attribute classes.
+ *
+ * An organization is written for every trust domain this pack approves, including
+ * this one, because every derived agent is a child of the organization of its
+ * trust domain — so an approved host with no organization entry gets no agent and
+ * is a refusal at `make-pack` time and at start-up.
+ *
+ * The **role** is not here. It is the officer's word about a peer and travels
+ * under their signature in the trust section — `trust.boundary.role` for this
+ * organization and `trust.peers[].role` for each of its peers — where the node's
+ * own role has always been. Writing it here would have needed a `role` attribute
+ * on `Cohort::Organization`, and the canonical schema is inside the meaning hash:
+ * moving it would re-sign every pack and un-verify every published recording.
  */
 function entities(org) {
   const list = [];
@@ -221,16 +233,7 @@ function entities(org) {
       parents: [],
     });
   };
-  const agent = (id, role, digest) => {
-    organization(id);
-    list.push({
-      uid: { type: 'Cohort::Agent', id: spiffeId(id, digest) },
-      attrs: { role, deploymentDigest: digest },
-      parents: [{ type: 'Cohort::Organization', id }],
-    });
-  };
   const dataset = (id, owner, attributeClasses) => {
-    organization(owner);
     list.push({
       uid: { type: 'Cohort::Dataset', id },
       attrs: { attributeClasses, synthetic: true },
@@ -238,8 +241,18 @@ function entities(org) {
     });
   };
 
-  // This organization, under the digest it actually attests to.
-  agent(org.id, org.role, org.digest);
+  // This organization, and then every trust domain its pack approves a version
+  // for — which is every other organization of the demonstration.
+  organization(org.id);
+  for (const approved of approvedDigests()) {
+    const peer = ORGS.find((candidate) => hostname(candidate.id) === approved.hostname);
+    if (peer === undefined) continue;
+    organization(peer.id);
+  }
+  // The Clinic owns the dataset the session is about, so every participant
+  // declares the Clinic whether or not it approves a version for it.
+  organization(DATASET.owner);
+
   if (org.dataset !== null && org.dataset !== DATASET.id) {
     dataset(org.dataset, org.id, [`${org.id}.assay.result`]);
   }
@@ -248,13 +261,6 @@ function entities(org) {
   // participant declares it identically: the two engines must differ on the
   // boundary, never on the facts.
   dataset(DATASET.id, DATASET.owner, DATASET.attributeClasses);
-
-  // Approved peers, exactly as the pack approves them.
-  for (const approved of approvedDigests()) {
-    const peer = ORGS.find((candidate) => hostname(candidate.id) === approved.hostname);
-    if (peer === undefined || peer.id === org.id) continue;
-    agent(peer.id, peer.role, approved.digest);
-  }
 
   for (const [id, sensitivity] of Object.entries(ATTRIBUTE_CLASSES)) {
     list.push({ uid: { type: 'Cohort::AttributeClass', id }, attrs: { sensitivity }, parents: [] });
@@ -293,6 +299,11 @@ function trustSection(org) {
       hostname: hostname(peer.id),
       organization: peer.id,
       displayName: peer.displayName,
+      // The officer's own word about what this peer is, beside `boundary.role`,
+      // which is the same word about this deployment. It is the `role` attribute
+      // of every `Cohort::Agent` the node derives for an approved version of that
+      // host (SUP-1428).
+      role: peer.role,
       cloud: peer.cloud,
       cloudBuild: CLOUD_BUILD,
     })),

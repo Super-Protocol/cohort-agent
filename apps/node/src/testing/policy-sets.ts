@@ -8,6 +8,7 @@ import {
   type JsonValue,
   jcs,
   meaningHash,
+  ORGANIZATION_TYPE,
   readPolicies,
 } from '@cohort-agent/boundary';
 import { type PolicySetManifest, policySetManifestSchema } from '@cohort-agent/schemas';
@@ -43,8 +44,57 @@ export async function policySetWithout(args: { organization: string; policyId: s
     throw new Error(`${args.policyId} survived its removal from ${args.organization}`);
   }
 
+  await reSign(args.organization, directory);
+  return directory;
+}
+
+/**
+ * A committed policy set whose signed entity store also names organizations the
+ * committed one does not, re-signed with the same demonstration officer key
+ * (SUP-1428).
+ *
+ * What it is for: an officer adding a peer on the console. Every derived agent is
+ * a child of the `Cohort::Organization` entry of its trust domain, so
+ * `PeersApplyService` refuses to add a host the signed store names no organization
+ * for — which is every host outside the five of the storyboard. A suite that wants
+ * to exercise the add needs a set whose officer has named the organization, and
+ * this is that set.
+ *
+ * The signature is real, exactly as in {@link policySetWithout}: the manifest is
+ * rebuilt the way `policy-set sign` builds it and signed with the organization's
+ * committed key, so the node under test loads it through the same
+ * `verifyPolicySet` path as a committed one. The meaning hash does not move —
+ * entities are not part of it — which is itself the property SUP-1428 rests on.
+ */
+export async function policySetNaming(args: {
+  organization: string;
+  organizations: readonly { id: string; trustDomain: string }[];
+}): Promise<string> {
+  const directory = mkdtempSync(join(tmpdir(), `cohort-policies-${args.organization}-`));
+  cpSync(join(repoRoot, 'policies', args.organization), directory, { recursive: true });
+
+  const path = join(directory, 'entities.json');
+  const entities = JSON.parse(readFileSync(path, 'utf8')) as { uid: { type: string; id: string } }[];
+  for (const organization of args.organizations) {
+    if (entities.some((entity) => entity.uid.type === ORGANIZATION_TYPE && entity.uid.id === organization.id)) {
+      throw new Error(`${args.organization} already names the organization ${organization.id}`);
+    }
+    entities.push({
+      uid: { type: ORGANIZATION_TYPE, id: organization.id },
+      attrs: { trustDomain: organization.trustDomain },
+      parents: [],
+    } as never);
+  }
+  writeFileSync(path, `${JSON.stringify(entities, null, 2)}\n`, 'utf8');
+
+  await reSign(args.organization, directory);
+  return directory;
+}
+
+/** The manifest rebuilt over what is on disk now, signed with the committed demonstration key. */
+async function reSign(organization: string, directory: string): Promise<void> {
   const officer = JSON.parse(
-    readFileSync(join(repoRoot, 'policies', args.organization, 'officer-key.demo.json'), 'utf8'),
+    readFileSync(join(repoRoot, 'policies', organization, 'officer-key.demo.json'), 'utf8'),
   ) as Record<string, unknown>;
   const { _warning, _officer, ...jwk } = officer;
 
@@ -70,7 +120,6 @@ export async function policySetWithout(args: { organization: string; policyId: s
       .sign(await importJWK(jwk as JWK, 'ES256'))}\n`,
     'utf8',
   );
-  return directory;
 }
 
 /**

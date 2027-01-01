@@ -46,6 +46,23 @@ export interface PackPeer {
   organization: string;
   /** What to call this peer on screen; approved with the rest of the pack (SUP-1249). */
   displayName: string;
+  /**
+   * The role this organization's officer gives that peer — `laboratory`,
+   * `sponsor`, `clinic` (SUP-1428).
+   *
+   * Here because it is the officer's own statement about a peer and belongs under
+   * their signature, beside `trust.boundary.role`, which is the same statement
+   * about this deployment. It is the `role` attribute of the `Cohort::Agent` the
+   * node derives for each approved version of that host, and it is what the
+   * Session Room names a laboratory by before it has spoken to one (SUP-1352:
+   * never a peer's word about itself).
+   *
+   * Optional, because a pack signed before this existed carries none and such a
+   * pack still verifies: no policy dereferences `principal.role`, so its absence
+   * costs a label on a screen and never a decision, and `peerRoleOf` answers
+   * `undefined` for it exactly as it does for an entry that never had one.
+   */
+  role?: string;
   cloud: string;
   /** API build of the cloud that collects this peer's evidence; the digest depends on it. */
   cloudBuild: string;
