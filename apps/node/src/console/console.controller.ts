@@ -30,6 +30,9 @@ import {
   peerApprovalChangeRequestSchema,
   peerInspectSchema,
   peersApplySchema,
+  type RootImport,
+  type RootImported,
+  rootImportSchema,
   type SessionList,
   type SessionStart,
   type SessionStartRequest,
@@ -83,6 +86,7 @@ import {
 } from '../settings/settings-apply.service.js';
 import { SettingsViewService } from '../settings/settings-view.service.js';
 import { PeersApplyService, StaleTrust } from '../trust/peers-apply.service.js';
+import { RootsImportService } from '../trust/roots-import.service.js';
 import { ConsoleRejection, ConsoleService, NoPolicyLoaded } from './console.service.js';
 import {
   ConsoleSessionsService,
@@ -127,6 +131,7 @@ export class ConsoleController {
     @Inject(SettingsViewService) private readonly settings: SettingsViewService,
     @Inject(SettingsApplyService) private readonly settingsApply: SettingsApplyService,
     @Inject(PeersApplyService) private readonly peersApply: PeersApplyService,
+    @Inject(RootsImportService) private readonly rootsImport: RootsImportService,
     @Inject(StateArchiveService) private readonly archive: StateArchiveService,
   ) {}
 
@@ -484,6 +489,46 @@ export class ConsoleController {
       throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
     }
     return await withPolicy(() => this.peersApply.apply({ request: change, actor, ...optionalToken(authorization) }));
+  }
+
+  /**
+   * Pin a cloud root an officer verified out of band (ADR-010 §4.4).
+   *
+   * The one step of approving a peer that this console cannot take. Pinning a
+   * root means verifying the TEE quote embedded in its certificate against a live
+   * control plane, and the verifier that does it is BUSL-1.1 code confined to
+   * `apps/verify` — so it stays `cohort-agent policy pin-root`, run on an
+   * operator's machine, and what arrives here is the file it wrote. The node
+   * checks the document's shape, that its recorded fingerprint is the fingerprint
+   * of the certificate in it, and that the pin-time verdict passed on a trusted
+   * network; it cannot re-verify the quote, and the `root.imported` receipt says
+   * `quote.verified_by: cli` rather than implying it did.
+   *
+   * `fresh`, like every officer write, and for the widest reason on this surface
+   * after the import: a root is what every future verification of that cloud
+   * chains to.
+   *
+   * 200 and not 202: by the time this answers the root **is** pinned — the
+   * generation is on the state volume, the receipt is in the published ledger, and
+   * the next inspection of a host on that cloud chains to it.
+   */
+  @Post('roots/import')
+  @RequiresRole('officer', { fresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Header('cache-control', 'no-store')
+  async importRoot(
+    @Body() body: unknown,
+    @Req() request: unknown,
+    @Headers('authorization') authorization?: string,
+  ): Promise<RootImported> {
+    const change = parse(rootImportSchema, body) as RootImport;
+    const actor = actorOf(request);
+    if (actor === undefined) {
+      // Unreachable through the guard, which refuses an unauthenticated request
+      // before the handler and never routes here on a node with no provider.
+      throw new HttpException({ status: 'no-identity-provider' }, HttpStatus.NOT_FOUND);
+    }
+    return await withPolicy(() => this.rootsImport.import({ request: change, actor, ...optionalToken(authorization) }));
   }
 
   /**

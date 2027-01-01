@@ -8,6 +8,7 @@ import { ConsoleMain, PageHead } from './ConsoleShell';
 import {
   Field,
   ReadOnlyDeployment,
+  ReasonField,
   type SectionRefusal,
   SectionRefusalPanel,
   type SectionState,
@@ -559,20 +560,11 @@ function RotateConfirm({
   }
   return (
     <div className="mt-5 grid gap-4">
-      <div>
-        <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor="rotate-reason">
-          {settings.reason}
-        </label>
-        <input
-          id="rotate-reason"
-          type="text"
-          value={reason ?? ''}
-          readOnly={onReason === undefined}
-          onChange={onReason === undefined ? undefined : (event) => onReason(event.target.value)}
-          className="mt-2 block h-9 w-full max-w-[72ch] rounded-[0.5625rem] border border-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        />
-        <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{settings.reasonNote}</p>
-      </div>
+      <ReasonField
+        id="rotate-reason"
+        {...(reason === undefined ? {} : { reason })}
+        {...(onReason === undefined ? {} : { onReason })}
+      />
       <Confirm
         title={copy.rotateTitle}
         note={copy.rotateNote}

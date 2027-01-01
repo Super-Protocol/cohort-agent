@@ -59,6 +59,7 @@ export {
 } from './receipts.js';
 export {
   type ApprovedDigest,
+  fingerprintOfRootPem,
   type IdentityProviderTrust,
   type ModelEndpointTrust,
   type OrganizationPackTrustSection,

@@ -125,6 +125,7 @@ rendering both.
 | `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
 | `POST /internal/console/peers/inspect` | officer | `peerInspectionSchema` | the four checks over a pinned channel; applies nothing |
 | `POST /internal/console/peers/apply` | officer, fresh | `peersAppliedSchema` | signs a trust generation and puts it in force |
+| `POST /internal/console/roots/import` | officer, fresh | `rootImportedSchema` | signs a trust generation carrying a root `policy pin-root` verified |
 | `GET /internal/console/settings` | viewer | `consoleSettingsSchema` | the settings in force, with which role may change each section |
 | `POST /internal/console/settings/apply` | operator on the route, the **section** decides | `settingsAppliedSchema` | signs `settings/<g>.json`, emits `settings.applied` |
 | `GET /internal/console/data-sources` | operator | `consoleDataSourcesSchema` | `list_datasets` over MCP, joined to the signed entity set |
@@ -495,6 +496,29 @@ A revoke leaves the peer's entry in the list with no approved version against it
 records that it was revoked. The next handshake therefore reaches the digest stage and is BLOCKED
 there with the version the peer is running in its span — no new outcome and no new stage. It also
 closes every agreement with that peer and names the gate sessions in the document below.
+
+### `POST /internal/console/roots/import` — a cloud root an officer pinned out of band
+
+The one step of approving a peer that no console can take, and the route exists to say so. Pinning a
+root verifies the TEE quote embedded in the root certificate against a live control plane, and the
+verifier that does it is BUSL-1.1 code confined to `apps/verify` — so it stays `cohort-agent policy
+pin-root`, run on an operator's machine by somebody who is answerable for it, and what crosses here
+is the file that run wrote, verbatim (`pinnedRootSchema`), with the generation the screen was drawn
+against and the officer's reason around it.
+
+The node checks three things, all of them about the **document** rather than about the cloud: its
+shape; that the `fingerprint` recorded in it is the fingerprint of the certificate beside it; and
+that the pin-time verdict says `verified` on a `trusted` network — the same two assertions
+`TrustStore.load` holds a pack's own roots to. Each refusal is a 422 naming the field.
+
+It cannot re-verify the quote, and nothing on this surface pretends otherwise: the `root.imported`
+receipt carries `quote.verified_by: cli`, the record names the root by cloud, subject and fingerprint
+rather than repeating it, and the console's own copy is held to that by `wording.spec.ts`.
+
+An import widens and never narrows: the root is appended to the section's roots, because a cloud has
+more than one root across a control-plane rotation and every verification already done was against
+the roots that are there. A root this organization already pins is a 422 rather than a signed
+generation for nothing.
 
 ### `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
 

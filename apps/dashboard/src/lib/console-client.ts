@@ -1,8 +1,12 @@
 import type {
   ConsoleDataSources,
+  ConsolePeers,
   ConsoleSessionTemplate,
   ConsoleSettings,
   Ledger,
+  PeerInspect,
+  PeersApply,
+  RootImport,
   SessionList,
   SessionParameters,
   SettingsSection,
@@ -120,6 +124,36 @@ export async function applySection(args: {
   return await post('/api/console/settings/apply', args);
 }
 
+/**
+ * `POST /api/console/peers/inspect` — what a host is running, nothing applied.
+ *
+ * A write on this side of the wire and a read on the other, which is the shape
+ * the answer needs rather than a contradiction: the node applies nothing, and a
+ * host that did not answer, an operator refused by the route and a step-up are
+ * three different states this screen draws — which is what {@link Written}
+ * carries and an absent document would have collapsed.
+ */
+export async function inspectPeer(request: PeerInspect): Promise<Written> {
+  return await post('/api/console/peers/inspect', request);
+}
+
+/** `POST /api/console/peers/apply` — add, approve, revoke: one generation, one receipt. */
+export async function applyPeers(change: PeersApply): Promise<Written> {
+  return await post('/api/console/peers/apply', change);
+}
+
+/**
+ * `POST /api/console/roots/import` — the pinned-root document, forwarded whole.
+ *
+ * The console reads four fields of it to show the officer what they chose and
+ * sends every byte of it unchanged: the shape, the fingerprint against the
+ * certificate and the pin-time verdict are the node's to check, and it cannot
+ * re-verify the quote either (ADR-010 §4.4).
+ */
+export async function importRoot(request: RootImport): Promise<Written> {
+  return await post('/api/console/roots/import', request);
+}
+
 /** `POST /api/console/keys/rotate`. */
 export async function rotateSigningKey(reason: string): Promise<Written> {
   return await post('/api/console/keys/rotate', { reason });
@@ -181,6 +215,19 @@ export function refusalOf(answer: Exclude<Written, { kind: 'ok' }>): SectionRefu
 /** `GET /api/console/settings`, or nothing where the read did not answer. */
 export async function readSettings(): Promise<ConsoleSettings | undefined> {
   return await read<ConsoleSettings>('/api/console/settings');
+}
+
+/**
+ * `GET /api/console/peers` — the trust in force, what is open with each peer, and
+ * the chain behind it.
+ *
+ * One read for four things that move together, which is why every re-read on the
+ * peers screen is this one: an apply moves the generation, a 409 says it already
+ * moved, and `open` — what a revoke would close — is counted by the very store the
+ * revoke empties.
+ */
+export async function readPeers(): Promise<ConsolePeers | undefined> {
+  return await read<ConsolePeers>('/api/console/peers');
 }
 
 /** `GET /api/console/ledger` — the signing key in force and the ones it succeeded. */

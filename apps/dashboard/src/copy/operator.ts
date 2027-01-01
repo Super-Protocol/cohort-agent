@@ -531,14 +531,30 @@ export const operator = {
       'This node is running the set it was deployed with. The first change an officer applies is the first row here.',
   },
 
-  /** Adding a peer: the flow where only half the four checks can be answered. */
+  /**
+   * Who may ask this organization anything — applied, not proposed (ADR-010
+   * §4.4, SUP-1419).
+   *
+   * The screen where an officer does the four things the epic's definition of
+   * done names: inspect a hostname, approve a version for a cloud, revoke one,
+   * and import the pinned root that has to exist before any of it. The refusals
+   * are not here: an apply on this screen is refused the same five ways a
+   * settings apply is, and {@link operator.settings} is where those sentences
+   * live, because a person who learned what a 409 means on the boundary screen
+   * should meet the same sentence here rather than a paraphrase of it.
+   */
   peers: {
     title: 'What this organization has approved',
     lede: 'A peer may ask this organization something because an officer approved a version of it. Nothing else admits one.',
-    add: 'Add a peer',
+    add: 'Inspect a host',
     addNote: 'Approving a peer is an officer’s. You are signed in as {role}.',
     hostname: 'Its hostname',
     hostnamePlaceholder: 'name.conf-apps.superprotocol.dev',
+    /** The cloud an unknown host is checked against, which decides the root. */
+    inspectCloud: 'Cloud it runs on',
+    inspectCloudNote:
+      'Which cloud’s pinned root its evidence is checked against. Leave it empty for a host this organization already approves — the applied trust names its cloud.',
+    inspectBuild: 'Collecting-cloud API build',
     fetch: 'Fetch its evidence',
     fetching: 'Asking {hostname} for its evidence',
     fetchingNote:
@@ -546,6 +562,7 @@ export const operator = {
     fetchFailed: 'That host did not answer',
     fetchFailedNote:
       'No evidence came back, so there is nothing to approve. Check the hostname; a node that is up answers this without any credential.',
+    hostnameMissing: 'Type the hostname of the host to ask.',
     /** The card, and the sentence that keeps it honest. */
     evidenceTitle: 'What {hostname} says it is',
     answeredNow: 'Answered by the evidence',
@@ -562,25 +579,60 @@ export const operator = {
     decidedLater: 'At handshake',
     decidedLaterNote:
       'Two of the four checks cannot be answered here: nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake. Neither is drawn as passed.',
+    /** The node’s own sentence behind a check it refused at, rendered verbatim. */
+    checkRefused: 'What the node reported',
     cloud: 'Cloud',
+    build: 'Cloud build',
     version: 'Version it is running',
-    boundaryHash: 'Its boundary',
+    listingVersion: 'Approved as',
+    channel: 'Channel it was asked over',
+    published: 'Evidence published',
+    hardwareBound: 'Signer bound to measured hardware',
+    hardwareBoundYes: 'yes',
+    hardwareBoundNo: 'no',
+    /** `identity.json`, which is this application's document and not the platform's. */
     identity: 'Identity it published',
+    identityNote:
+      'Served over the same pinned channel as the evidence. It is this application’s own document rather than anything the cloud vouches for, which is why reading it is not one of the four checks.',
+    identityKeys: 'Keys in that document',
+    keyUse: {
+      identity: 'identity',
+      receipt: 'receipt',
+      signing: 'organization signing',
+      retired: 'retired signing',
+    },
+    identityMissing: 'It served no identity document',
     rootPinned: 'Chains to a root we pinned',
-    rootPinnedAt: 'pinned {when}',
     rootMissing: 'Chains to a root we have not pinned',
     rootMissingNote:
-      'This console cannot pin a cloud root: pinning one is a decision taken outside, with the command-line tool, and imported here as a signed document. Until the root is pinned, a version of this host cannot be approved.',
+      'This console cannot pin a cloud root: pinning one verifies the quote embedded in the root certificate against a live control plane, which happens with the command-line tool. Until a root for this cloud is imported, a version of this host cannot be approved.',
+    /** Approving the version the card is about. */
     approve: 'Approve this version',
     approveTitle: 'What you are about to approve',
     approveNote:
       'Approving writes this host, this cloud and this version digest into the organization’s applied trust, and the node signs the new generation. A peer running anything else stops at the third check.',
+    approveAsLabel: 'Approve it as',
+    approveAsNote:
+      'The listing version this digest is published as. It is recorded with the approval and nothing else.',
+    approveAsMissing: 'Name the listing version this digest is published as.',
     approving: 'The node is signing the approval',
+    /** Adding a host the trust in force does not name at all. */
+    addTitle: 'Add this host as a peer',
+    addNote2:
+      'It is not a peer of the trust in force, so approving a version of it adds it and approves that version in one change — one generation, one receipt, and a peer that is either askable or absent.',
+    addOrganization: 'Organization it is',
+    addOrganizationNote: 'The name the signed trust knows it under. Sessions name peers by it.',
+    addDisplayName: 'What to call it on screen',
+    addFieldsMissing: 'Name the organization and what to call it before adding it.',
+    addAndApprove: 'Add it and approve this version',
+    /** The applied table. */
     approved: 'Approved',
     /** The same shape as the boundary's: the node signs, the officer authorizes. */
     approvedBy: 'Approved {when} · applied by {who} · signed by the node',
+    approvedUnknown: 'Approved by the officer who signed the pack',
+    observed: 'last observed running {digest}',
     revoke: 'Revoke',
-    revokeTitle: 'Revoke {name}',
+    revokeTitle: 'Revoke {digest} of {name}',
     revokeNote:
       'The next handshake stops at the third check. Anything already agreed with this peer is closed when the revocation is applied, and it learns why by re-handshaking.',
     revokeCloses: 'Revoking closes {agreements} with {name} and stops {sessions}. Each gets a receipt saying why.',
@@ -588,7 +640,11 @@ export const operator = {
     revokeConfirm: 'Revoke',
     revokeConfirmNote: 'Your node signs and records it.',
     revokeCancel: 'Keep the approval',
+    revoking: 'The node is signing the revocation',
     notApproved: 'Not approved',
+    notApprovedNote:
+      'It is a peer of the trust in force with no approved version, so its next handshake is refused at the third check with the version it is running in the receipt. Inspect it to approve one.',
+    inspect: 'Inspect',
     columns: {
       organization: 'Organization',
       hostname: 'Hostname',
@@ -596,18 +652,43 @@ export const operator = {
       version: 'Approved version',
       approved: 'Applied',
     },
+    sourcePack: 'on the signed pack',
+    sourceApplied: 'added from this console',
     empty: 'No peer is approved',
     emptyNote:
       'Nobody may ask this organization anything until an officer approves a version of them. A handshake from an unapproved host stops before the boundary is consulted.',
     /** Importing the pinned-root document the command-line tool produced. */
     importTitle: 'Import a pinned root',
     importNote:
-      'A cloud root is pinned outside this console, with the command-line tool, and arrives here as a document the officer signed. The node verifies that signature before it adds anything.',
+      'A cloud root is pinned outside this console, with the command-line tool cohort-agent policy pin-root, which verifies the quote embedded in the root certificate against a live control plane. What arrives here is the document that run wrote: the node checks its shape, that the fingerprint in it is the fingerprint of the certificate in it, and that the verdict passed on a trusted network. It cannot re-verify the quote, and the receipt says so.',
     importAction: 'Choose the document',
     importNoFile: 'No document chosen',
     importSubmit: 'Import',
-    importDone: 'Imported. Its hosts can be approved from now on.',
-    importRefused: 'That document is not a pinned-root document this organization signed, so nothing was imported.',
+    importing: 'The node is signing the new generation',
+    importChosen: '{name}, {size}',
+    importUnreadable: 'That file is not JSON this console can read, so nothing was sent.',
+    importSummary: 'Root {name} of cloud {cloud}, pinned by {who} on {when}',
+    importVerifiedBy:
+      'The quote was verified by the command-line tool at pin time, on the machine it was run on, and not by this enclave. The receipt records it as such.',
+    importDone: 'Imported as generation {generation}. Hosts on {cloud} can be approved from now on.',
+    /** The change history of the trust chain, from the node's own records. */
+    historyTitle: 'Every change to who may ask',
+    historyNote:
+      'One row per generation of the applied trust, from this node’s own signed records. Append-only: revoking is a new generation, a new signature and a new receipt, not a row that disappears.',
+    historyColumns: { generation: 'Generation', when: 'When', who: 'Who', moved: 'What changed', hash: 'Trust hash' },
+    historyCurrent: 'in force',
+    historyAnchored: 'the section the officer signed in the pack',
+    historyEmpty: 'No change yet',
+    historyEmptyNote:
+      'This node is running the trust section its pack was signed with. The first change an officer applies is the first row here.',
+    /** The line in the *what changed* column, one per kind of generation. */
+    movedAnchor: 'the section the officer signed',
+    movedAdded: 'added {name}',
+    movedApproved: 'approved {digest} for {name}',
+    movedRevoked: 'revoked {digest} of {name}',
+    movedRevokedAll: 'revoked every version of {name}',
+    movedRoot: 'pinned the root of {cloud}',
+    movedNothing: 'no change recorded',
   },
 
   /** Running something, which is the operator's half of the product. */

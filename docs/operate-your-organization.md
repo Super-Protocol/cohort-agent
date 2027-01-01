@@ -79,7 +79,7 @@ your role can reach and the node refuses the rest again anyway.
 | --- | --- |
 | **Viewer** | Read every screen behind the sign-in. Changes nothing. |
 | **Operator** | Everything a viewer may; bind the data source, change sampling, start and stop sessions, export receipts. |
-| **Officer** | Everything an operator may; apply a boundary, approve and revoke peers, change the model endpoint, change the organization and its identity provider, rotate the signing key, export and import the state archive. See *What is not in the console yet* for the two of those the console does not draw. |
+| **Officer** | Everything an operator may; apply a boundary, approve and revoke peers, change the model endpoint, change the organization and its identity provider, rotate the signing key, export and import the state archive. See *What is not in the console yet* for the one of those the console does not draw. |
 
 Where a control is out of reach the console prints the sentence instead of a
 disabled button — *Applying a boundary is an officer's. You are signed in as
@@ -167,7 +167,109 @@ a change applied by a process that has since ended is still published as the
 receipt it was written as. The signed record in the hash column is what `verify`
 replays.
 
-## 4. Run a session
+## 4. Approve and revoke peers
+
+**Peers** in the nav. Reading is everybody's; every control on it is an officer's.
+
+The headline is the claim: *what this organization has approved*. Each row is a
+host, a cloud and the version digests in the applied trust your node signed, and
+a peer running anything else stops at the third check before your boundary is
+ever consulted.
+
+### Inspect a host
+
+Type a hostname and *Fetch its evidence*. Your node opens a pinned channel to
+that host, reads its Deployment Evidence and the `identity.json` it serves over
+that same channel, and reports what it verified. **Nothing is approved by
+asking** and no generation moves.
+
+What comes back is the four checks of the Session Room, in the same order and
+with the same names:
+
+| Check | An inspection can answer it | Why |
+|---|---|---|
+| Fresh proof | yes | the evidence is the host's own and this node just fetched it |
+| Genuine confidential hardware | yes | it chains to a root you pinned, and its signer is bound to measured hardware |
+| Approved version | **no** | that is your decision, and it is what the button underneath takes |
+| Both rules agree | **no** | a Cedar decision happens between two enclaves at a handshake |
+
+The last two are drawn grey with a word under each — *Your decision*, *At
+handshake* — and never green. A card that showed four passes would be claiming a
+handshake's result before the handshake.
+
+Under the strip is the node's own sentence for any check it refused at. It is
+rendered verbatim, because `evidence.untrusted-root` and
+`evidence.signer-not-hardware-bound` are both a red *Genuine confidential
+hardware* and they are a different next step for whoever is reading.
+
+A host this organization does not yet approve has two extra fields on its card —
+the organization name and what to call it on screen. **Adding and approving
+travel in one request:** one generation, one receipt, and a peer that is either
+askable or absent. A peer added with no approved version is not a revoked peer;
+its first handshake would meet the verifier's *the pack approves no digest for
+this peer*, which is an error about a misconfigured deployment rather than a
+decision about the peer.
+
+### Import a pinned root
+
+A cloud root is pinned **outside this console**. Pinning one verifies the TEE
+quote embedded in the root certificate against a live control plane, and the
+verifier that does it is confined to `apps/verify`:
+
+```console
+$ node apps/verify/dist/cli.js policy pin-root <cloud-hostname> \
+    --cloud <cloud> --operator you@example.org --out root.json
+```
+
+*Import a pinned root* on the screen takes `root.json`. Your node checks the
+document's shape, that the fingerprint recorded in it is the fingerprint of the
+certificate in it, and that the verdict passed on a trusted network — and then
+signs a generation of the trust chain carrying it. It **cannot** re-verify the
+quote, and the `root.imported` receipt records `quote.verified_by: cli` rather
+than implying it did.
+
+Until a root for a cloud is imported, a host on that cloud cannot be approved:
+the inspection's *Genuine confidential hardware* check is red with
+`pack.no-root-for-cloud`, and the import is beside it rather than a prerequisite
+you discover from a refusal.
+
+### Revoke a version
+
+*Revoke* stands beside the version it is about. The confirmation says what it
+closes before you apply it — **counted by the node**, from the very store the
+revoke will empty: `Revoking closes 2 open agreements with Lab A and stops 1
+run.`
+
+A revoke produces no new handshake outcome and no new stage. The peer's entry
+stays in the list with no approved version against it, so its next handshake
+reaches the digest stage and is **BLOCKED** there with the version it is running
+in the span. That is the difference between *the organization revoked this peer*
+and *somebody half-filled a pack*.
+
+What it closes goes at once: this node's agreements with that peer, and — in the
+applied-trust document your gate pulls over loopback — the sessions the gate
+holds for it. Each gets a `session.closed` receipt saying why.
+
+### What it refuses, and what each refusal means
+
+The same five answers a settings apply gives, in the same words:
+
+| Answer | What happened | What to do |
+|---|---|---|
+| 409 | the generation this screen was drawn against has moved — a peers, settings or boundary apply all move one counter | *Read what is in force*, then make the change again on top of it |
+| 422 | the signed trust makes the change uncheckable: a digest for a build the peer does not run, a host nobody added, a cloud with no pinned root | read the node's sentence and the field it names |
+| 403 role | the node accepted your sign-in and will not let this role do this | an officer applies it |
+| 403 stale-auth | the node wants an authentication inside ten minutes before it signs | *Prove it again*, then apply; the change is still on the screen |
+| no answer | the apply may have landed | read what is in force — that is what says which |
+
+### The change history
+
+Under the table: one row per generation of the applied trust, from this node's
+own signed records — *generation · when · who · what changed · trust hash*. It is
+append-only. Revoking is a new generation, a new signature and a new receipt, not
+a row that disappears; generation 0 is the section the officer signed in the
+pack, and its row says so rather than naming an actor it has not got.
+## 5. Run a session
 
 **Sessions** in the nav. Operator.
 
@@ -237,7 +339,7 @@ somebody who was not the person who pressed Start.
   brief has no question to ask, and a node already running an act runs one at a
   time.
 
-## 5. Bind a dataset
+## 6. Bind a dataset
 
 **Data sources** in the nav. Operator.
 
@@ -272,7 +374,7 @@ Two rows it does bind and labels, because what reads the dataset is worth saying
 Attribute classes and the synthetic flag come from the signed entity set, not
 from this screen.
 
-## 6. Move the agent settings
+## 7. Move the agent settings
 
 **Agent settings** in the nav. Two sections, two roles.
 
@@ -291,7 +393,7 @@ generation counter is one counter for the whole organization: a boundary apply,
 a peers apply and a settings apply all move it, so a settings screen drawn before
 somebody else's boundary change is refused with the generation in force.
 
-## 7. Organization settings
+## 8. Organization settings
 
 **Settings** in the nav. Officer, except where noted.
 
@@ -354,7 +456,7 @@ refusal says why — changing officers is a re-signed pack
 different act from an import. The node's own sentence is what the screen shows,
 whatever it refuses.
 
-## 8. What survives a restart, and what does not
+## 9. What survives a restart, and what does not
 
 Every generation is written sealed to a `PersistentVolumeClaim` of its own and
 verified back on the next start. A restart loads the newest generation and the
@@ -379,25 +481,19 @@ generation, which is detected from outside the volume —
 [Identity and authorization](identity-and-authorization.md) says where.
 
 Both controls are on the **Settings** screen — *Export and import*, described
-under section 6 above. An officer takes the archive before a version move and
+under section 8 above. An officer takes the archive before a version move and
 imports it on the deployment that comes back, and the boundary in force, the
 peers and the history are what they were.
 
-## What is not in the console yet
+## What is not in the console
 
-Said here rather than left to be discovered. One thing is left: the node applies
-it and signs and records it, the console draws no control for it, and a nav item
-with nowhere to go is deliberately not drawn
-(`apps/dashboard/src/app/console/hrefs.ts`).
-
-- **Peers.** `POST /internal/console/peers/inspect` and `…/peers/apply` inspect
-  a host's evidence, approve a version and revoke one. Until there is a screen,
-  approving a peer is a re-signed pack, as in
-  [Deploy your own organization](deploy-your-organization.md).
-
-It is on the node's loopback surface, which is reachable from inside the Pod and
-from nowhere on the network. So this is a statement about where the work
-stands, not a way around the console.
+Nothing, as of this release. Every write the node's console surface serves has a
+screen behind the sign-in: the boundary and its history, the peers and the roots
+they chain to, the data source, the agent settings, the organization and its key,
+the archive, and starting and stopping a session. A nav item with nowhere to go is
+deliberately not drawn (`apps/dashboard/src/app/console/hrefs.ts`), which is why
+this section used to have a list in it — and why `/console/peers` answering 404
+while its nav key was missing was a bug and not a gap (SUP-1419).
 
 One thing the console does and only for one session: a row opens the **Session
 Room** when it is the session your node reports as in force, which is the newest

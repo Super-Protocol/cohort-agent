@@ -7,7 +7,9 @@ import type { NavKey } from '@/components/operator/ConsoleShell';
  * about the whole console: **a nav item with nowhere to go is not drawn**
  * (SUP-1344), so the set of keys here is exactly the set of screens this release
  * serves — and the next page to land adds its key once. A copy per page is how
- * three of them ended up disagreeing about whether the peers screen exists.
+ * three of them ended up disagreeing about whether the peers screen exists —
+ * which `0.2.1` shipped as a nav item that was never drawn and an
+ * `/console/peers` that answered 404 (SUP-1419).
  *
  * `boundary` is `/console` and not `/console/boundary`: that path is the console's
  * own landing screen and has been since ADR-009, and a deployment with no
@@ -25,6 +27,7 @@ export const CONSOLE_HREFS: Partial<Record<NavKey | 'home', string>> = {
   overview: '/console/overview',
   boundary: '/console',
   history: '/console/history',
+  peers: '/console/peers',
   sources: '/console/sources',
   agent: '/console/agent',
   settings: '/console/settings',

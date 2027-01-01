@@ -393,25 +393,53 @@ export interface BoundaryGeneration {
 }
 
 /**
- * What a host said about itself when the console asked it.
+ * What a host said about itself when the console asked it
+ * (`POST /internal/console/peers/inspect`).
  *
- * A fetch is a public request to a well-known endpoint over a pinned channel
- * (`POST /internal/console/peers/inspect`): it answers what the host is running
- * and what its own proof says, and it cannot answer either of the two checks that
- * are not about the host alone.
+ * Every field is the node's answer and none is computed here. The node opens a
+ * pinned channel to the hostname, fetches that host's Deployment Evidence and the
+ * `identity.json` it serves over the same channel, and reports the four checks'
+ * verdicts with the stable reason behind any failure. Nothing is applied by
+ * asking, which is why inspecting has no generation and no receipt of its own.
+ *
+ * ## The checks come from the node, not from these fields
+ *
+ * SUP-1389 drew this card from three booleans and derived the strip from them.
+ * It cannot stay that way now that the screen is mounted: the node runs a real
+ * verification and reports *which* check stopped it and why
+ * (`peerCheckSchema`), and a console that recomputed the strip from two
+ * booleans would colour a different check than the node refused at — the role
+ * table's mistake (SUP-1405), in the one place a person decides whom to trust.
+ * So {@link checksOfEvidence} reads `checks` and the reasons travel beside them.
  */
 export interface PeerEvidence {
   hostname: string;
-  /** The organization name in its own identity document. */
-  name: string;
-  cloud: string;
-  /** The digest of the version it is running. */
-  versionDigest: string;
-  /** The meaning hash of its boundary, as its own status page serves it. */
-  boundaryHash: string;
-  evidenceFresh: boolean;
-  hardwareGenuine: boolean;
-  /** Whether this node already has the cloud root its evidence chains to. */
+  /**
+   * The cloud and build the evidence was checked against: the peer entry's, or
+   * the officer's where the trust in force names no entry.
+   *
+   * Absent where the inspection could establish neither — a host that is not a
+   * peer and whose request named no cloud. Nothing pins a root for a cloud nobody
+   * named, so there was nothing to check the evidence against, and the `chain`
+   * check says so.
+   */
+  cloud?: string;
+  cloudBuild?: string;
+  /** Whether this host is a peer of the trust in force at all. */
+  approved: boolean;
+  /** The digests approved for it right now, which the third check is decided against. */
+  approvedDigests: readonly string[];
+  /** The four checks in protocol order, as the node's own verdicts. */
+  checks: readonly CheckState[];
+  /** The node's sentence behind each failed check, by check id. */
+  details: Partial<Record<'evidence' | 'chain' | 'digest' | 'boundary', string>>;
+  /** What the host attested to, where its evidence verified. */
+  observedDigest?: string;
+  /** The listing version the observed digest is approved as, where one is. */
+  listingVersion?: string;
+  /** `sha256/<base64url>` of the TLS leaf the channel was pinned to. */
+  tlsFingerprint?: string;
+  /** Whether the evidence chained to a root this organization pins. */
   rootPinned: boolean;
   /**
    * Which root, when there is one.
@@ -419,43 +447,100 @@ export interface PeerEvidence {
    * The pinned fact without the root it names is a label with nothing under it,
    * and "which root" is exactly what an auditor asks: it was pinned out of band,
    * with the collateral cached at pin time, by somebody who is answerable for it.
-   * Absent when `rootPinned` is false, because then there is no root to name.
    */
   rootName?: string;
-  rootKid?: string;
-  rootPinnedAt?: string;
+  rootFingerprint?: string;
+  /** Whether the evidence signer is bound to measured hardware (ADR-001 item 1). */
+  hardwareBound?: boolean;
+  bundleIssuedAt?: string;
+  /**
+   * The keys the host published in `identity.json`, in the order the screen reads
+   * them out.
+   *
+   * The document itself rather than anything the platform vouches for, which is
+   * why the step that reads it is not one of the four: a host whose evidence
+   * verified and whose document did not is three truthful checks, an absent
+   * document, and {@link PeerEvidence.refusal} beside them.
+   */
+  keys: readonly { use: 'identity' | 'receipt' | 'signing' | 'retired'; kid: string }[];
+  /** The stable SPIFFE id that document publishes, which Cedar names as the principal. */
+  spiffeId?: string;
+  /** The step that stopped the inspection after the platform's half verified. */
+  refusal?: { reason: string; detail: string };
 }
 
 /**
- * The four checks, as a *fetch* can answer them.
+ * The four checks, as the **node** answered them.
  *
- * Only the first two are about the host by itself. The third is this
- * organization's own decision and has not been taken yet; the fourth happens
- * between two enclaves at the handshake and cannot happen here at all. Both stay
- * `pending` — the design's rule is that a check which never ran is neutral and
- * never red, and the rule this release adds is that it is never green either.
+ * A pass-through with one job: pad the node's list into the strip's four slots in
+ * `CHECK_ORDER`. `digest` is this organization's own decision and `boundary`
+ * happens between two enclaves at a handshake, so the node reports both as
+ * `pending` on an inspection — and the rule this screen keeps is the design's: a
+ * check that never ran is neutral, never red, and never green either.
  */
 export function checksOfEvidence(evidence: PeerEvidence): CheckState[] {
-  return CHECK_ORDER.map((id) => {
-    if (id === 'evidence') return evidence.evidenceFresh ? 'pass' : 'fail';
-    if (id === 'chain') return evidence.hardwareGenuine && evidence.rootPinned ? 'pass' : 'fail';
-    return 'pending';
-  });
+  return CHECK_ORDER.map((_, index) => evidence.checks[index] ?? 'pending');
 }
 
-/** A peer this organization has approved, as the applied trust carries it. */
+/**
+ * A peer of the trust in force, with what this organization has approved for it.
+ *
+ * One row per **peer** and not per approved digest: a peer is the thing an
+ * officer adds, revokes and re-approves, and two builds approved for one host
+ * across a cloud move are two versions of one relationship rather than two
+ * relationships. `versions` is therefore a list, and a peer whose every version
+ * an officer withdrew is a row with an empty one — still a peer, with nothing
+ * approved against it, which is exactly the state the next handshake is BLOCKED
+ * at the digest stage for (ADR-010 §4.2).
+ */
 export interface ApprovedPeer {
   name: string;
+  /** The organization name the signed trust knows it under, which `apply` names. */
+  organization: string;
   hostname: string;
   cloud: string;
-  versionDigest: string;
+  /** The API build of the cloud that collects this peer's evidence. */
+  cloudBuild: string;
+  /** Every version approved for it right now. Empty on a peer an officer revoked. */
+  versions: readonly string[];
+  /** Whether it came in on the pack or on a generation this console applied. */
+  source: 'pack' | 'applied';
   /** The display name behind the `peers.applied` record's `actor.subject_hash`. */
-  approvedBy: string;
-  approvedWhen: string;
+  approvedBy?: string;
+  approvedWhen?: string;
   /** The `peers.applied` span id this approval was written by. */
   receiptSpanId?: string;
   /** What is open with this peer right now — what a revoke would close. */
   open?: Closes;
+  /** What this node last observed it running, where it has observed anything. */
+  observedDigest?: string;
+}
+
+/**
+ * One generation of the trust chain, as the change history reads it.
+ *
+ * The same shape the boundary's history uses and for the same reason: *when ·
+ * who · what moved · hash old → new*, where the column worth having is **what
+ * moved**. {@link ApprovedPeer} is what is in force; this is how it got there,
+ * and a console that can change who may ask has to show every change it made
+ * from the same records an auditor would read.
+ */
+export interface TrustGeneration {
+  generation: number;
+  hash: string;
+  previousHash?: string;
+  /** The display name behind `actor.subject_hash`, or nothing where there is none. */
+  who?: string;
+  role?: Role;
+  when: string;
+  /** What changed, in the screen's own words: `approved 3f2a… for lab-c`. */
+  moved: string;
+  /** The officer's own reason, from this node's private store. */
+  reason?: string;
+  receiptSpanId?: string;
+  /** Generation 0: the section the officer signed in the pack, not this node. */
+  anchored?: boolean;
+  current?: boolean;
 }
 
 /**

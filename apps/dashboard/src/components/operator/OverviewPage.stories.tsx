@@ -129,19 +129,19 @@ export const AsServed: Story = {
     const rows = canvas.getAllByRole('row').slice(1);
     const linked = rows.filter((row) => row.querySelector('a') !== null);
     const dashed = rows.filter((row) => row.querySelector('a') === null);
-    /* Three since SUP-1400: `IETF RATS` pointed at `/console#peers`, the
-       fragment the read-only console's peer table answers to, and a deployment
-       with an identity provider now has the boundary editor on that path. A row
-       that sent a reader looking for a table the screen does not have is the
-       thing this page exists not to be, so it draws no link until SUP-1381. */
-    await expect(linked).toHaveLength(3);
-    await expect(dashed).toHaveLength(5);
+    /* Four since SUP-1419. `IETF RATS` had pointed at `/console#peers` — the
+       fragment the read-only console's peer table answers to — and a deployment
+       with an identity provider has the boundary editor on that path, so the row
+       drew no link at all from SUP-1400 on: a row that sends a reader looking for
+       a table the screen does not have is the thing this page exists not to be.
+       It has somewhere to go now, which is the peers screen itself. */
+    await expect(linked).toHaveLength(4);
+    await expect(dashed).toHaveLength(4);
 
     // Named after the screen, not after the standard.
-    for (const name of [operator.nav.boundary, operator.nav.sessions, operator.nav.receipts]) {
+    for (const name of [operator.nav.boundary, operator.nav.sessions, operator.nav.receipts, operator.nav.peers]) {
       await expect(canvas.getByRole('link', { name })).toBeInTheDocument();
     }
-    await expect(canvas.queryByRole('link', { name: operator.nav.peers })).toBeNull();
     // The row that proves the other seven are facts, on the page as served.
     await expect(canvas.getByText(operator.overview.unavailable)).toBeInTheDocument();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
