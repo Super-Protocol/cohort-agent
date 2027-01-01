@@ -87,16 +87,25 @@ export async function readBoard(
  */
 export class NodeRefused extends Error {
   /** Which screen in front of the door this is. */
-  readonly refusal: 'no-role' | 'rejected';
+  readonly refusal: 'no-role' | 'rejected' | 'provider-unattested';
 
   constructor(status: number, reason: string | undefined) {
     super(`the node refused this session's token: ${status} ${reason ?? ''}`.trim());
     this.name = 'NodeRefused';
     // A 403 the node answered with `no-role` is the one case a person can act on
     // themselves — an officer grants them a role in the provider — so it is the
-    // only one that gets its own screen. Every other refusal is the deployment's
-    // issuer settings and the provider disagreeing, which is `rejected`.
-    this.refusal = status === 403 && reason === 'no-role' ? 'no-role' : 'rejected';
+    // only one that gets its own screen. `provider-unattested` is the other
+    // actionable one and is about nobody's token at all: the provider's own
+    // deployment is not the version this organization approved, which an officer
+    // either approves or takes down (SUP-1422). Every other refusal is the
+    // deployment's issuer settings and the provider disagreeing, which is
+    // `rejected`.
+    this.refusal =
+      status === 403 && reason === 'no-role'
+        ? 'no-role'
+        : reason === 'provider-unattested'
+          ? 'provider-unattested'
+          : 'rejected';
   }
 }
 
@@ -186,8 +195,21 @@ export async function readDocument<T>(
       if (!(response.status === 403 && reason === 'role')) throw new NodeRefused(response.status, reason);
       return null;
     }
-    // 503 is the node saying it has no session yet, which is not an error and not
-    // a state to retry out of: there is nothing to render until it has one.
+    /* The one 503 that is an answer about the **provider** and not about the node
+       having no session yet: `identity-provider-unattested` is the node refusing
+       to read a key from a Keycloak whose own deployment is not the version this
+       organization approved (ADR-010 §6). No token of anybody's will be accepted
+       until that is resolved, so it is a screen in front of the door and not an
+       empty panel — the same reasoning `no-role` is thrown under. */
+    if (accessToken !== undefined && response.status === 503) {
+      if ((await statusOf(response)) === 'identity-provider-unattested') {
+        throw new NodeRefused(response.status, 'provider-unattested');
+      }
+      return null;
+    }
+    // Every other 503 is the node saying it has no session yet, which is not an
+    // error and not a state to retry out of: there is nothing to render until it
+    // has one.
     if (!response.ok) return null;
     return parse(await response.json());
   } catch (cause) {
@@ -210,6 +232,16 @@ async function reasonOf(response: Response): Promise<string | undefined> {
   try {
     const body = (await response.json()) as { reason?: unknown };
     return typeof body.reason === 'string' ? body.reason : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The node's own `status`, out of a body that carries one instead of a `reason`. */
+async function statusOf(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { status?: unknown };
+    return typeof body.status === 'string' ? body.status : undefined;
   } catch {
     return undefined;
   }

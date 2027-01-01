@@ -24,6 +24,16 @@ interface HarnessOptions {
   now?: () => number;
   /** Also declare this peer as the organization's model endpoint. */
   asModelEndpoint?: boolean;
+  /**
+   * Also pin this peer's host as the organization's identity provider
+   * (ADR-010 §6).
+   *
+   * `digest` is what the signed document approves for it — the peer's own by
+   * default, and a number nobody is serving where the case is a replaced
+   * provider. `cloud` is overridable so a pack that pins no root for the
+   * provider's cloud can be built.
+   */
+  asIdentityProvider?: { digest?: string; cloud?: string };
 }
 
 async function harness(options: HarnessOptions = {}) {
@@ -58,6 +68,18 @@ async function harness(options: HarnessOptions = {}) {
     ...(options.asModelEndpoint
       ? { modelEndpoint: { hostname: peer.hostname, cloud: CLOUD, cloudBuild: CLOUD_BUILD } }
       : {}),
+    ...(options.asIdentityProvider === undefined
+      ? {}
+      : {
+          identityProvider: {
+            evidence: {
+              hostname: peer.hostname,
+              cloud: options.asIdentityProvider.cloud ?? CLOUD,
+              cloudBuild: CLOUD_BUILD,
+              digest: options.asIdentityProvider.digest ?? peer.evidenceDigestHex,
+            },
+          },
+        }),
   });
   const trust = await TrustStore.load(built.pack);
   const receipts = new RecordingReceiptEmitter();
@@ -396,5 +418,152 @@ describe('PeerVerifier — the Confidential Router is not a peer', () => {
       stage: 'pre-check',
       reason: 'pack.peer-not-in-pack',
     });
+  });
+});
+
+/**
+ * The organization's identity provider, checked the way a peer is (ADR-010 §6,
+ * SUP-1422).
+ *
+ * The screen has said since 0.2.0 that "a replaced one is refused the way a
+ * replaced peer is" and nothing checked it: the pinned digest was read and
+ * stamped onto every change receipt, and a Keycloak replaced by one serving the
+ * same issuer was accepted. These are the cases that sentence now rests on, run
+ * against the same `FakePeer` a peer is run against — the same TLS leaf, the same
+ * pinned root, the same evidence document.
+ */
+describe('PeerVerifier — the identity provider is a deployment, not a URL', () => {
+  it('verifies the provider against the pinned root and the approved digest, signer waived', async () => {
+    // The provider on the recording clouds is the `organization-identity`
+    // listing, whose evidence signer is at the platform's floor (ADR-010 Q16).
+    const { peer, verifier } = await harness({
+      peerOptions: { signerChallenge: TOKEN_SIGNER },
+      asIdentityProvider: {},
+    });
+
+    const verdict = await verifier.verifyIdentityProvider();
+    expect(verdict.outcome).toBe('VERIFIED');
+    if (verdict.outcome !== 'VERIFIED') return;
+    expect(verdict.endpoint.hostname).toBe(peer.hostname);
+    // The observed digest, which is what a change receipt then carries.
+    expect(verdict.endpoint.evidenceDigest).toBe(peer.evidenceDigestHex);
+    expect(verdict.endpoint.tlsFingerprint).toBe(peer.bundle.certFingerprint);
+    expect(verdict.endpoint.signerBinding.hardwareBound).toBe(false);
+  });
+
+  /**
+   * The case the product claim is about: a Keycloak replaced by one that serves
+   * the same issuer and a key set the node can read, whose own deployment is a
+   * version nobody approved.
+   */
+  it('refuses a provider whose deployment attests to a digest this organization did not approve', async () => {
+    const { verifier } = await harness({ asIdentityProvider: { digest: 'b'.repeat(64) } });
+
+    expect(await verifier.verifyIdentityProvider()).toMatchObject({
+      outcome: 'BLOCKED',
+      stage: 'digest',
+      reason: 'digest.not-approved',
+    });
+  });
+
+  it('refuses a provider that serves no evidence at all', async () => {
+    const { peer, verifier } = await harness({ asIdentityProvider: {} });
+    peer.stopServingEvidence();
+
+    expect(await verifier.verifyIdentityProvider()).toMatchObject({
+      outcome: 'BLOCKED',
+      reason: 'evidence.fetch',
+    });
+  });
+
+  /**
+   * A pin on a cloud this organization has no root for is not a decision about
+   * the provider: it is this organization's own documents disagreeing, and
+   * ADR-001 item 5 keeps that an ERROR rather than rendering it as a verdict.
+   */
+  it('errors where the pack pins no root for the provider’s cloud', async () => {
+    const { verifier } = await harness({ asIdentityProvider: { cloud: 'a-cloud-nobody-pinned' } });
+
+    expect(await verifier.verifyIdentityProvider()).toMatchObject({
+      outcome: 'ERROR',
+      stage: 'pre-check',
+      reason: 'pack.no-root-for-cloud',
+    });
+  });
+
+  it('errors where the organization pins no evidence for its provider', async () => {
+    const { verifier } = await harness();
+    expect(await verifier.verifyIdentityProvider()).toMatchObject({
+      outcome: 'ERROR',
+      stage: 'pre-check',
+      reason: 'pack.peer-not-in-pack',
+    });
+  });
+
+  /**
+   * The provider is not a peer of this organization and must not arrive on the
+   * board as one. `PeerObservations` builds its peer cards out of
+   * `handshake.peer.*` spans, so a pass that emitted them would put the
+   * organization's own Keycloak in the list of parties it exchanges records
+   * with. The observation is recorded where it belongs: `idp.evidence_digest` on
+   * the receipt of the change the provider authorized.
+   */
+  it('records no handshake span: the provider is not a peer of this organization', async () => {
+    const { verifier, receipts } = await harness({
+      peerOptions: { signerChallenge: TOKEN_SIGNER },
+      asIdentityProvider: {},
+    });
+
+    expect((await verifier.verifyIdentityProvider()).outcome).toBe('VERIFIED');
+    expect(receipts.spans).toEqual([]);
+
+    // And a refusal is just as silent, which is the other half of the same rule.
+    const refused = await harness({ asIdentityProvider: { digest: 'c'.repeat(64) } });
+    expect((await refused.verifier.verifyIdentityProvider()).outcome).toBe('BLOCKED');
+    expect(refused.receipts.spans).toEqual([]);
+  });
+
+  /**
+   * A peer is answered from the verdict cache inside its window; the provider is
+   * not. The caller asks this question at the moment it is about to read the
+   * provider's keys, and an answer reached thirty seconds ago would be an answer
+   * about a deployment that has had thirty seconds to be replaced.
+   */
+  it('asks the provider again every time, rather than answering from a cached verdict', async () => {
+    const { peer, verifier } = await harness({
+      peerOptions: { signerChallenge: TOKEN_SIGNER },
+      asIdentityProvider: {},
+    });
+
+    expect((await verifier.verifyIdentityProvider()).outcome).toBe('VERIFIED');
+    const afterFirst = peer.evidenceFetches;
+    expect((await verifier.verifyIdentityProvider()).outcome).toBe('VERIFIED');
+    expect(peer.evidenceFetches).toBeGreaterThan(afterFirst);
+  });
+
+  /**
+   * The pin in force is the caller's, because the provider is a field of the
+   * signed settings document and an officer may move it (§5.4). The pack's is
+   * generation 0 and stays the default — the same split `verifyModelEndpoint`
+   * keeps for the endpoint.
+   */
+  it('checks the provider the caller names over the one the pack pinned', async () => {
+    const { peer, verifier } = await harness({
+      peerOptions: { signerChallenge: TOKEN_SIGNER },
+      asIdentityProvider: { digest: 'd'.repeat(64) },
+    });
+
+    // The pack's pin is a digest nobody serves; the applied one is what is running.
+    expect((await verifier.verifyIdentityProvider()).outcome).toBe('BLOCKED');
+    expect(
+      (
+        await verifier.verifyIdentityProvider({
+          hostname: peer.hostname,
+          cloud: CLOUD,
+          cloudBuild: CLOUD_BUILD,
+          digest: peer.evidenceDigestHex,
+        })
+      ).outcome,
+    ).toBe('VERIFIED');
   });
 });

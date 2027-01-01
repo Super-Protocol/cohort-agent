@@ -214,6 +214,14 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
           undefined,
           fit(`${params.names.ofNode(trust.organization)}: identity provider: not attested`),
         );
+      } else {
+        /* And the other half, for the same reason step 5a says it about a
+           boundary: the digest is here because the node checked the provider's
+           own evidence on a pinned channel before reading the key that verified
+           the token (SUP-1422), so it is an observation and is reported as one. */
+        step.pass(
+          `${trust.organization}: the provider that authorized this change attested to deployment ${hexDigest(applied.idpEvidenceDigest).slice(0, 12)}, which ${trust.organization} had approved for it`,
+        );
       }
     }
 

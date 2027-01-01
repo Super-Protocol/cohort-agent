@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 
 import { type DashboardConfig, loadDashboardConfig } from './config';
-import { isNodeRefused } from './node-source';
+import { isNodeRefused, type NodeRefused } from './node-source';
 import { SESSION_COOKIE, sessionContext } from './session';
 
 /**
@@ -41,8 +41,18 @@ export async function authorized(): Promise<Authorized> {
  */
 export function refusalAnswer(cause: unknown): Response | undefined {
   if (!isNodeRefused(cause)) return undefined;
-  return Response.json(
-    { status: 'forbidden', reason: cause.refusal },
-    { status: cause.refusal === 'no-role' ? 403 : 401 },
-  );
+  return Response.json({ status: 'forbidden', reason: cause.refusal }, { status: statusOf(cause.refusal) });
+}
+
+/**
+ * The code each refusal is relayed under, which is the node's own code.
+ *
+ * 403 for an account with no role, 503 for a provider whose own deployment is not
+ * the approved version — that one is about nobody's token, so a 401 would have
+ * told the person their credentials were the problem — and 401 for the rest.
+ */
+export function statusOf(refusal: NodeRefused['refusal']): number {
+  if (refusal === 'no-role') return 403;
+  if (refusal === 'provider-unattested') return 503;
+  return 401;
 }

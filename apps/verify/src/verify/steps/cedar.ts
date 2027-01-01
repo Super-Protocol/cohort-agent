@@ -440,6 +440,16 @@ async function checkProvenance(args: {
       undefined,
       fit(`${name}: identity provider: not attested`),
     );
+  } else {
+    /* The other half of the same sentence, said out loud (SUP-1422).
+       The digest is on the record because the node verified the provider's own
+       Deployment Evidence on a pinned channel before it read the key that
+       verified the officer's token — so the record names a deployment that was
+       observed, and a reader who is told nothing about a present digest would be
+       left to assume it was copied from a setting, which is what it used to be. */
+    step.pass(
+      `${organization}: the provider that authorized this change attested to deployment ${hexDigest(newest.actor.idpEvidenceDigest).slice(0, 12)}, which ${organization} had approved for it`,
+    );
   }
   return true;
 }

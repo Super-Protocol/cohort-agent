@@ -91,15 +91,6 @@ export class PeersApplyService {
   ) {}
 
   /**
-   * The identity provider's own approved deployment digest, where the pack pins
-   * one (ADR-010 §6). Recorded on every change receipt so a reader can tell which
-   * Keycloak authorized it.
-   */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
-
-  /**
    * What a host is running, with nothing applied (ADR-010 §4.4).
    *
    * Officer rather than operator and no step-up: an inspection authorizes
@@ -249,7 +240,7 @@ export class PeersApplyService {
       record: {
         name: SPAN.peersApplied,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason: request.reason,
@@ -283,7 +274,7 @@ export class PeersApplyService {
         'peer.changes': changesOf(request),
         ...(request.approve === undefined ? {} : { 'peer.approved_digest': request.approve.digest }),
         ...(request.revoke?.digest === undefined ? {} : { 'peer.revoked_digest': request.revoke.digest }),
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...attributesOf(actor),
       },
     });
     await this.applied.attachReceipt(generation, spanId);
@@ -556,10 +547,7 @@ function sessionsOf(closed: readonly { sessionId?: string }[]): number {
 }
 
 /** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
+function attributesOf(actor: ConsoleActor): Record<string, string | number | boolean | string[]> {
   return {
     'actor.role': actor.role,
     'actor.subject_hash': actor.subjectHash,
@@ -570,12 +558,12 @@ function attributesOf(
     ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
     ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
     ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': actor.idpEvidenceDigest }),
   };
 }
 
 /** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined) {
+function changeActorOf(actor: ConsoleActor) {
   return {
     subjectHash: actor.subjectHash,
     role: actor.role,
@@ -586,7 +574,7 @@ function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefine
     ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
     issuer: actor.issuer,
     ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest: actor.idpEvidenceDigest }),
   };
 }
 

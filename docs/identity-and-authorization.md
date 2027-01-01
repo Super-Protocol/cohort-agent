@@ -129,11 +129,30 @@ reads as something else:
 - the **access** token carries `auth_time`, or no officer can ever apply
   anything.
 
-Because it is its own deployment with its own evidence, it can be pinned like a
-peer: `trust.identityProvider.evidence` names its cloud, cloud build and approved
-digest, and a replaced provider is refused the way a replaced peer is. Where an
-organization has not pinned it, that absence is printed rather than defaulted —
-see below.
+Because it is its own deployment with its own evidence, it is pinned like a peer:
+`trust.identityProvider.evidence` names its host, cloud, cloud build and approved
+digest, and the node **verifies that evidence against the running provider before
+it reads a key from it** — a pinned channel to the leaf the provider serves, the
+evidence fetched on that very channel, the chain checked against the cloud root
+the officer pinned, and the observed digest compared with the approved one. It is
+the same pass a peer gets, minus the identity document the provider does not
+serve. So a replaced provider is refused the way a replaced peer is, and no token
+it signs is accepted.
+
+The check runs before the first read and again in front of every later read of
+the provider's key set — which is where a rebuilt realm shows up, as a `kid` the
+node has never seen. Between reads the observation stands for ten minutes, the
+same freshness an officer's own authentication needs. The pinned host has to be
+the issuer's own: a pin aimed at another hostname would have the node attesting
+one deployment and reading keys from another.
+
+What it proves is about the **deployment** and not about the socket the keys then
+arrive on: discovery and the key set are read with an ordinary request to the same
+host, not over the pinned channel. That gap is written down in ADR-010 §6a.1 and
+nothing on screen claims otherwise.
+
+Where an organization has not pinned it, nothing is checked and that absence is
+printed rather than defaulted — see below.
 
 ## What a change receipt records, and what it leaves out
 
@@ -147,8 +166,9 @@ claim a peer has to be able to check.
 It carries both meaning hashes, the signing key id, `actor.role`,
 `actor.subject_hash` = `sha256(iss + "|" + sub)`, `actor.token_hash`,
 `actor.token_jti`, `actor.auth_time`, the issuer, the JWKS key id that verified
-the token, the provider's evidence digest where one is pinned, and
-`change.reason_hash`.
+the token, the provider's evidence digest where one is pinned — the digest the
+node **observed** on the provider's own deployment when it last read its keys, not
+the one the signed document declares — and `change.reason_hash`.
 
 It carries **no name, no e-mail and no free text**, because it is published. The
 display name the console shows beside a change comes from this deployment's own
@@ -181,7 +201,9 @@ Three verdicts fall out of that, and the difference between them matters:
   node signed and never applied;
 - a chain whose **origin the anchor's pack does not sign** is `NOT VERIFIED`;
 - a chain that is present but whose identity provider is **not pinned** prints
-  `identity provider: not attested` among the things the run could not prove.
+  `identity provider: not attested` among the things the run could not prove, and
+  a chain that names a digest prints the deployment the provider attested to as a
+  pass — the digest is there because the node looked.
 
 The parenthesis in that line is the whole honest reading. The deployment that
 signed is attested by hardware. The person who authorized is attested by an
@@ -205,6 +227,16 @@ implied:
 - **An identity-provider administrator can grant the officer role.** That is the
   organization's own identity governance, outside this application. The console
   records who used a role; it does not decide who has one.
+- **The provider's keys arrive on their own connection.** The node verifies the
+  provider's deployment on a pinned channel and then reads discovery and the key
+  set with an ordinary request to the same host. So what is proven is that the
+  deployment at the issuer's host was the approved version when its keys were last
+  read, not that those key bytes came off the attested channel. Routing the key
+  fetch through the pinned channel is open (ADR-010 §6a.1).
+- **A provider nobody pinned is not checked at all.** `trust.identityProvider.evidence`
+  is optional, and a deployment that omits it gets no check and no
+  `idp.evidence_digest` on its receipts. The Settings screen says so and `verify`
+  prints it.
 - **A second factor is not yet provable from a receipt.** The provider asks an
   officer for a one-time code, and on `organization-identity` 0.1.2 the token's
   `acr` reads `"1"` either way and carries no `amr`. So the node records what it

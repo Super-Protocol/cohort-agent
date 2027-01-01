@@ -116,19 +116,6 @@ export class BoundaryApplyService {
   ) {}
 
   /**
-   * The identity provider's own approved deployment digest, where the pack pins
-   * one (ADR-010 §6).
-   *
-   * Recorded on every change receipt so a reader can tell which Keycloak
-   * authorized it. `undefined` where the pack pins none, and `verify` then prints
-   * "identity provider: not attested" in the section of things it could not
-   * prove — an absence a reader is told rather than a default that hides.
-   */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
-
-  /**
    * What a set compiled from this sentence would be: the Cedar, the hash, the
    * diff and what applying it would close (SUP-1377 decision 3).
    *
@@ -216,7 +203,7 @@ export class BoundaryApplyService {
       record: {
         name: SPAN.boundaryApplied,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason: request.reason,
@@ -260,7 +247,7 @@ export class BoundaryApplyService {
         'policy.signer_kid': set.signerKid,
         'change.generation': generation,
         'change.reason_hash': reasonHash,
-        ...actorAttributes(actor, this.#idpEvidenceDigest),
+        ...actorAttributes(actor),
       },
     });
     await this.state.attachReceipt(generation, spanId);
@@ -458,7 +445,7 @@ function sessionsOf(closed: readonly { sessionId?: string }[]): number {
 }
 
 /** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined): ChangeActor {
+function changeActorOf(actor: ConsoleActor): ChangeActor {
   return {
     subjectHash: actor.subjectHash,
     role: actor.role,
@@ -469,6 +456,6 @@ function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefine
     ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
     issuer: actor.issuer,
     ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest: actor.idpEvidenceDigest }),
   };
 }

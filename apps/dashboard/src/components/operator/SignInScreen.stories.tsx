@@ -105,6 +105,25 @@ export const ProviderUnreachable: Story = {
   ),
 };
 
+/**
+ * The provider answered and is not the deployment this organization approved
+ * (ADR-010 §6, SUP-1422).
+ *
+ * The one refusal on this screen that is about nobody's token: the node checks
+ * the provider's own Deployment Evidence before it reads a key from it, and a
+ * Keycloak replaced by one serving the same issuer is refused there. So the
+ * screen must not read as "your sign-in failed" — the person in front of it
+ * cannot fix it, and an officer can.
+ */
+export const ProviderUnattested: Story = {
+  args: { state: 'providerUnattested' },
+  render: (args) => (
+    <Stage>
+      <SignInScreen {...args} />
+    </Stage>
+  ),
+};
+
 /** A token came back and did not pass the node's own checks. */
 export const TokenRejected: Story = {
   args: { state: 'rejected' },

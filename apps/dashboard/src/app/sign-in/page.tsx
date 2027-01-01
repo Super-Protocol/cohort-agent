@@ -12,7 +12,7 @@ import { readOrganizationIdentity } from '@/server/organization';
  * (`GET /internal/console/identity-provider`), and so does the organization's own
  * display name. Nothing on it is a guess, and nothing on it is a token.
  *
- * The four failure screens are states this page is navigated to with, by the
+ * The five failure screens are states this page is navigated to with, by the
  * routes that found them: `/auth/login` and `/auth/callback` redirect here with
  * `?state=` when the provider could not be reached or its answer did not verify,
  * and `/auth/logout` with `signedOut`. A deployment whose pack names no provider
@@ -27,6 +27,7 @@ const STATES: readonly SignInState[] = [
   'noRole',
   'unreachable',
   'rejected',
+  'providerUnattested',
   'noProvider',
 ];
 

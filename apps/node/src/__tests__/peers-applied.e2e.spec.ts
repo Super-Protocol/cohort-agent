@@ -333,6 +333,14 @@ describe('a version an officer approved on the console', () => {
       expect(receipt?.actor?.subjectHash).toMatch(/^sha256\/[A-Za-z0-9_-]{43}$/);
       expect(receipt?.actor?.issuer).toBe(idp.issuer);
       expect(receipt?.receiptSpanId).toBe(applied.receiptSpanId);
+      /* This pack pins no deployment evidence for its identity provider, so the
+         record names no digest for it — and `verify` prints "identity provider:
+         not attested" beside this change. The absence is the assertion: the
+         digest is written from what the node **observed** on the provider's own
+         deployment before it read the key that verified this token (ADR-010 §6,
+         SUP-1422), and a node that stamped the approved number without having
+         looked would put one here (SUP-1422). */
+      expect(receipt?.actor?.idpEvidenceDigest).toBeUndefined();
       // No name, no e-mail and no free text: the ledger is published.
       expect(JSON.stringify(receipt)).not.toContain('c.officer');
       expect(JSON.stringify(receipt)).not.toContain('Laboratory C has published');

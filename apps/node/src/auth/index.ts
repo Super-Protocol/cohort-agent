@@ -5,7 +5,12 @@ export { PublicOnLoopback, RequiresRole } from './require-role.decorator.js';
 export {
   authenticationIsFresh,
   CLOCK_SKEW_SECONDS,
+  type IdentityProviderAttestor,
+  type IdentityProviderEvidence,
   OFFICER_AUTH_MAX_AGE_MS,
+  PROVIDER_ATTESTATION_MAX_AGE_MS,
+  type ProviderAttestation,
+  ProviderUnattested,
   TOKEN_REFUSALS,
   type TokenRefusal,
   TokenValidator,

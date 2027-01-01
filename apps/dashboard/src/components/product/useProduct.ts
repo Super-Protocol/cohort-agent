@@ -14,6 +14,7 @@ const SIGN_IN_STATE: Partial<Record<Unavailable, string>> = {
   'signed-out': 'signedOut',
   'no-role': 'noRole',
   rejected: 'rejected',
+  'provider-unattested': 'providerUnattested',
 };
 
 /**
@@ -29,8 +30,8 @@ const SIGN_IN_STATE: Partial<Record<Unavailable, string>> = {
  * view read the same five documents on the same tick, and a rail a second ahead
  * of the perimeter it belongs to would be two answers to one question.
  *
- * Three of the four `unavailable` states are acted on here rather than returned
- * for a screen to render, because all three are answered by a **screen in front
+ * Four of the five `unavailable` states are acted on here rather than returned
+ * for a screen to render, because all four are answered by a **screen in front
  * of the door** and none of them is the node failing:
  *
  * | state | the sign-in screen it needs |
@@ -38,6 +39,7 @@ const SIGN_IN_STATE: Partial<Record<Unavailable, string>> = {
  * | `signed-out` | the session ended under an open screen (ADR-010 §1.5) |
  * | `no-role` | the account holds none of the three roles — an officer grants one |
  * | `rejected` | the node refused the token: issuer settings against the provider |
+ * | `provider-unattested` | the provider's own deployment is not the approved version (§6) |
  *
  * Sending every screen there from one place is what keeps it from being a decision
  * six components make differently, and it is why the `noRole` screen SUP-1389
