@@ -81,7 +81,8 @@ on a revoke-then-approve round trip on Laboratory A, whose generation 3 hashes b
 to the pack's trust, and the direct observation stayed owed. It is in this
 version's acceptance.
 
-**Three fixes ride this pin, and a fourth and fifth were already on `main`.**
+**Eight fixes ride this pin** — everything that landed on `main` between
+`f785af6` and `38eac85`, three of them the reason the pin moved:
 
   SUP-1452  a session opened after a trust apply carries the generation in force
             and `verify` judges its authorization against that generation, not
@@ -92,6 +93,15 @@ version's acceptance.
   SUP-1454  a console whose node serves no study brief says so instead of drawing
             a question form that can never be submitted — the Clinic's Sessions
             screen, which the walkthrough films
+  SUP-1448  a passport chain nobody accepted is judged where the bundle ends its
+            life rather than at `window.endedAt`, which is the one shape SUP-1441
+            did not cover and the reason `s-cohort` over the five answered NOT
+            VERIFIED after a node restart
+  SUP-1449  the state archive names the part it could not assemble, so the
+            officer's private export no longer answers 500 on a node with several
+            applied generations
+  SUP-1450  a passport chain nobody presented is not held to a `HandshakeProve`
+            nobody signed
   SUP-1451  a session's answer is read off the receipt that carried it out, so the
             Sessions screen no longer reads `No answer` for every session before
             the last restart
@@ -422,9 +432,31 @@ over 303 spans and 8. From `0.2.2` on the session the acceptance turns on is one
 operator starts from a console, because that is what the walkthrough films, and on
 this version that session is the one above.
 
-**`s-cohort` itself does not reach VERIFIED on this round, and neither reason is in
-this pin.** Assembled from all five hosts after the rollout it answers NOT VERIFIED,
-with two families of refusal worth keeping apart:
+**`s-cohort` itself does not reach VERIFIED on the `0.2.5` round either, and the
+reason is a new one.** SUP-1448 closed the expired-chain half below, but the
+rollout's second pass — the re-signing that drops the previous digest — keeps the
+claim and therefore keeps the opening act's receipt store, which archived the
+**first** pack's trust section. The chain each node publishes now starts at
+generation 0 over the **second**, `verify` compares the two since SUP-1452, and all
+five refuse to load:
+
+```
+× clinic: its trust section does not load — trust/clinic.provenance.json starts at
+  generation 0 over sha256/-2_NLkYL…, and the officer-signed section of clinic is
+  sha256/bpzc3rHT…
+```
+
+Both documents are correct about their own moment — the archived one carries the
+nine approved digests of the first pass, the chain the five of the second — and
+what is missing is that a node publishes no retired trust section, the way a
+restarted node publishes its retired receipt keys (SUP-1430). Filed as its own
+issue. It does not touch a session an operator starts after the rollout has
+settled, which is every session the recording uses and the one in this round's
+acceptance.
+
+**What the `0.2.4` round recorded here, for the record.** Assembled from all five
+hosts after that rollout `s-cohort` answered NOT VERIFIED with two families of
+refusal worth keeping apart:
 
 - **three passport chains read `passport.expired`** — the SUP-1441 shape in the one
   case that fix does not cover. `verify` now judges a chain at the exchange that
@@ -433,8 +465,8 @@ with two families of refusal worth keeping apart:
   no such receipt, so it still falls back to the end of the session window. The
   Clinic's restart wrote a `policy.loaded` into `s-cohort` at 06:55:20, twenty-two
   minutes after the opening arcs ended at 06:33:45 and fourteen after those three
-  chains lapsed at 06:41. Filed as its own issue; it does not touch a session an
-  operator started, where every chain has an acceptance on record.
+  chains lapsed at 06:41. Filed as SUP-1448 and fixed in this pin; it never touched
+  a session an operator started, where every chain has an acceptance on record.
 - **one archived evidence document and one missing one** — `s-cohort` is each
   node's own opening act and the rollout moves the five one at a time, so Pharma's
   opening arc at 06:25:37 read and archived the Clinic's evidence while the Clinic
