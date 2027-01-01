@@ -20,6 +20,7 @@ import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
+import { attributesOf, changeActorOf } from './change-actor.js';
 
 /** The screen the officer was looking at is not the trust in force (409). */
 export class StaleTrust extends Error {
@@ -536,38 +537,6 @@ function changesOf(request: PeersApply): string[] {
  */
 function sessionsOf(closed: readonly { sessionId?: string }[]): number {
   return new Set(closed.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size;
-}
-
-/** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(actor: ConsoleActor): Record<string, string | number | boolean | string[]> {
-  return {
-    'actor.role': actor.role,
-    'actor.subject_hash': actor.subjectHash,
-    'actor.token_hash': actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
-    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
-    'idp.issuer': actor.issuer,
-    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
-    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
-    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(actor.idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': actor.idpEvidenceDigest }),
-  };
-}
-
-/** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor) {
-  return {
-    subjectHash: actor.subjectHash,
-    role: actor.role,
-    tokenHash: actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
-    ...(actor.authTime === undefined ? {} : { authTime: actor.authTime.toISOString() }),
-    ...(actor.acr === undefined ? {} : { acr: actor.acr }),
-    ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
-    issuer: actor.issuer,
-    ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(actor.idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest: actor.idpEvidenceDigest }),
-  };
 }
 
 /** A field is present or absent, never present and undefined. */

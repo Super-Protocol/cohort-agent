@@ -11,6 +11,7 @@ import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
+import { attributesOf, changeActorOf } from './change-actor.js';
 import { StaleTrust } from './peers-apply.service.js';
 
 /**
@@ -60,10 +61,6 @@ export class RootsImportService {
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
   ) {}
-
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
 
   /**
    * Serialised by {@link AppliedTrustService.change} — **the chain's** queue and
@@ -123,7 +120,7 @@ export class RootsImportService {
       record: {
         name: SPAN.rootImported,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason: request.reason,
@@ -155,7 +152,7 @@ export class RootsImportService {
         'quote.verified_by': 'cli',
         'quote.kind': root.quoteVerdict.kind,
         ...(root.quoteVerdict.verdictHash === undefined ? {} : { 'quote.verdict_hash': root.quoteVerdict.verdictHash }),
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...attributesOf(actor),
       },
     });
     await this.applied.attachReceipt(generation, spanId);
@@ -222,39 +219,4 @@ export class RootsImportService {
        not a way to take a root away. */
     return { ...trust, roots: [...trust.roots, root] };
   }
-}
-
-/** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
-  return {
-    'actor.role': actor.role,
-    'actor.subject_hash': actor.subjectHash,
-    'actor.token_hash': actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
-    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
-    'idp.issuer': actor.issuer,
-    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
-    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
-    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
-  };
-}
-
-/** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined) {
-  return {
-    subjectHash: actor.subjectHash,
-    role: actor.role,
-    tokenHash: actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
-    ...(actor.authTime === undefined ? {} : { authTime: actor.authTime.toISOString() }),
-    ...(actor.acr === undefined ? {} : { acr: actor.acr }),
-    ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
-    issuer: actor.issuer,
-    ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
-  };
 }
