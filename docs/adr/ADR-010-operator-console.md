@@ -690,6 +690,29 @@ fact on the record for why the agreement stopped existing.
    generation 0 is re-anchored from a superseded pack (§3.4). The identity and receipt keys stay
    per-process, as ADR-001 and ADR-006 decided.
 
+#### 5a. Amendment from the implementation (SUP-1425, 2027-01-01)
+
+**The declaration is the whole of the apply's rule, and the data-source screen may apply no other
+— and MCP is not the only reader a dataset has.** Item 3 above says what cannot be bound: a dataset
+whose `Cohort::Dataset` the signed set does not declare. The screen added a second rule of its own
+— a declared dataset the records server does not list drew no *Choose this dataset* — and the two
+together are a state a console cannot leave. On Laboratory A an operator bound `clinic-records`,
+the one dataset its records server lists, and no screen the console draws could bind `lab-a-assays`
+back; the node accepted that same apply from a hand-written request, so the binding the deployment
+shipped with was recoverable only by somebody who can call the route. A console stricter than its
+enforcement point is a console with unreachable states, so the screen now offers the bind on every
+declared row and states the consequence on the row where there is one.
+
+The second half is why that row existed at all. A laboratory's dataset is a **pseudonymous
+identifier set**, read by the PSI party inside the perimeter, which `records-mcp` correctly never
+lists because it serves notes (SUP-1246) — so *declared, not served* was the screen's verdict on
+all three laboratories' own correct shipped binding. `GET /internal/console/data-sources` therefore
+reports both readers: `noteCount` for what the records server holds, and `identifierCount` for the
+set `node` itself loaded, on the dataset the pack's own pointer names and on no other row — the node
+knows the size of nobody else's, and the size alone is public in every candidate PSI protocol
+(architecture 5.4). A row with neither reader is the only one that is *Declared, not served*, and
+it still binds.
+
 ### 6. Threat model deltas (additions to ADR-008)
 
 | Threat | What holds it | Residual |
@@ -1190,7 +1213,7 @@ the signed set makes uncheckable (unknown class, unknown output kind, unknown da
 | `POST /internal/console/sessions/<id>/stop` | operator | — | `session.stopped`, `session.closed` per agreement |
 | `GET /internal/console/settings` | viewer | `settingsSchema {organization, model, sampling, dataSource, identityProvider, approvals, generation}` | — |
 | `POST /internal/console/settings/apply` | officer for `organization`, `model.endpoint`, `identityProvider`; operator for `model.sampling`, `dataSource` | `settingsApplySchema {section, value, baseGeneration, reason}` | `settings/<g>.json`, `settings.applied` |
-| `GET /internal/console/data-sources` | operator | `{datasets: [{datasetId, declaredInBoundary, attributeClasses, synthetic}]}` from `records.listDatasets` | — |
+| `GET /internal/console/data-sources` | operator | `{datasets: [{datasetId, declaredInBoundary, attributeClasses, synthetic, noteCount?, identifierCount?}]}` from `records.listDatasets`, joined to the signed set and to the identifier set `node` loaded (§5a) | — |
 | `POST /internal/console/keys/rotate` | officer | `{reason}` → `{kid, previousKid, receiptSpanId}` | `keys.json`, `key.rotated` |
 | `POST /internal/console/roots/import` | officer | `pinnedRootSchema` as `policy pin-root` writes it | `trust/<g>.json`, `root.imported` (`quote.verified_by: cli`) |
 | `GET /internal/console/facts` | viewer | `nodeFactsSchema` (§9) | — |

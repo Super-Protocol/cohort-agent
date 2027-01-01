@@ -459,6 +459,17 @@ export interface Dataset {
   synthetic: boolean;
   /** What the records server holds, where it holds this dataset at all. */
   noteCount?: number;
+  /**
+   * Pseudonyms this deployment's own identifier set holds, where this dataset
+   * **is** that set — a laboratory's, read by the PSI party and never served over
+   * MCP (SUP-1246).
+   *
+   * Present instead of {@link Dataset.noteCount} and never beside it: the two are
+   * the two readers a dataset can have, and which one a row has is the whole of
+   * what the screen says about it. A row with neither is declared and held by
+   * nobody in this deployment — still bindable, because that is the node's rule.
+   */
+  identifierCount?: number;
   bound?: boolean;
 }
 

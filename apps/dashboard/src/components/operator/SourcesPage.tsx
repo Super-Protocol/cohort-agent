@@ -16,7 +16,7 @@ import { StandardChip } from './StandardChip';
  * operator binds is the *dataset* — one of the ones that server lists over MCP —
  * and that is the whole of what this page writes.
  *
- * ## `declaredInBoundary` is the reason a row cannot be bound, not a hidden row
+ * ## `declaredInBoundary` is the reason a row cannot be bound, and the only one
  *
  * The node serves the join onto the signed entity set per row rather than as a
  * filter, and the screen draws it the same way: an operator who cannot find the
@@ -30,6 +30,23 @@ import { StandardChip } from './StandardChip';
  * node's 422 names `datasetId`, and {@link SettingsControl} renders it as *your
  * officer has not declared this* with the node's own sentence under it, rather
  * than as something having gone wrong.
+ *
+ * And it is the **only** rule this screen applies, because the apply applies no
+ * other (SUP-1425). A screen stricter than its enforcement point is a screen with
+ * states it cannot leave: withholding the bind from a declared dataset no reader
+ * of this deployment holds took Laboratory A to `clinic-records` with no way back
+ * to the binding it shipped with, while the node accepted that very apply from a
+ * hand-written request. A row whose dataset nothing here holds now states the
+ * consequence — an entity to evaluate against and nothing to count — and offers
+ * the bind anyway.
+ *
+ * ## Notes and identifiers are two readers, and a row says which one it has
+ *
+ * MCP serves notes. A laboratory's dataset is a pseudonymous identifier set read
+ * by the PSI party inside the perimeter, which MCP does not list and should not
+ * (SUP-1246) — so `identifierCount` is what that row carries, and what it reads
+ * as is the reader it has and not the absence of the other one. Only a dataset
+ * neither reader holds is *Declared, not served*.
  *
  * ## The synthetic flag says its consequence in words
  *
@@ -263,10 +280,13 @@ function DatasetCard({
   onSelect?: (datasetId: string) => void;
 }) {
   const copy = operator.sources;
-  /* Declared by the signed set and not held by the records server: binding it
-     would give the engine something to evaluate against and the agent nothing to
-     count, so the row is listed and the control is not drawn. */
-  const servedNowhere = dataset.declaredInBoundary && dataset.noteCount === undefined;
+  /* This deployment reads this dataset, and the reader is the PSI party rather
+     than MCP: a laboratory's own binding, which is the state it ships in. */
+  const identifierSet = dataset.identifierCount !== undefined;
+  /* Declared by the signed set and held by neither reader. The row says what
+     binding it would mean and still offers it, because that is the node's answer
+     to the same apply (SUP-1425). */
+  const servedNowhere = dataset.declaredInBoundary && dataset.noteCount === undefined && !identifierSet;
   return (
     <article
       className={cn(
@@ -296,6 +316,11 @@ function DatasetCard({
             {copy.declaredNotServed}
           </span>
         ) : null}
+        {identifierSet ? (
+          <span className="inline-flex h-6 items-center rounded-full border border-border bg-surface-2 px-2 text-xs font-semibold text-muted-foreground">
+            {copy.identifierSet}
+          </span>
+        ) : null}
       </div>
 
       {dataset.declaredInBoundary ? null : (
@@ -303,6 +328,9 @@ function DatasetCard({
       )}
       {servedNowhere ? (
         <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.declaredNotServedNote}</p>
+      ) : null}
+      {identifierSet ? (
+        <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.identifierSetNote}</p>
       ) : null}
 
       <div className="mt-4 grid gap-1.5">
@@ -327,8 +355,18 @@ function DatasetCard({
         </p>
       )}
 
+      {/* The size of an identifier set and nothing else about it: it is public in
+          every candidate PSI protocol, and no identifier in the file reaches a
+          document this screen reads. */}
+      {dataset.identifierCount === undefined ? null : (
+        <p className="mt-4 text-sm tabular-nums text-muted-foreground">
+          <span className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.identifiers}</span>{' '}
+          {dataset.identifierCount}
+        </p>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        {operatorMay && dataset.bound !== true && dataset.declaredInBoundary && !servedNowhere ? (
+        {operatorMay && dataset.bound !== true && dataset.declaredInBoundary ? (
           onSelect === undefined ? (
             <Action tone="quiet">{copy.choose}</Action>
           ) : (

@@ -142,6 +142,7 @@ export function datasetsOf(sources: ConsoleDataSources): Dataset[] {
     attributeClasses: [...dataset.attributeClasses],
     synthetic: dataset.synthetic,
     ...(dataset.noteCount === undefined ? {} : { noteCount: dataset.noteCount }),
+    ...(dataset.identifierCount === undefined ? {} : { identifierCount: dataset.identifierCount }),
     ...(sources.bound === dataset.datasetId ? { bound: true } : {}),
   }));
 }

@@ -2064,6 +2064,15 @@ export const settingsAppliedSchema = z
  * on; the server's own view of the same dataset is what `noteCount` is. A node
  * with no records server serves no datasets and says so with `available: false`,
  * which is the Pharma and laboratory deployments and not a fault.
+ *
+ * `noteCount` and `identifierCount` are the two readers a dataset can have, and a
+ * row carries at most one of them. MCP serves notes; the PSI party reads a
+ * laboratory's pseudonymous identifier set inside the perimeter and MCP never
+ * lists it (SUP-1246). A row with neither is declared and held by nobody here —
+ * which the node still **lets an operator bind**, because `declaredInBoundary` is
+ * the whole of the apply's rule (SUP-1425): the console may not be stricter than
+ * the enforcement point, or a binding a deployment shipped with becomes
+ * unreachable from every screen.
  */
 export const consoleDataSourcesSchema = z
   .object({
@@ -2082,7 +2091,23 @@ export const consoleDataSourcesSchema = z
           attributeClasses: z.array(z.string().min(1)),
           /** The signed entity's own `synthetic` attribute, else the server's. */
           synthetic: z.boolean(),
+          /** Notes the records server holds for it, where it holds this dataset. */
           noteCount: z.int().min(0).optional(),
+          /**
+           * Pseudonyms this deployment's own identifier set holds, where this
+           * dataset **is** that set.
+           *
+           * Present on one row at most and only on the deployment's own dataset
+           * pointer: `node` loads the set at start-up and nothing else in the
+           * cohort can be asked how large somebody else's is. The size is public
+           * in every candidate PSI protocol (architecture 5.4), and the
+           * identifiers themselves never reach a document this console reads.
+           *
+           * It is the fact that keeps every laboratory's row honest. Its dataset
+           * is declared, its records server does not list it, and that is the
+           * deployment working as designed rather than "declared, not served".
+           */
+          identifierCount: z.int().min(0).optional(),
         })
         .strict(),
     ),

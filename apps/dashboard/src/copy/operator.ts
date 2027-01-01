@@ -764,7 +764,8 @@ export const operator = {
     serverNote:
       'A container of this deployment’s own Pod, reachable from inside the perimeter only. Its address is part of the measured spec and is not a setting.',
     datasets: 'Datasets it serves',
-    datasetsNote: 'Listed by the records server over MCP. Binding one is what decides which records a session reads.',
+    datasetsNote:
+      'Everything this deployment could bind: what the records server lists over MCP, this organization’s own identifier set where it holds one, and every dataset the signed entity set declares. Binding one is what decides which records a session reads.',
     /** On a row: this is the one the apply below would bind. */
     choose: 'Choose this dataset',
     bind: 'Bind this dataset',
@@ -798,9 +799,31 @@ export const operator = {
     boundNone: 'No dataset is bound',
     /** The one dataset fact the records server answers and the entity set does not. */
     notes: 'Notes held',
+    /**
+     * The laboratory's row: its dataset has a reader, and it is not MCP.
+     *
+     * The screen used to call this state *Declared, not served* and withhold the
+     * bind — which is the verdict it passed on all three laboratories' own
+     * shipped binding, because a pseudonymous identifier set is read by the PSI
+     * party inside the perimeter and the records server, which serves notes,
+     * correctly never lists it (SUP-1246, SUP-1425).
+     */
+    identifierSet: 'Read for the intersection, not over MCP',
+    identifierSetNote:
+      'A pseudonymous identifier set: the node reads it inside the perimeter to intersect with a sponsor’s cohort, and the records server — which serves notes — does not list it. No note, count or range is ever answered from it, and no identifier in it leaves the perimeter.',
+    identifiers: 'Pseudonyms held',
     declaredNotServed: 'Declared, not served',
+    /**
+     * Declared by the officer and held by neither reader of this deployment.
+     *
+     * It stays bindable, because the node's rule for the apply is the declaration
+     * and nothing else: a screen that withheld the control here is a screen an
+     * operator cannot get back from, and the binding that becomes unreachable is
+     * the one their deployment shipped with (SUP-1425). So the row states the
+     * consequence and leaves the decision where the node leaves it.
+     */
     declaredNotServedNote:
-      'The signed entity set declares this dataset and the records server does not hold it. Binding it would give the engine something to evaluate against and the agent nothing to count, so it is listed and not offered.',
+      'The signed entity set declares this dataset and nothing in this deployment holds it — the records server serves no notes for it and the node loaded no identifier set from it. It can be bound: the engine has an entity to evaluate a request against, and the agent has nothing to count, so every session answers nothing until that changes.',
     unbind: 'Bind no dataset',
     unbindNote:
       'The agent then answers nothing until a dataset is bound again. Every receipt already written stays exactly as it is.',
