@@ -29,12 +29,17 @@ import {
  * archived evidence missing, and reported NOT VERIFIED.
  *
  * So the suite is two lifetimes over one set of receipt directories. Lab A ends
- * the first with three stores — its bootstrap one, a session a requester minted
- * and it agreed to, and one a caller opened and it declined — and what the second
- * start makes of them is the whole of the fix: every store is re-opened and served,
- * each one is published on the terms it earned in the lifetime that wrote it, and
- * the rows say what the spans on the volume say rather than what this process has
- * seen.
+ * the first with four stores — its bootstrap one, a session a requester minted and
+ * it agreed to, one a caller opened and it declined, and one whose answer the
+ * gateway suppressed — and what the second start makes of them is the whole of the
+ * fix: every store is re-opened and served, each one is published on the terms it
+ * earned in the lifetime that wrote it, and the rows say what the spans on the
+ * volume say rather than what this process has seen.
+ *
+ * The last of those is where SUP-1451 was found: a row's answer was read out of the
+ * process's own results and not out of its receipts, so a session that had produced
+ * a range reported `No answer` after the restart while the duration beside it, read
+ * off the very receipt the answer should have come from, stayed right.
  */
 describe('the session stores a start finds on the claim', () => {
   let cohort: Cohort | undefined;
@@ -49,6 +54,8 @@ describe('the session stores a start finds on the claim', () => {
   const agreed = mint('01JQ4Z8KPV');
   /** A store a caller opened on Lab A and never agreed anything on. */
   const declined = mint('01JQ4Z8KPW');
+  /** A store whose result the gateway suppressed below `k` before it left. */
+  const suppressed = mint('01JQ4Z8KPX');
 
   /** The kid every span of Lab A's half of the agreed session was signed under. */
   let firstLifetimeKids: string[];
@@ -89,6 +96,32 @@ describe('the session stores a start finds on the claim', () => {
         'exchange.hash': 'a'.repeat(64),
       },
     });
+
+    /* The answer the agreed session produced, as the egress gateway framed it: the
+       one record of what a session ended with that outlives the process which ran
+       it. Emitted through the real store, because what is under test is the read
+       after the restart and not the arc that produces a result — `cohort-psi.e2e`
+       drives that over five nodes. A second store carries the other framing, a
+       count the gateway suppressed below `k`. */
+    for (const [sessionId, wasSuppressed] of [
+      [agreed, false],
+      [suppressed, true],
+    ] as const) {
+      // `open` answers the store already open for a session, so the agreed one is
+      // the very store Lab A's handshake filed under.
+      const session = await first.peer('lab-a').node.get(SessionRecorders).open(sessionId);
+      session.receipts.emit({
+        name: SPAN.egressMessage,
+        attributes: {
+          'egress.decision': 'allow',
+          'message.schema': 'CohortResult',
+          'message.hash': (wasSuppressed ? 'c' : 'b').repeat(64),
+          'egress.k': 10,
+          'egress.width': 20,
+          'egress.suppressed': wasSuppressed,
+        },
+      });
+    }
 
     /* An operator ending the refused session, so the restart has a stop to find:
        after `session.stopped` nothing new is admitted or sent under that id
@@ -289,6 +322,41 @@ describe('the session stores a start finds on the claim', () => {
       // runs this node should see a peer opening sessions on it.
       expect(list.sessions.map((session) => session.id)).toContain(declined);
       expect(list.sessions.find((session) => session.id === declined)?.outcomes.declined).toBe(1);
+    });
+
+    /**
+     * The defect SUP-1451 filed: `end` came out of `SessionStateService`, which is
+     * this process's own list of results, so every session an earlier lifetime ran
+     * reported `No answer` — beside a duration read off the receipts that was
+     * right, which is what gave it away. Both facts come off the same receipt now.
+     */
+    it('reports what a session produced in the lifetime before, not “no answer”', async () => {
+      const list = await sessionList(lab);
+
+      expect(list.sessions.find((session) => session.id === agreed)?.end).toBe('range');
+      // And in the framing the gateway released it in: a count it suppressed below
+      // `k` is not a band, and the receipt is what says which it was.
+      expect(list.sessions.find((session) => session.id === suppressed)?.end).toBe('suppressed');
+
+      // A session that produced nothing still reports `none`, which is a state and
+      // not an error: the refused store never had a result to lose.
+      expect(list.sessions.find((session) => session.id === declined)?.end).toBe('none');
+    });
+
+    it('ends the window on the same receipt it reads the answer off', async () => {
+      const row = (await sessionList(lab)).sessions.find((session) => session.id === agreed);
+      const released = lab.node
+        .get(SessionRecorders)
+        .get(agreed)
+        ?.projection.receipts.filter((receipt) => receipt.schema === 'CohortResult')
+        .at(-1);
+
+      // `endedAt` survived the restart through `0.2.4` while `end` did not, and a
+      // row that reported a duration for a session it said had no answer is the
+      // pair this holds together.
+      expect(released).toBeDefined();
+      expect(row?.endedAt).toBe(released?.at.toISOString());
+      expect(new Date(row?.endedAt ?? 0).getTime()).toBeLessThan(restartedAt);
     });
 
     it('reports the stop an operator recorded before the restart', async () => {

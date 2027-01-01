@@ -497,6 +497,69 @@ describe('the session projection', () => {
       expect(projection.receipts.at(0)).toMatchObject({ schema: 'CohortResult', direction: 'out' });
     });
 
+    it('keeps the framing a message crossed in, so it outlives the process that produced it', () => {
+      /* `egress.suppressed` is the gateway's own answer to whether a `CohortResult`
+         left as a band or as a suppression marker. The result itself is session
+         state the agent holds in memory, and a node is read long after the
+         lifetime that ran the session — so the one record of that fact a restart
+         cannot lose is the receipt (SUP-1451). */
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'egress.message',
+          attributes: {
+            'egress.decision': 'allow',
+            'message.schema': 'CohortResult',
+            'message.hash': 'e'.repeat(64),
+            'egress.suppressed': false,
+          },
+        },
+        at,
+        'a1',
+      );
+      observe(
+        projection,
+        {
+          name: 'egress.message',
+          attributes: {
+            'egress.decision': 'allow',
+            'message.schema': 'CohortResult',
+            'message.hash': 'f'.repeat(64),
+            'egress.suppressed': true,
+          },
+        },
+        later,
+        'a2',
+      );
+
+      expect(projection.receipts.map((receipt) => receipt.suppressed)).toEqual([false, true]);
+    });
+
+    it('gives a refused message no framing either', () => {
+      // The attribute is written on a refusal too, and it describes a message that
+      // did not cross: reading it would be reading the framing of nothing.
+      const projection = new SessionProjection();
+
+      observe(
+        projection,
+        {
+          name: 'egress.message',
+          attributes: {
+            'egress.decision': 'reject',
+            'message.schema': 'CohortResult',
+            'message.hash': '',
+            'egress.suppressed': true,
+          },
+        },
+        at,
+        'a1',
+      );
+
+      expect(projection.receipts.at(0)?.suppressed).toBeUndefined();
+    });
+
     it('keeps a refused message in the stream and gives it no schema', () => {
       // `egress.decision: reject` is a receipt of a message that did **not** cross
       // — it carries `message.hash: ''` by construction — so a schema here would

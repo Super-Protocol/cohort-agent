@@ -367,17 +367,27 @@ export interface ObservedReceipt {
   stage?: string;
   /** `message.schema` of a message that actually crossed. */
   schema?: string;
+  /**
+   * `egress.suppressed`, on an `egress.message` the gateway allowed.
+   *
+   * The framing the message crossed in, which for a `CohortResult` is the
+   * difference between a band and a suppression marker. Kept here because it is
+   * the only record of that fact which outlives the process that produced it: the
+   * result itself is session state the agent holds in memory, and a node is read
+   * long after the lifetime that ran the session (SUP-1451).
+   */
+  suppressed?: boolean;
   direction?: 'in' | 'out';
 }
 
 /**
  * What one span contributes to the stream.
  *
- * `schema` and `direction` are set only for an `egress.message` the gateway
- * **allowed**, because that span is also written for a refusal and a refused
- * message did not cross — it carries `message.hash: ''` by construction. The
- * receipt stays in the stream either way: it is a receipt this node wrote, and
- * the rail that leaves out a refusal is a rail that cannot show one.
+ * `schema`, `suppressed` and `direction` are set only for an `egress.message` the
+ * gateway **allowed**, because that span is also written for a refusal and a
+ * refused message did not cross — it carries `message.hash: ''` by construction.
+ * The receipt stays in the stream either way: it is a receipt this node wrote,
+ * and the rail that leaves out a refusal is a rail that cannot show one.
  */
 function receiptOf(span: NodeReceiptSpan, spanId: string, at: Date): ObservedReceipt {
   const attributes = span.attributes;
@@ -390,6 +400,10 @@ function receiptOf(span: NodeReceiptSpan, spanId: string, at: Date): ObservedRec
     ...pick('outcome', span.name === 'handshake.outcome' ? text(attributes.outcome) : undefined),
     ...pick('stage', span.name === 'handshake.outcome' ? text(attributes.stage) : undefined),
     ...pick('schema', crossed ? text(attributes['message.schema']) : undefined),
+    // Whatever the gateway wrote, for whichever schema: the projection stores the
+    // attribute and the reader of this document decides what it means for a
+    // `CohortResult`.
+    ...pick('suppressed', crossed ? bool(attributes['egress.suppressed']) : undefined),
     // Outbound, and only outbound: `egress.message` is what the gateway writes
     // when something leaves. An arriving message is bounded by the sender's own
     // gateway and reaches this node through its gate.
@@ -436,6 +450,10 @@ function text(value: unknown): string | undefined {
 
 function number(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function bool(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
 }
 
 /** An optional field is present or absent, never present and undefined. */
