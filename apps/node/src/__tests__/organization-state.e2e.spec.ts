@@ -103,6 +103,9 @@ describe('the applied state a start finds', () => {
     };
   };
 
+  const identityOf = async (run: Cohort): Promise<IdentityDocument> =>
+    (await (await fetch(`${run.peer('lab-a').nodeOrigin}/internal/identity`)).json()) as IdentityDocument;
+
   const ledgerOf = async (run: Cohort, provider: FakeIdentityProvider): Promise<Ledger> =>
     (await (
       await fetch(`${run.peer('lab-a').nodeOrigin}/internal/console/ledger`, {
@@ -155,6 +158,48 @@ describe('the applied state a start finds', () => {
     // identity key would be a key the deployment's evidence no longer binds.
     expect(after.keys.identity.kid).not.toBe(before.keys.identity.kid);
     expect(after.keys.receipt.kid).not.toBe(before.keys.receipt.kid);
+  }, 120_000);
+
+  it('publishes the public halves the previous process held, so its receipts stay checkable', async () => {
+    idp = await startIdentityProvider();
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'cohort-state-'));
+    const stateKey = randomBytes(32).toString('base64');
+
+    const first = await start({ stateDirectory, stateKey, provider: idp });
+    const before = await identityOf(first);
+    await first.stop();
+
+    cohort = await start({ stateDirectory, stateKey, provider: idp });
+    const after = await identityOf(cohort);
+
+    // The session store on this claim outlives the Pod, so the spans the first
+    // process signed are still published — and the key each of them was signed
+    // with is published here or nowhere (SUP-1430).
+    expect(after.keys.retiredIdentity).toEqual([
+      expect.objectContaining({ kid: before.keys.identity.kid, instance: before.instance }),
+    ]);
+    expect(after.keys.retiredReceipt).toEqual([
+      expect.objectContaining({ kid: before.keys.receipt.kid, instance: before.instance }),
+    ]);
+    // `retiredAt` is this start and not the end of the process that held them:
+    // no later process can know when an earlier one stopped.
+    expect(Date.parse(String(after.keys.retiredReceipt?.[0]?.retiredAt))).toBeGreaterThan(
+      Date.parse(before.issuedAt) - 1,
+    );
+    // Public halves only. A retired key verifies what it signed and signs nothing
+    // ever again, so there is no private material to keep and none is kept.
+    expect(JSON.stringify(after.keys.retiredReceipt)).not.toContain('"d"');
+  }, 180_000);
+
+  it('gives a deployment with no claim no history at all, not an empty one', async () => {
+    // No identity provider, so no state volume: such a node's receipt store goes
+    // with its Pod, and a published empty list would be a claim about a past it
+    // does not have.
+    cohort = await Cohort.start(['lab-a']);
+    const document = await identityOf(cohort);
+
+    expect(document.keys).not.toHaveProperty('retiredIdentity');
+    expect(document.keys).not.toHaveProperty('retiredReceipt');
   }, 120_000);
 
   it("re-anchors from a pack whose origin set is not the chain's, and archives what was there", async () => {

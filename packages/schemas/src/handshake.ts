@@ -104,6 +104,28 @@ export const handshakeDecisionSchema = z
  * to it: the workload identity of ADR-005 item 1 is the pair, published by the
  * deployment whose evidence binds the keys below.
  */
+/**
+ * One list of per-process keys an earlier lifetime of a deployment published
+ * (SUP-1430).
+ *
+ * `instance` and `retiredAt` are required of every entry: a reader resolves a
+ * signature across these keys, and a key that named neither the lifetime it
+ * belonged to nor when it was succeeded would be an unattributed key in a list a
+ * deployment vouches for.
+ */
+const retiredProcessKeysSchema = z
+  .array(
+    z
+      .object({
+        kid: keyIdSchema,
+        jwk: z.record(z.string(), z.unknown()),
+        instance: tokenSchema,
+        retiredAt: z.iso.datetime(),
+      })
+      .strict(),
+  )
+  .optional();
+
 export const identityDocumentSchema = z
   .object({
     version: z.literal('1'),
@@ -139,6 +161,27 @@ export const identityDocumentSchema = z
         retiredSigning: z
           .array(z.object({ kid: keyIdSchema, jwk: z.record(z.string(), z.unknown()) }).strict())
           .optional(),
+        /**
+         * The per-process keys of this deployment's earlier lifetimes
+         * (SUP-1430).
+         *
+         * Both keys die with the process that generated them, which leaves a
+         * **persistent** session store publishing the spans of every process
+         * that ever wrote into it against the one receipt key the document
+         * carries. So the public halves are kept on the sealed claim and
+         * published here, each with the `instance` that served it and the
+         * `retiredAt` of the start that found that process gone; `verify`
+         * resolves a span's signer across the receipt keys and a proof's or a
+         * passport's across the identity keys.
+         *
+         * Optional for the reason `signing` above is, and declared here for the
+         * same one: this schema is what the gate's admitted-caller envelope
+         * carries the caller's document in, and a strict schema that did not
+         * know the field would refuse **every** handshake whose caller has
+         * restarted once.
+         */
+        retiredIdentity: retiredProcessKeysSchema,
+        retiredReceipt: retiredProcessKeysSchema,
       })
       .strict(),
     signature: z.string().min(1),

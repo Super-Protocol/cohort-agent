@@ -36,8 +36,16 @@ export type IssuerResolution = { ok: true; issuer: IssuerKey } | { ok: false; de
  * running the same pinned-channel attestation the handshake runs, which is the node's business
  * and not this package's. The consequence is in the design: every lab's organization pack pins
  * Pharma's cloud root and approved digest, or the root link is unverifiable.
+ *
+ * The `kid` the link names is passed beside the SVID, and a resolver may use it to choose among
+ * the keys one deployment publishes for that SVID (SUP-1430). A live node never needs it — the
+ * document it attested is the process it is talking to — but a reader of a **recorded** session
+ * does: the identity key is per process, a persistent session store outlives the process, and a
+ * deployment whose instance segment is pinned by its chart publishes one SVID across every
+ * lifetime of it. Whatever a resolver answers is still held to the checks below: the SVID it
+ * publishes must be the one the link names, and the `kid` must be the one that signed it.
  */
-export type ResolveIssuer = (svid: string) => Promise<IssuerResolution>;
+export type ResolveIssuer = (svid: string, kid?: string) => Promise<IssuerResolution>;
 
 export interface VerifiedLink {
   token: string;
@@ -300,7 +308,7 @@ async function verifyLink(args: {
   const claims = parsed.data;
 
   // The key comes from the issuer the verifier resolved, never from the token.
-  const resolution = await args.resolveIssuer(claims.iss);
+  const resolution = await args.resolveIssuer(claims.iss, header.kid);
   if (!resolution.ok) {
     return refuse('issuer', 'passport.issuer-unresolved', resolution.detail, index);
   }

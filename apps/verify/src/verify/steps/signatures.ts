@@ -1,5 +1,5 @@
-import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
-import { importPublicKey, jcs, verifyDetached } from '@cohort-agent/receipts';
+import { hexDigest, type IdentityDocument, publishedKeys } from '@cohort-agent/peer-attestation';
+import { type CryptoKeyRef, importPublicKey, jcs, verifyDetached } from '@cohort-agent/receipts';
 import { type DisplayNames, digestHandle, fit, handle, plural } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
@@ -34,6 +34,22 @@ export interface SignatureCheckParams {
  * signature a statement about a deployment instead of about a key: every receipt of a node must
  * name the digest and the host its `identity.json` names, and every receipt must name this
  * session. A span signed by the right key for another session is a replayed receipt.
+ *
+ * ## More than one receipt key, and why that is not a loosening
+ *
+ * The signer is resolved by `kid` across the receipt key in force **and** the receipt keys of this
+ * deployment's earlier process lifetimes, which the same document publishes as
+ * `keys.retiredReceipt[]` (SUP-1430). A persistent session store outlives a Pod and keeps the
+ * spans every process wrote into it; the keys are per process, so a store seven lifetimes old is
+ * seven sets of spans and one published key, and six of the seven fail for no reason but their
+ * age.
+ *
+ * Nothing is weakened by taking the list: every key in it is published by the same document, on
+ * the same hostname, bound to the same evidence, and every `kid` in it has been checked to be the
+ * RFC 7638 thumbprint of the key beside it. What a retired key can do is exactly what it could do
+ * while it was in force — verify the spans it signed — and a `kid` that is in neither list is
+ * still a span signed by a key this deployment does not publish, which is the failure this step
+ * exists to print.
  */
 export async function checkSignatures(params: SignatureCheckParams): Promise<void> {
   const { bundle, step } = params;
@@ -63,20 +79,22 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
       continue;
     }
 
-    let receiptKey: Awaited<ReturnType<typeof importPublicKey>>;
+    let receiptKeys: Map<string, CryptoKeyRef>;
     try {
-      receiptKey = await importPublicKey(document.keys.receipt.jwk);
+      receiptKeys = await receiptKeysOf(document);
     } catch (cause) {
       step.fail(
-        `${node}: the receipt key in identity.json is unusable: ${messageOf(cause)}`,
+        `${node}: a receipt key in identity.json is unusable: ${messageOf(cause)}`,
         undefined,
-        fit(`${name}: the receipt key its identity document publishes is unusable`),
+        fit(`${name}: a receipt key its identity document publishes is unusable`),
       );
       continue;
     }
 
     let broken = 0;
     let verifiedSpans = 0;
+    /** The retired receipt keys this node's spans were actually signed with. */
+    const lifetimes = new Set<string>();
     for (const receipt of receipts) {
       const jws = signatures.get(receipt.spanId);
       if (jws === undefined) {
@@ -88,9 +106,25 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
         broken += 1;
         continue;
       }
+      // The key the signature names, out of the ones this document publishes. Resolving by `kid`
+      // before verifying rather than trying each in turn is what keeps the finding below exact:
+      // "signed by a key identity.json does not list" is a different sentence from "signed by a
+      // key it lists, over bytes that are not these", and a reader is owed the right one.
+      const signer = signerOf(jws, receiptKeys);
+      if (signer === undefined) {
+        step.fail(
+          `${node}: span ${receipt.spanId} (${receipt.name}) was signed by ${String(kidOf(jws))}, a key identity.json does not list`,
+          undefined,
+          fit(
+            `${name}: span ${handle(receipt.spanId)} (${receipt.name}) was signed by a key its document does not list`,
+          ),
+        );
+        broken += 1;
+        continue;
+      }
       let verified: Awaited<ReturnType<typeof verifyDetached>>;
       try {
-        verified = await verifyDetached(jws, encoder.encode(jcs(receipt.payload)), receiptKey);
+        verified = await verifyDetached(jws, encoder.encode(jcs(receipt.payload)), signer.key);
       } catch (cause) {
         step.fail(
           `${node}: span ${receipt.spanId} (${receipt.name}) could not be checked: ${messageOf(cause)}`,
@@ -109,18 +143,8 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
         broken += 1;
         continue;
       }
-      if (verified.kid !== document.keys.receipt.kid) {
-        step.fail(
-          `${node}: span ${receipt.spanId} (${receipt.name}) was signed by ${String(verified.kid)}, a key identity.json does not list`,
-          undefined,
-          fit(
-            `${name}: span ${handle(receipt.spanId)} (${receipt.name}) was signed by a key its document does not list`,
-          ),
-        );
-        broken += 1;
-        continue;
-      }
       verifiedSpans += 1;
+      if (signer.kid !== document.keys.receipt.kid) lifetimes.add(signer.kid);
     }
 
     const orphans = [...signatures.keys()].filter((spanId) => !receipts.some((receipt) => receipt.spanId === spanId));
@@ -143,7 +167,11 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
       // a deployment attested to it is a different sentence.
       const attested = params.evidence.verified.has(node);
       step.pass(
-        `${node}: ${receipts.length} span signature(s) verify with receipt key ${document.keys.receipt.kid}, bound to ${
+        `${node}: ${receipts.length} span signature(s) verify with receipt key ${document.keys.receipt.kid}${
+          lifetimes.size === 0
+            ? ''
+            : ` and ${lifetimes.size} retired receipt key(s) of earlier process lifetimes (${[...lifetimes].join(', ')})`
+        }, bound to ${
           attested ? 'evidence' : 'the digest identity.json names,'
         } ${hexDigest(document.evidenceDigest)} on ${document.hostname}${attested ? '' : ' (not re-checked: no archived evidence)'}`,
       );
@@ -174,6 +202,50 @@ export async function checkSignatures(params: SignatureCheckParams): Promise<voi
   if (params.byNode.size === 0) {
     step.missing('the bundle carries no spans file, so there is no signature to check');
   }
+}
+
+/**
+ * Every receipt key a node's document publishes, by `kid` (SUP-1430).
+ *
+ * The one in force and the ones its earlier process lifetimes published. Imported once per node
+ * rather than per span: a session of a few hundred spans would otherwise re-import the same key a
+ * few hundred times, and the storyboard's last scene is a second long.
+ *
+ * A key that does not import at all throws, which the caller turns into one finding for the node:
+ * a document publishing an unusable key is a defect of the document, and printing it once per span
+ * would bury the spans.
+ */
+async function receiptKeysOf(document: IdentityDocument): Promise<Map<string, CryptoKeyRef>> {
+  const keys = new Map<string, CryptoKeyRef>();
+  for (const entry of publishedKeys(document, 'receipt')) {
+    // `verifyIdentityDocument` has already held every one of these `kid`s to the thumbprint of the
+    // key beside it, in step 3, which is what makes keying by `kid` here a lookup and not a claim.
+    keys.set(entry.kid, await importPublicKey(entry.jwk));
+  }
+  return keys;
+}
+
+/** The `kid` a compact or detached JWS names, without verifying anything. */
+function kidOf(jws: string): string | undefined {
+  const header = jws.split('.')[0];
+  if (header === undefined || header.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as { kid?: unknown };
+    return typeof parsed.kid === 'string' ? parsed.kid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The published key a signature names, or nothing where it names none of them. */
+function signerOf(
+  jws: string,
+  keys: ReadonlyMap<string, CryptoKeyRef>,
+): { kid: string; key: CryptoKeyRef } | undefined {
+  const kid = kidOf(jws);
+  if (kid === undefined) return undefined;
+  const key = keys.get(kid);
+  return key === undefined ? undefined : { kid, key };
 }
 
 /** The node binding and the session binding every receipt carries as Resource attributes. */
