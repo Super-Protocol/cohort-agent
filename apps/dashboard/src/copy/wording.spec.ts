@@ -229,6 +229,44 @@ describe('the standards table does not promise a link it does not draw', () => {
 });
 
 /**
+ * The Data sources lede, which is read against the tool list two lines below it
+ * (SUP-1423).
+ *
+ * It said *"The agent never reads a record. It asks this source for a count or a
+ * range over a class of attributes"*, and the card underneath draws the records
+ * server's own tool names: `search_notes`, `read_note`, `list_cohort_candidates`,
+ * `list_datasets`. There is no count tool and no range tool — the agent reads
+ * notes through this server and derives the count itself, and it is the egress
+ * gateway (ADR-004 §3) that rounds what leaves into a bucketed range. The one
+ * screen that prints the tool names is the one screen where that sentence could
+ * be checked against them, and it failed.
+ *
+ * The negative assertions are the guard that matters: the tool names are the
+ * server's and are not this file's to soften, so the only thing that can drift
+ * back is the sentence above them.
+ */
+describe('the Data sources lede does not contradict the tools the card lists', () => {
+  /**
+   * The qualifier is the whole claim: *reads no record from disk* is true of the
+   * `node` container and *never reads a record* is not, so the pattern bans the
+   * unqualified form and leaves the qualified one alone.
+   */
+  it('does not claim the agent never reads a record', () => {
+    expect(operator.sources.lede).not.toMatch(/never reads? a record|reads no record(?! from disk)/i);
+  });
+
+  it('does not claim this source answers with a count or a range', () => {
+    expect(operator.sources.lede).not.toMatch(/\b(count|counts|range|ranges)\b/i);
+  });
+
+  it('says how the agent reads instead, and what crosses the boundary', () => {
+    expect(operator.sources.lede).toContain('records server');
+    expect(operator.sources.lede).toContain('perimeter');
+    expect(operator.sources.lede).toContain('envelope');
+  });
+});
+
+/**
  * The settings screens' own refusals, which have to read as **states** and not as
  * errors (ADR-010 appendix, SUP-1405).
  *
