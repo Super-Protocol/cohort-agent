@@ -473,6 +473,15 @@ After either loss the node rebuilds generation 0 from the pack and says so. What
 brings the applied history back is the officer's export of the state archive,
 which is why the schedule above exists. Take one before a planned version move.
 
+The session receipt stores are on that same claim, so **the sessions survive with
+it**: a start re-opens every store it finds there, each row comes back on the
+**Sessions** screen with what its own receipts say, and a reader can still verify
+a session that ran before the restart — the key each span was signed under is
+published beside the key in force ([Verify a session](verify-a-session.md)). A
+session an operator stopped stays stopped. The two losses above take the sessions
+with them, for the reason they take the applied state: a new claim is an empty
+one.
+
 The volume is sealed with a key that exists only inside the perimeter
 (`credentials.stateKey`). A host operator can destroy it, and a node that finds
 a claim it cannot open refuses to start rather than falling back to the pack.

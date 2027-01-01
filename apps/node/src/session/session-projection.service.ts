@@ -27,6 +27,8 @@ import type { NodeReceiptSpan } from '../receipts/receipts.port.js';
 export class SessionProjection {
   #startedAt: Date | null = null;
   #policy: ObservedPolicy | null = null;
+  /** When the load {@link SessionProjection.policy} came from was recorded. */
+  #policyAt: Date | null = null;
   /**
    * The peers this node verified, projected by the package that defines what the
    * verification spans mean — the same reader the gate uses for the other
@@ -80,7 +82,11 @@ export class SessionProjection {
    * transport assigned and the time it was written.
    */
   observe(span: NodeReceiptSpan, spanId: string, at: Date): void {
-    this.#startedAt ??= at;
+    /* The earliest receipt and not the first one observed: a store re-opened from
+       the claim replays the receipts of earlier lifetimes into this projection
+       after this process has written its own (SUP-1438), and a session started
+       when its first receipt was filed. */
+    if (this.#startedAt === null || at < this.#startedAt) this.#startedAt = at;
     const attributes = span.attributes;
     // Every span that names a peer, including the outcome spans handled below.
     this.#peers.observe(span, at);
@@ -88,6 +94,15 @@ export class SessionProjection {
 
     switch (span.name) {
       case 'policy.loaded':
+        /* The set in force is the one the **newest** load names, which is not the
+           same as the last one observed: a replayed journal carries the load of
+           every lifetime that wrote into this store, and a session that saw an
+           apply carries two (SUP-1438). The receipt itself is kept either way —
+           it is already on the rail above — and what is guarded here is only the
+           one derived fact, "which set is in force", that a peer reads off
+           `/public/status`. */
+        if (this.#policyAt !== null && at < this.#policyAt) return;
+        this.#policyAt = at;
         this.#policy = {
           hash: text(attributes['policy.hash']) ?? '',
           version: text(attributes['policy.version']) ?? '',
