@@ -62,6 +62,16 @@ export interface WriteRefused {
      * was applied, and re-reading the state says nothing a person needs.
      */
     | 'too-large'
+    /**
+     * The node could not assemble the archive it was asked for (SUP-1449).
+     *
+     * A 500 of the node's own, with `field` naming the part of the assembly that
+     * failed and `reason` carrying its sentence. Its own status rather than
+     * `unavailable` because the node was heard from and answered: there is
+     * nothing to re-read and nothing that may have landed — what there is, where
+     * the private store is the part that failed, is the published archive.
+     */
+    | 'archive-failed'
     | 'unavailable';
   /** The hash in force, on a 409 about the boundary or the trust — for the ledger. */
   currentHash?: string;
@@ -239,6 +249,7 @@ function statusOf(status: unknown, http: number, conflict: WriteRefused['status'
     'bootstrap-session',
     'unknown-session',
     'too-large',
+    'archive-failed',
   ] as const satisfies readonly WriteRefused['status'][];
   if (typeof status === 'string' && (named as readonly string[]).includes(status)) {
     return status as WriteRefused['status'];

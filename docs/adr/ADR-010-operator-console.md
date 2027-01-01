@@ -467,6 +467,23 @@ Items 7 and 8 came out of the CTO's review of #112.
    strictly — `true` or `1` — because "present at all" is the reading that hands somebody a token
    file on `?includePrivate=false`.
 
+   **And an archive this deployment cannot assemble is an answer too.** Every part of an export is a
+   read of the claim — which §6 says in so many words a host operator can truncate and rewrite — and
+   each of those reads used to reach the route as Nest's own `500 Internal server error`: no status,
+   no field, nothing. That is what an officer of Laboratory A was given while one envelope of its
+   private token store would not open (SUP-1445), and it is why the cause took a diagnosis rather than
+   a reading. The route now answers `archive-failed` with the part of the assembly that failed —
+   `ledger`, `generations`, `trust`, `private` or `archive` — and a sentence naming what is still
+   there: where the private store is the part that failed, the published archive is unaffected and is
+   the half that carries the durability, so that is the next step and the answer says so. The cause
+   itself stays in the node's log and is never served: it names sealed paths, and a schema failure
+   over the private store quotes the value it refused — a display name, or an access token (SUP-1449).
+
+   The code stays 500, because the failure is this deployment's and not the request's; a 500 is not a
+   reason to answer nothing. The relay keeps it as the node's own status rather than folding it into
+   `unavailable`, which would say the opposite of all three facts: that the node was never heard from,
+   that something may have landed, and that the next step is a re-read.
+
 4. **The node's JSON body limit is a decision, not a default.** Express allows 100 kB, which is
    ample for every console write there has ever been and **smaller than an archive**: the Clinic's
    own, after four generations, is 118 kB. A node that answered 413 to its own export would be a

@@ -62,6 +62,7 @@ import {
 } from '@nestjs/common';
 import type { ZodType } from 'zod';
 import {
+  ArchiveNotBuilt,
   ArchiveRefused,
   ArchiveUnavailable,
   PrivateExportForbidden,
@@ -795,6 +796,19 @@ function asHttp(cause: unknown): unknown {
     return new HttpException(
       { status: 'forbidden', reason: cause.reason, requiredRole: cause.requiredRole, role: 'officer' },
       HttpStatus.FORBIDDEN,
+    );
+  }
+  if (cause instanceof ArchiveNotBuilt) {
+    /* 500 with a body, which is the whole of this answer: the failure is this
+       deployment's and not the request's, so the code stays what it is, but
+       *Internal server error* is what an officer was given while their private
+       archive was unobtainable (SUP-1445, SUP-1449). `field` names the part that
+       failed and the sentence names what is still there — the cause itself is in
+       the node's log, because it quotes sealed paths and, over the private store,
+       the values it refused. */
+    return new HttpException(
+      { status: cause.reason, field: cause.field, reason: cause.message },
+      HttpStatus.INTERNAL_SERVER_ERROR,
     );
   }
   if (cause instanceof ArchiveUnavailable || cause instanceof SettingsUnavailable) {
