@@ -5,6 +5,7 @@ import type { PolicySet } from '@cohort-agent/boundary';
 import {
   hexDigest,
   type IdentityDocument,
+  identityHashOf,
   type OrganizationPackTrustSection,
   type PinnedRoot,
   type VerifiedEndpoint,
@@ -310,7 +311,7 @@ export class SessionBundleService {
     await this.#attempt(`the evidence of ${peer.hostname}`, async () => {
       await this.#put(join('evidence', `${name}.bundle.json`), peer.evidenceBundleJson);
       await this.#put(join('evidence', `${name}.tls-leaf.pem`), peer.tlsLeafPem);
-      await this.#putJson(join('identity', `${name}.json`), peer.identity);
+      await this.#putObservedIdentity(name, peer.identity, peer.identityHash);
     });
   }
 
@@ -323,9 +324,36 @@ export class SessionBundleService {
    */
   async recordCallerIdentity(hostname: string, identity: unknown): Promise<void> {
     const name = this.#nameOf(hostname);
-    await this.#attempt(`the identity document of ${hostname}`, () =>
-      this.#putJson(join('identity', `${name}.json`), identity),
+    await this.#attempt(`the identity document of ${hostname}`, async () =>
+      this.#putObservedIdentity(name, identity, await identityHashOf(identity as IdentityDocument)),
     );
+  }
+
+  /**
+   * What **this** node saw another node serving, named by the document it saw
+   * (SUP-1424).
+   *
+   * Not `identity/<peer>.json`, which is where a node publishes its **own**
+   * document and is written by that node alone. The two are different claims and a
+   * merge of them has no answer: an observation is "at this moment, over a channel
+   * pinned to this leaf, that hostname served this document", and it is archived
+   * append-only because a later observation does not contain an earlier one — the
+   * peer may have been redeployed in between, as the recording stand's Clinic was
+   * while its sponsor's session was open. Written to the one name both parts of a
+   * merged bundle could claim, it made `verify --from <the five hostnames>` refuse
+   * the bundle at assembly: `identity/clinic.json` published twice with different
+   * bytes, by the sponsor that handshook the previous deployment and by the
+   * deployment now serving.
+   *
+   * So an observation carries the digest of what was observed, the way a pinned
+   * root carries the digest of the certificate (`#putRoot`) and for the same
+   * reason: two observations of one hostname, and an observation beside the
+   * hostname's own document, are then three files and never one contested one. A
+   * session that saw a peer replaced carries both observations and says so, which
+   * is a fact about that session rather than a defect of the bundle.
+   */
+  async #putObservedIdentity(name: string, identity: unknown, identityHash: string): Promise<void> {
+    await this.#putJson(join('identity', 'observed', `${name}-${hexDigest(identityHash).slice(0, 12)}.json`), identity);
   }
 
   /** The model endpoint, keyed by its hostname: it is not a peer organization (ADR-001 item 6). */
@@ -435,10 +463,11 @@ export class SessionBundleService {
    * A JSON file of the bundle, in its RFC 8785 canonical form.
    *
    * Canonical rather than pretty-printed because several parts of one merged bundle may carry the
-   * same document: a request is archived by both sides of a handshake, and an identity document by
-   * its own node and by every peer that fetched it. Two writers that agreed on the document and
-   * not on its key order would be a merge conflict over nothing. It is also the form a signature
-   * covers, so canonicalising loses nothing.
+   * same document: a request is archived by both sides of a handshake, and an observation of one
+   * identity document by every peer that fetched it — under the same name, because the name is the
+   * digest of what they saw. Two writers that agreed on the document and not on its key order would
+   * be a merge conflict over nothing. It is also the form a signature covers, so canonicalising
+   * loses nothing.
    */
   async #putJson(relativePath: string, value: unknown): Promise<void> {
     await this.#put(relativePath, `${jcs(value)}\n`);

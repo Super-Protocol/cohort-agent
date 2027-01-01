@@ -203,7 +203,7 @@ function hostsOf(bundle: Bundle, byNode: ReadonlyMap<string, readonly Receipt[]>
       hosts.set(node, fromSpans);
       continue;
     }
-    const document = bundle.json<{ hostname?: unknown }>(`identity/${node}.json`);
+    const document = bundle.json<{ hostname?: unknown }>(bundle.identityKeyOf(node));
     if (document && typeof document.hostname === 'string' && document.hostname.length > 0) {
       hosts.set(node, document.hostname);
     }

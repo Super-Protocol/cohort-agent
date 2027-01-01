@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,7 @@ import { type BundleManifest, MANIFEST_FILE, sha256Hex } from '@cohort-agent/rec
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
+import { BUNDLE } from '../verify/bundle.js';
 import { assembleBundle, RECEIPTS_PATH } from '../verify/fetch.js';
 import { verifyBundle } from '../verify/verify.js';
 import { PASSPORT_RING, UNREADABLE_TIMESTAMP, writeBundle } from './fixtures/hostile.js';
@@ -100,5 +101,74 @@ describe('assembling from hosts', () => {
 
     expect(assembled.problems).toEqual([]);
     expect(assembled.parts).toHaveLength(1);
+  });
+
+  /**
+   * A session that outlived a peer's deployment (SUP-1424).
+   *
+   * The sponsor's arc begins when its Pod does, so a cohort migrated to a new
+   * listing version with the sponsor brought up first leaves the sponsor holding
+   * the deployment it handshook: it publishes, under the session both are of, the
+   * identity document the *previous* Clinic served, while the Clinic now serving
+   * publishes its own. Written to one name — `identity/clinic.json` — the two
+   * contested it and `verify --from <the five hostnames>` refused the whole bundle
+   * at assembly, which is how the recording stand came out FAILED with nothing to
+   * read. An observation carries the digest of what was observed, so the two are
+   * two files and the merge has an answer.
+   */
+  it('merges a peer’s own document and an observation of the deployment before it', async () => {
+    const OBSERVED = BUNDLE.observedIdentity('clinic', '1cca0e0501fc');
+    const OWN = BUNDLE.identity('clinic');
+    const sponsor: BundleManifest = {
+      sessionId: 's-test',
+      participants: ['pharma'],
+      startedAt: '2026-12-31T21:47:21.000Z',
+      endedAt: '2026-12-31T23:36:44.000Z',
+      files: {
+        'spans/pharma.otlp.json': sha256Hex('pharma'),
+        [OBSERVED]: sha256Hex('the Clinic this session handshook'),
+      },
+    };
+    const clinic: BundleManifest = {
+      sessionId: 's-test',
+      participants: ['clinic'],
+      startedAt: '2026-12-31T22:42:27.000Z',
+      endedAt: '2026-12-31T23:51:19.000Z',
+      files: {
+        'spans/clinic.otlp.json': sha256Hex('clinic'),
+        [OWN]: sha256Hex('the Clinic now serving'),
+      },
+    };
+    const bodies: Record<string, string> = {
+      'spans/pharma.otlp.json': 'pharma',
+      'spans/clinic.otlp.json': 'clinic',
+      [OBSERVED]: 'the Clinic this session handshook',
+      [OWN]: 'the Clinic now serving',
+    };
+    const cohort: typeof fetch = (async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+      const key = decodeURIComponent(url.pathname.slice(`${RECEIPTS_PATH}/s-test/`.length));
+      if (key === MANIFEST_FILE) {
+        return new Response(JSON.stringify(url.hostname === 'pharma.example' ? sponsor : clinic), { status: 200 });
+      }
+      const body = bodies[key];
+      return body === undefined ? new Response('', { status: 404 }) : new Response(body, { status: 200 });
+    }) as typeof fetch;
+
+    const out = await mkdtemp(join(tmpdir(), 'cohort-assembled-'));
+    const assembled = await assembleBundle({
+      hosts: ['pharma.example', 'clinic.example'],
+      sessionId: 's-test',
+      out,
+      fetcher: cohort,
+    });
+
+    expect(assembled.problems).toEqual([]);
+    expect(assembled.parts).toHaveLength(2);
+    // Both are in the merged directory, each under the name its own publisher gave
+    // it: the document the Clinic publishes about itself, and what the sponsor
+    // recorded seeing on that hostname while the session was open.
+    expect(await readFile(join(out, OWN), 'utf8')).toBe('the Clinic now serving');
+    expect(await readFile(join(out, ...OBSERVED.split('/')), 'utf8')).toBe('the Clinic this session handshook');
   });
 });

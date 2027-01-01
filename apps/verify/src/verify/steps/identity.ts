@@ -5,7 +5,7 @@ import {
   verifyIdentityDocument,
 } from '@cohort-agent/peer-attestation';
 import { type DisplayNames, digestHandle, fit, handle, nothingRechecked } from '../brief.js';
-import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
+import { type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
 import type { EvidenceOutcome } from './evidence.js';
@@ -47,7 +47,9 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
 
   for (const [node, hostname] of params.hosts) {
     const name = params.names.ofNode(node);
-    const key = BUNDLE.identity(node);
+    // This bundle's copy of the document: the node's own where its part is here,
+    // and otherwise the last observation of it another part archived (SUP-1424).
+    const key = bundle.identityKeyOf(node);
 
     // What nothing of this node could be re-checked against, said before anything is read of its
     // identity document.
