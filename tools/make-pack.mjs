@@ -64,7 +64,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { approvedWithoutOrganization, buildStore } from '../packages/boundary/dist/entities.js';
+import { approvedWithoutOrganization, buildStore, signedAgents } from '../packages/boundary/dist/entities.js';
 import { guardrailsConfigHash, guardrailsConfigNames } from '../packages/peer-attestation/dist/guardrails-config.js';
 import { jcs } from '../packages/peer-attestation/dist/jcs.js';
 
@@ -163,9 +163,9 @@ function assertPolicySetSignedBy(directory, key) {
 }
 
 /**
- * The second mistake this script exists to catch: a trust section that approves a
- * host the entity store names no organization for (SUP-1417, reduced by
- * SUP-1428).
+ * The second mistake this script exists to catch: an entity store that still
+ * restates the agents of the digests beside it, or one that approves a host it
+ * names no organization for (SUP-1417, reduced by SUP-1428).
  *
  * The digests themselves are no longer restated in `entities.json` — the node
  * derives one `Cohort::Agent` per approved `(hostname, digest)` at load time — so
@@ -197,6 +197,23 @@ function assertPolicySetSignedBy(directory, key) {
 async function assertEntityStoreNamesApprovedOrganizations(directory, spec) {
   const path = join(directory, 'entities.json');
   const store = await buildStore(JSON.parse(readFileSync(path, 'utf8')));
+
+  /* And no agents at all, which is the half the digests used to be restated in.
+     The node refuses such a store at start-up, and this is the place SUP-1417's
+     rule puts the same question: where somebody can still regenerate the file and
+     re-sign the set, rather than in a cloud twenty minutes later. */
+  const restated = signedAgents(store);
+  if (restated.length > 0) {
+    throw new Error(
+      `${path} names ${restated.length === 1 ? 'the agent' : 'the agents'}:\n` +
+        `${restated.map((id) => `  ${id}`).join('\n')}\n` +
+        `Since SUP-1428 a node derives one Cohort::Agent per approved (hostname, digest) from the signed ` +
+        `trust section, so a store that restates them is the pair a re-pin breaks. Take the agent entries ` +
+        `out of the entity store and re-sign the set:\n` +
+        `  node packages/boundary/dist/cli/main.js sign ${directory} --key <officer-key.json> ...`,
+    );
+  }
+
   const peers = new Set((spec.peers ?? []).map((peer) => peer.hostname));
   const missing = approvedWithoutOrganization(
     store,

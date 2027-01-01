@@ -67,13 +67,17 @@ on the console takes effect at the next handshake and survives a restart.
 What the entity store still has to say is the half only the officer can say: **one
 `Cohort::Organization` per approved trust domain**, because every derived agent is
 a child of the organization of its trust domain. An approved peer with no
-organization entry gets no agent and can never be admitted, so `tools/make-pack.mjs`
-refuses to assemble such a pack and the node refuses to start on one — the first
-where somebody can still regenerate the file, the second because there is no
-degraded mode to leave it in. Both ask the same question through
-`approvedWithoutOrganization`, so there is one answer to it and not two; the console
-refuses to *add* such a peer for the same reason, so no apply can produce what the
-start-up check refuses.
+organization entry gets no agent and can never be admitted.
+
+Two questions, each asked in the same two places and through one implementation, so
+there is one answer to each and not two: does the store name an agent at all
+(`signedAgents` — it must not), and does it name an organization for every approved
+peer (`approvedWithoutOrganization` — it must). `tools/make-pack.mjs` refuses to
+assemble a pack that fails either, and the node refuses to start on one — the first
+where somebody can still regenerate the file and re-sign the set, the second because
+there is no degraded mode to leave it in. The console refuses to *add* a peer the
+store names no organization for, so no apply can produce what the start-up check
+refuses.
 
 The **role** of a trust domain is in the trust section and not here:
 `trust.boundary.role` for this organization, where it has always been, and

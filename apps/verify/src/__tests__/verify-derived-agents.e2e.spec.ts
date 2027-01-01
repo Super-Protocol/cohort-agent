@@ -190,7 +190,57 @@ describe('the entity set of a decision, rebuilt from the published documents', (
 
     expect(stepOf(tampered, 'cedar')?.status).toBe('failed');
     expect(
-      linesOf(tampered).some((line) => line.includes('the published documents mean')),
+      linesOf(tampered).some((line) => line.includes('the published documents of')),
+      renderText(tampered, { verbose: true }),
+    ).toBe(true);
+  });
+
+  /**
+   * The case that is neither an addition nor a removal: an entity whose id is the
+   * signed store's and whose attributes are not. A dataset with a wider
+   * `attributeClasses` is the one that matters — the permits read
+   * `resource.attributeClasses.containsAll(context.attributeClasses)`, so widening
+   * it in a snapshot is how a replay could be made to agree with the release of a
+   * class the officer never declared. Accepted by key alone it passed; the
+   * comparison is by canonical form.
+   */
+  it('refuses a snapshot whose dataset carries attribute classes the officer did not sign', async () => {
+    const snapshot = JSON.parse(await readFile(join(bundleDir, snapshotFile), 'utf8')) as {
+      uid: { type: string; id: string };
+      attrs: Record<string, unknown>;
+    }[];
+    const tampered = await verifyWith(
+      snapshot.map((entity) =>
+        entity.uid.type === 'Cohort::Dataset'
+          ? { ...entity, attrs: { ...entity.attrs, attributeClasses: ['age.band', 'dx.c50', 'genome.sequence'] } }
+          : entity,
+      ),
+    );
+
+    expect(stepOf(tampered, 'cedar')?.status).toBe('failed');
+    expect(
+      linesOf(tampered).some((line) => line.includes('genome.sequence') && line.includes('the published documents of')),
+      renderText(tampered, { verbose: true }),
+    ).toBe(true);
+  });
+
+  /** And the same about an organization, whose trust domain is what an agent is derived for. */
+  it('refuses a snapshot whose organization is re-pointed at another trust domain', async () => {
+    const snapshot = JSON.parse(await readFile(join(bundleDir, snapshotFile), 'utf8')) as {
+      uid: { type: string; id: string };
+      attrs: Record<string, unknown>;
+    }[];
+    const tampered = await verifyWith(
+      snapshot.map((entity) =>
+        entity.uid.type === 'Cohort::Organization' && entity.uid.id === 'lab-b'
+          ? { ...entity, attrs: { ...entity.attrs, trustDomain: 'lab-b.attacker.example' } }
+          : entity,
+      ),
+    );
+
+    expect(stepOf(tampered, 'cedar')?.status).toBe('failed');
+    expect(
+      linesOf(tampered).some((line) => line.includes('lab-b.attacker.example')),
       renderText(tampered, { verbose: true }),
     ).toBe(true);
   });

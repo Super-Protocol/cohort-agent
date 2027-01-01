@@ -106,6 +106,11 @@ until somebody re-signed a store out of band.
    still verifies and still runs; no policy dereferences `principal.role`, so its absence costs a
    label on a screen and never a decision, and `peerRoleOf` answers `undefined` for it.
 
+   A role is set when a peer is **added** and has no edit path, so a host's role is the same in every
+   applied generation that names it at all — which is what lets `verify` read the roles off the final
+   published generation while reading the digests off every one of them. An apply that could edit a
+   role would have to carry the roles per generation beside the digests.
+
    It is **not** an attribute of `Cohort::Organization`, which is where this amendment first put it.
    Item 1 of this ADR is the canonical schema and the schema is hashed into the **meaning hash**, so
    adding an attribute to it would move the meaning hash of every set, re-sign every pack, and —
@@ -124,14 +129,23 @@ until somebody re-signed a store out of band.
    place they are written down — and a snapshot is a file the node wrote about its own decision.
    `verify` therefore rebuilds the evaluated set from the two documents somebody signed: the signed
    entity store inside the archived policy set, under the officer's file manifest, and the trust
-   section, under the officer's signature or an unbroken chain back to it. A snapshot naming an agent
-   no published section accounts for is FAILED, as is a derived agent that is not the one those
-   documents mean, and so is a snapshot an entity the signed store names was taken out of. The
-   approvals are every generation the bundle publishes rather than the one in force at the end: a
-   decision taken before an officer revoked a version was taken against the agent that version had.
-   An agent the archived set names **verbatim** is allowed whatever the trust says — that is a
-   pre-amendment bundle, whose agents are inside the officer's file manifest, and those recordings go
-   on verifying.
+   section, under the officer's signature or an unbroken chain back to it. The comparison is **entity
+   by entity and byte for byte over the canonical form**, never by id: an entity added to a snapshot,
+   one taken out of it, and one whose id is the signed store's while its attributes are not are all
+   FAILED. The third is the case worth naming, because the first two are the obvious ones — a dataset
+   whose `attributeClasses` were widened is how a replay could be made to agree with the release of a
+   class the officer never declared, and the permits read
+   `resource.attributeClasses.containsAll(context.attributeClasses)`. The receipt's `entities.hash`
+   already pins the snapshot to the decision, but the node wrote both halves of that pair; this step
+   answers the other question, which is whether the facts came from a document somebody else signed.
+   **Every published set that answers to the receipt's meaning hash is tried**, not the first the
+   bundle lists: the `classes` slot compiles into `entities.json` rather than into the policies, so a
+   classes-only apply leaves two generations of one meaning hash with two different stores (SUP-1412),
+   and a rollback leaves two more under two signers (ADR-010 §3.6). The approvals are every generation
+   the bundle publishes rather than the one in force at the end: a decision taken before an officer
+   revoked a version was taken against the agent that version had. An agent the archived set names
+   **verbatim** is allowed whatever the trust says — that is a pre-amendment bundle, whose agents are
+   inside the officer's file manifest, and those recordings go on verifying.
 
 6. **A changed anchor is a changed origin, entities included.** `OrganizationStateService` compared a
    stored generation 0 with the mounted pack by meaning hash and officer kid only, so a pack
@@ -153,7 +167,9 @@ until somebody re-signed a store out of band.
 8. **What is refused, and where.** An approved peer whose organization the signed store does not name
    gets no agent at all, so `tools/make-pack.mjs` refuses to assemble such a pack and the node
    refuses to start on one — the same one question in the two places SUP-1417 put it, through one
-   implementation (`approvedWithoutOrganization`). `PeersApplyService` refuses to *add* such a peer
+   implementation (`approvedWithoutOrganization`). A store that still **names** agents is refused in
+   both places too (`signedAgents`), for the same reason and in the same order: `make-pack` is where
+   somebody can still regenerate the file and re-sign the set. `PeersApplyService` refuses to *add* such a peer
    for the same reason, so no apply can produce the state the start-up check refuses: an officer
    naming a new organization re-signs the entity store first, which is the order the signature
    implies. What SUP-1417 had to settle for — a warning for peers, a refusal only for this node's own
