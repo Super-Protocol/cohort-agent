@@ -309,7 +309,32 @@ travels in its own node's part.
 
 It therefore has to be the same answer in every deployment that takes part, and
 it is in the Pod spec, so only a listing version can say it. One recorded
-session is one session id.
+session is one session id. It is the same answer for a deployment that is
+*refused*, too, which is the second reason it cannot be derived from anything a
+peer is told: a node refused at the digest step is never handshaken, so it never
+learns an id from anybody — and the bundle that shows it refused is missing the
+refused node otherwise.
+
+## Redeploying a cohort: the sponsor last
+
+The session id outlives a Pod and the sponsor's arc does not. A node that holds
+a study brief opens its session when its Pod starts, handshakes each peer once,
+and archives what it saw each of them serving: the evidence bundle, the TLS leaf
+it was pinned to, and the identity document served on it. Nothing re-handshakes
+afterwards, because a peer's archived document is evidence about a moment and a
+later observation cannot replace it.
+
+So **bring the sponsor up last**, and where a migration has already moved a peer
+under a running sponsor, **restart the sponsor** once every peer is on the
+version it declares. Otherwise the sponsor keeps publishing, under the session
+every participant files into, the deployment it handshook — while the peer now
+serving publishes its own document beside it. Both parts are true and `verify`
+says so: the sponsor's observation names a deployment digest the peer's own
+document no longer names, and the key binding of that peer is reported as
+attested by an observation of a deployment that is gone. The bundle is not
+refused and nothing contradicts itself — an observation is filed under the digest
+of what was observed, so two deployments of one peer are two files — but the
+session is not VERIFIED until the sponsor has seen what is serving now.
 
 ## What the node refuses at start-up
 

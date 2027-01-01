@@ -44,7 +44,11 @@ over the span object alone would not cover Resource attributes; and
    and a grid of the node's own choosing could be finer than the bucket that crossed and so
    disclose more than the message beside it.
 5. **Bundle layout** (`receipts/<session-id>/`): `manifest.json`; `spans/<node>.otlp.json`;
-   `signatures/<node>.jsonl`; `identity/<node>.json`; `evidence/<node>.bundle.json` and
+   `signatures/<node>.jsonl`; `identity/<node>.json` (what that node publishes about
+   itself) and `identity/observed/<node>-<identityHash>.json` (what **another** node
+   recorded seeing served there, one file per document observed — the two are
+   different claims and one name for both is a merge with no answer, SUP-1424);
+   `evidence/<node>.bundle.json` and
    `evidence/<node>.tls-leaf.pem` as fetched at session time; `trust/<cloud>.root.pem` and
    `trust/<cloud>.root-quote.json` (pin-time verdict and the collateral used);
    `trust/<org>.approved-digests.json` (the pack's approved list, officer-signed);

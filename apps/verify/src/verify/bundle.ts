@@ -199,6 +199,42 @@ export class Bundle {
       .sort();
   }
 
+  /**
+   * Where this bundle's copy of a node's identity document is.
+   *
+   * The node's **own** publication where the bundle carries that node's part, and
+   * otherwise the last observation of it another part archived (SUP-1424). The own
+   * copy wins because it is the document its spans are to be checked against; an
+   * observation is evidence about a moment, and in a bundle assembled from every
+   * participant there is always the publisher's own beside it. A single node's
+   * part — a directory exported from one deployment — carries only observations of
+   * its peers, and reading one is how step 3 has always had a peer's document
+   * there.
+   *
+   * Falls back to the own key when there is neither, so a caller reporting "not in
+   * the bundle" names the file a reader would look for.
+   */
+  identityKeyOf(node: string): string {
+    const own = BUNDLE.identity(node);
+    if (this.text(own) !== undefined) return own;
+    return this.observedIdentities(node).at(-1) ?? own;
+  }
+
+  /**
+   * Every archived **observation** of a node's identity document, in sorted order
+   * (SUP-1424).
+   *
+   * What another node saw that hostname serving, one file per document observed,
+   * named by its digest. Several where a session saw the node redeployed, none
+   * where nothing observed it — and none, too, in a bundle from before the
+   * observations had a name of their own, where the observer wrote the node's own
+   * key and {@link BUNDLE.identity} is where it is read from.
+   */
+  observedIdentities(node: string): string[] {
+    const head = `identity/observed/${node}-`;
+    return this.files.filter((key) => key.startsWith(head) && key.endsWith('.json')).sort();
+  }
+
   get tokenJtis(): string[] {
     return this.under('tokens')
       .filter((key) => key.endsWith('.jwt'))
@@ -218,6 +254,17 @@ export const BUNDLE = {
   spans: (node: string) => `spans/${node}.otlp.json`,
   signatures: (node: string) => `signatures/${node}.jsonl`,
   identity: (node: string) => `identity/${node}.json`,
+  /**
+   * One node's identity document as **another** node observed it being served
+   * (SUP-1424).
+   *
+   * Apart from {@link BUNDLE.identity}, which a node writes about itself and
+   * nobody else writes at all: an observation and the document observed are two
+   * claims, and under one name two parts of a merged bundle contest it — which is
+   * what a redeployed peer produced on the recording stand. `Bundle.observedIdentities`
+   * is how they are read, because how many there are is the session's answer.
+   */
+  observedIdentity: (node: string, identityHashHex: string) => `identity/observed/${node}-${identityHashHex}.json`,
   evidenceBundle: (node: string) => `evidence/${node}.bundle.json`,
   evidenceTlsLeaf: (node: string) => `evidence/${node}.tls-leaf.pem`,
   root: (name: string) => `trust/${name}.root.pem`,

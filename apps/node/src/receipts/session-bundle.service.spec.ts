@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { directoryPolicySet, type PolicySet } from '@cohort-agent/boundary';
+import { hexDigest, type IdentityDocument, identityHashOf, type VerifiedPeer } from '@cohort-agent/peer-attestation';
 import { type ReceiptRecorder, ReceiptStore } from '@cohort-agent/receipts';
 import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,3 +136,85 @@ describe('the policy set a session bundle archives', () => {
 function policySet(directory: string): PolicySet {
   return { organization: 'clinic', directory, files: directoryPolicySet(directory) } as PolicySet;
 }
+
+/**
+ * The identity documents one part of a bundle carries, and whose claim each is
+ * (SUP-1424).
+ *
+ * A node publishes its own document at `identity/<org>.json` and archives what it
+ * saw *another* node serving as an observation of its own. The two used to share
+ * that one name, and the recording stand is what it cost: the cohort was migrated
+ * to listing `0.2.1` with the sponsor brought up first, so the sponsor handshook
+ * the Clinic then running and kept publishing that deployment's document under the
+ * session both were of, while the Clinic now serving published its own. Two hosts,
+ * one name, different bytes — and `verify --from <the five hostnames>` refused the
+ * bundle at assembly rather than reporting anything about the session.
+ */
+describe('the identity documents a session bundle archives', () => {
+  const PEERS = [{ organization: 'clinic', hostname: 'cohort-rec-clinic.conf-apps.superprotocol.dev' }];
+
+  let bundleDir: string;
+  let service: SessionBundleService;
+
+  beforeEach(async () => {
+    const store = await ReceiptStore.open(await mkdtemp(join(tmpdir(), 'cohort-bundle-')), 's-cohort', 'pharma');
+    bundleDir = store.bundleDir;
+    service = new SessionBundleService(
+      { organization: 'pharma', trust: { peers: PEERS } } as unknown as NodeConfig,
+      { store } as ReceiptRecorder,
+    );
+  });
+
+  /** One deployment of the Clinic, as its gate serves the document. */
+  const clinicIdentity = (evidenceDigest: string, issuedAt: string): IdentityDocument =>
+    ({
+      version: '1',
+      hostname: PEERS[0]?.hostname,
+      evidenceDigest,
+      issuedAt,
+      keys: { receipt: { kid: `receipt-${evidenceDigest}` } },
+      signature: `signature-of-${evidenceDigest}`,
+    }) as unknown as IdentityDocument;
+
+  const observe = async (identity: IdentityDocument): Promise<void> => {
+    await service.recordPeer({
+      hostname: PEERS[0]?.hostname,
+      identity,
+      identityHash: await identityHashOf(identity),
+      evidenceBundleJson: `{"digest":"${identity.evidenceDigest}"}`,
+      tlsLeafPem: `-----BEGIN CERTIFICATE-----\n${identity.evidenceDigest}\n-----END CERTIFICATE-----\n`,
+    } as unknown as VerifiedPeer);
+  };
+
+  const observations = () => readdir(join(bundleDir, 'identity', 'observed')).catch(() => [] as string[]);
+
+  it('keeps a peer’s document out of the name that peer publishes its own under', async () => {
+    const identity = clinicIdentity('1cca0e0501fc1d50', '2026-12-31T21:47:21.000Z');
+
+    await observe(identity);
+
+    // Nothing at `identity/clinic.json`: that is where the Clinic publishes its
+    // own, and its part of the merged bundle is the only part that may write it.
+    expect(await readdir(join(bundleDir, 'identity'))).toEqual(['observed']);
+    expect(await observations()).toEqual([`clinic-${hexDigest(await identityHashOf(identity)).slice(0, 12)}.json`]);
+  });
+
+  it('carries both observations when a session saw the peer redeployed', async () => {
+    await observe(clinicIdentity('1cca0e0501fc1d50', '2026-12-31T21:47:21.000Z'));
+    await observe(clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z'));
+
+    // Two documents served on one hostname is a fact about the session, not a
+    // conflict to resolve: a later observation does not contain an earlier one, so
+    // it cannot replace it, and under one name the second would have been an
+    // append-only violation the node could only log.
+    expect(await observations()).toHaveLength(2);
+  });
+
+  it('files the caller a responder served under the same rule', async () => {
+    const identity = clinicIdentity('6bb70cdfa0272123', '2026-12-31T22:42:27.000Z');
+
+    await service.recordCallerIdentity(PEERS[0]?.hostname ?? '', identity);
+
+    expect(await observations()).toEqual([`clinic-${hexDigest(await identityHashOf(identity)).slice(0, 12)}.json`]);
+  });
+});
