@@ -147,11 +147,24 @@ describe('every screen whole, at 1920 and at 1440', () => {
    * this stand the `psi.run` receipt and the `CohortResult` that ends the act are
    * 30–230ms apart, against a 250ms poll. Two docs-only pull requests went red on
    * exactly that — an act that ran and was never sampled (SUP-1395). So the arc is
-   * held at the act instead of chased through it: `holdTheAnswer` keeps the
-   * clinic's own result at its boundary until the stream has served an `exchange`
-   * state. Waiting changes no document — the node writes the same receipts in the
+   * held at the act instead of chased through it: `holdTheArc` keeps the clinic's
+   * own crossings at its boundary until the stream has served the act each of them
+   * ends. Waiting changes no document — the node writes the same receipts in the
    * same order — and it is bounded, so a session that never reaches the act still
    * finishes its arc and fails on an assertion that names what the receipts saw.
+   *
+   * **Every act between the first handshake and the answer needs that hold, not
+   * only the shortest one.** The laboratories act was left to the poll because a
+   * second of data leg looks long beside 250ms, and it reddened pull requests that
+   * changed no dashboard file at all (SUP-1461). A second is not long here: a tick
+   * that lands while a read is out is dropped rather than queued, five nodes and
+   * the protocol run saturate one event loop, and the dashboard reads the node's
+   * documents on each tick — the board first and the rest after — so the stream's
+   * effective interval is a read, and the act it carries is as old as the start of
+   * one. On a measured run of this stand the only state served between the first
+   * laboratory's outcome and the answer named an act older than either. The
+   * `laboratories` the suite used to record was a read left in flight when the
+   * answer hold stalled the arc, which is a coin toss rather than a wait.
    */
   it('walks the arc at 1920 with every act whole', async () => {
     /* The lead sentence of the act header is the act (`product.act`), and it is
@@ -163,7 +176,7 @@ describe('every screen whole, at 1920 and at 1440', () => {
     const recorded: Recording = { acts: new Map<string, string>(), arc: [], receipts: [] };
     const recorder = new AbortController();
     const recording = record(`${stand.url}/api/product`, recorder.signal, recorded);
-    const answer = holdTheAnswer(stand.viewer);
+    const hold = holdTheArc(stand.viewer, recorded, 120_000);
 
     try {
       const decision = await stand.cohort.peer('pharma').handshake.initiate({
@@ -176,11 +189,14 @@ describe('every screen whole, at 1920 and at 1440', () => {
       const [outcome] = await stand.cohort.peer('pharma').driver.openingAct();
       expect(outcome?.stage).toBe('criteria-sent');
 
-      /* The act, or an arc that got past it without the hold engaging — which is
-         itself something the assertion below has to report rather than hang on. */
+      /* The last held act, or an arc that got past it without the hold engaging —
+         which is itself something the assertion below has to report rather than
+         hang on. Waiting on the exchange covers the laboratories act too: the
+         `LabRequest` that starts the run the exchange act is read off is itself
+         held until the laboratories act has been served. */
       await until(() => recorded.acts.has('exchange') || recorded.acts.has('answer'), 120_000);
     } finally {
-      answer.release();
+      hold.release();
     }
 
     await expect.poll(() => recorded.acts.has('answer'), { timeout: 420_000, interval: 100 }).toBe(true);
@@ -421,37 +437,61 @@ describe('every screen whole, at 1920 and at 1440', () => {
   }
 
   /**
-   * Hold this node's own answer at its boundary until the act it comes out of has
-   * been served, and release it whatever happened.
+   * The act each held crossing comes out of: nothing leaves this node's boundary
+   * until the stream has served the act the message would end.
    *
-   * The exchange act is `board.psi` set and no `CohortResult` across the boundary
-   * yet (`src/lib/board/compose.ts`), and the clinic's node reaches both within a
-   * few tens of milliseconds: the result is reported as soon as the rounds are
-   * in. So the one thing that makes the act a frame rather than a coin toss is
-   * the result waiting — which is what a camera operator does to a scene, and
-   * what the suite already does to the browser by replaying the state.
+   * - A `LabRequest` is the data leg, and the act it ends is the laboratories:
+   *   the driver asks every laboratory in the pack first and sends none of them
+   *   anything (`#withLaboratory`), so the frame at this point is the fullest
+   *   that act ever is — the three outcomes of the storyboard, all answered.
+   * - A `CohortResult` is the answer, and the act it ends is the exchange.
    *
-   * Only `CohortResult` waits. The `PsiRound` messages of the run cross through
-   * the same method and are the first half of the act; holding those would hold
-   * the act's own cause. Nothing else about the gateway changes: the rules run on
-   * the message the driver built, the receipt records the crossing it always
-   * recorded, and the wait is in front of all of it.
+   * `PsiRound` is deliberately absent. Those cross through the same method and
+   * are the first half of the exchange act; holding them would hold that act's
+   * own cause.
    */
-  function holdTheAnswer(peer: Stand['viewer']): { release: () => void } {
+  const HELD_UNTIL_SERVED: Readonly<Record<string, ActId>> = {
+    LabRequest: 'laboratories',
+    CohortResult: 'exchange',
+  };
+
+  /**
+   * Hold each of this node's own crossings at its boundary until the act it comes
+   * out of has been served, and release all of them whatever happened.
+   *
+   * The two middle acts are shorter than one read of this stand. The exchange act
+   * is `board.psi` set and no `CohortResult` across the boundary yet
+   * (`src/lib/board/compose.ts`), and the clinic's node reaches both within a few
+   * tens of milliseconds: the result is reported as soon as the rounds are in.
+   * The laboratories act is a laboratory asked and no `psi.run` receipt yet, which
+   * on this stand is the second the data leg takes — and a second is not long
+   * enough either, because five nodes saturate one event loop while the arc runs
+   * and a read of the node comes back as slowly as that: on a measured run the
+   * only state served between the first laboratory's outcome and the answer named
+   * an act older than either (SUP-1461). So the one thing that makes either act a
+   * frame rather than a coin toss is the next message waiting — which is what a
+   * camera operator does to a scene, and what the suite already does to the
+   * browser by replaying the state.
+   *
+   * Nothing else about the gateway changes: the rules run on the message the
+   * driver built, the receipt records the crossing it always recorded, and the
+   * wait is in front of all of it. Each wait is bounded, so an act the stream
+   * never serves still lets the arc finish and fail on the assertion that names
+   * which act it was.
+   */
+  function holdTheArc(peer: Stand['viewer'], recorded: Recording, window: number): { release: () => void } {
     const egress = peer.egress;
     const send = egress.sendToPeer.bind(egress);
-    let open = (): void => undefined;
-    const served = new Promise<void>((resolve) => {
-      open = resolve;
-    });
+    let released = false;
     egress.sendToPeer = async (args: Parameters<typeof send>[0]) => {
-      if (args.request.schema === 'CohortResult') await served;
+      const act = HELD_UNTIL_SERVED[args.request.schema];
+      if (act !== undefined) await until(() => released || recorded.acts.has(act), window);
       return await send(args);
     };
     return {
       release: (): void => {
+        released = true;
         egress.sendToPeer = send;
-        open();
       },
     };
   }
