@@ -3,6 +3,7 @@ import { operator } from '@/copy/operator';
 import { product } from '@/copy/product';
 import { cn } from '@/lib/cn';
 import { fill } from '@/lib/product/compose';
+import type { PublicProofs } from '@/lib/public-proofs';
 import { Action, ActionLink, type ActionProps } from './Action';
 
 /**
@@ -10,9 +11,15 @@ import { Action, ActionLink, type ActionProps } from './Action';
  *
  * Three things are on it and nothing else: what this console is for, the way in,
  * and what a person can still do without going in. The third is not a courtesy —
- * the proofs, the receipts and `verify` are public *by design*, and a login page
- * that implied they were not would be the first screen of the product saying the
- * opposite of what the product is for.
+ * the receipts, the ledger and the identity document are public *by design*, and a
+ * login page that implied they were not would be the first screen of the product
+ * saying the opposite of what the product is for.
+ *
+ * It says *where* they are too, because they are not here: the board is a console
+ * and the door is in front of all of it, so the proofs a signed-out reader is
+ * offered are the node's own, on the node's own hostname (`publicProofs`). The
+ * first version of this screen offered them at `/receipts` on the board, which is
+ * a redirect to this page (SUP-1418).
  *
  * ## Why the failures are screens and not a red line
  *
@@ -34,7 +41,7 @@ export function SignInScreen({
   provider,
   state = 'idle',
   signInHref,
-  verifyHref,
+  publicProofs,
   consoleHref,
   className,
 }: {
@@ -53,8 +60,26 @@ export function SignInScreen({
    * nothing to link to.
    */
   signInHref?: string;
-  /** Where the public verify page is. Absent on a deployment that does not serve it. */
-  verifyHref?: string;
+  /**
+   * Where the node publishes what needs no sign-in, and on which hostname.
+   *
+   * **Not a path on this origin**, which is the whole of SUP-1418: every page of
+   * the board is behind the door, `/receipts` included, so the button that
+   * offered the receipts to a signed-out reader sent them back to this screen —
+   * on the one screen whose job is to say what this product does not hide. What
+   * is public is the node's own surface, on the hostname its signed pack names
+   * (`lib/public-proofs.ts`).
+   *
+   * One value carrying both halves, because a link with no hostname to name and
+   * a hostname with nothing to link to are not states this screen has: the note
+   * under the button says where the reader is being sent, and a button that did
+   * not say would be the same omission in a shorter sentence.
+   *
+   * Absent while the gate has not answered — a hostname this page could not read
+   * is a place it cannot send anybody, and then it draws no button at all, which
+   * is the rule of SUP-1344.
+   */
+  publicProofs?: PublicProofs;
   /** Where the read-only console is, for a deployment with no provider. */
   consoleHref?: string;
   className?: string;
@@ -134,10 +159,13 @@ export function SignInScreen({
         </section>
 
         <ElsewhereNote title={operator.signIn.publicTitle} note={operator.signIn.publicNote} />
-        {verifyHref === undefined ? null : (
-          <ActionLink href={verifyHref} className="self-start">
-            {operator.signIn.publicAction}
-          </ActionLink>
+        {publicProofs === undefined ? null : (
+          <div className="flex flex-col items-start gap-2">
+            <ActionLink href={publicProofs.href}>{operator.signIn.publicAction}</ActionLink>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {fill(operator.signIn.publicActionNote, { hostname: publicProofs.hostname })}
+            </p>
+          </div>
         )}
         <p className="text-xs text-muted-foreground">{product.app.syntheticTooltip}</p>
       </div>

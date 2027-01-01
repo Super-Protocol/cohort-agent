@@ -41,6 +41,24 @@ The session lives in the dashboard container, referenced by an `HttpOnly`,
 JavaScript. The dashboard has one replica and keeps sessions in memory, so a Pod
 restart signs everybody out.
 
+### What needs no sign-in, and where it is
+
+Nothing on the board — the proofs are the **node's**, on the node's own hostname,
+and a sceptic needs no account for any of them:
+
+| Document | Where |
+| --- | --- |
+| The sessions this node publishes, newest first | `https://<node>/.well-known/cohort-agent/receipts` |
+| Each session's receipt bundle, which `verify` replays | `https://<node>/.well-known/cohort-agent/receipts/<session-id>/` |
+| The organization ledger — every change its officer applied | `https://<node>/.well-known/cohort-agent/ledger` |
+| The identity document a peer reads before it trusts anything here | `https://<node>/.well-known/cohort-agent/identity.json` |
+| The platform's Deployment Evidence for the board | `https://<board>/.well-known/swarm-evidence` |
+
+The sign-in page says so and its one button goes to the first of them. It used to
+offer `/receipts` on the board instead, which is a page of this console and
+therefore a redirect back to the sign-in — the gate is right and the button was
+wrong (SUP-1418).
+
 ### When it refuses
 
 Four refusals, four screens, because four different people can fix them.
