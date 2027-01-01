@@ -197,6 +197,26 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       `trust section of ${trust.organization} signed by officer ${trust.officer.kid}, published in ${anchor.directory}`,
     );
 
+    /* Which of the two the digest decisions below were checked against, said
+       rather than left to be inferred from the presence of the line after it
+       (SUP-1452). A bundle from a deployment that applies nothing is the normal
+       case and the officer's own section is the whole of its trust; a reader is
+       owed the difference in one word either way. */
+    const incomplete = trust.incomplete;
+    if (incomplete !== undefined) {
+      step.missing(
+        `${trust.organization} records trust generation ${incomplete.generation} in ${BUNDLE.trustProvenance(trust.organization)} and ${incomplete.key} is not in the bundle, so the trust this session's digest decisions were taken under is not here`,
+        undefined,
+        fit(
+          `${params.names.ofNode(trust.organization)}: the trust generation in force during this session is not in the bundle`,
+        ),
+      );
+    } else if (trust.applied === undefined) {
+      step.pass(
+        `digest decisions of ${trust.organization} checked against the officer-signed section: this deployment applied no trust generation`,
+      );
+    }
+
     /* An organization that approved or revoked a version through its console
        (ADR-010 §4.4). The section the digests below were checked against is that
        generation, and `loadTrustSections` has already held it to an unbroken

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,6 +19,7 @@ import type {
 } from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { type FakeIdentityProvider, startIdentityProvider } from '../testing/identity-provider.js';
 import { CLINIC_PROPOSAL, Cohort, type Peer, policySetNaming, repoRoot } from '../testing/index.js';
@@ -450,6 +452,54 @@ describe('a version an officer approved on the console', () => {
       // The boundary chain did not move: the two are separate chains over separate
       // documents, which is why they are two.
       expect(ledger.generation).toBe(0);
+    });
+
+    /**
+     * A session opened **after** the apply (ADR-010 §4.4, SUP-1452).
+     *
+     * The defect QA found on the `0.2.4` re-test: the applied section and its
+     * chain were written into the bootstrap bundle alone, so a session a hello or
+     * the console opened afterwards carried only the officer pack's trust
+     * section. Such a session is admitted or refused by the generation in force,
+     * and `verify` over its bundle checked the exchange against the pack — which
+     * reads a correct refusal as unexplained and a correct admission as a defect.
+     *
+     * So this opens a store the way a responder does, with no other traffic, and
+     * reads what landed on the claim.
+     */
+    it('carries the generation in force into a session opened after it, and the chain with it', async () => {
+      const applied = clinic.node.get(AppliedTrustService);
+      const session = await clinic.node.get(SessionRecorders).open('s-after-the-apply');
+
+      const generations = await readdir(join(session.bundle.bundleDir, 'trust'));
+
+      expect(generations).toContain(`clinic.applied-trust-g${applied.generation}.json`);
+      // Generation 0 is there too, because the session's digest decisions could
+      // have been taken under either: the bundle is append-only and a deployment
+      // that has applied once names two generations.
+      expect(generations).toContain('clinic.applied-trust-g0.json');
+      expect(generations).toContain('clinic.approved-digests.json');
+
+      // The applied section is the one the node is actually deciding by, not a
+      // copy of the pack's: the approval this suite made is in it.
+      const document = JSON.parse(
+        await readFile(
+          join(session.bundle.bundleDir, 'trust', `clinic.applied-trust-g${applied.generation}.json`),
+          'utf8',
+        ),
+      ) as { generation: number; trust: { approvedDigests: { digest: string }[] } };
+      expect(document.generation).toBe(applied.generation);
+      expect(document.trust.approvedDigests.map((entry) => entry.digest)).toContain(patched);
+
+      // And the chain, which is what tells a reader a generation was in force at
+      // all — without it a bundle the section was left out of is indistinguishable
+      // from a bundle of a deployment that applied nothing.
+      const chain = JSON.parse(
+        await readFile(join(session.bundle.bundleDir, 'trust', 'clinic.provenance.json'), 'utf8'),
+      ) as { records: { record: { generation: number } }[] };
+      expect(chain.records.map((signed) => signed.record.generation)).toEqual([
+        ...Array(applied.generation + 1).keys(),
+      ]);
     });
   });
 

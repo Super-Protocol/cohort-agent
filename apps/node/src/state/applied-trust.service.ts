@@ -23,7 +23,7 @@ import { compactVerify } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
-import { SessionBundleService } from '../receipts/session-bundle.service.js';
+import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { LedgerService } from './ledger.service.js';
 import { type SealedState, SealedStateError } from './sealed-state.js';
 import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
@@ -114,7 +114,7 @@ export class AppliedTrustService implements OnModuleInit {
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(SigningKeyService) private readonly keys: SigningKeyService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
-    @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
+    @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
   /**
@@ -157,7 +157,7 @@ export class AppliedTrustService implements OnModuleInit {
     // The generation this session's digest decisions were taken under, archived
     // the moment it is known rather than at export time: a bundle exported from a
     // node that fell over mid-session should still carry what it trusted.
-    await this.bundle.recordAppliedTrust(this.document());
+    await this.#archiveInForce();
   }
 
   /** The trust section in force, with its generation, signature and hash. */
@@ -286,6 +286,28 @@ export class AppliedTrustService implements OnModuleInit {
          does not satisfy. The structural check is this `parse` — the one that
          runs in production and not only in the compiler. */
     });
+  }
+
+  /**
+   * File the generation in force, and the chain behind it, into every session's
+   * bundle (SUP-1452).
+   *
+   * Through {@link SessionRecorders} and not into one bundle, which is the defect
+   * this replaced: both writes went to the bootstrap bundle alone, so a session a
+   * hello or the console opened **after** an officer applied a generation carried
+   * the officer pack's trust section and nothing else. Such a session is admitted
+   * or refused by the trust actually in force, and `verify` over it checked the
+   * exchange against the pack — which reads a correct refusal as unexplained and a
+   * correct admission as a defect of the bundle.
+   *
+   * Two documents and not one: the section of the generation in force, named after
+   * it so a session that saw an apply carries both halves of its own digest
+   * decisions, and the chain, which is what tells a reader a generation was in
+   * force at all.
+   */
+  async #archiveInForce(): Promise<void> {
+    await this.recorders.recordAppliedTrust(this.document());
+    await this.recorders.recordTrustChain(this.#records);
   }
 
   /** Record what a revoke closed, so the gate drops those sessions on its next read. */
@@ -424,7 +446,7 @@ export class AppliedTrustService implements OnModuleInit {
     await this.ledger.publishTrust(this.#records);
     // Only now, with the span named: the archived document is the one a reader of
     // the ledger can line up with the receipt that applied it.
-    await this.bundle.recordAppliedTrust(this.document());
+    await this.#archiveInForce();
     return signed;
   }
 

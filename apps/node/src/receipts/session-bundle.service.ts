@@ -25,8 +25,10 @@ import type {
   SettingsDocument,
   SignedRecord,
   SignedSession,
+  SignedTrustRecord,
+  TrustProvenance,
 } from '@cohort-agent/schemas';
-import { provenanceSchema } from '@cohort-agent/schemas';
+import { provenanceSchema, trustProvenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -129,6 +131,44 @@ export class SessionBundleService {
       await this.#putJson(
         join('trust', `${this.config.organization}.applied-trust-g${document.generation}.json`),
         document,
+      );
+    });
+  }
+
+  /**
+   * The chain of applied trust records, so the bundle says which generation was
+   * in force (ADR-010 §3.3, §4.4a item 1).
+   *
+   * `trust/<org>.provenance.json`, beside `policies/<org>/provenance.json` and
+   * for the same reason: the ledger publishes the chain on its own path, and a
+   * session bundle is a document a reader may be handed on its own. The two are
+   * separate files because the two chains are checked against different documents
+   * — a boundary record links by `policyHash`, a trust record by the hash of a
+   * trust section's canonical form.
+   *
+   * It is what makes the absence of an applied section **visible**. Without it, a
+   * bundle from which `trust/<org>.applied-trust-g1.json` is missing is
+   * indistinguishable from a bundle of a deployment that applied nothing, and
+   * `verify` would check the session's digest decisions against the officer pack
+   * while the node took them under generation 1 (SUP-1452).
+   *
+   * Written with `writeDerived`, the same exception the boundary chain takes: the
+   * file is derived from the sealed state, which stays the authority, so
+   * re-writing it after a generation was appended cannot lose a record. An empty
+   * chain writes nothing — a node that applies nothing has no chain to claim, and
+   * an empty document would be a claim.
+   */
+  async recordTrustChain(records: readonly SignedTrustRecord[] = []): Promise<void> {
+    if (records.length === 0) return;
+    await this.#attempt('the applied trust chain', async () => {
+      const provenance = trustProvenanceSchema.parse({
+        version: '1',
+        organization: this.config.organization,
+        records: [...records],
+      } satisfies TrustProvenance);
+      await this.recorder.store.writeDerived(
+        join('trust', `${this.config.organization}.provenance.json`),
+        `${jcs(provenance as never)}\n`,
       );
     });
   }
