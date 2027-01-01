@@ -8,6 +8,7 @@ import {
   type Identity,
   may,
   mayChange,
+  needsFreshAuthentication,
   type PeerEvidence,
   REQUIRED,
   type Role,
@@ -69,6 +70,30 @@ describe('what each role may do (ADR-010 §1.4)', () => {
   it('gives sessions to the operator', () => {
     expect(may('operator', 'sessions.run')).toBe(true);
     expect(may('viewer', 'sessions.run')).toBe(false);
+  });
+
+  /**
+   * The archive is an officer's at both halves, and it used to be drawn as three
+   * exports against a node that serves one route (SUP-1429).
+   *
+   * The `export.receipts` row said `operator`, which would have drawn an operator
+   * a download the node answers 403 to — the dead control SUP-1344 removed, with a
+   * role on it. The node's own reason for the floor is in
+   * `console.controller.ts`: the archive is every document this deployment holds
+   * in one file, and a surface a viewer could pull the whole sealed chain through
+   * is wider than the pages it was taken from.
+   */
+  it('gives the whole archive to the officer, in both directions', () => {
+    for (const capability of ['export.archive', 'export.private', 'import.set'] as const) {
+      expect(requiredRole(capability)).toBe('officer');
+      expect(may('operator', capability)).toBe(false);
+    }
+  });
+
+  it('keeps no capability for an export route the node does not serve', () => {
+    // One route, twice: `?includePrivate=true` and nothing else.
+    expect(CAPABILITIES).not.toContain('export.receipts');
+    expect(CAPABILITIES).not.toContain('export.state');
   });
 
   /**
@@ -232,6 +257,35 @@ describe('stepping up before the node will sign (ADR-010 §6)', () => {
   it('does not ask for a write that is not an officer write', () => {
     const operator: Identity = { ...officer, role: 'operator', authenticatedMinutesAgo: 90 };
     expect(stepUpNeeded(operator, 'sessions.run')).toBe(false);
+  });
+
+  /**
+   * The published archive, which is the one officer capability with no step-up on
+   * it (ADR-010 §3.7a).
+   *
+   * `GET /internal/console/export` carries `@RequiresRole('officer')` and no
+   * `fresh`: an export authorizes nothing, and a step-up in front of reading
+   * would be a step-up in front of reading. Asking for one would have sent an
+   * officer back through the provider for a file the node would have served them.
+   */
+  it('does not ask for the archive, which the node serves an officer without one', () => {
+    const stale: Identity = { ...officer, authenticatedMinutesAgo: 90 };
+    expect(stepUpNeeded(stale, 'export.archive')).toBe(false);
+    expect(needsFreshAuthentication('export.archive')).toBe(false);
+  });
+
+  /** The private store is a file of bearer credentials, and the import is a write. */
+  it('asks for the private store and for the import', () => {
+    const stale: Identity = { ...officer, authenticatedMinutesAgo: 11 };
+    expect(stepUpNeeded(stale, 'export.private')).toBe(true);
+    expect(stepUpNeeded(stale, 'import.set')).toBe(true);
+  });
+
+  /** Nothing the node checks `auth_time` on is below an officer. */
+  it('asks only for officer capabilities', () => {
+    for (const capability of CAPABILITIES) {
+      if (needsFreshAuthentication(capability)) expect(requiredRole(capability)).toBe('officer');
+    }
   });
 
   it('does not ask somebody who may not do the thing at all', () => {

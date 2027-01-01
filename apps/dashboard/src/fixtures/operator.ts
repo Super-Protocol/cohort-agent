@@ -400,6 +400,21 @@ export const uncheckableIssuer: SectionRefusal = {
 /** What a 403 `stale-auth` looks like: the node answered, and nothing landed. */
 export const staleAuthRefusal: SectionRefusal = { kind: 'stale-auth' };
 
+/**
+ * What a 422 on an imported archive looks like (ADR-010 §3.7, SUP-1429).
+ *
+ * `field: officer` is the one refusal of this route every reader is owed in
+ * words: an archive whose generation 0 another officer signed is refused by
+ * design, because changing officers is a re-signed pack and not an import. *It
+ * does not import* would be useless beside the node's own sentence.
+ */
+export const archiveAnotherOfficer: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'officer',
+  reason:
+    'generation 0 of this archive does not verify against the officer key of the pack this node runs with; moving an organization to a different officer is a re-signed pack and not an import',
+};
+
 /** What a 422 on the data source looks like. */
 export const uncheckableDataset: SectionRefusal = {
   kind: 'uncheckable',
