@@ -279,7 +279,7 @@ export class PsiSessionService implements OnModuleDestroy {
     });
 
     const sent = await this.egress.answerCaller({
-      receipts: this.recorders.forExchange(prepared.session.exchangeHash).receipts,
+      receipts: this.recorders.forExchange(prepared.session.exchangeHash),
       request: {
         schema: 'PsiRound',
         envelope: dataEnvelope(
@@ -320,7 +320,7 @@ export class PsiSessionService implements OnModuleDestroy {
     try {
       const sent = await this.egress.sendToPeer({
         hostname: args.hostname,
-        receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
+        receipts: this.recorders.forExchange(args.session.exchangeHash),
         request: {
           schema: 'PsiRound',
           envelope: dataEnvelope(
@@ -401,7 +401,7 @@ export class PsiSessionService implements OnModuleDestroy {
     const vocabulary = { criterionIds: args.criterionIds ?? [] };
     return args.hostname === undefined
       ? await this.egress.answerCaller({
-          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
+          receipts: this.recorders.forExchange(args.session.exchangeHash),
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
@@ -412,7 +412,7 @@ export class PsiSessionService implements OnModuleDestroy {
         })
       : await this.egress.sendToPeer({
           hostname: args.hostname,
-          receipts: this.recorders.forExchange(args.session.exchangeHash).receipts,
+          receipts: this.recorders.forExchange(args.session.exchangeHash),
           request: {
             schema: 'CohortResult',
             envelope: dataEnvelope(`result-${handle}`, draft),
