@@ -1,6 +1,9 @@
 import { equalities, jcs, OUTPUT_KIND, sha256OfJson } from '@cohort-agent/boundary';
 import { SPAN } from '@cohort-agent/receipts';
 import {
+  type ConsoleSessionTemplate,
+  consoleSessionTemplateSchema,
+  OUTPUT_KINDS,
   type SessionParameters,
   type SessionStart,
   type SessionStopped,
@@ -14,7 +17,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { CohortDriverService } from '../agent/cohort-driver.service.js';
 import { PharmaAgentService } from '../agent/pharma-agent.service.js';
-import { CRITERION_VOCABULARY } from '../agent/vocabulary.js';
+import { CRITERION_VOCABULARY, domainOf } from '../agent/vocabulary.js';
 import { actorAttributes, type ConsoleActor } from '../auth/console-actor.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -138,6 +141,47 @@ export class ConsoleSessionsService {
   /** The parameters the console pre-fills a start with: the signed brief's own. */
   get parameters(): SessionParameters | null {
     return this.pharma.hasBrief ? this.pharma.parameters : null;
+  }
+
+  /**
+   * What a start may be built out of (ADR-010 §5.1, SUP-1420).
+   *
+   * The four catalogues {@link ConsoleSessionsService.#check} checks a parameter
+   * against, read off the very documents it reads them off — and served rather
+   * than published as a contract for a console to copy, for the reason
+   * `editableBy` is served with the settings: the node is the enforcement point,
+   * and a form assembled from a second catalogue offers the value this one
+   * answers 422 to.
+   *
+   * The two facts beside them are not parameters and are served because the
+   * screen **says** them: the brief's sample floor and the passport scope that
+   * bounds `k`. An operator who could move either from a session screen would be
+   * editing the boundary from it (`sessionParametersSchema`).
+   */
+  template(now: Date = new Date()): ConsoleSessionTemplate {
+    const permitted = this.#permittedOutputKinds();
+    return consoleSessionTemplateSchema.parse({
+      version: '1',
+      observedAt: now.toISOString(),
+      ...(this.pharma.hasBrief
+        ? { parameters: this.pharma.parameters, minSampleSize: this.pharma.brief.minSampleSize }
+        : {}),
+      attributeClasses: [...this.boundary.attributeClasses],
+      /* In the vocabulary's own order and not Cedar's, so the radio group does
+         not reorder itself when an officer re-words a policy: what the set in
+         force permits decides which kinds are offered, and the vocabulary decides
+         the order they are offered in. */
+      outputKinds: OUTPUT_KINDS.filter((kind) => permitted.has(kind)),
+      peers: this.config.trust.peers.map((peer) => ({
+        organization: peer.organization,
+        displayName: peer.displayName,
+      })),
+      criteria: CRITERION_VOCABULARY.criterionIds.map((id) => ({ id, values: [...(domainOf(id) ?? [])] })),
+      passportScope: {
+        kMin: this.config.boundary.passportScope.kMin,
+        kMax: this.config.boundary.passportScope.kMax,
+      },
+    } satisfies ConsoleSessionTemplate);
   }
 
   /**

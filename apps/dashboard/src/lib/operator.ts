@@ -464,18 +464,72 @@ export interface ApprovedPeer {
  * Every option is one the applied boundary permits and the passport scope
  * bounds: ADR-010 §5.1 has the node mint the id and sign the parameters, so a
  * form that offered a value outside them would be a form whose submit is a 422.
+ *
+ * It is the node's own `GET …/sessions/template` projected onto the fields
+ * (`lib/session-draft.ts`) and never a catalogue this surface keeps: a second
+ * list of what may be asked is a list that can disagree with the enforcement
+ * point, which is the fault `editableBy` exists to prevent on the settings
+ * screens (SUP-1420).
  */
 export interface SessionTemplate {
   /** `context.outputKind`. */
   outputKind: string;
   outputKinds: readonly string[];
   classes: readonly { id: string; selected: boolean; declared: boolean }[];
-  /** `context.minSampleSize`, within the passport's own floor and ceiling. */
-  minimum: number;
+  /**
+   * `context.minSampleSize` — the brief's floor, **stated and not asked**.
+   *
+   * Not a parameter: `sessionParametersSchema` carries no field for it, because
+   * an operator who could lower a floor on the way in would be editing the
+   * boundary from the session screen. The form says what it is, beside the
+   * passport bound that holds it, and offers no control — the same rule the agent
+   * settings follow for a credential the node serves nothing for.
+   *
+   * Absent on a deployment that carries no study brief, which has no floor of its
+   * own to state.
+   */
+  minimum?: number;
   /** The passport scope this session would act under: k is bounded by it. */
-  kMin: number;
-  kMax: number;
-  peers: readonly { name: string; hostname: string; selected: boolean; approved: boolean }[];
+  kMin?: number;
+  kMax?: number;
+  peers: readonly { name: string; organization: string; selected: boolean; approved: boolean }[];
+  /** The question itself: which criteria, and which members of each. */
+  criteria: readonly SessionCriterion[];
+}
+
+/**
+ * One criterion of the question, as the form asks it.
+ *
+ * `op` and `literal` are the brief's and are not edited: how a criterion is
+ * compared is a property of the study, and a console that turned `between 35 and
+ * 44` into a list of members would be rewriting the question rather than choosing
+ * among its parts. What an operator chooses is **which criteria this session is
+ * about** and, where the published vocabulary closes the domain, which members of
+ * each — which is exactly the pair the node checks (`CRITERION_VOCABULARY`,
+ * `domainOf`).
+ */
+export interface SessionCriterion {
+  id: string;
+  /** The comparison the brief states. `eq` for one member, `in` for several. */
+  op: 'eq' | 'in' | 'gte' | 'lte' | 'between';
+  /** Whether this session asks this criterion at all. */
+  selected: boolean;
+  /** Whether the published vocabulary names this id. A criterion it does not is a 422. */
+  named: boolean;
+  /** The closed domain, with what this draft asks for. Empty where the build declares none. */
+  values: readonly { value: string; selected: boolean }[];
+  /**
+   * The brief's own value, kept whole.
+   *
+   * What a criterion with no members to choose among is sent with — a range, a
+   * bound, a token the vocabulary does not close a domain for. Kept as the value
+   * rather than re-parsed from what the screen printed, because a rendered range
+   * is a string and a body that had to be read back out of one is a body with a
+   * parser on each end of it.
+   */
+  value: string | readonly string[] | { low: number; high: number };
+  /** How that value reads on screen, where the form offers no members for it. */
+  literal?: string;
 }
 
 /**

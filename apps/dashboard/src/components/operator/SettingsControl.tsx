@@ -59,7 +59,7 @@ export interface SectionRefusal {
    * have landed — which is true of `failed` and false of this one twice over
    * (CTO review of PR #110). Its next step is the step-up, never a re-read.
    */
-  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed';
+  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed' | 'state';
   /** The field a 422 names, as the node named it. */
   field?: string;
   /** The node's own sentence, rendered verbatim. */
@@ -249,6 +249,20 @@ export function SectionRefusalPanel({
           <ActionLink tone="signing" href={signInHref} className="mt-4">
             {copy.staleAuthAction}
           </ActionLink>
+        )}
+      </Panel>
+    );
+  }
+  if (refusal.kind === 'state') {
+    /* The node holds the thing and refuses the act in the state it is in — the
+       bootstrap session that cannot end, an id it has no store for (ADR-010
+       §5.1). Nothing to re-read and nothing to authenticate again for, so the
+       panel is the node's own sentence and no control: what it says is a fact
+       about that session, not a step the person has left to take. */
+    return (
+      <Panel title={copy.stateTitle} note={copy.stateNote} alert>
+        {refusal.reason === undefined ? null : (
+          <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{refusal.reason}</p>
         )}
       </Panel>
     );

@@ -233,6 +233,74 @@ describe('a session started from the console', () => {
    * is minted: a session that could not possibly be admitted must not handshake
    * three laboratories before saying so.
    */
+  /**
+   * What the console builds a start out of (SUP-1420).
+   *
+   * Every assertion here is paired with the refusal beside it in the suite
+   * below: the template is only worth serving if an option it offers is an option
+   * `#check` admits, and a catalogue that drifted from the checker would draw a
+   * form whose submit is a 422. So each field is asserted against the same
+   * committed document the refusal is asserted against.
+   */
+  describe('the template a start is built from', () => {
+    it('opens on the signed brief’s own parameters and the floor it states', () => {
+      const template = serviceOver().template(new Date('2027-01-01T09:00:00.000Z'));
+
+      expect(template.observedAt).toBe('2027-01-01T09:00:00.000Z');
+      expect(template.parameters).toEqual(briefParameters());
+      // The floor is the brief's and is not a parameter: it is served so the form
+      // can state it, never so it can offer a field for it.
+      expect(template.minSampleSize).toBe(10);
+      expect(template.passportScope).toEqual({
+        kMin: config().boundary.passportScope.kMin,
+        kMax: config().boundary.passportScope.kMax,
+      });
+    });
+
+    it('offers the classes the signed entity set declares and nothing else', () => {
+      expect(serviceOver().template().attributeClasses).toEqual(['dx.c50', 'age.band', 'biomarker.x.presence']);
+    });
+
+    it('offers only the output kinds a permit policy of the set in force names', async () => {
+      const without = boundary(PHARMA_POLICIES.filter((policy) => policy.id !== 'clinic-psi-run'));
+
+      expect(serviceOver().template().outputKinds).toContain('psi-cardinality');
+      expect(serviceOver({ boundary: without }).template().outputKinds).not.toContain('psi-cardinality');
+      // And the kind it stopped offering is the kind a start is now refused on,
+      // which is the only reason the catalogue is worth serving.
+      await expect(
+        serviceOver({ boundary: without }).start({
+          parameters: { ...briefParameters(), outputKind: 'psi-cardinality' },
+          actor,
+        }),
+      ).rejects.toMatchObject({ field: 'parameters.outputKind' });
+    });
+
+    it('offers the peers the pack approves, by the token a parameter names them with', () => {
+      expect(serviceOver().template().peers).toEqual(
+        PHARMA_PACK.trust.peers.map((peer) => ({ organization: peer.organization, displayName: peer.displayName })),
+      );
+    });
+
+    it('offers the published vocabulary’s criteria, each with its closed domain', () => {
+      expect(serviceOver().template().criteria).toEqual([
+        { id: 'dx.primary', values: ['c50', 'c34', 'c18', 'c61'] },
+        { id: 'age.band', values: ['35-44', '45-54', '55-64', '65-74'] },
+        { id: 'therapy.line', values: ['first', 'second', 'third'] },
+      ]);
+    });
+
+    it('carries no parameters and no floor on a deployment with no brief', () => {
+      const template = serviceOver({ brief: false }).template();
+
+      // A laboratory answers a start with `no-study-brief`, so a form on it would
+      // be a form with nothing to ask — and an absent field is what says so.
+      expect(template.parameters).toBeUndefined();
+      expect(template.minSampleSize).toBeUndefined();
+      expect(template.attributeClasses).not.toHaveLength(0);
+    });
+  });
+
   describe('a parameter the signed set makes uncheckable', () => {
     const start = async (parameters: Partial<SessionParameters>, boundaryOverride?: BoundaryService) =>
       await serviceOver({ ...(boundaryOverride === undefined ? {} : { boundary: boundaryOverride }) }).start({

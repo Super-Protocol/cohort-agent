@@ -22,6 +22,7 @@ export {
   CLINIC_DATASET,
   LAB_A_DATASET,
   LAB_A_SHARED_WITH_CLINIC,
+  LAB_B_DATASET,
   PHARMA_BRIEF,
 } from '../agent/__tests__/local-records.js';
 export type { CohortOptions, PackModelEndpoint } from './cohort.js';

@@ -11,6 +11,7 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/session` | `nodeSessionSchema` | the Session Room's perimeters, channels, four checks, sealed exchange, answer — via `composeBoard` |
 | `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | the session rail |
 | `GET /internal/console/sessions` | `sessionListSchema` | the sessions list |
+| `GET /internal/console/sessions/template` | `consoleSessionTemplateSchema` | what a start may be built out of (SUP-1420) |
 | `GET /internal/console/boundary` | `consoleBoundarySchema` | the boundary sentence and the Cedar beside it |
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
 | `GET /internal/console/settings` | `consoleSettingsSchema` | all three settings screens: the document in force, `editableBy`, and what has been changed |

@@ -12,6 +12,7 @@ import {
   type ConsoleDataSources,
   type ConsoleExport,
   type ConsolePeers,
+  type ConsoleSessionTemplate,
   type ConsoleSettings,
   consoleExportSchema,
   type IdentityProvider,
@@ -563,6 +564,23 @@ export class ConsoleController {
   @Header('cache-control', 'no-store')
   sessionList(): SessionList {
     return this.sessions.sessions();
+  }
+
+  /**
+   * What a start may be built out of (ADR-010 §5.1, SUP-1420).
+   *
+   * A `viewer`'s read and not an `operator`'s, because the screen it fills is a
+   * screen every role reads: a viewer sees the question this organization would
+   * ask and no control to ask it, which is §1.4's own split. Nothing in it is
+   * behind a control the way the data-source list is — every field is already in
+   * the signed pack or the set in force, both of which a viewer reads elsewhere
+   * on this surface.
+   */
+  @Get('sessions/template')
+  @RequiresRole('viewer')
+  @Header('cache-control', 'no-store')
+  sessionTemplate(): ConsoleSessionTemplate {
+    return this.consoleSessions.template();
   }
 
   /**

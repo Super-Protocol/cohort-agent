@@ -36,6 +36,19 @@ export interface WriteRefused {
     | 'no-identity-provider'
     | 'not-editable'
     | 'no-policy'
+    /**
+     * The two a session stop is refused with, and neither is about a screen
+     * being stale (ADR-010 §5.1, SUP-1420).
+     *
+     * `bootstrap-session` is the 409 for the session this deployment falls back
+     * to, which cannot end while everything unbound still files into it;
+     * `unknown-session` is the 404 for an id this node holds no store for, which
+     * is who a list one poll behind a restart is. Both are named rather than
+     * folded into the conflict the route passes, because the screen for each is
+     * the node's own sentence and not *re-read, the state moved*.
+     */
+    | 'bootstrap-session'
+    | 'unknown-session'
     | 'unavailable';
   /** The hash in force, on a 409 about the boundary or the trust — for the ledger. */
   currentHash?: string;
@@ -112,7 +125,7 @@ export async function write<T>(
   parse: (value: unknown) => T,
   fetcher: typeof fetch,
   /** Which conflict a 409 with no `status` on it is, which only the caller knows. */
-  conflict: 'stale-boundary' | 'stale-generation',
+  conflict: WriteRefused['status'],
   /**
    * How long this one write may take, where an apply's ceiling is not its
    * ceiling.
@@ -165,7 +178,7 @@ export async function write<T>(
 export async function refusalFrom(
   response: Response,
   /** Which conflict a 409 with no `status` on it is, which only the caller knows. */
-  conflict: 'stale-boundary' | 'stale-generation',
+  conflict: WriteRefused['status'],
 ): Promise<WriteRefused> {
   const answered = (await bodyOf(response)) ?? {};
   /* A 403 that names the role the path needs is about the **role** and not about
@@ -199,11 +212,7 @@ export async function refusalFrom(
  * counter — which carry two different numbers to re-read against, so the route
  * being written to is what names the one a bare 409 means.
  */
-function statusOf(
-  status: unknown,
-  http: number,
-  conflict: 'stale-boundary' | 'stale-generation',
-): WriteRefused['status'] {
+function statusOf(status: unknown, http: number, conflict: WriteRefused['status']): WriteRefused['status'] {
   const named = [
     'stale-boundary',
     'stale-generation',
@@ -212,6 +221,8 @@ function statusOf(
     'no-identity-provider',
     'not-editable',
     'no-policy',
+    'bootstrap-session',
+    'unknown-session',
   ] as const satisfies readonly WriteRefused['status'][];
   if (typeof status === 'string' && (named as readonly string[]).includes(status)) {
     return status as WriteRefused['status'];

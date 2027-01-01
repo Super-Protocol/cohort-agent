@@ -182,6 +182,19 @@ reporting `matchesExpected: true` against the number its own listing version
 declares, and **fifteen sign-ins** — officer, operator and viewer on each of the
 five — which is the acceptance 0.2.0 could not pass.
 
+**The next version's dashboard and node have to move together** (SUP-1420).
+`sessionSummarySchema` gains two **required** fields — `open`, what a stop would
+close, and `stoppable`, which is `false` for the session everything unbound files
+into — so the sessions list a `0.2.1` node serves no longer parses against the
+schema a later dashboard reads it with, and that container renders the list as a
+node it could not read rather than as a node with no sessions. Every image of a
+listing version is pinned to one commit and deployed as one Pod, so nothing in
+this application can reach that mixture on purpose; what it rules out is the
+debugging shortcut of pointing a newer `dashboard` at an older `node` over
+`COHORT_NODE_URL`, which is said here because it has been done. The node's own
+reader is unaffected in the other direction: an older dashboard ignores two
+fields it has no use for.
+
 **The session reaches VERIFIED on this version too.** The five recording
 organizations redeployed from 0.1.8 ran one arc on 2026-12-30, and
 `cohort-agent verify --from <the five hostnames> --trust <the five published
