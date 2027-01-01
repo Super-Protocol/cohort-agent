@@ -36,6 +36,8 @@ const meta = {
         'NotStoppable',
         'Stopping',
         'Refused',
+        'RerunDeclined',
+        'Rerunning',
         'Many',
         'Laptop1440',
         'AsViewer',
@@ -201,6 +203,63 @@ export const Refused: Story = {
     </Stage>
   ),
   play: (context) => expectNothingCropped({ ...context, scrolls: ['main'] }),
+};
+
+/**
+ * A re-run the node declined, which is the most ordinary refusal this screen has.
+ *
+ * A node runs one act at a time, so *Ask the same question again* pressed while
+ * the first one is still in flight is answered `already-running` — and a re-run
+ * has **no draft behind it**, because it asks the parameters this screen already
+ * asked with. The screen it lands on therefore has to be the page and not the
+ * form: sending it to the form left no form (there is no draft), no running card
+ * and no start, and only a browser reload recovered it (CTO review of PR #132).
+ *
+ * What the story pins is that the page is still a page: the node's own sentence,
+ * and every control that was there before it.
+ */
+export const RerunDeclined: Story = {
+  args: {
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+    refusal: {
+      kind: 'state',
+      reason:
+        'This node is already running an act, and it runs one at a time. The session on this list is the one it is running; start another once it has finished.',
+    },
+    onRerun: () => {},
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.settings.stateTitle, { exact: true })).toBeInTheDocument();
+    await expect(canvas.getByText(/already running an act/)).toBeInTheDocument();
+    // The three controls a refused re-run used to take away with it.
+    await expect(canvas.getByRole('button', { name: operator.sessions.start })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.stop })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.rerunAction })).toBeEnabled();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/** While the node is answering it: the control says so, and refuses a second press. */
+export const Rerunning: Story = {
+  args: {
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true },
+    rerunning: true,
+    onRerun: () => {},
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: operator.sessions.launching })).toBeDisabled();
+  },
 };
 
 /** Many sessions, which is what the list stops being one row of. */

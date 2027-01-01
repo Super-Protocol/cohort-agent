@@ -2,6 +2,7 @@ import type {
   BoundaryProposal,
   ConsoleBoundary,
   ConsolePeers,
+  ConsoleSessionTemplate,
   NodeSessionState,
   SessionList,
   SessionReceiptStream,
@@ -270,6 +271,38 @@ describe('the console and the receipt stream a product frontend reads', () => {
       expect(session?.end).toBe('none');
       expect(session).not.toHaveProperty('endedAt');
       expect(Date.parse(session?.startedAt ?? '')).not.toBeNaN();
+    });
+
+    /**
+     * What a start may be built out of, on a deployment with no provider at all
+     * (SUP-1420).
+     *
+     * The catalogues are the signed pack's and the set in force's, so they are
+     * there whether or not this deployment has a door — and the brief's own
+     * parameters are there on the node whose brief asks the question and absent on
+     * the one that carries none, which is the difference a form has to draw.
+     */
+    it('serves the catalogues a start is checked against, and the brief’s own question with them', async () => {
+      const template = await get<ConsoleSessionTemplate>('pharma', '/internal/console/sessions/template');
+
+      expect(template.version).toBe('1');
+      expect(template.parameters?.peerOrganizations).toEqual(['clinic']);
+      expect(template.attributeClasses).toEqual(['age.band', 'biomarker.x.presence', 'dx.c50']);
+      expect(template.outputKinds).toEqual(['aggregate', 'range', 'psi-cardinality']);
+      expect(template.peers.map((peer) => peer.displayName)).toEqual(['Clinic', 'Lab A', 'Lab B', 'Lab C']);
+      expect(template.minSampleSize).toBe(10);
+      expect(template.passportScope).toEqual({ kMin: 10, kMax: 20 });
+    });
+
+    it('carries no question on a node that asks nothing, and the catalogues still', async () => {
+      const template = await get<ConsoleSessionTemplate>('clinic', '/internal/console/sessions/template');
+
+      // A laboratory or a clinic answers a start with `no-study-brief`, so a form
+      // on it would be a form with nothing to ask — and an absent field says so,
+      // rather than an empty one that reads as a question with no parts.
+      expect(template.parameters).toBeUndefined();
+      expect(template.minSampleSize).toBeUndefined();
+      expect(template.attributeClasses.length).toBeGreaterThan(0);
     });
 
     it('answers a start on a node that asks nothing with the reason, not an error', async () => {

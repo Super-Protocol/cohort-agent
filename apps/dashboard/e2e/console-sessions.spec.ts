@@ -192,14 +192,60 @@ describe('sessions on the node, from the console', () => {
       expect(rail.sessionId).toBe(started?.id);
       expect(rail.receipts.map((receipt) => receipt.name)).toContain('session.started');
     });
+
+    /**
+     * *Ask the same question again*, pressed while the first act is still in
+     * flight (CTO review of PR #132).
+     *
+     * A node runs one act at a time, so this is the refusal an operator meets
+     * first and most often — and a re-run has **no draft behind it**, because it
+     * asks the parameters this screen already asked with. Landing its refusal on
+     * the form left the screen with no form to land in, no running card and no
+     * start, and only a browser reload recovered it.
+     *
+     * Two answers are possible here and the test picks neither: the node refuses
+     * the second act, or the first one had finished and it minted a second
+     * session. What was broken is the same either way and is what this pins — that
+     * the page is still a page afterwards, with every control that was on it
+     * before.
+     */
+    it('leaves the screen usable when the node declines a re-run', async () => {
+      const before = (await onTheNode()).sessions.map((session) => session.id);
+      await page.getByRole('button', { name: operator.sessions.rerunAction }).click();
+
+      await page.getByRole('heading', { name: operator.sessions.running }).waitFor({ timeout: 90_000 });
+      await page.getByRole('button', { name: operator.sessions.start }).waitFor({ timeout: 30_000 });
+      await page.getByRole('button', { name: operator.sessions.stop }).waitFor({ timeout: 15_000 });
+      await expect
+        .poll(async () => await page.getByRole('button', { name: operator.sessions.rerunAction }).isEnabled(), {
+          timeout: 30_000,
+        })
+        .toBe(true);
+
+      /* Whatever the node did with it, the list is the record of it — so the suite
+         takes the ids from there rather than from which answer it assumed. */
+      for (const session of (await onTheNode()).sessions) {
+        if (!before.includes(session.id) && session.parametersHash !== undefined) minted.push(session.id);
+      }
+    });
   });
 
   describe('stopping it', () => {
+    /**
+     * The session the running card is about: the newest one this screen started.
+     *
+     * Read back rather than remembered, because the test above may have minted one
+     * — `about` in `LiveSessions` follows the last start either way, so this is
+     * what the card and the stop are about.
+     */
+    const subject = (): string => minted.at(-1) ?? '';
+
     it('asks first, and says what the stop closes', async () => {
       /* The act runs off the request and a node runs one at a time, so the suite
          waits for the handshakes this start opened before it ends the session and
          asks the same question again — exactly what an operator waiting for the
-         Session Room to settle would do. */
+         Session Room to settle would do. The test above deliberately did not
+         wait, which is the whole point of it. */
       await stand.cohort.peer('pharma').driver.opening;
       await page.getByRole('button', { name: operator.sessions.stop }).click();
 
@@ -210,15 +256,16 @@ describe('sessions on the node, from the console', () => {
     });
 
     it('writes session.stopped and admits nothing new under that id', async () => {
+      const stopped = subject();
       await page.getByRole('button', { name: operator.sessions.stopConfirm }).click();
 
       await expect
-        .poll(async () => (await onTheNode()).sessions.find((s) => s.id === minted[0])?.stoppedAt, { timeout: 60_000 })
+        .poll(async () => (await onTheNode()).sessions.find((s) => s.id === stopped)?.stoppedAt, { timeout: 60_000 })
         .toBeDefined();
 
       // Filed in that session's own store, which is the rail the room reads.
       const rail = await railOnTheNode();
-      expect(rail.sessionId).toBe(minted[0]);
+      expect(rail.sessionId).toBe(stopped);
       expect(rail.receipts.map((receipt) => receipt.name)).toContain('session.stopped');
 
       /* And published as stopped, which is what keeps new traffic out: after
@@ -226,13 +273,14 @@ describe('sessions on the node, from the console', () => {
          caller that names it in a later hello re-handshakes into a session of its
          own (ADR-010 §5.1). */
       const published = await publishedStatus();
-      expect(published.sessions?.find((session) => session.id === minted[0])?.stoppedAt).toBeDefined();
+      expect(published.sessions?.find((session) => session.id === stopped)?.stoppedAt).toBeDefined();
     });
   });
 
   describe('running it again', () => {
     /** A re-run is a new session with parameters of its own; nothing reopens one. */
     it('mints a second id and leaves the first one stopped', async () => {
+      const stopped = minted.at(-1) ?? '';
       const before = (await onTheNode()).sessions.length;
       await page.getByRole('button', { name: operator.sessions.rerunAction }).click();
 
@@ -241,10 +289,10 @@ describe('sessions on the node, from the console', () => {
       const list = await onTheNode();
       const again = list.sessions[0];
       expect(again?.id).toMatch(/^s-[0-9A-HJKMNP-TV-Z]{26}$/);
-      expect(again?.id).not.toBe(minted[0]);
+      expect(again?.id).not.toBe(stopped);
       // The same question, so the same hash — and a different session.
-      expect(again?.parametersHash).toBe(list.sessions.find((s) => s.id === minted[0])?.parametersHash);
-      expect(list.sessions.find((s) => s.id === minted[0])?.stoppedAt).toBeDefined();
+      expect(again?.parametersHash).toBe(list.sessions.find((s) => s.id === stopped)?.parametersHash);
+      expect(list.sessions.find((s) => s.id === stopped)?.stoppedAt).toBeDefined();
       minted.push(again?.id ?? '');
     });
 
@@ -276,14 +324,14 @@ describe('sessions on the node, from the console', () => {
      * The Session Room shows the session under its own id.
      *
      * The room is the room of the session the node reports as in force — the
-     * newest one it has written a receipt in — so after a re-run it is the second
-     * id, which is what a reader merges that bundle by.
+     * newest one it has written a receipt in — so after a re-run it is the id that
+     * re-run minted, which is what a reader merges that bundle by.
      */
     it('is the session the Session Room is showing, under that id', async () => {
       await page.goto(`${stand.url}/`, { waitUntil: 'domcontentloaded' });
 
       await expect
-        .poll(async () => await page.getByText(minted[1] ?? '', { exact: false }).count(), { timeout: 60_000 })
+        .poll(async () => await page.getByText(minted.at(-1) ?? '', { exact: false }).count(), { timeout: 60_000 })
         .toBeGreaterThan(0);
     });
   });
@@ -339,14 +387,13 @@ describe('sessions on the node, from the console', () => {
       await expect(response.json()).resolves.toMatchObject({ reason: 'role', requiredRole: 'operator' });
     });
 
-    it('started nothing: the list is the two sessions the operator started', async () => {
-      const list = await onTheNode();
-      expect(
-        list.sessions
-          .filter((session) => session.parametersHash !== undefined)
-          .map((s) => s.id)
-          .sort(),
-      ).toEqual([...minted].sort());
+    it('started nothing: every console-started row is one the operator started', async () => {
+      const started = (await onTheNode()).sessions.filter((session) => session.parametersHash !== undefined);
+
+      expect(started.length).toBeGreaterThanOrEqual(2);
+      // Every one of them is a session this suite's operator started, and the
+      // viewer's refused start added none.
+      expect(started.map((session) => session.id).sort()).toEqual([...minted].sort());
     });
   });
 });

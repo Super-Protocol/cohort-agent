@@ -846,6 +846,21 @@ Five decisions worth naming, because each is a thing the screen could have got w
    node's own answer rather than this console's guess at which id that is — and the 409 stays as the
    second gate, drawn as a state (`SectionRefusal.kind: 'state'`) and never as *the screen moved*.
 
+6. **A refusal lands on the screen it came from, and a re-run came from the page.**
+   The two starts this screen has are not the same screen. One is the form, where
+   the draft is still on screen, the operator is going to change one field and
+   press again, and `starting` is that form's own busy state. The other is the
+   re-run, which has **no draft at all** — it asks the parameters this screen
+   already asked with. Sending its refusal to the form left the screen in a state
+   it cannot draw: no form, because there is no draft behind one; no running card
+   and no *Start a session*, because both are the page's; and the refusal panel's
+   re-read does not move a stage. Only a browser reload recovered it, and the node
+   produces that refusal for the most ordinary reason there is — pressing *Ask the
+   same question again* while the first act is still in flight, which a node that
+   runs one act at a time answers `already-running`. So the stage a start returns
+   to is an argument, the re-run's busy state is its own control's, and both the
+   declined re-run and the one in flight are stories (CTO review of PR #132).
+
 **Two things it does not do**, and both are the node's answers rather than omissions:
 
 - **A row does not open an arbitrary Session Room.** The room is the room of the session the node

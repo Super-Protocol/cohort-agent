@@ -108,6 +108,14 @@ export function LiveSessions({
   const [stage, setStage] = useState<SessionsStage>('list');
   const [refusal, setRefusal] = useState<SectionRefusal | undefined>(undefined);
   const [started, setStarted] = useState<{ id: string; asking: readonly string[] } | undefined>(undefined);
+  /**
+   * A start this screen is waiting for the node's answer to.
+   *
+   * Kept apart from the stage because a re-run has no form to be busy in: the
+   * control it was pressed on is what says so, and a second press while the first
+   * is in flight would be a second session nobody asked for.
+   */
+  const [starting, setStarting] = useState(false);
   const [asked, setAsked] = useState<SessionParameters | undefined>(undefined);
   /** Which session the running card and the stop are about, once one is chosen. */
   const [about, setAbout] = useState<string | undefined>(undefined);
@@ -173,44 +181,66 @@ export function LiveSessions({
    * brief has nothing to ask and a node already running an act says so. Both are
    * the node's own `reason`, drawn as the state the screen is in rather than as
    * something that went wrong.
+   *
+   * ## Where a refusal lands is where the start came from
+   *
+   * `from` is the stage to return to, and it is an argument rather than a
+   * constant because the two starts this screen has are not the same screen. A
+   * start from the form returns to the form: the draft is still there, the
+   * operator is going to change one field and press it again, and `starting` is
+   * that form's own busy state.
+   *
+   * A **re-run** has no draft at all — it asks the parameters this screen already
+   * asked with — so it returns to the page. Sending it to `template` put the
+   * screen in a state it cannot draw: no form, because there is no draft behind
+   * one; no running card and no *Start a session*, because both are the page's;
+   * and the refusal panel's re-read does not move a stage. Only a browser reload
+   * recovered it, and the node produces that refusal for the most ordinary reason
+   * there is — pressing *Ask the same question again* while the first act is still
+   * in flight (CTO review of PR #132).
    */
   const launch = useCallback(
-    async (parameters: SessionParameters | undefined): Promise<void> => {
+    async (parameters: SessionParameters | undefined, from: 'template' | 'list'): Promise<void> => {
       if (parameters === undefined) return;
-      setStage('starting');
       setRefusal(undefined);
-      const answer = await startSession(parameters);
-      if (answer.kind === 'ok') {
-        const body = answer.body as SessionStart;
-        await Promise.all([reloadList(), reloadTemplate()]);
-        if (!body.accepted) {
-          /* Nothing was minted, and the id in the answer is the bootstrap one. The
-             form stays as it is: the operator is going to press it again once the
-             act in flight has finished. */
-          setRefusal({ kind: 'state', reason: reasonOf(body) });
-          setStage('template');
+      /* `starting` is the form's own busy state and the form is on screen only
+         while there is a draft. A re-run's busy state is its own control's. */
+      setStage(from === 'template' ? 'starting' : 'list');
+      setStarting(true);
+      try {
+        const answer = await startSession(parameters);
+        if (answer.kind === 'ok') {
+          const body = answer.body as SessionStart;
+          await Promise.all([reloadList(), reloadTemplate()]);
+          if (!body.accepted) {
+            // Nothing was minted, and the id in the answer is the bootstrap one.
+            setRefusal({ kind: 'state', reason: reasonOf(body) });
+            setStage(from);
+            return;
+          }
+          setAsked(parameters);
+          setStarted({ id: body.sessionId, asking: body.asking });
+          setAbout(body.sessionId);
+          setDraft(undefined);
+          /* Back to the page, where the card for the session that is now running is
+             drawn from the list rather than from having just started it — which is
+             what makes it survive a reload. */
+          setStage('list');
           return;
         }
-        setAsked(parameters);
-        setStarted({ id: body.sessionId, asking: body.asking });
-        setAbout(body.sessionId);
-        setDraft(undefined);
-        /* Back to the page, where the card for the session that is now running is
-           drawn from the list rather than from having just started it — which is
-           what makes it survive a reload. */
-        setStage('list');
-        return;
+        /* A start that may have landed is read back, and a start the node answered
+           is not: a 422 names a field the operator is about to change, a 403 names
+           the role or the authentication, and only a lost answer leaves a session
+           that might exist. The draft is kept in every case but the role refusal,
+           where there is nothing for this person to be drafting. */
+        if (answer.kind === 'unavailable' || answer.kind === 'stale') await reloadList();
+        if (answer.kind === 'uncheckable' || answer.kind === 'stale') await reloadTemplate();
+        if (answer.kind === 'role') setDraft(undefined);
+        setRefusal(refusalOf(answer));
+        setStage(answer.kind === 'role' ? 'list' : from);
+      } finally {
+        setStarting(false);
       }
-      /* A start that may have landed is read back, and a start the node answered
-         is not: a 422 names a field the operator is about to change, a 403 names
-         the role or the authentication, and only a lost answer leaves a session
-         that might exist. The draft is kept in every case but the role refusal,
-         where there is nothing for this person to be drafting. */
-      if (answer.kind === 'unavailable' || answer.kind === 'stale') await reloadList();
-      if (answer.kind === 'uncheckable' || answer.kind === 'stale') await reloadTemplate();
-      if (answer.kind === 'role') setDraft(undefined);
-      setRefusal(refusalOf(answer));
-      setStage(answer.kind === 'role' ? 'list' : 'template');
     },
     [reloadList, reloadTemplate],
   );
@@ -263,7 +293,7 @@ export function LiveSessions({
       onCriterion={(id, selected) => edit((template) => withCriterion(template, id, selected))}
       onCriterionValue={(id, value, selected) => edit((template) => withCriterionValue(template, id, value, selected))}
       onLaunch={() => {
-        if (draft !== undefined) void launch(parametersBody(draft));
+        if (draft !== undefined) void launch(parametersBody(draft), 'template');
       }}
       onDiscard={() => {
         setDraft(undefined);
@@ -279,7 +309,8 @@ export function LiveSessions({
       /* A re-run is a start with the parameters this screen asked with, which is
          the only set of parameters it holds: the node serves every other row's as
          a hash. */
-      {...(asked === undefined ? {} : { onRerun: () => void launch(asked) })}
+      {...(asked === undefined ? {} : { onRerun: () => void launch(asked, 'list') })}
+      rerunning={starting && stage === 'list'}
       onReload={() => void Promise.all([reloadList(), reloadTemplate()])}
     />
   );

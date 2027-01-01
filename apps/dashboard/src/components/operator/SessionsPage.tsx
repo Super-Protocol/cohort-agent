@@ -60,6 +60,7 @@ export function SessionsPage({
   running,
   refusal,
   started,
+  rerunning = false,
   sessionHrefs,
   roomHref,
   boundaryHref,
@@ -96,6 +97,14 @@ export function SessionsPage({
   refusal?: SectionRefusal;
   /** What the node answered the last start with: the id it minted and whom it asks. */
   started?: { id: string; asking: readonly string[] };
+  /**
+   * A re-run this screen is waiting for the node's answer to.
+   *
+   * Its own flag and not a stage: a re-run has no form to be busy in — it asks the
+   * parameters this screen already asked with — so the control it was pressed on
+   * is what says so, and is disabled while it says it (CTO review of PR #132).
+   */
+  rerunning?: boolean;
   sessionHrefs?: Readonly<Record<string, string | undefined>>;
   roomHref?: string;
   boundaryHref?: string;
@@ -215,8 +224,14 @@ export function SessionsPage({
               has nothing here to re-run from, and a control that claimed otherwise
               would be re-running the brief under another session's name. */}
           {onRerun === undefined ? null : (
-            <Action tone="quiet" className="mt-3" onClick={onRerun}>
-              {copy.rerunAction}
+            <Action
+              tone="quiet"
+              className="mt-3"
+              disabled={rerunning}
+              aria-busy={rerunning || undefined}
+              onClick={onRerun}
+            >
+              {rerunning ? copy.launching : copy.rerunAction}
             </Action>
           )}
         </div>

@@ -1,6 +1,7 @@
 import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
+  ConsoleSessionTemplate,
   NodeSessionState,
   PublicNodeStatus,
   SessionList,
@@ -405,6 +406,44 @@ describe('a session started from the operator console', () => {
 
       expect(response.status).toBe(403);
       await expect(response.json()).resolves.toMatchObject({ requiredRole: 'operator', role: 'viewer' });
+    });
+
+    /**
+     * And the same viewer reads what a start would be built out of (SUP-1420).
+     *
+     * The split §1.4 draws: a viewer sees the question this organization would ask
+     * and no control to ask it. The template is not the data-source list — nothing
+     * in it sits behind a control, every field is already in the signed pack or the
+     * set in force, and a viewer reads both elsewhere on this surface — so sending
+     * them to a door their sign-in is working at would be the console inventing a
+     * role split the node does not have (CTO review of PR #132).
+     */
+    it('serves a viewer what a start may be built out of, and it is what the start is checked against', async () => {
+      const template = await get<ConsoleSessionTemplate>(pharma, '/internal/console/sessions/template', await viewer());
+
+      // The brief's own question, which is what a start that names no parameters
+      // runs with — and the hash the first start of this suite answered with.
+      expect(template.parameters).toEqual(pharma.pharmaAgent.parameters);
+      expect(template.attributeClasses).toEqual(pharma.boundary.attributeClasses);
+      // Every peer the brief addresses is one the form may offer, which is the
+      // invariant that keeps the pre-filled question from being refused on sight.
+      expect(template.peers.map((peer) => peer.organization)).toEqual(
+        expect.arrayContaining(template.parameters?.peerOrganizations ?? []),
+      );
+      expect(template.peers.find((peer) => peer.organization === 'clinic')?.displayName).toBe('Clinic');
+      /* The two facts the screen states rather than asks: the brief's floor, and
+         the passport scope that bounds `k` — `sessionParametersSchema` has a field
+         for neither. Both values are the committed sponsor pack's
+         (`policies/pharma`), like every other number this suite asserts. */
+      expect(template.minSampleSize).toBe(pharma.pharmaAgent.brief.minSampleSize);
+      expect(template.passportScope).toEqual({ kMin: 10, kMax: 20 });
+      /* And every criterion it offers is one the vocabulary names, which is the
+         fourth thing a start is checked against. That the catalogue and the
+         checker cannot disagree is asserted where both are in one process
+         (`console-sessions.spec.ts`); what this pins is that a **viewer** gets the
+         whole document and not a door. */
+      expect(template.criteria.map((criterion) => criterion.id)).toContain('dx.primary');
+      expect(template.criteria.every((criterion) => criterion.values.length > 0)).toBe(true);
     });
   });
 
