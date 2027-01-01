@@ -299,7 +299,8 @@ export class SettingsApplyService {
       case 'organization':
         return { ...current, organizationSettings: request.value };
       case 'model.endpoint': {
-        if (current.model === undefined) {
+        const inForce = current.model;
+        if (inForce === undefined) {
           throw new UncheckableSetting('model', 'this organization pack declares no model dependency');
         }
         /* Both halves of what verifying this endpoint needs, checked here rather
@@ -316,8 +317,17 @@ export class SettingsApplyService {
           );
         }
         if (this.config.trust.approvedDigests(request.value.hostname, request.value.cloudBuild).length === 0) {
+          /* The approved digests are keyed on the pair, so one refusal answers two
+             different drafts, and the field is the half of the pair this one
+             moved. An officer who moved the cloud build and is sent to read
+             `model.hostname` reads a field that is already right — and the message
+             beside it has already named the build (SUP-1427). Where both halves
+             moved, or neither did, the hostname is named: "both" is not a field,
+             and it is the half the message states first. */
           throw new UncheckableSetting(
-            'model.hostname',
+            request.value.cloudBuild !== inForce.cloudBuild && request.value.hostname === inForce.hostname
+              ? 'model.cloudBuild'
+              : 'model.hostname',
             `this organization approves no deployment digest for ${request.value.hostname} on cloud build ${request.value.cloudBuild}, so its evidence could not be accepted`,
           );
         }
