@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.2.1-labc.2"
+  version: "0.2.2-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -186,17 +186,17 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.2.0"
-    # Built from `demo/lab-c-patch` at 469e57360f25... by the Images workflow, run
-    # 53048167381, and copied from the digests that run read back from the
+    # Built from `demo/lab-c-patch` at 4a23afdc15db... by the Images workflow, run
+    # 53078494793, and copied from the digests that run read back from the
     # registry after pushing each manifest (ADR-007 item 4). `gh attestation
     # verify oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to that
     # commit for all four that moved, checked before these lines were written
     # (SUP-1305).
     #
-    # That commit is the trunk at `670ef3d` — the commit the honest `0.2.1` pins —
+    # That commit is the trunk at `62b4afc` — the commit the honest `0.2.2` pins —
     # plus one line in `packages/egress/src/rules/k-threshold.ts`, re-cut with
     # `git merge origin/main`, conflict-free, and checked the way the listing
-    # README says to check it: `git diff 670ef3d 469e573 --stat` names that one
+    # README says to check it: `git diff 62b4afc 4a23afd --stat` names that one
     # file and nothing else. The two listing versions have to differ in that line
     # and in nothing else, or the refusal on screen is a refusal of some other
     # difference.
@@ -211,7 +211,7 @@ components:
     # That image's content is a function of `apps/guardrails/` and a base image
     # pinned by digest and of nothing else, so the patched branch produces the same
     # manifest: the registry holds one set of build-provenance attestations for it
-    # naming eight commits, `670ef3d` and `469e573` among them. So the whole
+    # naming twenty-four commits, `62b4afc` and `4a23afd` among them. So the whole
     # difference between this version's render and the honest one's is **four**
     # image references rather than five.
     #
@@ -234,15 +234,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:c2075cc71e882202ce402f0d8ef7214aae0017ac4146033b4d9357eafd21db6f
+        digest: sha256:f8cf20225ae209d1ba6d0eb412454a58430fc851a41c19bc04b7bccceeb1188a
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:748b209025f7a748a6665b8f03787edaca3c5234c87400543c30344784687364
+        digest: sha256:98fd38d8ccdee9f61323cb69b06a7b4d046619476b89b883537f3236f90701f1
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:d4ffe7dde3054706332bba8505ae37c048f59fdf7961f614d5a7dc46afc9f947
+        digest: sha256:050b2eadd72d9c335a316bbd4a8ae601f7bc92456130390c34355749471a4031
       - name: ghcr.io/super-protocol/cohort-agent/guardrails
         digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:9b39108bd1eb489d5a040dc3d6c16dd8fac109fb33d95fd8637afa021006fce4
+        digest: sha256:816b2b8b545effa8d5413983768a0ae35a40bcfd20477ac790a5eb0dcffa87d6
     deployment:
       values:
         base:
@@ -327,19 +327,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:c2075cc71e882202ce402f0d8ef7214aae0017ac4146033b4d9357eafd21db6f
+              digest: sha256:f8cf20225ae209d1ba6d0eb412454a58430fc851a41c19bc04b7bccceeb1188a
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:748b209025f7a748a6665b8f03787edaca3c5234c87400543c30344784687364
+              digest: sha256:98fd38d8ccdee9f61323cb69b06a7b4d046619476b89b883537f3236f90701f1
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:d4ffe7dde3054706332bba8505ae37c048f59fdf7961f614d5a7dc46afc9f947
+              digest: sha256:050b2eadd72d9c335a316bbd4a8ae601f7bc92456130390c34355749471a4031
             guardrails:
               repository: ghcr.io/super-protocol/cohort-agent/guardrails
               digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:9b39108bd1eb489d5a040dc3d6c16dd8fac109fb33d95fd8637afa021006fce4
+              digest: sha256:816b2b8b545effa8d5413983768a0ae35a40bcfd20477ac790a5eb0dcffa87d6
 
 outputs:
   - id: identityDocument
@@ -443,7 +443,7 @@ evidence:
   # whole reason the runbook reads the number back from the cloud after declaring
   # it rather than trusting the file. `labc.1` stays published on the stand and
   # nothing deploys from it; this repository names `labc.2`.
-  expectedDigest: "367075385d65a8a43cfd26c55e4135555c0811f54c7daa88ee2d12fa35bd4b86"
+  expectedDigest: "3ac62c54187eb9b2ecfb82a9b26d7464e2f352d5df0864f2bba313ef0dbd6513"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

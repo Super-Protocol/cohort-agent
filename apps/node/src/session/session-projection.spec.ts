@@ -41,6 +41,24 @@ describe('the session projection', () => {
     expect(projection.startedAt).toEqual(at);
   });
 
+  it('is dated by the earliest receipt, whichever order they are replayed in', () => {
+    const projection = new SessionProjection();
+
+    /* A start that re-opened a store on the claim wrote its own receipt first and
+       replayed the journal of the lifetime before it afterwards (SUP-1438). The
+       session began when its first receipt was filed, not when this process saw
+       one — and the set in force is the newest load's, which a load replayed after
+       it must not replace. */
+    observe(projection, { name: 'policy.loaded', attributes: { 'policy.hash': 'sha256/newest' } }, later);
+    observe(projection, { name: 'policy.loaded', attributes: { 'policy.hash': 'sha256/older' } }, at, 'b'.repeat(16));
+
+    expect(projection.startedAt).toEqual(at);
+    expect(projection.policy?.hash).toBe('sha256/newest');
+    // Both are on the rail all the same: a receipt is evidence of a step that
+    // happened, and the rail is ordered by when it happened.
+    expect(projection.receipts.map((receipt) => receipt.at)).toEqual([at, later]);
+  });
+
   it('reads the boundary from `policy.loaded`', () => {
     const projection = new SessionProjection();
 

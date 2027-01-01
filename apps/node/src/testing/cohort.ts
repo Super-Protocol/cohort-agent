@@ -227,6 +227,15 @@ export interface CohortOptions {
    * across two `Cohort.start` calls, which is how a restart is exercised.
    */
   readonly stateDirectories?: Readonly<Record<string, string>>;
+  /**
+   * Organization to the directory its session receipt stores are written under.
+   *
+   * A temporary directory per organization otherwise, as `COHORT_RECEIPTS_DIR` is
+   * a directory on the claim on a deployment. Naming one here is for the suites
+   * that need the **same** stores across two `Cohort.start` calls, which is how a
+   * restart over a claim that already holds sessions is exercised (SUP-1438).
+   */
+  readonly receiptsDirectories?: Readonly<Record<string, string>>;
   /** Organization to its `credentials.stateKey`. Generated per run otherwise. */
   readonly stateKeys?: Readonly<Record<string, string>>;
 }
@@ -340,7 +349,8 @@ export class Cohort {
       const nodeRequests: string[] = [];
       const datasetDirectory = options.datasets?.[organization];
       const records = datasetDirectory === undefined ? null : await startRecords(datasetDirectory);
-      const receiptsDirectory = mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
+      const receiptsDirectory =
+        options.receiptsDirectories?.[organization] ?? mkdtempSync(join(tmpdir(), `cohort-receipts-${organization}-`));
       // A state volume exactly where a real pack would have one: with a provider
       // and therefore with a state key. A node without a provider gets neither,
       // which is the deployment every suite but the console's own is about.

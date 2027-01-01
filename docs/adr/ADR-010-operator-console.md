@@ -702,6 +702,22 @@ fact on the record for why the agreement stopped existing.
    decision nobody has needed yet. The session this deployment falls back to (`COHORT_SESSION_ID`)
    cannot be stopped, because everything unbound keeps filing into it. The sessions list stops being
    one row.
+
+   **Amended by SUP-1438.** The ids are on the claim and nowhere else. `COHORT_RECEIPTS_DIR` is
+   `<state.mountPath>/receipts`, so every store this node has opened outlives the Pod — but only
+   `COHORT_SESSION_ID` was re-opened from configuration, and through `0.2.2` a restart left every
+   other session's receipts on the volume and published nowhere: `verify --from` over the five
+   recording hosts then assembled a console-started session out of the hosts that had not
+   restarted, with the restarted host's handshake documents and archived evidence missing, and
+   reported NOT VERIFIED. So a start scans the receipts root, re-opens every store it finds and
+   replays that store's journal into the session's projection. Everything the node takes back is
+   taken from the spans themselves, because they are the only record of a session that outlived the
+   process: whether the session reached an agreement — which is what decides it may be published,
+   on the same terms a live session earns — the hash of the parameters an operator started it with,
+   the stop an operator recorded, and when it started, which is what keeps the index's
+   newest-session-first order stable across a restart. A store a peer opened and never agreed
+   anything on is still not advertised and still fetchable by name, and a session an operator
+   stopped is still stopped.
 2. **Agent settings.** The model endpoint, its pinned root and approved digest stay a trust
    decision: changing them is an officer change recorded as `settings.applied` with
    `settings.section: model.endpoint`. Sampling (`temperature`, `top_p`, `seed`) is an operator

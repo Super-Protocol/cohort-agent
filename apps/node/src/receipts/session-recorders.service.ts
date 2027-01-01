@@ -1,11 +1,21 @@
+import type { Dirent } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { PolicySet } from '@cohort-agent/boundary';
 import { hexDigest, type IdentityDocument, type VerifiedEndpoint } from '@cohort-agent/peer-attestation';
-import { createReceiptRecorder, type ReceiptRecorder } from '@cohort-agent/receipts';
+import {
+  createReceiptRecorder,
+  decodeReceipt,
+  type ReceiptRecorder,
+  type ReceiptStore,
+  SPAN,
+} from '@cohort-agent/receipts';
 import type { ArchivedGuardrails, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
-import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionProjection } from '../session/session-projection.service.js';
-import { type NodeReceipts, RECEIPT_RECORDER, RECEIPTS } from './receipts.port.js';
+import { type NodeReceipts, type NodeSpanName, RECEIPT_RECORDER, RECEIPTS } from './receipts.port.js';
 import { SessionBundleService } from './session-bundle.service.js';
 import { TappedReceipts } from './tapped-receipts.js';
 import { TracerReceipts } from './tracer-receipts.js';
@@ -23,6 +33,18 @@ export interface SessionReceipts {
   readonly sessionId: string;
   /** The tapped transport: the span is signed into this session's store. */
   readonly receipts: NodeReceipts;
+  /**
+   * That same store, for the one thing a span cannot carry: the payload of an
+   * admitted boundary message (SUP-1437).
+   *
+   * An `egress.message` receipt names a `message.hash` and `verify` step 7
+   * re-hashes `messages/<hash>.json` of **this** session's bundle against it, so
+   * the bytes have to be written beside the span that cites them. Exposed here
+   * rather than reached through {@link SessionReceipts.bundle} because it is the
+   * store and not a bundle document: it is written once, it throws where the
+   * bundle logs, and it belongs to the same recorder `receipts` signs through.
+   */
+  readonly store: ReceiptStore;
   readonly bundle: SessionBundleService;
   readonly projection: SessionProjection;
   readonly startedAt: Date;
@@ -44,6 +66,7 @@ export interface SessionReceipts {
 interface SessionRecord {
   sessionId: string;
   receipts: NodeReceipts;
+  store: ReceiptStore;
   bundle: SessionBundleService;
   projection: SessionProjection;
   startedAt: Date;
@@ -83,6 +106,16 @@ type BundleWrite = (bundle: SessionBundleService) => Promise<void>;
  * that never touches the console therefore behaves exactly as it did, which is
  * what keeps the recording stand valid.
  *
+ * ## A store that outlived its process
+ *
+ * The receipts root is a directory on the claim, so every session this node has
+ * ever opened is still there after a Pod restart — but only `COHORT_SESSION_ID`
+ * is re-opened from configuration, and through `0.2.2` the rest were receipts on a
+ * volume that nothing published (SUP-1438). A start therefore scans the root and
+ * re-opens what it finds, replaying each journal into the session's projection:
+ * the ids are on the volume and nowhere else, and what a session reached is in its
+ * own spans and nowhere else.
+ *
  * ## Node-level documents
  *
  * The identity document, the officer-signed trust section, the policy sets, the
@@ -95,7 +128,7 @@ type BundleWrite = (bundle: SessionBundleService) => Promise<void>;
  * bundles of the ones that start after it.
  */
 @Injectable()
-export class SessionRecorders implements OnModuleDestroy {
+export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
   readonly #log = new Logger(SessionRecorders.name);
   readonly #sessions = new Map<string, SessionRecord>();
   readonly #recorders = new Map<string, ReceiptRecorder>();
@@ -121,6 +154,7 @@ export class SessionRecorders implements OnModuleDestroy {
     const session: SessionRecord = {
       sessionId: config.sessionId,
       receipts: bootstrapReceipts,
+      store: bootstrap.store,
       bundle: bootstrapBundle,
       projection: bootstrapProjection,
       startedAt: new Date(),
@@ -128,6 +162,122 @@ export class SessionRecorders implements OnModuleDestroy {
     this.#sessions.set(session.sessionId, session);
     this.#recorders.set(session.sessionId, bootstrap);
     this.#order.push(session.sessionId);
+  }
+
+  /**
+   * Re-open every session store the receipts root already holds (SUP-1438).
+   *
+   * `COHORT_RECEIPTS_DIR` is a directory on the claim, and a session's store
+   * outlives the process that opened it: its spans stay signed, the handshake
+   * documents stay filed beside them, and the key each span was signed under is
+   * published for as long as the claim exists (SUP-1430). What did **not** outlive
+   * the process was this node's knowledge of the ids — only `COHORT_SESSION_ID` is
+   * re-opened from configuration — so after a restart every other session's
+   * receipts were on the volume and published nowhere, and `verify --from` over
+   * five hosts assembled such a session out of the hosts that had not restarted.
+   *
+   * So a start takes the ids from the volume, which is the only record of them
+   * there is, and re-opens each through {@link SessionRecorders.open}: the same
+   * store, a bundle over it, and the node-level documents replayed into it exactly
+   * as for a session a hello opens. {@link SessionRecorders.#rehydrate} then
+   * replays its journal into its projection.
+   *
+   * Nothing here decides that a store may be published: {@link published} asks the
+   * replayed projection the same question it asks a live one, so a store a peer
+   * opened and never agreed anything on stays off the published index across a
+   * restart exactly as it does within one lifetime.
+   */
+  async onModuleInit(): Promise<void> {
+    const root = this.config.receiptsDirectory;
+    let entries: readonly Dirent[];
+    try {
+      entries = await readdir(root, { withFileTypes: true });
+    } catch (cause) {
+      /* A first start on an empty claim: the bootstrap store is created by the
+         module's own provider, so a root that is not there yet is a root with
+         nothing to re-open and not a fault. */
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw cause;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !(await isReceiptStore(join(root, entry.name)))) continue;
+      try {
+        await this.open(entry.name);
+        await this.#rehydrate(entry.name);
+      } catch (cause) {
+        /* One unreadable store does not keep a node from starting: every other
+           session is still publishable, and a start that refused to come up over a
+           journal it could not parse would take the whole organization off the air
+           for one directory. */
+        this.#log.warn(`the store of session ${entry.name} could not be re-opened: ${messageOf(cause)}`);
+      }
+    }
+  }
+
+  /**
+   * Replay one store's journal into the session it belongs to.
+   *
+   * The journal is the append-only log every span of every lifetime was signed
+   * into (`<root>/<session>/journal/receipts.jsonl`), and `exportBundle` already
+   * derives the published spans file from the whole of it. This is the same read
+   * one layer up: the projection is what the console's row, the Session Room's
+   * rail and the published index's own eligibility are built from, and all three
+   * are facts about the session rather than about the process that observed them.
+   *
+   * Two of those facts are the registry's own and are taken back off the spans
+   * here: the hash of the parameters an operator started the session with, and the
+   * stop an operator recorded. The second is load-bearing — after `session.stopped`
+   * nothing new is admitted or sent under that id (ADR-010 §5.1) — and a restart
+   * that forgot it would re-open a session whose operator had ended it.
+   *
+   * A span this process has already written is skipped rather than observed a
+   * second time: the journal read here is the one this node appends to, so a scan
+   * that ran after the first receipt of this lifetime would otherwise count that
+   * receipt once from the emitter and once from the file.
+   */
+  async #rehydrate(sessionId: string): Promise<void> {
+    const session = this.#sessions.get(sessionId);
+    if (session === undefined) return;
+
+    const entries = await session.store.readReceipts();
+    if (entries.length === 0) return;
+    const observed = new Set(session.projection.receipts.map((receipt) => receipt.spanId));
+
+    let startedAt: Date | undefined;
+    for (const entry of entries) {
+      const receipt = decodeReceipt(entry.payload);
+      if (startedAt === undefined || receipt.at < startedAt) startedAt = receipt.at;
+      if (observed.has(receipt.spanId)) continue;
+
+      session.projection.observe(
+        {
+          // Every span in this store was emitted by a node through `NodeReceipts`,
+          // which is where that union comes from: a journal holds no other
+          // writer's spans, and the names come back out as they were written.
+          name: receipt.name as NodeSpanName,
+          attributes: receipt.attributes,
+          ...(receipt.error ? { status: 'error' as const } : {}),
+        },
+        receipt.spanId,
+        receipt.at,
+      );
+
+      if (receipt.attributes['session.id'] !== sessionId) continue;
+      if (receipt.name === SPAN.sessionStarted) {
+        const hash = receipt.attributes['session.parameters_hash'];
+        if (typeof hash === 'string') session.parametersHash ??= hash;
+      }
+      if (receipt.name === SPAN.sessionStopped) session.stoppedAt ??= receipt.at;
+    }
+
+    /* When the session started, which is the first receipt filed under it and not
+       the moment this process opened its directory. A session never started later
+       than the registry already thought it did, so the earlier of the two wins. */
+    if (startedAt !== undefined && startedAt < session.startedAt) session.startedAt = startedAt;
+    this.#log.log(
+      `session ${sessionId} of ${this.config.organization} was re-opened from the claim with ${entries.length} receipt(s)`,
+    );
   }
 
   /**
@@ -141,12 +291,24 @@ export class SessionRecorders implements OnModuleDestroy {
     return this.#sessions.get(this.config.sessionId) as SessionReceipts;
   }
 
-  /** The sessions this node holds, newest first — the order the index serves. */
+  /**
+   * The sessions this node holds, newest first — the order the index serves.
+   *
+   * By the session's own start and not by the order the stores opened, which are
+   * the same thing until a restart: a store re-opened from the claim is dated by
+   * the first receipt in its journal ({@link SessionRecorders.onModuleInit}), so
+   * the index a reader fetches after a Pod restart still resolves to the session
+   * that started most recently rather than to whichever directory the scan
+   * reached first. Sessions that started in the same millisecond keep the order
+   * they opened in, newest first, because a sort on one key is only an order when
+   * its ties have one too.
+   */
   get sessions(): readonly SessionReceipts[] {
     return [...this.#order]
       .reverse()
       .map((id) => this.#sessions.get(id))
-      .filter((session): session is SessionRecord => session !== undefined);
+      .filter((session): session is SessionRecord => session !== undefined)
+      .sort((left, right) => right.startedAt.getTime() - left.startedAt.getTime());
   }
 
   /**
@@ -305,6 +467,7 @@ export class SessionRecorders implements OnModuleDestroy {
     const session: SessionRecord = {
       sessionId,
       receipts: new TappedReceipts(new TracerReceipts(recorder), projection),
+      store: recorder.store,
       bundle,
       projection,
       startedAt: new Date(),
@@ -448,4 +611,17 @@ export class SessionRecorders implements OnModuleDestroy {
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * Whether a directory under the receipts root is one of this node's stores.
+ *
+ * `ReceiptStore.open` creates `bundle/` under every session directory it opens, so
+ * its absence says this directory is not a store — and a start that re-opened
+ * whatever it found under the root would create one inside it.
+ */
+async function isReceiptStore(directory: string): Promise<boolean> {
+  return await stat(join(directory, 'bundle'))
+    .then((entry) => entry.isDirectory())
+    .catch(() => false);
 }

@@ -2,6 +2,7 @@ import type { NodeReceipts } from '../receipts/receipts.port.js';
 import type { SessionBundleService } from '../receipts/session-bundle.service.js';
 import type { SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
 import type { SessionProjection } from '../session/session-projection.service.js';
+import { RecordingStore } from './recording-store.js';
 
 /**
  * The session registry a unit test hands to a service under test.
@@ -16,6 +17,13 @@ import type { SessionProjection } from '../session/session-projection.service.js
  * code requested, in order, so a spec can hold the responder to "it opened a
  * store for the requester's id" without the registry having to be real. The
  * end-to-end suites exercise the opening itself over real stores (`Cohort`).
+ *
+ * The **store** is the one thing that is per session here, and deliberately so
+ * (SUP-1437): one shared `RecordingReceipts` is what lets a spec assert on the
+ * spans whichever session they were filed in, but a single shared store would
+ * make "the payload landed in the right session's bundle" unfalsifiable — which
+ * is exactly how a payload written to the rendered session's store passed every
+ * suite in the repository.
  */
 export class RecordingRecorders {
   /** Every session id the code under test asked this registry for, in order. */
@@ -125,10 +133,23 @@ export class RecordingRecorders {
 
   async flush(): Promise<void> {}
 
+  /** One {@link RecordingStore} per session id, so which store was written to is observable. */
+  readonly stores = new Map<string, RecordingStore>();
+
+  /** The store of one session, opened on first ask exactly as the real registry's is. */
+  storeFor(sessionId: string): RecordingStore {
+    const existing = this.stores.get(sessionId);
+    if (existing !== undefined) return existing;
+    const store = new RecordingStore(sessionId);
+    this.stores.set(sessionId, store);
+    return store;
+  }
+
   #session(sessionId: string): SessionReceipts {
     return {
       sessionId,
       receipts: this.receipts,
+      store: this.storeFor(sessionId).asStore,
       bundle: this.bundle,
       projection: this.projection,
       startedAt: new Date(0),

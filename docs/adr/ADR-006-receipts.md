@@ -106,7 +106,14 @@ over the span object alone would not cover Resource attributes; and
       (SUP-1430). ADR-005 item 1 describes that segment as per-process, and a Helm-deployed node's
       is not — the disagreement is real, it is **not** settled here, and whether the instance should
       become per-process is SUP-1436. Reading by `kid` is correct either way, which is why this step
-      does not wait on it;
+      does not wait on it. A chain is judged **at the instant a node accepted it** — the last
+      `passport.verify` span naming its leaf, carrying the leaf's exchange hash and
+      `narrowing.ok` — and not at the end of the session window: a link lives fifteen minutes, and
+      a session an operator stops by hand is open for longer than that, so one late
+      `session.stopped` expired every chain in the bundle (SUP-1441). The receiving side's
+      acceptance and never the issuer's `passport.issue`, which sits at `iat` and would make a
+      chain unexpirable at its own issuance. Where no acceptance names a chain it is held to the
+      end of the window, which is the stricter instant, and the step says so;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two
@@ -188,7 +195,9 @@ over the span object alone would not cover Resource attributes; and
   - **The session window comes from the signed spans**, not from the manifest, which nothing signs
     and which this tool writes itself when it assembles a bundle. A reader who could widen it could
     make any `issuedAt` fresh and any passport unexpired. The manifest's declared window is a
-    cross-check: it has to contain the spans.
+    cross-check: it has to contain the spans. A passport chain's own clock is read from the same
+    signed timestamps and for the same reason, but per chain rather than over the whole window
+    (step 6).
   - **Each probe of the counter-proposal search carries its own archived request.** ADR-003 item 4
     makes every probe a real evaluation with its own receipt and its own exchange hash, so a bundle
     without them has spans `verify` cannot replay.
