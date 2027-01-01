@@ -5,6 +5,7 @@ import {
   archiveAnotherOfficer,
   editableBy,
   exportForbidden,
+  exportNodeSilent,
   exportStaleAuth,
   exportUnreachable,
   exportUnserved,
@@ -55,6 +56,7 @@ const meta = {
         'Rotated',
         'ExportPreparing',
         'ExportUnserved',
+        'ExportNodeSilent',
         'ExportUnreachable',
         'ExportStaleAuth',
         'ExportStaleAuthGated',
@@ -296,6 +298,28 @@ export const ExportUnserved: Story = {
     /* The apply's panel says *The node did not sign it* and sends somebody to
        re-read the state. Neither is true of a download, and neither is here. */
     await expect(canvas.queryByText(operator.settings.failedTitle)).toBeNull();
+  },
+};
+
+/**
+ * The relay answered and the node did not: its own 503, with no sentence on it.
+ *
+ * A bare code under *what came back instead of the file*, which is the honest
+ * rendering — the request **was** answered, and not by the node. It is why the
+ * eyebrow reads *the answer* rather than *the node answered*.
+ */
+export const ExportNodeSilent: Story = {
+  args: { exportState: { withPrivateStore: { stage: 'refused', refusal: exportNodeSilent } } },
+  render: (args) => (
+    <Stage>
+      <OrganizationPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.organization.exportUnservedTitle)).toBeInTheDocument();
+    await expect(canvas.getByText('HTTP 503')).toBeInTheDocument();
+    // Nothing is quoted: there was no sentence to relay, and none is composed.
+    await expect(canvas.queryByText(operator.organization.exportUnservedSilent)).toBeNull();
   },
 };
 

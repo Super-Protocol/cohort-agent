@@ -1003,14 +1003,25 @@ function Download({
  * by the same function that tells a 403 `role` from a 403 `stale-auth` for every
  * write here.
  *
- * ## The answer the node gave, printed
+ * ## The answer that came instead, printed
  *
  * `unserved` is the one SUP-1445 was measured as and this issue exists for. The
  * node's own sentence goes in verbatim for the reason the uncheckable panel's
  * does, and the status code goes with it because the next thing an officer does
- * with a 500 is tell whoever runs the node which one it was. Where there is no
- * code there was no answer: that is this container and not the node, and the
- * panel says so rather than putting this screen's silence in the node's mouth.
+ * with a 500 is tell whoever runs the node which one it was — *Internal server
+ * error* alone is a sentence nobody can act on.
+ *
+ * The code is **the relay's answer and not always the node's**, which is why the
+ * eyebrow reads *the answer* rather than *the node answered* (CTO review). Two of
+ * the three shapes it takes are the node's code relayed whole; the third is the
+ * relay's own 503, which `readArchive` returns when it could not reach the node
+ * at all, and it arrives with no sentence because there was none to relay. A bare
+ * `HTTP 503` under *what came back instead of the file* is the honest rendering
+ * of that: the request was answered, and not by the node.
+ *
+ * Where there is no code there was no answer even from the relay — the `fetch`
+ * itself failed, which is this container — and the panel says so rather than
+ * putting this screen's silence in the node's mouth.
  */
 function DownloadRefusalPanel({
   refusal,
@@ -1049,6 +1060,13 @@ function DownloadRefusalPanel({
       <ArchivePanel
         level={3}
         title={copy.exportForbiddenTitle}
+        /* `officer` where the node named no role, which is correct by
+           construction rather than by guesswork: the export route is
+           `@RequiresRole('officer')` and there is no other role it could be
+           asking for. The node does name it — `requiredRole` is on the 403 this
+           branch is reached by — so the fallback is for a node that answered
+           without one, and naming the route's own decorator is the only honest
+           thing to say then (CTO review). */
         note={fill(copy.exportForbiddenNote, {
           required: operator.roles[refusal.requiredRole ?? 'officer'].label.toLowerCase(),
           role: operator.roles[identity.role].label.toLowerCase(),

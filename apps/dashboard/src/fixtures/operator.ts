@@ -576,6 +576,15 @@ export const archiveAnotherOfficer: SectionRefusal = {
 export const exportUnserved: DownloadRefusal = { kind: 'unserved', http: 500, reason: 'Internal server error' };
 
 /**
+ * The relay answered and the node did not: `readArchive`'s own 503.
+ *
+ * A code with no sentence under it, because there was none to relay — the third
+ * shape the answer takes, and the one that proves the eyebrow reads *the answer*
+ * rather than *the node answered* (CTO review).
+ */
+export const exportNodeSilent: DownloadRefusal = { kind: 'unserved', http: 503 };
+
+/**
  * The relay did not answer at all, which is this container and not the node.
  *
  * No code and no sentence of the node's, so the panel says whose silence it is
