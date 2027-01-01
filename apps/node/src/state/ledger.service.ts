@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
 import type { Provenance, SignedRecord, SignedTrustRecord } from '@cohort-agent/schemas';
@@ -30,13 +30,24 @@ import { SigningKeyService } from './signing-key.service.js';
  *
  * ## Two halves, and why
  *
- * - **`spans/` and `signatures/` are this process's receipts.** A span is signed
- *   by the receipt key, which exists only in the process that wrote it (ADR-006
- *   item 3) and is published in `identity.json` by that same process. Keeping a
- *   journal across restarts would publish spans signed by keys no document lists
- *   — signatures nobody can check, which is worse than an absence. So the store
- *   is emptied at start, and what it holds is what this deployment has recorded
- *   since.
+ * - **`spans/` and `signatures/` are the organization's journal.** A span is
+ *   signed by the receipt key, which exists only in the process that wrote it
+ *   (ADR-006 item 3), and through `0.2.1` that was the reason this store was
+ *   emptied at every start: a journal kept across restarts would have published
+ *   spans signed by keys no document listed, and a signature nobody can check is
+ *   worse than an absence. The cost was a restart that emptied the published
+ *   ledger — `provenance.json` with the whole chain `g0…g5` beside a spans file
+ *   of 26 bytes, which is the one shape a reader cannot tell from a node that
+ *   forged its chain (SUP-1431). So the store now lives on the claim like the
+ *   session stores beside it, append-only across restarts, and the keys an
+ *   earlier process signed under become a published history
+ *   (`keys.retiredReceipt[]`, SUP-1430) for a reader to resolve a span's signer
+ *   against. The storage move is the first of those two deliberately: a span
+ *   whose key is not listed yet is still evidence a reader can hold, hash and
+ *   check once it is, where a span that was deleted at start is gone for good.
+ *   What the store holds is what this *organization* has recorded, and
+ *   the manifest says as much in its `durable` field, so a reader need not infer
+ *   it from what is there.
  * - **`provenance.json` is the durable chain.** Every generation's record, signed
  *   by the *organization signing key*, which is persisted (§2.1). That is what
  *   survives a restart, what a session bundle copies so it stays self-contained,
@@ -69,16 +80,18 @@ export class LedgerService {
     if (!this.keys.durable || stateDirectory === null) return;
 
     const root = join(stateDirectory, LEDGER_DIRECTORY);
-    // Emptied rather than appended to: see the class comment. The directory is
-    // this node's own and holds no durable claim — the chain is `provenance.json`,
-    // which is re-published from the sealed state a moment later.
-    await rm(root, { recursive: true, force: true });
-
+    // Opened rather than emptied: see the class comment. `ReceiptStore.open`
+    // appends to the journal it finds, and `exportBundle` re-derives `spans/` and
+    // `signatures/` from the whole of it, so every start publishes every receipt
+    // this organization has filed and not only this process's.
     this.#recorder = await createReceiptRecorder({
       root,
       node: this.config.organization,
-      // The receipt key of this process, so a ledger span and the
-      // `identity.json` that names its key stand or fall together.
+      // The receipt key of this process, so a span this process writes and the
+      // `identity.json` that names its key stand or fall together. A span an
+      // earlier process wrote keeps that process's `kid`, which is why the key
+      // history has to be published for the journal to be worth keeping
+      // (SUP-1430).
       receiptKey: this.session.receiptKey,
       facts: {
         sessionId: LEDGER_SESSION_ID,
@@ -89,6 +102,18 @@ export class LedgerService {
       },
     });
     this.#receipts = new TracerReceipts(this.#recorder);
+
+    // Said at start rather than left to be inferred from the bundle: "the ledger
+    // carries receipts older than this process" is the fact an operator reading a
+    // restarted deployment's logs needs, and it is also how a claim that was
+    // silently replaced shows up — as a start that found nothing where the chain
+    // says there should be something.
+    const carried = (await this.#recorder.store.readReceipts()).length;
+    this.#log.log(
+      carried === 0
+        ? `opened an empty ledger store at ${root}`
+        : `opened the ledger store at ${root} with ${carried} receipt(s) from earlier starts`,
+    );
   }
 
   /** `true` where this deployment publishes a ledger at all. */
@@ -194,12 +219,24 @@ export class LedgerService {
    * The manifest and the bytes its hashes were taken over come from one export,
    * so a reader cannot be handed a span file newer than the manifest it checked
    * it against.
+   *
+   * The manifest also states the retention of what it covers. Every ledger
+   * published today is `durable: true`, because a ledger and a claim are the same
+   * deployment — a pack that names no identity provider has no state, no apply
+   * and no ledger, and the gate answers `no-ledger` for it rather than serving an
+   * empty bundle. The field is there because the two absences it separates are
+   * not the same claim, and a reader holding only the bundle has no other way to
+   * tell them apart: a deployment whose spans stop at the last start has to say
+   * so in the document it hands out, not in a release note.
    */
   async export(): Promise<ReadonlyMap<string, Buffer>> {
     const recorder = this.#recorder;
     if (recorder === null) return new Map();
     await recorder.flush();
-    const result = await exportBundle(recorder.store, { participants: [this.config.organization] });
+    const result = await exportBundle(recorder.store, {
+      participants: [this.config.organization],
+      durable: this.keys.durable,
+    });
     const files = new Map<string, Buffer>();
     for (const key of [MANIFEST_FILE, ...Object.keys(result.manifest.files)]) {
       const bytes = await readFileOf(result.bundleDir, key);

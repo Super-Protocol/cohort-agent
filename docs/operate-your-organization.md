@@ -161,10 +161,11 @@ sentence again* opens an earlier generation's slots as a draft.
 A rollback is a new generation whose meaning equals an older one, with a new
 signature and a new receipt. History is never rewound.
 
-A receipt id in that table resolves in the published ledger **until the next
-restart** — a span is signed by a receipt key that exists only in the process
-that wrote it. The signed record in the hash column outlives every restart and
-is what `verify` replays.
+A receipt id in that table resolves in the published ledger **across restarts**:
+the ledger's span store is on your state claim and every start appends to it, so
+a change applied by a process that has since ended is still published as the
+receipt it was written as. The signed record in the hash column is what `verify`
+replays.
 
 ## 4. Bind a dataset
 

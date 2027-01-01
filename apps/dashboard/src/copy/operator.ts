@@ -421,19 +421,18 @@ export const operator = {
       receipt: 'This change is receipt {span}',
       /**
        * What that span id is good for, said where the id is (ADR-010 §5, amended
-       * on SUP-1380).
+       * on SUP-1380 and again on SUP-1431).
        *
-       * A receipt is signed by a key that exists only in the node process that
-       * wrote it, and the ledger's span store is emptied at start — so the id
-       * resolves in the published ledger until the next restart and not after it,
-       * while the signed record of the change is on the state volume and outlives
-       * every restart. Said once, always, rather than as a link that works today
-       * and 404s next week: the console cannot know from here which side of a
-       * restart a reader is on, and the honest line is the one that is true on
-       * both.
+       * It used to say the id resolved "until the next restart", because the
+       * ledger's span store was emptied at every start. The store is on the state
+       * claim now and a restart appends to it, so the id keeps resolving — and
+       * the sentence that promised less than the node delivers would send an
+       * officer to the change history for a receipt the ledger still serves.
+       * The key a receipt was signed under still dies with its process, which is
+       * what the first half says and why the node publishes its key history.
        */
       receiptNote:
-        'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart, and the change history is where to read it.',
+        'A receipt is signed by a key that exists only in the node process that wrote it, and the published ledger keeps it across restarts. The signed record of the change outlives every restart, and the change history is where to read it.',
       openReceipt: 'Open the receipt',
       history: 'See the change history',
     },
@@ -515,17 +514,18 @@ export const operator = {
     chainNote:
       'Each row’s previous hash is the row below it, back to generation 0, which is the set in the signed pack. Verify replays the same chain and fails a set it cannot reach this way.',
     /**
-     * What a span id in the receipt column is, and how long it resolves for
-     * (ADR-010 §5, amended on SUP-1380).
+     * What a span id in the receipt column is, and what it resolves to
+     * (ADR-010 §5, amended on SUP-1380 and again on SUP-1431).
      *
      * The row *is* the record; the span is the receipt that record was emitted
-     * as. The two have different lifetimes and the table has to say so, because a
-     * reader who takes a span id away and cannot resolve it later would otherwise
-     * read that as a change that was never recorded.
+     * as. They are still two things with two purposes — the record is what
+     * `verify` replays — but since the ledger's store lives on the claim they are
+     * no longer two lifetimes, and the column says so rather than warning about a
+     * restart that no longer takes the receipt away.
      */
     receiptLifetime: 'What a receipt id resolves to',
     receiptLifetimeNote:
-      'The span id is the receipt this change was written as. Receipts are signed by a key that exists only in the node process that wrote them, so the published ledger carries one until the next restart; the signed record in the hash column outlives every restart and is what verify replays.',
+      'The span id is the receipt this change was written as. Receipts are signed by a key that exists only in the node process that wrote them, and the published ledger keeps every one of them across restarts; the signed record in the hash column is what verify replays.',
     empty: 'No changes yet',
     emptyNote:
       'This node is running the set it was deployed with. The first change an officer applies is the first row here.',
@@ -713,16 +713,15 @@ export const operator = {
     /**
      * The receipt, and what a receipt id resolves to — said where the id is.
      *
-     * The same two sentences the boundary's apply ends on, deliberately. A
-     * receipt is signed by a key that exists only in the node process that wrote
-     * it and the ledger's span store is emptied at start, while the signed record
-     * of the change is on the state volume; the console cannot know from here
-     * which side of a restart a reader is on, and the honest line is the one that
-     * is true on both (ADR-010 §5, amended on SUP-1380).
+     * The same two sentences the boundary's apply ends on, deliberately: the
+     * receipt key dies with its process, the published ledger keeps the receipt
+     * anyway because its store is on the state claim, and the signed record of
+     * the change is what `verify` replays (ADR-010 §5, amended on SUP-1380 and
+     * again on SUP-1431).
      */
     receipt: 'This change is receipt {span}',
     receiptNote:
-      'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart.',
+      'A receipt is signed by a key that exists only in the node process that wrote it, and the published ledger keeps it across restarts. The signed record of the change outlives every restart.',
     /** 409 on the counter the whole organization shares (§3.3). */
     staleTitle: 'This screen was drawn against an earlier generation',
     staleNote:
