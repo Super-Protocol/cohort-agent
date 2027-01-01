@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.2.4-labc.1"
+  version: "0.2.5-labc.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -234,15 +234,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:3dc83e165ee40a8e2c25f6ef21e5dc419302a3bfeb1ae6ae2790cc396987f977
+        digest: sha256:a237c27c919f66934cb2fc3acdb0f171aa4640a6850bacb288463fc45ecdde77
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:902339ad6e67b09e7c6663619755c1f6e3a1b03f3388454c90dd508c9872ddde
+        digest: sha256:1e185c29643b0a5fabd0e0a747c0e5009a0cdc0a8c7405c005d3fb4f53472c06
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:ed4b888c9d7aebe515fe70b32b00566e551b33416d2ec283e3bd30e3b14c1812
+        digest: sha256:08feacb895199a520a208b7d18df74cc0e12c3f161ba31c628763bf66f8f2cd7
       - name: ghcr.io/super-protocol/cohort-agent/guardrails
         digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:33b67d728d6e0fed461502877a6caf9adaf3c0dd2c0d4d5331bb0c3513c2ce7a
+        digest: sha256:29c1361fd0c2ff571239d77fc11c1f109fc84b47c59a65d4eea5335a5b3e3286
     deployment:
       values:
         base:
@@ -327,19 +327,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:3dc83e165ee40a8e2c25f6ef21e5dc419302a3bfeb1ae6ae2790cc396987f977
+              digest: sha256:a237c27c919f66934cb2fc3acdb0f171aa4640a6850bacb288463fc45ecdde77
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:902339ad6e67b09e7c6663619755c1f6e3a1b03f3388454c90dd508c9872ddde
+              digest: sha256:1e185c29643b0a5fabd0e0a747c0e5009a0cdc0a8c7405c005d3fb4f53472c06
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:ed4b888c9d7aebe515fe70b32b00566e551b33416d2ec283e3bd30e3b14c1812
+              digest: sha256:08feacb895199a520a208b7d18df74cc0e12c3f161ba31c628763bf66f8f2cd7
             guardrails:
               repository: ghcr.io/super-protocol/cohort-agent/guardrails
               digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:33b67d728d6e0fed461502877a6caf9adaf3c0dd2c0d4d5331bb0c3513c2ce7a
+              digest: sha256:29c1361fd0c2ff571239d77fc11c1f109fc84b47c59a65d4eea5335a5b3e3286
 
 outputs:
   - id: identityDocument
@@ -441,7 +441,7 @@ evidence:
   # `matchesExpected: false` on both Lab C measurement deployments. That is the
   # whole reason the runbook reads the number back from the cloud after declaring it
   # rather than trusting the file, which is how this one was checked too.
-  expectedDigest: "fb5232e359a2f4c4cbc671255c595307379ba60397d2cdfe36088ab7db9f84ee"
+  expectedDigest: "fe364038e8de1bce48dd0a6992e84b22e4cdfe6be7613ef03efda650c259ee8f"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

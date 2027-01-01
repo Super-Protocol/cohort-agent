@@ -29,9 +29,19 @@ scene's claim is that a sceptic can repeat this, so the build repeats it.
 | `2026-12-28` | `s-cohort` | the first full arc on the product, on listing 0.1.6 — five hosts, the audit board the application has since retired |
 | `2026-12-30` | `s-cohort` | the same arc on 0.1.8, the version the pitch was cut from |
 | `2027-01-01` | `s-01MB82W43RSS5KA560Q2SZAYVM` | on 0.2.4, the first session an **operator started and stopped** rather than one a node opens at start-up, and the first whose stop lands after every passport it presented had lapsed |
+| `2027-01-01-0-2-5` | `s-01MB8HDAFZTCSD089H3G8FVDYR` | the same arc on 0.2.5, stopped fifteen minutes and forty-two seconds after its last span, and the round whose acceptance approves a digest no pack carries — so its bundle carries a trust section an officer applied rather than the one its pack was signed with (SUP-1452) |
 
 Both `s-cohort` recordings are kept: a recording is the evidence of what ran on
 the day it ran, and the clouds of the earlier ones no longer exist.
+
+**A directory is named for the deployments it was recorded on, not only for the
+day.** Two listing versions were rolled out on 2027-01-01, and the anchor beside a
+bundle is the packs *its own* deployments ran with — `0.2.5`'s packs approve
+different digests and their own nodes attest to different ones, so they are
+different documents, even where the officer keys and the pinned roots in them are
+the same. A second rollout on one date therefore gets its own dated directory with
+its own `anchor/` rather than being filed beside the first under a shared one. The
+suites above find a bundle wherever it is, one or two levels down.
 
 ## The anchor is why `--trust` points here
 
