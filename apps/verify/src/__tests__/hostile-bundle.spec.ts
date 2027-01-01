@@ -6,6 +6,7 @@ import { type BundleManifest, MANIFEST_FILE, sha256Hex } from '@cohort-agent/rec
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { loadTrustAnchor, type TrustAnchor } from '../verify/anchor.js';
+import { BUNDLE } from '../verify/bundle.js';
 import { assembleBundle, RECEIPTS_PATH } from '../verify/fetch.js';
 import { verifyBundle } from '../verify/verify.js';
 import { PASSPORT_RING, UNREADABLE_TIMESTAMP, writeBundle } from './fixtures/hostile.js';
@@ -116,8 +117,8 @@ describe('assembling from hosts', () => {
    * two files and the merge has an answer.
    */
   it('merges a peer’s own document and an observation of the deployment before it', async () => {
-    const OBSERVED = 'identity/observed/clinic-1cca0e0501fc.json';
-    const OWN = 'identity/clinic.json';
+    const OBSERVED = BUNDLE.observedIdentity('clinic', '1cca0e0501fc');
+    const OWN = BUNDLE.identity('clinic');
     const sponsor: BundleManifest = {
       sessionId: 's-test',
       participants: ['pharma'],

@@ -203,13 +203,20 @@ export class Bundle {
    * Where this bundle's copy of a node's identity document is.
    *
    * The node's **own** publication where the bundle carries that node's part, and
-   * otherwise the last observation of it another part archived (SUP-1424). The own
-   * copy wins because it is the document its spans are to be checked against; an
-   * observation is evidence about a moment, and in a bundle assembled from every
-   * participant there is always the publisher's own beside it. A single node's
-   * part — a directory exported from one deployment — carries only observations of
-   * its peers, and reading one is how step 3 has always had a peer's document
-   * there.
+   * otherwise the **latest** observation of it another part archived (SUP-1424).
+   * The own copy wins because it is the document its spans are to be checked
+   * against; an observation is evidence about a moment, and in a bundle assembled
+   * from every participant there is always the publisher's own beside it. A single
+   * node's part — a directory exported from one deployment — carries only
+   * observations of its peers, and reading one is how step 3 has always had a
+   * peer's document there.
+   *
+   * Latest by the `issuedAt` the documents themselves carry, not by the digest
+   * their names are ordered on: a session that saw a peer redeployed archives one
+   * observation per deployment, and the one worth reading is the deployment that
+   * was serving last. A document with no readable `issuedAt` sorts before every
+   * one that has it, and the name breaks a tie, so the answer is the same on every
+   * run over the same directory.
    *
    * Falls back to the own key when there is neither, so a caller reporting "not in
    * the bundle" names the file a reader would look for.
@@ -217,7 +224,14 @@ export class Bundle {
   identityKeyOf(node: string): string {
     const own = BUNDLE.identity(node);
     if (this.text(own) !== undefined) return own;
-    return this.observedIdentities(node).at(-1) ?? own;
+    let latest: { key: string; issuedAt: number } | undefined;
+    for (const key of this.observedIdentities(node)) {
+      const document = this.json<{ issuedAt?: unknown }>(key);
+      const issuedAt = typeof document?.issuedAt === 'string' ? Date.parse(document.issuedAt) : Number.NaN;
+      const at = Number.isNaN(issuedAt) ? Number.NEGATIVE_INFINITY : issuedAt;
+      if (latest === undefined || at >= latest.issuedAt) latest = { key, issuedAt: at };
+    }
+    return latest?.key ?? own;
   }
 
   /**

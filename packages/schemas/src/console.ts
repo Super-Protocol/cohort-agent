@@ -533,9 +533,10 @@ export const signedRecordSchema = z
  *
  * Every record from generation 0 to the one in force, each signed. The keys the
  * signatures are checked against are **not** here: they are in
- * `identity/<org>.json`, which a peer observed being served by the attested
- * deployment, and a chain that carried its own keys would prove only that it
- * agrees with itself.
+ * `identity/<org>.json`, the document that deployment publishes about itself and
+ * that a peer is recorded observing served there — `identity/observed/` is where
+ * the observation itself travels (SUP-1424). A chain that carried its own keys
+ * would prove only that it agrees with itself.
  */
 export const provenanceSchema = z
   .object({
