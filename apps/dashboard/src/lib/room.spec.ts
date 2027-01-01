@@ -15,6 +15,7 @@ import {
   isRequester,
   markOf,
   NOT_STARTED,
+  nodeNameOf,
   partiesOf,
   ROLE,
   reasonOf,
@@ -414,5 +415,38 @@ describe('partiesOf', () => {
       }),
     );
     expect(parties.map((party) => party.name)).toEqual(['Clinic', 'Pharma']);
+  });
+});
+
+/**
+ * The `from` side of every receipt row a node writes (SUP-1417).
+ *
+ * The receipts screen used to take it from the perimeter and, behind that, from
+ * `organizations[0]` — the first card on the board, which on a node whose session
+ * never got past the handshake is some *other* organization. On the recording
+ * stand that made every row of Pharma's own receipts list read `Clinic → Clinic`.
+ */
+describe('nodeNameOf', () => {
+  const board = (extra: Partial<BoardState> = {}): BoardState =>
+    ({
+      header: {},
+      act: 'organizations',
+      /* The board Pharma actually served: the Clinic is the first card, and no
+         perimeter, because nothing had crossed. */
+      organizations: [{ name: 'Clinic' }, { name: 'Laboratory A' }],
+      peers: [],
+      ...extra,
+    }) as unknown as BoardState;
+
+  it("is the node's own name, not the first card on its board", () => {
+    expect(nodeNameOf(board({ self: { name: 'Pharma' } as BoardState['self'] }))).toBe('Pharma');
+  });
+
+  it('falls back to the perimeter, which names the same node', () => {
+    expect(nodeNameOf(board({ perimeter: { nodeName: 'Pharma' } as BoardState['perimeter'] }))).toBe('Pharma');
+  });
+
+  it('renders the gap rather than a name it invented', () => {
+    expect(nodeNameOf(board())).toBe('');
   });
 });
