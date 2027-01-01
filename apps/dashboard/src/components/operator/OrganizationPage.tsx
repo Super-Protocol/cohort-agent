@@ -122,8 +122,17 @@ export function OrganizationPage({
   exportHrefs?: { archive: string; withPrivateStore: string };
   /** The import's conversation with the node. */
   importState?: ImportState;
-  /** The archive an officer has chosen, by the name their own filesystem gave it. */
-  importFile?: string;
+  /**
+   * The archive an officer has chosen: the name their own filesystem gave it, and
+   * how large it is.
+   *
+   * The size is not decoration. An archive grows with every generation this
+   * organization has applied, and a deployment caps the body it accepts — so the
+   * number beside the name is what an officer who meets a refusal for size has to
+   * tell the operator who can raise the cap (SUP-1446). The peers screen's
+   * pinned-root control has carried the same pair since it was drawn.
+   */
+  importFile?: { name: string; size: string };
   signInHref?: string;
   onName?: (value: string) => void;
   onSchedule?: (schedule: OrganizationState['export']['schedule']) => void;
@@ -661,7 +670,7 @@ function Archive({
   identity: Identity;
   exportHrefs?: { archive: string; withPrivateStore: string };
   importState?: ImportState;
-  file?: string;
+  file?: { name: string; size: string };
   signInHref?: string;
   onChoose?: (file: File | null) => void;
   onImport?: () => void;
@@ -728,7 +737,7 @@ function Archive({
               />
               <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.importFileNote}</p>
               {file === undefined ? null : (
-                <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">{fill(copy.importChosen, { file })}</p>
+                <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">{fill(copy.importChosen, file)}</p>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">

@@ -50,6 +50,18 @@ export interface WriteRefused {
      */
     | 'bootstrap-session'
     | 'unknown-session'
+    /**
+     * The body was refused for its size, by whatever read it first (SUP-1446).
+     *
+     * The node's own `JSON_BODY_LIMIT` is 16 MB and the archive import is the
+     * one write that can approach it, so this is a 413 the node answered about
+     * an archive it would not parse. Its own status rather than `unavailable`
+     * because the two are opposite facts: `unavailable` is an answer that may
+     * have been lost over a write that may have landed, and this is a request
+     * that was read far enough to be measured and then refused whole — nothing
+     * was applied, and re-reading the state says nothing a person needs.
+     */
+    | 'too-large'
     | 'unavailable';
   /** The hash in force, on a 409 about the boundary or the trust — for the ledger. */
   currentHash?: string;
@@ -226,11 +238,18 @@ function statusOf(status: unknown, http: number, conflict: WriteRefused['status'
     'no-policy',
     'bootstrap-session',
     'unknown-session',
+    'too-large',
   ] as const satisfies readonly WriteRefused['status'][];
   if (typeof status === 'string' && (named as readonly string[]).includes(status)) {
     return status as WriteRefused['status'];
   }
   if (http === 403) return 'forbidden';
+  /* Nest answers its own 413 when a body crosses `JSON_BODY_LIMIT`, with
+     `message: 'request entity too large'` and no `status` of the node's on it —
+     so the code is what names this one, and `reasonOf` carries the sentence.
+     Folding it into `unavailable` would tell an officer that an import which was
+     never parsed may have landed (SUP-1446). */
+  if (http === 413) return 'too-large';
   if (http === 409) return conflict;
   if (http === 422 || http === 400) return 'uncheckable';
   if (http === 404) return 'not-editable';

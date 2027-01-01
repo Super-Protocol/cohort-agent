@@ -563,6 +563,41 @@ export const archiveAnotherOfficer: SectionRefusal = {
     'generation 0 of this archive does not verify against the officer key of the pack this node runs with; moving an organization to a different officer is a re-signed pack and not an import',
 };
 
+/**
+ * What the ingress's own refusal looks like, and it is not the node's
+ * (SUP-1446).
+ *
+ * An archive grows by roughly 150 kB per applied generation, and nginx's default
+ * `client_max_body_size` is 1 MB — so the deployment whose archive is worth
+ * restoring is the one whose import was refused in front of the node, with an
+ * HTML page this surface has no schema for. No `reason`, because there was no
+ * sentence of the node's to print: that absence is the fixture's point.
+ */
+export const archiveTooLarge: SectionRefusal = { kind: 'too-large' };
+
+/**
+ * The same refusal where the **node** is what refused it (SUP-1446).
+ *
+ * An archive above `JSON_BODY_LIMIT` never reaches the import: the node's own
+ * body parser answers 413 with a sentence, and the sentence travels, because a
+ * refusal for size that carries one came from the node and one that carries none
+ * came from a hop in front of it.
+ */
+export const archiveTooLargeForTheNode: SectionRefusal = {
+  kind: 'too-large',
+  reason: 'request entity too large',
+};
+
+/**
+ * What a hop in front of the node answering for it looks like (SUP-1446).
+ *
+ * A 502 from a gateway over a write that may still have landed. `failed` is the
+ * right state and `http` is the line that keeps its sentence honest — the node
+ * did not refuse this, and an operator reading *the node did not sign it* with
+ * nothing else on the panel would go and look at the node.
+ */
+export const gatewayRefusal: SectionRefusal = { kind: 'failed', http: 502 };
+
 /** What a 422 on the data source looks like. */
 export const uncheckableDataset: SectionRefusal = {
   kind: 'uncheckable',

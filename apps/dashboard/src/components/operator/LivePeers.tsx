@@ -20,7 +20,7 @@ import {
   revokeVersion,
   trustGenerationsOf,
 } from '@/lib/peers-draft';
-import { fill, formatMoment } from '@/lib/product/compose';
+import { fill, formatBytes, formatMoment } from '@/lib/product/compose';
 import { type PeersFlow, PeersPage } from './PeersPage';
 import type { SectionRefusal } from './SettingsControl';
 import { useWhoAmI } from './useWhoAmI';
@@ -217,7 +217,7 @@ export function LivePeers({
   }, [revoking, page.generation, revoke.reason, write]);
 
   const chooseFile = useCallback(async (chosen: File): Promise<void> => {
-    setFile({ name: chosen.name, size: `${Math.max(1, Math.round(chosen.size / 1024))} kB` });
+    setFile({ name: chosen.name, size: formatBytes(chosen.size) });
     /* The stage and the refusal are about the last import and this is a new one;
        the reason is the officer's own words about the change they are making, and
        choosing a second file does not unmake them. */

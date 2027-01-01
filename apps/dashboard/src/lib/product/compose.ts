@@ -416,6 +416,27 @@ export function plural(count: number, noun: string, many = `${noun}s`): string {
 }
 
 /**
+ * How large a file an officer chose, as a person reads a file size.
+ *
+ * Two controls take a file — a pinned-root document on the peers screen and a
+ * state archive on the organization's — and one of them meets a body ceiling:
+ * an archive grows by roughly 150 kB per applied generation, and a deployment
+ * that caps the body below it refuses the larger one every time (SUP-1446). So
+ * the size is on screen before the send, and there is one formatter rather than
+ * a second one that rounds differently from the first.
+ *
+ * kB up to a megabyte and one decimal of MB past it: the decimal is what makes
+ * the number actionable at exactly the scale where it matters — `1.1 MB` beside
+ * an ingress that accepts one is the whole answer, where `1099 kB` is arithmetic
+ * somebody has to do. Never `0 kB`, because a file that exists is not nothing.
+ */
+export function formatBytes(bytes: number): string {
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.max(1, Math.round(kb))} kB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+/**
  * Why a report a reader loaded is not a verdict over the session on screen.
  *
  * One line, naming both sides of whatever did not match, because the refusal is

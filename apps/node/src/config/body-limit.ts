@@ -17,6 +17,14 @@
  * parses officer-supplied JSON *inside the enclave* would be an allocation a
  * caller chooses the size of.
  *
+ * It is also not the only ceiling the archive has to pass, and the other one is
+ * the one that bit: the nginx ingress in front of the dashboard defaults to 1 MB
+ * of body, which Laboratory A's archive crossed after six applied generations —
+ * refused in front of the node, with an HTML page rather than anything this
+ * process said (SUP-1446). `listing/chart` pins `proxy-body-size` to this figure
+ * and `listing/tests/run.sh` holds it there, so the two refuse the same archive.
+ * Raising this is raising both.
+ *
  * What makes the wider limit affordable on every other route is where the node
  * listens: `127.0.0.1` only, with every request from a peer arriving through the
  * gate and every `/internal/console/*` route behind a verified access token
