@@ -161,6 +161,47 @@ runtime — is its own chain, checked the same way, and prints its own line. Who
 signs what, and what the chain is worth, is
 [Identity and authorization](identity-and-authorization.md).
 
+## A session older than the Pod that started it
+
+A node's receipt store is on a volume that survives its Pod, so a long recording
+holds the spans of several **process lifetimes** of the same deployment. The
+identity key and the receipt key are generated inside the workload and die with
+the process — that is what binds them to this deployment's evidence — so the spans
+of an earlier lifetime are signed by a key the node is not signing with any more.
+
+`identity.json` therefore publishes those keys too, as `keys.retiredIdentity[]`
+and `keys.retiredReceipt[]`. Each entry carries the key id, the public key, the
+instance that served it and when the node recorded the succession, and `verify`
+resolves a span's signer, a handshake proof's signer and a passport's issuer by
+key id across the key in force and these.
+
+```text
+✓ clinic: 341 span signature(s) verify with receipt key …Vb2M and 1 retired receipt key(s) of earli…
+✓ clinic: an earlier process lifetime (instance i-01, receipt key …q7XA) was observed and archived …
+```
+
+**What a retired key proves.** Exactly what it proved while it was in force: that
+the span, proof or passport it signed was made by the deployment whose document
+publishes it — served on the hostname whose TLS leaf is in that deployment's
+evidence, observed there by a peer. The list is published by the same signed
+document as the key in force, and every key id in it is checked against the
+thumbprint of the key beside it, so a document cannot vouch for a signature the
+key it names cannot have made.
+
+**What it does not prove.** Nothing about *when* the key stopped being used. A
+node cannot know when its predecessor stopped, so `retiredAt` is the start that
+found it gone, not the end of that process — a receipt's own timestamp is what
+dates the receipt. And a retired key is not a weaker key: no private half is
+kept, by this node or anywhere else, so a retired key verifies and never signs.
+
+A peer's archived observation of an earlier lifetime's document travels beside
+the node's own, as `identity/observed/<org>-<hash>.json`. It is a file a *peer*
+wrote, so nothing in it attributes it to the deployment it names: `verify`
+accepts it only where the receipt key it lists is one the host publishes today,
+in force or retired, and prints a failure where it is not. The document the
+deployment itself publishes always wins over a peer's copy of it, whichever host
+the assembler read first.
+
 ## The anchor is this repository, not the bundle
 
 A bundle carries the officer **public** key its trust section was signed with. So

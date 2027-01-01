@@ -709,6 +709,20 @@ fact on the record for why the agreement stopped existing.
    generation 0 is re-anchored from a superseded pack (§3.4). The identity and receipt keys stay
    per-process, as ADR-001 and ADR-006 decided.
 
+   **Amended by SUP-1430.** Staying per-process is not the same as leaving no trace. The session
+   store of §3 is on a claim and outlives the Pod, so a store holds the spans, the handshake proofs
+   and the passports of every process that ever wrote into it — and a document publishing one
+   identity key and one receipt key left all but the newest lifetime's unverifiable (340 of the 357
+   failures SUP-1417 measured on the recording stand). At the first start after a process ends, the
+   **public** halves it published are therefore kept on the sealed claim — beside `keys.json`, in
+   `process-keys.json` — and published as `keys.retiredIdentity[]` and `keys.retiredReceipt[]`,
+   each entry carrying the `kid`, the public JWK, the `instance` that served it and the `retiredAt`
+   of the start that observed the succession. The same shape as `keys.retiredSigning[]` and the
+   same rule over it: nothing is re-signed, nothing is invalidated, and `verify` resolves a signer
+   by `kid` across the key in force and these. Private halves are never kept, so the keys are still
+   per process in the only sense that matters — what a retired key can do is verify what it signed.
+   A deployment with no claim keeps no history and publishes neither list.
+
 #### 5a. Amendment from the implementation (SUP-1425, 2027-01-01)
 
 **The declaration is the whole of the apply's rule, and the data-source screen may apply no other
@@ -1237,9 +1251,13 @@ be established is absent rather than defaulted.
   `settings.applied`, `session.started`, `session.stopped`, `session.closed`, `key.rotated`,
   `console.initialised`, `state.restored`, `set.imported`. New attributes under `actor.*`,
   `idp.*`, `change.*`, and `peer.signing_key_kid`. `verify` steps 3a and 5a (§2.5).
-  `identity.json` gains `keys.signing` and `keys.retiredSigning[]`; the schema in
-  `packages/schemas/src/handshake.ts` is extended, not replaced, and version stays `'1'` because
-  the additions are optional for a node whose pack names no provider.
+  `identity.json` gains `keys.signing` and `keys.retiredSigning[]` — and, since SUP-1430,
+  `keys.retiredIdentity[]` and `keys.retiredReceipt[]`, which a deployment with a claim publishes
+  after its first restart; the schema in `packages/schemas/src/handshake.ts` is extended, not
+  replaced, and version stays `'1'` because the additions are optional for a node whose pack names
+  no provider. Extended and not replaced matters twice over: that schema is what the gate's
+  admitted-caller envelope carries a caller's document in, and it is `.strict()`, so a field a
+  build does not know about refuses every handshake whose caller has it.
 - `HandshakeHello` gains an optional `requesterSessionId`; a responder that receives none, or a
   `0.1.8` gate that drops it, files under its configured id as today. The proof binding is
   unchanged until the Q23 bump.

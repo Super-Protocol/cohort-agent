@@ -18,6 +18,8 @@ export {
   IDENTITY_PATH,
   type IdentityCheckResult,
   identityHashOf,
+  publishedKeys,
+  type RetiredPublicKey,
   svidOf,
   verifyIdentityDocument,
 } from './identity.js';
@@ -84,6 +86,7 @@ export {
   type IdentityKeyEntry,
   type InspectedPeer,
   isEnvironmentReason,
+  type RetiredKeyEntry,
   type VerifiedEndpoint,
   type VerifiedPeer,
 } from './types.js';

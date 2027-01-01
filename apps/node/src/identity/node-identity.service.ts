@@ -14,6 +14,7 @@ import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { RECEIPT_RECORDER } from '../receipts/receipts.port.js';
 import { SessionRecorders } from '../receipts/session-recorders.service.js';
 import { LedgerService } from '../state/ledger.service.js';
+import { ProcessKeyHistory } from '../state/process-key-history.service.js';
 import { SigningKeyService } from '../state/signing-key.service.js';
 
 /**
@@ -48,6 +49,7 @@ export class NodeIdentityService implements OnModuleInit {
     @Inject(RECEIPT_RECORDER) private readonly recorder: ReceiptRecorder,
     @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
     @Inject(SigningKeyService) private readonly signing: SigningKeyService,
+    @Inject(ProcessKeyHistory) private readonly history: ProcessKeyHistory,
     @Inject(LedgerService) private readonly ledger: LedgerService,
   ) {}
 
@@ -56,6 +58,17 @@ export class NodeIdentityService implements OnModuleInit {
     // service has usually already asked for it; `ensure` is idempotent.
     await this.signing.ensure();
     this.#identityKey = await generateNodeKey();
+    // The keys of the process that held this claim before this one, retired and
+    // kept — public halves only — before anything publishes this process's
+    // (SUP-1430). It has to happen here and not in the history's own
+    // `onModuleInit`: the keys it records are the ones generated on the line
+    // above, and a document built before the succession was recorded would
+    // publish a deployment whose earlier receipts nothing accounts for.
+    await this.history.ensure({
+      instance: this.config.instance,
+      identity: { kid: this.#identityKey.kid, publicJwk: this.#identityKey.publicJwk },
+      receipt: { kid: this.recorder.receiptKey.kid, publicJwk: this.recorder.receiptKey.publicJwk },
+    });
     await this.#build();
   }
 
@@ -64,7 +77,10 @@ export class NodeIdentityService implements OnModuleInit {
    * (ADR-010 §5.5).
    *
    * The identity key and the receipt key are generated per process and never
-   * move, so this is the signing key's own path and nothing else's: a rotation
+   * move **within** one, so this is the signing key's own path and nothing
+   * else's: the per-process keys change only by the process ending, which the
+   * next start publishes as `keys.retiredIdentity[]` and `keys.retiredReceipt[]`
+   * before it builds this document for the first time (SUP-1430). A rotation
    * retires one key for another, and a peer that observed the old `kid` over a
    * pinned channel would be recording a binding for a key that signs nothing.
    * `keys.retiredSigning[]` grows with it, so a document the previous key signed
@@ -93,6 +109,11 @@ export class NodeIdentityService implements OnModuleInit {
         // document publishes is the key that signs this node's spans.
         receipt: this.recorder.receiptKey,
       },
+      // The per-process keys of this deployment's earlier lifetimes, where it
+      // holds a claim that remembers them. A persistent session store publishes
+      // the spans of every process that wrote into it, and the key each one
+      // signed with is published here or nowhere (SUP-1430).
+      ...this.history.published,
       // The organization signing key, where this deployment has one. It is
       // published for the same reason the other two are — so a peer observing
       // this document over a pinned channel binds the key to this deployment's

@@ -2,7 +2,7 @@ import { CompactSign, compactVerify, type JWK } from 'jose';
 import { sha256OfJson } from './hash.js';
 import { type JsonValue, jcs, jcsBytes } from './jcs.js';
 import { importPublicKey, type NodeKeys } from './keys.js';
-import type { IdentityDocument, IdentityDocumentBody } from './types.js';
+import type { IdentityDocument, IdentityDocumentBody, IdentityKeyEntry, RetiredKeyEntry } from './types.js';
 
 export const IDENTITY_PATH = '/.well-known/cohort-agent/identity.json';
 
@@ -22,7 +22,24 @@ export interface BuildIdentityDocumentParams {
    */
   signing?: { kid: string; publicJwk: JWK } | undefined;
   retiredSigning?: ReadonlyArray<{ kid: string; publicJwk: JWK }>;
+  /**
+   * The per-process keys of this deployment's earlier lifetimes (SUP-1430).
+   *
+   * Public halves only, each with the `instance` that published it and the
+   * `retiredAt` of the start that found it gone. Empty or absent on a deployment
+   * with no sealed claim, which has no history to keep.
+   */
+  retiredIdentity?: ReadonlyArray<RetiredPublicKey>;
+  retiredReceipt?: ReadonlyArray<RetiredPublicKey>;
   issuedAt?: Date;
+}
+
+/** One retired per-process key as the node holds it, before it is published. */
+export interface RetiredPublicKey {
+  kid: string;
+  publicJwk: JWK;
+  instance: string;
+  retiredAt: string;
 }
 
 export async function buildIdentityDocument(params: BuildIdentityDocumentParams): Promise<IdentityDocument> {
@@ -36,6 +53,8 @@ export async function buildIdentityDocument(params: BuildIdentityDocumentParams)
     keys: {
       identity: { kid: params.keys.identity.kid, jwk: params.keys.identity.publicJwk },
       receipt: { kid: params.keys.receipt.kid, jwk: params.keys.receipt.publicJwk },
+      ...retiredKeys('retiredIdentity', params.retiredIdentity),
+      ...retiredKeys('retiredReceipt', params.retiredReceipt),
       ...(params.signing === undefined ? {} : { signing: { kid: params.signing.kid, jwk: params.signing.publicJwk } }),
       ...(params.retiredSigning === undefined || params.retiredSigning.length === 0
         ? {}
@@ -48,6 +67,30 @@ export async function buildIdentityDocument(params: BuildIdentityDocumentParams)
     .sign(params.keys.receipt.privateKey);
 
   return { ...body, signature };
+}
+
+/**
+ * One retired-key list, or nothing where there is none to publish.
+ *
+ * An absent list and an empty one are the same claim — "no earlier lifetime of
+ * this deployment published a key" — and a document that spelled it as `[]`
+ * would differ byte for byte from one that left the field out, which is a
+ * difference two peers' archives of the same deployment would disagree over for
+ * no reason at all.
+ */
+function retiredKeys(
+  field: 'retiredIdentity' | 'retiredReceipt',
+  keys: ReadonlyArray<RetiredPublicKey> | undefined,
+): Partial<Record<'retiredIdentity' | 'retiredReceipt', RetiredKeyEntry[]>> {
+  if (keys === undefined || keys.length === 0) return {};
+  return {
+    [field]: keys.map((key) => ({
+      kid: key.kid,
+      jwk: key.publicJwk,
+      instance: key.instance,
+      retiredAt: key.retiredAt,
+    })),
+  };
 }
 
 export type IdentityCheckResult =
@@ -97,10 +140,17 @@ export async function verifyIdentityDocument(params: VerifyIdentityParams): Prom
     // organization signing key and every key it retired: `verify` resolves the signer of an
     // applied policy set by `kid` across them (ADR-010 §2.5 step 5a), so a `kid` that is not the
     // thumbprint of the key beside it would let a document name a signer it does not hold.
+    //
+    // And the same again for the per-process keys of earlier lifetimes (SUP-1430), for the
+    // sharpest form of the reason: those lists are what a reader resolves the signer of an older
+    // span, proof or passport across, so a `kid` that is not the thumbprint of the key beside it
+    // would let a document vouch for a signature made by a key it cannot hold.
     await importPublicKey(document.keys.identity.jwk, document.keys.identity.kid);
     for (const key of [
       ...(document.keys.signing === undefined ? [] : [document.keys.signing]),
       ...(document.keys.retiredSigning ?? []),
+      ...(document.keys.retiredIdentity ?? []),
+      ...(document.keys.retiredReceipt ?? []),
     ]) {
       await importPublicKey(key.jwk, key.kid);
     }
@@ -147,6 +197,10 @@ function parseIdentityDocument(
       if (broken !== undefined) return broken;
     }
   }
+  for (const field of ['retiredIdentity', 'retiredReceipt'] as const) {
+    const broken = malformedRetiredList((keys as Record<string, unknown>)[field], field);
+    if (broken !== undefined) return broken;
+  }
   return { ok: true, document: raw as IdentityDocument };
 }
 
@@ -176,6 +230,55 @@ function malformedKey(
     return { ok: false, reason: 'malformed', detail: `${use} key has no jwk` };
   }
   return undefined;
+}
+
+/**
+ * One list of retired per-process keys, or a stated reason it is not one
+ * (SUP-1430).
+ *
+ * `instance` and `retiredAt` are required of every entry and not decoration: a
+ * reader resolves a signature across these keys, and an entry that named neither
+ * the lifetime it belonged to nor when it was succeeded would be an unattributed
+ * key in a list a deployment vouches for. An absent list is no history and passes.
+ */
+function malformedRetiredList(
+  value: unknown,
+  field: 'retiredIdentity' | 'retiredReceipt',
+): { ok: false; reason: 'malformed'; detail: string } | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    return { ok: false, reason: 'malformed', detail: `${field} is not an array of keys` };
+  }
+  for (const entry of value) {
+    const broken = malformedKey(entry, field, true);
+    if (broken !== undefined) return broken;
+    for (const attribute of ['instance', 'retiredAt'] as const) {
+      const held = (entry as Record<string, unknown>)[attribute];
+      if (typeof held !== 'string' || held.length === 0) {
+        return {
+          ok: false,
+          reason: 'malformed',
+          detail: `a ${field} key names no ${attribute}`,
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Every key of one use a document publishes, the one in force first (SUP-1430).
+ *
+ * One helper rather than a spread at each call site, because "the keys this host
+ * publishes for this use" is the phrase `verify` resolves a signer against in
+ * four places, and three of them spelling it one way and the fourth another is
+ * how a span of an earlier lifetime ends up unverifiable again.
+ */
+export function publishedKeys(document: IdentityDocumentBody, use: 'identity' | 'receipt'): IdentityKeyEntry[] {
+  return [
+    document.keys[use],
+    ...(use === 'identity' ? (document.keys.retiredIdentity ?? []) : (document.keys.retiredReceipt ?? [])),
+  ];
 }
 
 /**

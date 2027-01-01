@@ -48,7 +48,8 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
   const problems: string[] = [];
   const parts: AssembleResult['parts'] = [];
 
-  const files = new Map<string, string>();
+  /** The merged manifest's entries, and whether the host that wrote each one owns it. */
+  const files = new Map<string, { hash: string; own: boolean }>();
   const participants = new Set<string>();
   let sessionId = params.sessionId;
   let startedAt: string | undefined;
@@ -80,8 +81,13 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
       // step 1 as "in the manifest and not in the bundle", in this run and in every later run over
       // the saved directory. Recording only what arrived would leave the directory perfectly
       // self-consistent and the verdict VERIFIED.
+      //
+      // Beside it: whether this host is the one the file is *about* — its own identity document,
+      // written replaceably by the deployment it publishes, as against a copy a peer archived.
+      // The distinction decides a collision below and nothing else reads it.
+      const own = ownsIdentityDocument(key, manifest.participants ?? []);
       const first = files.get(key);
-      if (first === undefined) files.set(key, expected);
+      if (first === undefined) files.set(key, { hash: expected, own });
 
       const body = await readBytes(
         `${base}/${key.split('/').map(encodeURIComponent).join('/')}`,
@@ -108,14 +114,38 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
         }
         bytes = retried.body;
         actual = retried.digest;
-        if (first === undefined) files.set(key, actual);
+        if (first === undefined) files.set(key, { hash: retried.digest, own });
       }
 
-      if (first !== undefined && first !== actual) {
-        // Two nodes contributing different bytes for one path is a merge nobody can resolve. The
-        // first entry stands, so step 1 reports a directory that does not match its manifest.
-        problems.push(`${key} is published by more than one host with different bytes`);
-        continue;
+      if (first !== undefined && first.hash !== actual) {
+        // Two hosts contributing different bytes for one path, with one exception: the host's own
+        // identity document (SUP-1430).
+        //
+        // A persistent session store outlives a Pod, so a peer's part may carry a copy of this
+        // host's document from a lifetime that has ended — an older build archived it at
+        // `identity/<org>.json`, the very path the host itself publishes. The two differ, and
+        // before this the first one fetched stood: on the recording stand a peer's archive of a
+        // Pod seven lifetimes ago displaced the Clinic's current document, which took the Clinic's
+        // trust section and the roots it pins down with it (SUP-1417).
+        //
+        // So the deployment the document is about wins, whichever order the hosts were read in,
+        // and a peer's copy of a document whose owner has already spoken is passed over without a
+        // finding — it is an archive of an earlier lifetime, which is a thing a bundle is expected
+        // to carry and not a merge nobody can resolve. Current builds file those copies under
+        // `identity/<org>.<instance>.<hash>.json`, where they collide with nothing.
+        //
+        // Exactly one of the two sides may own it. Two hosts both claiming to be one organization
+        // is not a lifetime, it is two deployments under one name, and it stays the finding it has
+        // always been — as does any disagreement between two copies neither host owns.
+        if (own && !first.own) {
+          files.set(key, { hash: actual, own: true });
+        } else if (first.own && !own) {
+          continue;
+        } else {
+          // The first entry stands, so step 1 reports a directory that does not match its manifest.
+          problems.push(`${key} is published by more than one host with different bytes`);
+          continue;
+        }
       }
       const target = join(params.out, ...key.split('/'));
       await mkdir(dirname(target), { recursive: true });
@@ -144,12 +174,29 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
     participants: [...participants].sort(),
     startedAt: startedAt ?? new Date(0).toISOString(),
     endedAt: endedAt ?? new Date(0).toISOString(),
-    files: Object.fromEntries([...files.entries()].sort(([a], [b]) => (a < b ? -1 : 1))),
+    files: Object.fromEntries(
+      [...files.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => [key, entry.hash]),
+    ),
   };
   await mkdir(params.out, { recursive: true });
   await writeFile(join(params.out, MANIFEST_FILE), `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
 
   return { bundleDir: params.out, sessionId, parts, problems };
+}
+
+/**
+ * Whether a bundle key is the identity document of an organization the serving host *is*
+ * (SUP-1430).
+ *
+ * `identity/<org>.json` is written by the deployment the document is about and by nobody else;
+ * a part's `participants` is the list of organizations whose receipts that part carries, so a
+ * host that names `<org>` there is that deployment. Everything else under `identity/` is a copy
+ * one host kept of another's document, and a copy never displaces the original.
+ */
+function ownsIdentityDocument(key: string, participants: readonly string[]): boolean {
+  if (!key.startsWith('identity/') || !key.endsWith('.json')) return false;
+  const named = key.slice('identity/'.length, -'.json'.length);
+  return participants.includes(named);
 }
 
 /**

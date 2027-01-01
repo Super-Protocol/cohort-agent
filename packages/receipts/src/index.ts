@@ -47,3 +47,4 @@ export {
   type ReceiptRecorder,
   type ReceiptRecorderOptions,
 } from './tracer.js';
+export type { CryptoKeyRef } from './webcrypto.js';
