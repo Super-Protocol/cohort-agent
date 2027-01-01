@@ -103,11 +103,6 @@ export class StateArchiveService {
     @Inject(SessionBundleService) private readonly bundle: SessionBundleService,
   ) {}
 
-  /** The identity provider's approved digest, where the pack pins one (§6). */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
-
   /**
    * The archive (ADR-010 §3.7).
    *
@@ -253,7 +248,7 @@ export class StateArchiveService {
       record: {
         name: SPAN.setImported,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason,
@@ -284,7 +279,7 @@ export class StateArchiveService {
         record: {
           name: SPAN.setImported,
           at: new Date().toISOString(),
-          actor: changeActorOf(actor, this.#idpEvidenceDigest),
+          actor: changeActorOf(actor),
           reasonHash,
           importedFrom: source,
         },
@@ -322,7 +317,7 @@ export class StateArchiveService {
         'import.source_generation': archive.source.generation,
         'import.generations': archive.generations.length,
         'import.adopted_kids': adoptedKeys,
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...attributesOf(actor),
       },
     });
     await this.state.attachReceipt(generation, spanId);
@@ -804,10 +799,7 @@ function jcsOf(value: unknown): string {
 }
 
 /** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
+function attributesOf(actor: ConsoleActor): Record<string, string | number | boolean | string[]> {
   return {
     'actor.role': actor.role,
     'actor.subject_hash': actor.subjectHash,
@@ -818,12 +810,12 @@ function attributesOf(
     ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
     ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
     ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': actor.idpEvidenceDigest }),
   };
 }
 
 /** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined): ChangeActor {
+function changeActorOf(actor: ConsoleActor): ChangeActor {
   return {
     subjectHash: actor.subjectHash,
     role: actor.role,
@@ -834,6 +826,6 @@ function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefine
     ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
     issuer: actor.issuer,
     ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest: actor.idpEvidenceDigest }),
   };
 }

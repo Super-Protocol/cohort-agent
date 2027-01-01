@@ -76,11 +76,16 @@ export type ProductRead = { product: ProductState } | { unavailable: Unavailable
  *   SUP-1384 will meet: a Keycloak account with only `default-roles-<realm>`.
  * - `rejected` — the node refused the token itself. The deployment's issuer
  *   settings and the provider disagree.
+ * - `provider-unattested` — the node will read no key from this provider: its own
+ *   deployment does not attest to the version this organization approved, which
+ *   is the replaced Keycloak ADR-010 §6 refuses the way a replaced peer is
+ *   refused (SUP-1422). Nobody's token is accepted until an officer approves the
+ *   running version or the running version is taken down.
  *
- * The last two used to arrive as `unreachable`, about a node that was answering
- * (CTO review of PR #97).
+ * The last three used to arrive as `unreachable`, about a node that was answering
+ * (CTO review of PR #97, SUP-1422).
  */
-export type Unavailable = 'unreachable' | 'signed-out' | 'no-role' | 'rejected';
+export type Unavailable = 'unreachable' | 'signed-out' | 'no-role' | 'rejected' | 'provider-unattested';
 
 export type ProductSubscriptionOptions = Omit<StreamSubscriptionOptions<ProductRead>, 'unreachable'>;
 

@@ -20,7 +20,13 @@ its own library version and the node refuses to start when the pack names anothe
 "in every Pod" becomes true with the `0.2.0` listing, the first that can declare a `guardrails`
 image digest. Amended a sixth time the same day, from the migration itself (SUP-1384): §7a records
 what executing §7 decided and found, including the sign-in scope that made §1.5's door unopenable on
-all five deployments.
+all five deployments. Amended a seventh time on 2027-01-01 (SUP-1422): §1.3, §2.3, §2.5 and the two
+identity-provider rows of §6 said the provider's own Deployment Evidence was checked against the
+running provider and it was not — the pinned digest was read and stamped onto every change receipt
+— and §6a.1 records the check as built, its cadence, what a receipt now carries, and the residual
+that is left — including, from the CTO's review of PR #128, what `verify` compares that number
+against, the invariant that pinned evidence implies an observed digest, and why a provider that
+answers the evidence path with a 4xx is not an outage.
 
 **What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
 process's** receipts and the store is emptied at start; what survives a restart is
@@ -151,7 +157,10 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    and which digests are approved. It therefore lives in the pack's signed `trust` section as
    `trust.identityProvider` — `issuer`, `clientId`, `roleClaim` (a JSON pointer, default
    `/realm_access/roles`), `roles` (the three realm role names, default `officer`, `operator`,
-   `viewer`, which is what SUP-1378 creates), optional `evidence` (see §6) — and can afterwards be
+   `viewer`, which is what SUP-1378 creates), optional `evidence` — the provider's own
+   deployment, **verified against the running provider before any key is read from it** (§6,
+   §6a.1), whose `hostname` must be the issuer's own host because a pin aimed anywhere else says
+   nothing about the keys this node reads — and can afterwards be
    changed through the console as an organization setting (§5), under the officer role and
    recorded like every other change. The client secret is a credential, so it goes where the
    Router key went: `credentials.oidcClientSecret`, the unsigned sibling (SUP-1296). **The listing
@@ -220,7 +229,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    attributes: `policy.previous_hash`, `policy.hash`, `policy.version`, `policy.signer_kid` (the
    signing key), `actor.role`, `actor.subject_hash` = `sha256(iss + "|" + sub)`, `actor.token_hash`
    = `sha256(access token)`, `actor.token_jti`, `actor.auth_time`, `idp.issuer`, `idp.kid` (the
-   JWKS key that verified the token), `idp.evidence_digest` when §6 pins one, and
+   JWKS key that verified the token), `idp.evidence_digest` when §6 pins one — **the digest the
+   provider's own deployment attested to when this node last read its key set**, not the digest the
+   signed document declares (§6a.1) — and
    `change.reason_hash`. No name, no e-mail, no free text: the receipt is published. The same
    shape, with its own span name, records every other applied change: `peers.applied`,
    `settings.applied`, `session.started`, `session.stopped`, `key.rotated`, `console.initialised`,
@@ -257,6 +268,14 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
      <digest>`. A set signed by the signing key with no chain is FAILED; a chain whose origin the
      anchor's pack does not sign is FAILED; a chain that is present but whose identity provider
      evidence is not pinned prints `identity provider: not attested` in the "not proven" section.
+     Where the chain **does** name a provider digest, `verify` compares it with the pin the trust
+     section in force carries for the identity provider and passes **only on equality** — a record
+     that names another version, or one the section pins nothing for, is "not proven" with both
+     numbers in the line and is not FAILED, because a record written before 0.2.2 carries the
+     digest the settings *declared* rather than one the node observed and an officer may have moved
+     the pin since (§6a.1). Both chains say this sentence through one function
+     (`apps/verify/src/verify/steps/identity-provider.ts`), because the first version of it said
+     the sentence in two places and compared nothing in either.
    - **The signer announced on the wire follows the set in force.** `callerPolicySigner` in the
      hello (`outbound-handshake.service.ts:347`), `policy.signer` in every passport
      (`passport.service.ts:232`) and `policy.signer_kid` on `policy.loaded` all read
@@ -717,11 +736,11 @@ it still binds.
 
 | Threat | What holds it | Residual |
 |---|---|---|
-| **Compromised identity provider** mints an officer token | Every change is a published receipt and a moved meaning hash peers see at the next handshake; the out-of-band officer key can re-anchor the node from a fresh pack (§3.4) and that pack can name a different provider; `trust.identityProvider.evidence` pins the provider's cloud root and approved digest so a replaced Keycloak is refused like a replaced peer | A provider that is compromised but attests correctly can authorize changes until noticed; a four-eyes rule (two officers per apply) is designed as a setting and not built in stage 2 |
+| **Compromised identity provider** mints an officer token | Every change is a published receipt and a moved meaning hash peers see at the next handshake; the out-of-band officer key can re-anchor the node from a fresh pack (§3.4) and that pack can name a different provider; where `trust.identityProvider.evidence` pins the provider's cloud root and approved digest, the node verifies the provider's own Deployment Evidence on a pinned channel **before it reads a key from it and on every later read of its key set** (§6a.1), so a replaced Keycloak is refused like a replaced peer and no token it signs is accepted | A provider that is compromised but attests correctly can authorize changes until noticed; the check is of the **deployment** and not of the socket the keys then arrive on (§6a.1); a provider whose evidence nobody pinned is not checked at all, which the console says and `verify` prints; a four-eyes rule (two officers per apply) is designed as a setting and not built in stage 2 |
 | **Stolen officer token** | Tokens never reach browser JavaScript; access tokens live ≤ 5 min (Keycloak realm setting, DevOps); the node requires `auth_time` within 10 min for `officer` writes (step-up: the dashboard re-authenticates with `prompt=login` when older); compare-and-swap on `baseGeneration`, the generation the screen was drawn from (§6a) | Five minutes of officer authority after theft from the dashboard server's memory, which is inside the Pod |
 | **Replay** of an apply | CAS on the base generation; `jti` of a token is recorded on the record it authorized and a second apply with the same `jti` whose (meaning hash, entity set hash) pair is already the pair in force is refused as a duplicate — the pair and not the meaning hash alone, so a second narrowing of the catalogue is a change and not a retry (§6a); `exp` bounds everything | None material |
 | **Role escalation** | Roles come from the token claim at the pointer the signed pack names; the dashboard's rendering is derived from `whoami`; the node refuses a role from a body; the mapping cannot be changed except by an officer change that is itself recorded | An identity-provider administrator can grant the officer role — which is the organization's identity governance, outside this application, and stated as such |
-| **Keycloak alongside** (same cloud, separate deployment) | Its evidence is pinned through `trust.identityProvider.evidence` using the same `verifyHostname` path the Router gets (ADR-001 item 6), hardware-bound signer required where the cloud is at the floor; `idp.evidence_digest` goes into every change receipt. The provider must run in production mode (`start`, not `start-dev`) with `KC_HOSTNAME` fixed, or `iss` follows the request's Host header and the node's exact-issuer check breaks; its evidence must show that build. Access tokens ≤ 5 min, `auth_time` in the access token, an audience mapper, the three roles kept out of `default-roles-<realm>`, conditional OTP on `officer` — all SUP-1378 | Its realm database (PostgreSQL, a component of the same listing and so inside the same evidence) is state outside the node's sealed claim and sits on a volume with the same VM-boot caveat; backup is a database dump, never a partial realm export, which does not carry the realm's signing keys — a rebuilt realm is a `kid` the node has never seen, refused until the JWKS refresh finds it, which is the correct failure (Q17) |
+| **Keycloak alongside** (same cloud, separate deployment) | Its evidence is **verified** through `trust.identityProvider.evidence` on the same `verifyHostname` path the Router gets (ADR-001 item 6) — `PeerVerifier.verifyIdentityProvider`, the same pinned leaf, the same pinned root, the same digest comparison — before the node reads its discovery document or its key set, and again on every key-set fetch (§6a.1); the hardware-bound signer requirement is waived for it, as it is for the Router, because the `organization-identity` listing sits at the platform's floor on these clouds (Q16); `idp.evidence_digest` on every change receipt is the digest **observed** on that pass. The provider must run in production mode (`start`, not `start-dev`) with `KC_HOSTNAME` fixed, or `iss` follows the request's Host header and the node's exact-issuer check breaks; its evidence must show that build. Access tokens ≤ 5 min, `auth_time` in the access token, an audience mapper, the three roles kept out of `default-roles-<realm>`, conditional OTP on `officer` — all SUP-1378 | Its realm database (PostgreSQL, a component of the same listing and so inside the same evidence) is state outside the node's sealed claim and sits on a volume with the same VM-boot caveat; backup is a database dump, never a partial realm export, which does not carry the realm's signing keys — a rebuilt realm is a `kid` the node has never seen, refused until the JWKS refresh finds it, which is the correct failure (Q17) |
 | **Host operator rewrites the state volume** | AES-256-GCM under a key that exists only in the sealed Secret; the AAD binds the file's own path, so an envelope cannot be moved into another slot; a tamper is a refused start | Two, both stated rather than closed. **Deletion**: a host operator can delete the volume and the platform itself wipes it on a VM boot — the node rebuilds generation 0 from the pack and says so, and the applied history is lost unless exported, which is what `export` and the scheduled export are for. **Truncation**: a host operator can remove the newest `applied/<N>.json`, or restore an older copy of the volume, and the node finds a contiguous chain 0..N-1 in which every envelope opens and every signature and link verifies — so it starts on the earlier, **wider** boundary. Nothing on the claim records where the head is in a way the node can check, and without a trusted monotonic counter outside the volume nothing in this design can; detection is therefore **external** — the published ledger, the `policy.hash` each peer recorded in its own signed span at the last handshake, and the officer's export. Closed properly only by platform sealing (ADR-001 upgrade path), the same item the deployer residual below waits on |
 | **Phished officer password** | Conditional OTP on the `officer` role (realm setting, `organization-identity` 0.1.2), `actor.acr` / `actor.amr` in the receipt when the token carries them; a change authorized without a second factor becomes visible as such in the history once the realm maps levels of authentication — on 0.1.2 `acr` is `"1"` after an OTP sign-in too (Q24) | None beyond what the organization's identity governance accepts |
 | **Deployer who holds both the Secret and the volume** | Can unwrap the signing key offline and sign a set nobody applied | Such a set has no `boundary.applied` chain and `verify` fails it; the forged set still has to be mounted into an attested deployment to be served, and its hash shows at the next handshake. Closed properly only by platform sealing (node-local attestation API, ADR-001 upgrade path); owner CTO, platform roadmap |
@@ -731,6 +750,93 @@ Sentences that may not be spoken, added to ADR-008's list: "the officer signed t
 (the node signed it on the officer's authorized request); "hardware-verified officer"; "the
 console is attested" (the deployment is attested; the console is a screen on it); "changes take
 effect on peers immediately" (at their next handshake).
+
+#### 6a.1. The identity provider's own deployment, as built (SUP-1422, 2027-01-01)
+
+**What this record and the Settings screen said, and what the release did.** Both rows above and
+§1.3 described `trust.identityProvider.evidence` as a pin the node holds the running provider to,
+and the console's Settings screen said it in so many words: *"The provider runs in its own
+deployment with proof of its own, pinned like a peer's. A replaced one is refused the way a
+replaced peer is."* Through 0.2.1 (`893a232`) nothing checked it. `TokenValidator` verified tokens
+against the issuer's JWKS over a plain `fetch` of `<issuer>/.well-known/openid-configuration`;
+nothing read the provider's `/.well-known/swarm-evidence`, and `verifyHostname` had no caller in
+`apps/node` at all. The pinned digest was **read and stamped**: every change receipt carried
+`idp.evidence_digest` copied out of the signed document. A Keycloak replaced by one serving the
+same issuer and a readable key set was accepted — and its changes were receipted with the approved
+digest, which is the one thing the receipt then got wrong.
+
+**The check, as built.** `PeerVerifier.verifyIdentityProvider` runs the platform half of a peer
+verification against the provider's host: a `PinnedChannel` to the leaf it serves, the Deployment
+Evidence fetched on that very channel, `verifyHostname` against the cloud root the officer pinned,
+and the observed digest compared with the one this organization approved for it. Three things make
+it not a peer verification, and each is stated where it is coded: no identity document is asked for
+(`identity.json` is this application's and the provider does not run this application, so the answer
+is a `VerifiedEndpoint`); the hardware-bound signer requirement is waived, as for the Router and for
+the same measured reason (Q16); and its approved digest is the caller's rather than an
+`approvedDigests` entry, because the provider is a field of the signed settings document that an
+officer may move (§5.4) — so the pin in force is the settings' and the pack's is generation 0, the
+same split `verifyModelEndpoint` already keeps. No verdict is cached and the channel is dropped
+before each pass: the caller asks at the moment it is about to read the provider's keys.
+
+**The cadence.** The validator attests before the first read of the provider — discovery included —
+and **again, freshly, in front of every key-set fetch `jose` makes**, which is the first read, the
+refresh for a `kid` the cache does not hold, and the re-read once the cache has aged. The refresh is
+exactly where a rebuilt or replaced realm appears (Q17), so that one is never answered from the
+memo. Between fetches the observation stands for `PROVIDER_ATTESTATION_MAX_AGE_MS` — ten minutes,
+the number an officer's authentication is fresh for, because it answers the same question: how old
+an observation may a change be authorized on. A moved pin drops the observation the way a moved
+issuer drops the key set (`TokenValidator.reconfigure`).
+
+**The refusal.** `provider-unattested`, its own member of `TOKEN_REFUSALS`, answered as a 503 with
+`{"status":"identity-provider-unattested"}` and drawn as its own sign-in screen. Kept apart from
+`provider-unreachable` because the two are answered by different people: an outage is waited out,
+and a deployment nobody approved is either approved or taken down. A host whose evidence could not
+be read at all stays `provider-unreachable` — the `ENVIRONMENT_REASONS` split the handshake already
+draws.
+
+**The pin has to be the issuer's own host.** `identityProviderSchema` refuses an `evidence.hostname`
+that is not the host of `issuer`. A pin aimed elsewhere would have the node attesting one deployment
+and reading keys from another, while the screen said a replaced provider was refused.
+
+**What a receipt carries.** `idp.evidence_digest` is the digest **observed** on the pass in front of
+the key read that verified the token, carried on `ConsoleActor` and read from there by every receipt
+site. It is no longer derivable from the settings, which is the point: a receipt states what the
+node saw.
+
+**Pinned evidence implies an observed digest, or there is no actor.** Two paths could have produced
+a token accepted with a pin in force and no observation behind it — a process built with no attestor
+at all, and a memo cleared by a concurrent request whose own attestation was refused — and both
+would have published a receipt with no `idp.evidence_digest` while the screen said a replaced
+provider is refused. The first is now `provider-unattested` in `#attested`; the second is checked
+where the actor is assembled, so the invariant holds by construction rather than by reasoning about
+the window. The cost is at most one retry; the cost of the alternative is a published receipt that
+states a deployment nobody looked at.
+
+**A provider that answers and publishes nothing is not an outage.** `evidence.fetch` is an
+`ENVIRONMENT_REASONS` member, which is right for a **peer**: a cluster space that has just been
+published serves a 404 at the evidence path for a moment and the handshake asks again (SUP-1281).
+For the provider it is wrong in the one direction that matters — a Keycloak replaced by a deployment
+that is not on the platform at all answers 404 forever, and under the peer's rule every operator of
+the organization was told to wait for an outage that was not one. So a **4xx** at the provider's
+evidence path is `provider-unattested` and a 5xx stays the environment. The decision is taken on
+`AttestationRefused.status`, which the refusal now carries, and never on its prose; the handshake
+path does not read it and peers keep the SUP-1281 behaviour exactly.
+
+**What `verify` says about an older receipt.** Every record written before 0.2.2 carries the digest
+the settings *declared* — that is what the node stamped — so on a bundle that spans the upgrade the
+line reads "not attested" with both numbers rather than as a pass, and that is the honest answer: the
+number is there and nothing observed it. It is not a FAILED bundle, for the same reason a moved pin
+is not.
+
+**Residual, written down rather than rounded up.** The node reads discovery and the key set with
+`jose`'s own `fetch` to the same host and **not** over the pinned channel, so the claim is "the
+deployment at the issuer's host attested to the approved digest when its keys were last read" and
+not "these key bytes came off the attested channel". Closing it means routing the JWKS fetch through
+the `PinnedChannel`, which is a change to how the provider is reached and not to what is checked;
+it is open and nothing on screen claims it. The ten-minute standing observation is the second
+residual and is bounded by construction. A provider whose evidence nobody pinned is not checked at
+all — the console says so on the screen and `verify` prints `identity provider: not attested`
+beside every change it authorized.
 
 #### 6a. Amendment from the implementation (SUP-1414, 2026-12-31)
 

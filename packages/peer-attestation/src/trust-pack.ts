@@ -65,6 +65,31 @@ export interface ModelEndpointTrust {
   cloudBuild: string;
 }
 
+/**
+ * The organization's identity provider, as much of it as this package reads
+ * (ADR-010 §6).
+ *
+ * The rest of `trust.identityProvider` — the issuer, the client, the role claim —
+ * is the node's enforcement point's business and is parsed by
+ * `packages/schemas`. What is here is the part that makes the provider an
+ * *attested deployment* rather than a URL: the host its Deployment Evidence is
+ * served on, the cloud whose pinned root that evidence is checked against, and
+ * the one digest this organization's officer approved for it.
+ *
+ * It is not a `PackPeer` and is deliberately not indexed as one. A peer is a
+ * party this node sends records to and asks for an identity document; the
+ * provider is a deployment this node reads keys from and that serves no such
+ * document. Putting it in `peers` would have made every path that iterates the
+ * approved peers iterate the provider too.
+ */
+export interface IdentityProviderTrust {
+  hostname: string;
+  cloud: string;
+  cloudBuild: string;
+  /** Lower-case hex, or `sha256/<base64url>`, as `hexDigest` normalises either. */
+  digest: string;
+}
+
 export interface PackTrust {
   version: '1';
   organization: string;
@@ -83,6 +108,15 @@ export interface PackTrust {
   revoked?: string[];
   /** The Confidential Router. Not a peer: the hardware-bound signer requirement is waived. */
   modelEndpoint?: ModelEndpointTrust;
+  /**
+   * The identity provider, where the pack names one and pins its evidence.
+   *
+   * Only `evidence` is declared, because only `evidence` is read here: the
+   * signed section carries the whole provider document and
+   * `packages/schemas`'s `identityProviderSchema` is what parses it. Declaring
+   * the rest would have meant two schemas for one document.
+   */
+  identityProvider?: { evidence?: IdentityProviderTrust };
 }
 
 export interface OrganizationPackTrustSection {
@@ -140,6 +174,7 @@ export class TrustStore {
   #digests: Map<string, string[]>;
   #revoked: Set<string>;
   #modelEndpoint: ModelEndpointTrust | null;
+  #identityProvider: IdentityProviderTrust | null;
 
   private constructor(trust: PackTrust, officerKid: string) {
     this.organization = trust.organization;
@@ -151,6 +186,7 @@ export class TrustStore {
     this.#digests = new Map();
     this.#revoked = new Set();
     this.#modelEndpoint = null;
+    this.#identityProvider = null;
     this.#index(trust);
   }
 
@@ -177,6 +213,7 @@ export class TrustStore {
     }
     this.#revoked = new Set(trust.revoked ?? []);
     this.#modelEndpoint = trust.modelEndpoint ?? null;
+    this.#identityProvider = trust.identityProvider?.evidence ?? null;
   }
 
   static async load(raw: unknown, options: LoadTrustStoreOptions = {}): Promise<TrustStore> {
@@ -321,6 +358,19 @@ export class TrustStore {
 
   get modelEndpoint(): ModelEndpointTrust | null {
     return this.#modelEndpoint;
+  }
+
+  /**
+   * The identity provider's own deployment, where this organization pinned it.
+   *
+   * `null` on a pack that names no provider and on one that names a provider
+   * without pinning its evidence, which are different facts about the
+   * deployment and the same fact here: there is no digest to hold the running
+   * provider to. The node says which of the two it is (ADR-010 §6) and `verify`
+   * prints `identity provider: not attested` for both.
+   */
+  get identityProvider(): IdentityProviderTrust | null {
+    return this.#identityProvider;
   }
 }
 

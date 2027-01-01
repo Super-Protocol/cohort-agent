@@ -768,6 +768,17 @@ export const product = {
     noRoleNote: 'The node answered, and it has no role for this account. Taking you to the sign-in page.',
     rejected: 'The node rejected that token',
     rejectedNote: 'The node answered and would not accept this session. Taking you to the sign-in page.',
+    /**
+     * The node will read no key from this provider at all (ADR-010 §6).
+     *
+     * The one state of the five that is about neither the node nor this person:
+     * the provider's own deployment is not the version this organization
+     * approved. Said in the same half-second as the others, and for the same
+     * reason — the sign-in page is where it gets its screen.
+     */
+    providerUnattested: 'Your identity provider is not the approved version',
+    providerUnattestedNote:
+      'The node answered and will accept no token from this provider. Taking you to the sign-in page.',
     retry: 'Try again',
   },
 } as const;

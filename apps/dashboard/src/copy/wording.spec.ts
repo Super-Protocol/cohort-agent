@@ -203,6 +203,59 @@ describe('what the sign-in page says is public', () => {
 });
 
 /**
+ * What the Settings screen says about the identity provider's own deployment
+ * (ADR-010 §6, SUP-1422).
+ *
+ * This sentence was the defect. It said "a replaced one is refused the way a
+ * replaced peer is" while the node read the pinned digest and stamped it onto
+ * every change receipt without checking anything — so a Keycloak replaced by one
+ * serving the same issuer was accepted, and its changes were receipted with the
+ * digest of the provider that was gone.
+ *
+ * The check is built now, and the sentence stays. What these assertions hold is
+ * the two halves that make it checkable rather than a promise: **when** the node
+ * looks, and **which** digest a receipt then carries. A rewrite that dropped
+ * either would be back to a screen describing a comparison a reader cannot place.
+ */
+describe('the identity provider’s own version, as the Settings screen states it', () => {
+  const note = operator.organization.idpEvidenceNote;
+
+  it('says the node checks the proof before it reads a key, and on every later read', () => {
+    expect(note).toContain('before it reads a key');
+    expect(note).toContain('every time it reads its keys again');
+  });
+
+  it('keeps the claim the check now supports', () => {
+    expect(note).toContain('refused the way a replaced peer is');
+  });
+
+  it('says the receipt carries the version the node saw, not the one it was told', () => {
+    expect(note).toContain('the version the node saw, not the version it was told');
+  });
+
+  /**
+   * And the other branch, unchanged: an organization that pinned nothing is told
+   * so, and told what `verify` will print about every change it authorizes.
+   */
+  it('still says an unpinned provider is the one claim on the screen that is not proven', () => {
+    expect(operator.organization.idpUnpinnedNote).toContain('identity provider: not attested');
+    expect(operator.organization.idpUnpinnedNote).toContain('not proven');
+  });
+
+  /**
+   * The screen in front of the door for the same fact. It has to say, in its
+   * first line, that this is not about the person's token — otherwise the
+   * reader's next move is to go and get another one.
+   */
+  it('gives the refusal a sign-in screen that does not blame the person’s token', () => {
+    const screen = operator.signIn.errors.providerUnattested;
+    expect(screen.title).toContain('not the version this organization approved');
+    expect(screen.note).toContain('yours included');
+    expect(screen.note).not.toMatch(/did not answer|unreachable/i);
+  });
+});
+
+/**
  * The standards table's own promise, which is about **this** release (SUP-1387).
  *
  * The lede is the sentence that says the table makes no claims, so it is the one

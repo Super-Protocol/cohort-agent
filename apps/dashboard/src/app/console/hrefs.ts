@@ -26,4 +26,8 @@ export const CONSOLE_HREFS: Partial<Record<NavKey | 'home', string>> = {
 };
 
 /** Which `?state=` the sign-in page draws, per refusal (the Overview's table). */
-export const SIGN_IN_STATE = { 'no-role': 'noRole', rejected: 'rejected' } as const;
+export const SIGN_IN_STATE = {
+  'no-role': 'noRole',
+  rejected: 'rejected',
+  'provider-unattested': 'providerUnattested',
+} as const;

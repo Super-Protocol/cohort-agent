@@ -63,6 +63,56 @@ describe('the identity provider in the signed pack', () => {
     expect(identityProviderSchema.parse({ ...PROVIDER, roleClaim: '/roles' }).roleClaim).toBe('/roles');
   });
 
+  /**
+   * The pin has to be aimed at the issuer's own host (ADR-010 §6, SUP-1422).
+   *
+   * The node verifies `evidence` on a pinned channel before it reads a key from
+   * the provider, and then reads the discovery document and the key set from the
+   * issuer. A pin on some other hostname would have the node attesting one
+   * deployment and reading keys from another, while the Settings screen said a
+   * replaced provider was refused — which is the defect this issue is about, one
+   * field across. Refused here, where both halves of the document are in view.
+   */
+  describe('the deployment evidence it pins', () => {
+    const evidence = {
+      hostname: 'cohort-rec-clinic-idp.conf-apps.superprotocol.dev',
+      cloud: 'recording-cloud-2',
+      cloudBuild: 'api-6d36444',
+      digest: 'b'.repeat(64),
+    };
+
+    it('takes a pin on the issuer’s own host', () => {
+      const parsed = identityProviderSchema.parse({ ...PROVIDER, evidence });
+      expect(parsed.evidence?.digest).toBe('b'.repeat(64));
+    });
+
+    it('refuses a pin on any other host', () => {
+      const parsed = identityProviderSchema.safeParse({
+        ...PROVIDER,
+        evidence: { ...evidence, hostname: 'clinic.conf-apps.superprotocol.dev' },
+      });
+
+      expect(parsed.success).toBe(false);
+      expect(JSON.stringify(parsed.error?.issues)).toContain('evidence');
+    });
+
+    it('refuses it inside a pack too, where a deployment would actually read it', () => {
+      expect(
+        organizationPackSchema.safeParse(
+          packWith({
+            identityProvider: { ...PROVIDER, evidence: { ...evidence, hostname: 'somewhere.else.example' } },
+            credentials: { stateKey: STATE_KEY },
+          }),
+        ).success,
+      ).toBe(false);
+    });
+
+    /** A provider nobody pinned stays the other branch, and it is not an error. */
+    it('takes a provider with no evidence at all', () => {
+      expect(identityProviderSchema.parse(PROVIDER).evidence).toBeUndefined();
+    });
+  });
+
   it('refuses a role claim that is not a JSON pointer, and an issuer that is not a URL', () => {
     expect(identityProviderSchema.safeParse({ ...PROVIDER, roleClaim: 'realm_access.roles' }).success).toBe(false);
     expect(identityProviderSchema.safeParse({ ...PROVIDER, issuer: 'clinic-idp' }).success).toBe(false);

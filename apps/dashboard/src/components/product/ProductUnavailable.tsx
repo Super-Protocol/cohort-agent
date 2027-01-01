@@ -7,12 +7,13 @@ export type UnavailableReason = Unavailable | 'loading';
 /**
  * The two states that are not a session: nothing yet, and nothing at all.
  *
- * Five now, and three of them are the door: a session that ended under an open
- * screen, an account with no role, and a token the node refused (ADR-010 §1.5,
- * §1.2). Each is drawn for the moment it takes the browser to reach the sign-in
- * page, because "node unreachable" about a node that is answering would be the
- * screen blaming the wrong thing — which is exactly what the first version of this
- * did to an account holding only `default-roles-<realm>`.
+ * Six now, and four of them are the door: a session that ended under an open
+ * screen, an account with no role, a token the node refused, and a provider whose
+ * own deployment is not the approved version (ADR-010 §1.5, §1.2, §6). Each is
+ * drawn for the moment it takes the browser to reach the sign-in page, because
+ * "node unreachable" about a node that is answering would be the screen blaming
+ * the wrong thing — which is exactly what the first version of this did to an
+ * account holding only `default-roles-<realm>`.
  *
  * Both of the others say what they are and neither fills anything in. "Node unreachable" is a
  * state the screen leaves as soon as the node answers — the subscription keeps
@@ -27,6 +28,7 @@ export function ProductUnavailable({ reason }: { reason: UnavailableReason }) {
     'signed-out': [product.state.signedOut, product.state.signedOutNote],
     'no-role': [product.state.noRole, product.state.noRoleNote],
     rejected: [product.state.rejected, product.state.rejectedNote],
+    'provider-unattested': [product.state.providerUnattested, product.state.providerUnattestedNote],
   } as const;
   const [title, note] = copy[reason];
   return (

@@ -1540,9 +1540,14 @@ export const identityProviderSchema = z
      * Optional, and its absence is a fact a reader is told rather than a default
      * that hides: a change authorized through an unpinned provider is recorded
      * with no `idp.evidence_digest`, and `verify` prints "identity provider: not
-     * attested" in the section of things it could not prove. Checking it against
-     * the running provider is SUP-1380's, with the applied receipts; this version
-     * carries it and records it.
+     * attested" in the section of things it could not prove.
+     *
+     * Where it **is** pinned, the node verifies it against the running provider
+     * before it reads a single key from it, on a channel pinned to the leaf that
+     * served it, against the cloud root the officer pinned — the `verifyHostname`
+     * path a peer and the Router get (SUP-1422). So the digest here is what a
+     * replaced Keycloak is refused against, and `idp.evidence_digest` on a
+     * receipt is what the node observed rather than a copy of this field.
      */
     evidence: z
       .object({
@@ -1554,7 +1559,30 @@ export const identityProviderSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  /**
+   * The evidence has to be the **issuer's own host** (ADR-010 §6).
+   *
+   * A pin on some other hostname is a pin that proves nothing about the
+   * deployment the keys come from: the node would attest one host and then read
+   * `/.well-known/openid-configuration` and the key set from another, and the
+   * console would say a replaced provider is refused while the check was aimed
+   * somewhere else. Refused here, at the one place both halves of the document
+   * are in view, rather than discovered at the first sign-in.
+   */
+  .refine((provider) => provider.evidence === undefined || provider.evidence.hostname === hostOf(provider.issuer), {
+    path: ['evidence', 'hostname'],
+    error: 'must be the host of `issuer`: evidence pinned on another host says nothing about the keys this node reads',
+  });
+
+/** The host of a URL, or the string itself when it does not parse as one. */
+function hostOf(issuer: string): string {
+  try {
+    return new URL(issuer).hostname;
+  } catch {
+    return issuer;
+  }
+}
 
 /**
  * `GET /internal/console/whoami` — the token this request arrived with, as the

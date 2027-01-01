@@ -63,6 +63,8 @@ export class FakePeer {
   #server: Server;
   #bundle: AttestationBundle;
   #identity: IdentityDocument | null;
+  #evidenceFetches = 0;
+  #servesEvidence = true;
   #port = 0;
   #upstream: string | null = null;
 
@@ -145,6 +147,28 @@ export class FakePeer {
   }
 
   /**
+   * How many times the evidence document has been fetched.
+   *
+   * The assertion behind "this pass asked the host again rather than answering
+   * from a cache", which is the difference between a peer's verdict and the
+   * identity provider's (ADR-010 §6).
+   */
+  get evidenceFetches(): number {
+    return this.#evidenceFetches;
+  }
+
+  /**
+   * Answer the evidence path with a 404 from now on, as a host that publishes no
+   * Deployment Evidence does.
+   *
+   * Not the same as closing the server: the host is up, TLS works, and what is
+   * missing is the one document a verification is about.
+   */
+  stopServingEvidence(): void {
+    this.#servesEvidence = false;
+  }
+
+  /**
    * Put a real gate behind this peer's TLS, as the cloud gateway does.
    *
    * Everything but `/.well-known/swarm-evidence` is then forwarded to `origin`,
@@ -214,6 +238,11 @@ export class FakePeer {
       },
       (request, response) => {
         if (request.url === '/.well-known/swarm-evidence') {
+          this.#evidenceFetches += 1;
+          if (!this.#servesEvidence) {
+            response.writeHead(404).end();
+            return;
+          }
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(JSON.stringify(this.#bundle));
           return;

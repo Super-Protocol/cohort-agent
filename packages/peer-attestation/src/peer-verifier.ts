@@ -8,7 +8,7 @@ import { hexDigest, sha256OfText } from './hash.js';
 import { IDENTITY_PATH, verifyIdentityDocument } from './identity.js';
 import { PinnedChannel, type PinnedChannelOptions, PinViolationError } from './pinned-channel.js';
 import { encodeSignerBinding, nullReceiptEmitter, type ReceiptEmitter } from './receipts.js';
-import type { ModelEndpointTrust, PackPeer, TrustStore } from './trust-pack.js';
+import type { IdentityProviderTrust, ModelEndpointTrust, PackPeer, TrustStore } from './trust-pack.js';
 import {
   type AttestationReason,
   type AttestationRefused,
@@ -148,6 +148,89 @@ export class PeerVerifier {
   }
 
   /**
+   * The organization's identity provider, on the pinned channel (ADR-010 §6).
+   *
+   * The provider is a deployment like any other: it runs in its own cluster
+   * space with Deployment Evidence of its own, and an organization that pins
+   * that evidence has said which version of it may authorize a change. This is
+   * the check that sentence stands on — the same pinned leaf, the same pinned
+   * root and the same digest comparison a peer gets, so a Keycloak replaced by
+   * one that serves the same issuer and a key set the node can read is refused
+   * before a single key is read from it.
+   *
+   * Three things make it not a peer, and each is a difference in kind:
+   *
+   * 1. **No identity document.** `identity.json` is this application's document
+   *    and the provider does not run this application, so the answer is a
+   *    `VerifiedEndpoint` — which carries no identity and cannot be read as a
+   *    peer anywhere the type is checked.
+   * 2. **The hardware-bound signer requirement is waived**, as it is for the
+   *    Confidential Router and for the same reason: the provider is the
+   *    `organization-identity` listing on clouds whose evidence signer is at the
+   *    platform's floor (ADR-010 Q16 — an RS256 JWS bound to the TLS leaf, with
+   *    `rootCaTeeQuote.status: not-implemented`). The binding observed is
+   *    carried out on the verdict so the caller reports what it actually was.
+   * 3. **Its approved digest is the caller's**, not an `approvedDigests` entry:
+   *    the provider is a field of the signed settings document, which an officer
+   *    may move (§5.4), and the pin moves with it. `declared` is therefore the
+   *    settings' provider where there are settings, and the pack's generation 0
+   *    where there are not — exactly as `verifyModelEndpoint` reads the endpoint.
+   *
+   * No verdict is cached and the channel is dropped first, which is the opposite
+   * of what a handshake wants and the only correct answer here: the caller asks
+   * this question at the moment it is about to read the provider's key set, and
+   * an answer reached thirty seconds ago would be an answer about a deployment
+   * that has had thirty seconds to be replaced.
+   *
+   * What it does **not** prove is which socket the keys then arrive on: the node
+   * reads discovery and JWKS with `jose`'s own `fetch` to the same host, not over
+   * this channel, so the claim is "the deployment at this hostname attested to the
+   * approved digest when its keys were last read" and not "these bytes came off the
+   * attested channel". Written down as a residual in ADR-010 §6 rather than
+   * rounded up.
+   */
+  async verifyIdentityProvider(declared?: IdentityProviderTrust): Promise<EndpointVerdict> {
+    const provider: IdentityProviderTrust | null = declared ?? this.#trust.identityProvider;
+    if (!provider) {
+      return errored(
+        '',
+        'pre-check',
+        'pack.peer-not-in-pack',
+        'this organization pins no deployment evidence for its identity provider',
+      );
+    }
+
+    const approved = hexDigest(provider.digest);
+    if (approved === '') {
+      return errored(
+        provider.hostname,
+        'pre-check',
+        'pack.no-approved-digests',
+        `the pinned digest ${String(provider.digest)} of identity provider ${provider.hostname} is neither hex nor sha256/<base64url>`,
+      );
+    }
+
+    await this.discard(provider.hostname);
+
+    return await this.#run(
+      {
+        hostname: provider.hostname,
+        cloud: provider.cloud,
+        cloudBuild: provider.cloudBuild,
+        // Not a peer organization and never drawn as a node card, so these are
+        // what this package can state about it rather than pack values.
+        organization: 'identity-provider',
+        displayName: 'Identity provider',
+      },
+      {
+        requireHardwareBoundSigner: false,
+        approvedDigests: [approved],
+        receipts: nullReceiptEmitter,
+      },
+    );
+  }
+
+  /**
    * What a host is running, with nothing applied (ADR-010 §4.4).
    *
    * The officer's own look at a version before they approve it, and the one
@@ -264,14 +347,34 @@ export class PeerVerifier {
    */
   async #run(
     peer: PackPeer,
-    options: { requireHardwareBoundSigner: boolean; digest?: 'enforce' | 'observe' },
+    options: {
+      requireHardwareBoundSigner: boolean;
+      digest?: 'enforce' | 'observe';
+      /**
+       * What this pass is allowed to accept, where the caller holds it rather
+       * than the trust store's peer index. Only the identity provider passes
+       * one: its approved digest is a field of the provider document and not an
+       * `approvedDigests` entry, because it is not a peer (ADR-010 §6).
+       */
+      approvedDigests?: readonly string[];
+      /**
+       * Where the spans of this pass go. The default is the node's own emitter,
+       * which is what a handshake wants; the identity provider passes the null
+       * one, because its observation is recorded as `idp.evidence_digest` on the
+       * change receipt it authorized and a `handshake.peer.*` span would put the
+       * provider on the board as a peer of this organization.
+       */
+      receipts?: ReceiptEmitter;
+    },
   ): Promise<EndpointVerdict> {
     const { hostname } = peer;
     const observeOnly = options.digest === 'observe';
+    const receipts = options.receipts ?? this.#receipts;
+    const refuse = (refusal: AttestationRefused): AttestationRefused => this.#refuse(refusal, receipts);
 
     const roots = this.#trust.rootsFor(peer.cloud);
     if (roots.length === 0) {
-      return this.#refuse(
+      return refuse(
         errored(
           hostname,
           'pre-check',
@@ -280,7 +383,9 @@ export class PeerVerifier {
         ),
       );
     }
-    const approvedDigests = this.#trust.approvedDigests(hostname, peer.cloudBuild);
+    const approvedDigests = options.approvedDigests
+      ? [...options.approvedDigests]
+      : this.#trust.approvedDigests(hostname, peer.cloudBuild);
     /* An empty list is two different facts, and they are not the same answer.
        A pack that approves no version of a peer it lists is a misconfigured
        deployment and says so at the pre-check, as it always has (ADR-001 item 5:
@@ -292,7 +397,7 @@ export class PeerVerifier {
        which is what makes the receipt say which version was turned away. An
        inspection observes rather than enforces and never stops here at all. */
     if (approvedDigests.length === 0 && !observeOnly && !this.#trust.isRevoked(hostname)) {
-      return this.#refuse(
+      return refuse(
         errored(
           hostname,
           'pre-check',
@@ -306,16 +411,14 @@ export class PeerVerifier {
 
     // 1. The evidence bundle, fetched over the channel whose leaf is pinned by this request.
     const fetched = await this.#fetchJson(channel, `${channel.origin}${EVIDENCE_PATH}`, 'tls-pin');
-    if ('refusal' in fetched) return this.#refuse(fetched.refusal);
+    if ('refusal' in fetched) return refuse(fetched.refusal);
 
     const tlsFingerprint = channel.fingerprint;
     const tlsLeafPem = channel.leafPem;
     if (!tlsFingerprint || !tlsLeafPem) {
-      return this.#refuse(
-        blocked(hostname, 'tls-pin', 'pin.not-established', 'the channel reported no TLS leaf to pin to'),
-      );
+      return refuse(blocked(hostname, 'tls-pin', 'pin.not-established', 'the channel reported no TLS leaf to pin to'));
     }
-    this.#receipts.emit({
+    receipts.emit({
       name: 'handshake.peer.tls',
       attributes: { 'peer.hostname': hostname, 'peer.tls_fingerprint': tlsFingerprint },
     });
@@ -336,16 +439,14 @@ export class PeerVerifier {
         now: new Date(this.#now()),
       });
     } catch (error) {
-      return this.#refuse(
-        errored(hostname, 'evidence', 'engine.failure', `the verifier threw: ${(error as Error).message}`),
-      );
+      return refuse(errored(hostname, 'evidence', 'engine.failure', `the verifier threw: ${(error as Error).message}`));
     }
 
     if (!result.ok) {
-      return this.#refuse(blocked(hostname, 'evidence', reasonForVerifyError(result), result.reason));
+      return refuse(blocked(hostname, 'evidence', reasonForVerifyError(result), result.reason));
     }
     if (result.kind !== 'DeploymentEvidence') {
-      return this.#refuse(
+      return refuse(
         blocked(
           hostname,
           'evidence',
@@ -357,7 +458,7 @@ export class PeerVerifier {
 
     const payload = result.payload as DeploymentEvidencePayload;
     const evidenceBundleHash = await sha256OfText(fetched.body);
-    this.#receipts.emit({
+    receipts.emit({
       name: 'handshake.peer.evidence',
       attributes: {
         'peer.hostname': hostname,
@@ -372,7 +473,7 @@ export class PeerVerifier {
     // 3. The digest must be one the privacy officer approved for this peer on this cloud build.
     const observedDigest = hexDigest(payload.evidenceDigest);
     if (observedDigest === '') {
-      return this.#refuse(
+      return refuse(
         blocked(
           hostname,
           'digest',
@@ -382,7 +483,7 @@ export class PeerVerifier {
       );
     }
     const digestApproved = approvedDigests.includes(observedDigest);
-    this.#receipts.emit({
+    receipts.emit({
       name: 'handshake.peer.digest',
       attributes: {
         'peer.hostname': hostname,
@@ -393,7 +494,7 @@ export class PeerVerifier {
       },
     });
     if (!digestApproved && !observeOnly) {
-      return this.#refuse(
+      return refuse(
         blocked(
           hostname,
           'digest',
@@ -558,6 +659,11 @@ export class PeerVerifier {
             stage,
             stage === 'identity' ? 'identity.fetch' : 'evidence.fetch',
             `unexpected status ${response.status} from ${url}`,
+            // Carried rather than left in the prose: a host that *answers* and
+            // publishes no evidence is a different fact from a host that does not
+            // answer, and only a caller with the number can tell them apart
+            // (SUP-1422, ADR-010 §6a.1).
+            response.status,
           ),
         };
       }
@@ -580,8 +686,8 @@ export class PeerVerifier {
   }
 
   /** A refusal is a receipt too: the outcome span is what the dashboard and `verify` read. */
-  #refuse(refusal: AttestationRefused): AttestationRefused {
-    this.#receipts.emit({
+  #refuse(refusal: AttestationRefused, receipts: ReceiptEmitter = this.#receipts): AttestationRefused {
+    receipts.emit({
       name: 'handshake.outcome',
       attributes: {
         outcome: refusal.outcome,

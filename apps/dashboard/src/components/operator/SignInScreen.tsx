@@ -23,18 +23,33 @@ import { Action, ActionLink, type ActionProps } from './Action';
  *
  * ## Why the failures are screens and not a red line
  *
- * Four of them, and a person can act on each: an account with no role needs an
+ * Five of them, and a person can act on each: an account with no role needs an
  * officer in the identity provider, an unreachable provider needs nobody at all
  * (it is the node's own connection), a rejected token is the deployment's issuer
- * settings disagreeing with the provider's, and a deployment with no provider at
- * all is not broken — it is the pack flow, which ADR-010 §7.4 keeps. One
- * "sign-in failed" would have sent all four to the same person, who would have
- * been the wrong one three times.
+ * settings disagreeing with the provider's, a provider whose own deployment is
+ * not the approved version needs an officer to approve it or to put the approved
+ * one back (SUP-1422), and a deployment with no provider at all is not broken —
+ * it is the pack flow, which ADR-010 §7.4 keeps. One "sign-in failed" would have
+ * sent all five to the same person, who would have been the wrong one four
+ * times.
+ *
+ * `providerUnattested` is the one that is not about this person's token at all:
+ * the node refuses every token, because it will read no key from a Keycloak whose
+ * own deployment nobody approved. It still retries to the same door, because the
+ * moment the approved version is back it is the right one.
  *
  * `noProvider` is the one that is not an error, and it reads like it: no retry,
  * and the way on is the read-only console this deployment correctly has.
  */
-export type SignInState = 'idle' | 'signing' | 'signedOut' | 'noRole' | 'unreachable' | 'rejected' | 'noProvider';
+export type SignInState =
+  | 'idle'
+  | 'signing'
+  | 'signedOut'
+  | 'noRole'
+  | 'unreachable'
+  | 'rejected'
+  | 'providerUnattested'
+  | 'noProvider';
 
 export function SignInScreen({
   organizationName,
@@ -147,9 +162,11 @@ export function SignInScreen({
                   </ActionLink>
                 )
               ) : (
-                /* Every one of the three is "try this again", and trying it again
-                   is the same door: a provider that was unreachable may be up, and
-                   a token the node rejected is re-issued by signing in once more. */
+                /* Every one of the four is "try this again", and trying it again
+                   is the same door: a provider that was unreachable may be up, a
+                   token the node rejected is re-issued by signing in once more,
+                   and a provider running the approved version again is accepted
+                   on the next read of its keys. */
                 <SignIn href={signInHref} tone="quiet" className="mt-4">
                   {error.action}
                 </SignIn>

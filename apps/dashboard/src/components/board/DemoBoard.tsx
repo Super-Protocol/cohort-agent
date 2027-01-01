@@ -134,10 +134,11 @@ export function DemoBoard({ state, now, className }: DemoBoardProps) {
  * What the board says instead of a state.
  *
  * `unreachable` is the board's own sentence, because it is the state this screen
- * was designed around. The other three are the door's, and they are the product
+ * was designed around. The other four are the door's, and they are the product
  * copy's words rather than the board's: a person who is signed out, has no role,
- * or is holding a token the node refused is told the same thing on whichever
- * screen they happened to have open (ADR-010 §1.2, §1.5).
+ * is holding a token the node refused, or whose organization's identity provider
+ * is not the approved version is told the same thing on whichever screen they
+ * happened to have open (ADR-010 §1.2, §1.5, §6).
  */
 const BOARD_TITLE: Record<UnavailableReason, string> = {
   loading: copy.common.loading,
@@ -145,6 +146,7 @@ const BOARD_TITLE: Record<UnavailableReason, string> = {
   'signed-out': product.state.signedOut,
   'no-role': product.state.noRole,
   rejected: product.state.rejected,
+  'provider-unattested': product.state.providerUnattested,
 };
 
 /** Shown while the dashboard has no state yet. The board never invents one. */

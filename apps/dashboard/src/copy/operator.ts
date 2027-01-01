@@ -103,6 +103,21 @@ export const operator = {
         action: 'Sign in again',
       },
       /**
+       * The provider answered and is not the deployment this organization
+       * approved (ADR-010 §6, SUP-1422).
+       *
+       * Not about this person's token, and the screen has to say so in its first
+       * line: nobody is being let in, and signing in again with a different
+       * account changes nothing. What it is about is a version — the one the
+       * officer approved for the provider's own deployment — so the sentence names
+       * the digest comparison in the words the Settings screen uses for it.
+       */
+      providerUnattested: {
+        title: '{provider} is not the version this organization approved',
+        note: 'The provider answered, and the proof its own deployment publishes is not the one an officer approved here. The node reads no key from it and accepts nobody’s token, yours included. An officer approves the version now running, or puts the approved one back; this page works the moment one of the two is done.',
+        action: 'Try again',
+      },
+      /**
        * The pack names no identity provider (ADR-010 §7.4).
        *
        * Not a failure: it is the path a deployment takes when its officer signs
@@ -865,8 +880,18 @@ export const operator = {
     clientId: 'Client id',
     roleClaim: 'Role claim',
     idpEvidence: 'Its approved version',
+    /**
+     * What the node actually does with this pin, in the words the check was
+     * built in (SUP-1422).
+     *
+     * It said "a replaced one is refused the way a replaced peer is" before the
+     * node checked anything, which was the defect: the screen described a
+     * comparison nobody ran. The sentence stays, because the comparison is now
+     * run — and it gains the two facts that make it checkable, *when* the node
+     * looks and *what* the receipt then carries.
+     */
     idpEvidenceNote:
-      'The provider runs in its own deployment with proof of its own, pinned like a peer’s. A replaced one is refused the way a replaced peer is.',
+      'The provider runs in its own deployment with proof of its own, pinned like a peer’s. The node checks that proof before it reads a key from the provider and every time it reads its keys again, so a replaced one is refused the way a replaced peer is — and every change receipt carries the version the node saw, not the version it was told.',
     idpUnpinned: 'Not pinned',
     idpUnpinnedNote:
       'This organization has not pinned the provider’s own version, so a verify run prints “identity provider: not attested” beside every change it authorized. It is the one claim on this screen that is not proven.',

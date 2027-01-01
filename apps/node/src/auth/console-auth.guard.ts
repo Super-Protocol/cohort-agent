@@ -104,10 +104,16 @@ export class ConsoleAuthGuard implements CanActivate {
  * The status code each refusal is.
  *
  * 401 for everything about the token itself, 403 for a token that verified and
- * carries no authority, and 503 for an identity provider this node could not
- * reach — which is the node's own connection and not anything the caller can fix
- * by sending a different token. The sign-in screen draws a different screen for
- * each of the three (SUP-1389), which is why the reason travels with the code.
+ * carries no authority, and 503 for the two about the identity provider — which
+ * are the node's own answer about the provider and not anything the caller can
+ * fix by sending a different token. The sign-in screen draws a different screen
+ * for each (SUP-1389, SUP-1422), which is why the reason travels with the code.
+ *
+ * The two provider answers are kept apart all the way to the screen. An
+ * unreachable provider is an outage somebody waits out; a provider whose own
+ * deployment is not the version this organization approved is a replaced
+ * Keycloak, and the person who can do something about it is an officer. One 503
+ * would have sent both to the same page and told the second one to wait.
  */
 function refusal(reason: TokenRefusal, requiredRole: ConsoleRole): HttpException {
   if (reason === 'no-role') {
@@ -115,6 +121,9 @@ function refusal(reason: TokenRefusal, requiredRole: ConsoleRole): HttpException
   }
   if (reason === 'provider-unreachable') {
     return new HttpException({ status: 'identity-provider-unreachable' }, HttpStatus.SERVICE_UNAVAILABLE);
+  }
+  if (reason === 'provider-unattested') {
+    return new HttpException({ status: 'identity-provider-unattested' }, HttpStatus.SERVICE_UNAVAILABLE);
   }
   return new UnauthorizedException({ status: 'unauthorized', reason });
 }

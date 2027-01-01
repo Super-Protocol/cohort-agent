@@ -119,11 +119,6 @@ export class SettingsApplyService {
     @Inject(NodeIdentityService) private readonly identity: NodeIdentityService,
   ) {}
 
-  /** The identity provider's approved digest, where the pack pins one (§6). */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
-
   /**
    * One section of the settings, applied.
    *
@@ -149,7 +144,7 @@ export class SettingsApplyService {
       record: {
         name: SPAN.settingsApplied,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason: request.reason,
@@ -167,7 +162,7 @@ export class SettingsApplyService {
         'change.generation': generation,
         'change.reason_hash': reasonHash,
         'policy.hash': this.boundary.policyHash,
-        ...actorAttributes(actor, this.#idpEvidenceDigest),
+        ...actorAttributes(actor),
       },
     });
     await this.state.attachReceipt(generation, spanId);
@@ -233,7 +228,7 @@ export class SettingsApplyService {
       record: {
         name: SPAN.keyRotated,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
         previousKid,
       },
@@ -244,7 +239,7 @@ export class SettingsApplyService {
             'key.previous_kid': previousKid,
             'change.generation': atGeneration,
             'change.reason_hash': reasonHash,
-            ...actorAttributes(actor, this.#idpEvidenceDigest),
+            ...actorAttributes(actor),
           },
         }),
       // Both signatures are made inside `rotate`, which is the only moment both
@@ -462,7 +457,7 @@ const RANK: Record<ConsoleRole, number> = { viewer: 0, operator: 1, officer: 2 }
 const DISCOVERY_TIMEOUT_MS = 5_000;
 
 /** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined): ChangeActor {
+function changeActorOf(actor: ConsoleActor): ChangeActor {
   return {
     subjectHash: actor.subjectHash,
     role: actor.role,
@@ -473,6 +468,6 @@ function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefine
     ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
     issuer: actor.issuer,
     ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
+    ...(actor.idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest: actor.idpEvidenceDigest }),
   };
 }

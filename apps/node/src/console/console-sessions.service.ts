@@ -232,7 +232,7 @@ export class ConsoleSessionsService {
         'policy.hash': this.boundary.engine.policySet.hash,
         'change.generation': this.state.inForce.generation,
         'session.peers': parameters.peerOrganizations.length,
-        ...(args.actor === undefined ? {} : actorAttributes(args.actor, this.#idpEvidenceDigest)),
+        ...(args.actor === undefined ? {} : actorAttributes(args.actor)),
       },
     });
 
@@ -300,7 +300,7 @@ export class ConsoleSessionsService {
         'session.id': sessionId,
         'session.closed_agreements': closing.length,
         'session.closed_gate_sessions': runs,
-        ...(args.actor === undefined ? {} : actorAttributes(args.actor, this.#idpEvidenceDigest)),
+        ...(args.actor === undefined ? {} : actorAttributes(args.actor)),
       },
     });
     await session.receipts.flush();
@@ -417,10 +417,5 @@ export class ConsoleSessionsService {
         .filter((policy) => policy.effect === 'permit')
         .flatMap((policy) => equalities(policy, OUTPUT_KIND)),
     );
-  }
-
-  /** The identity provider's own approved deployment digest, where the pack pins one (§6). */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
   }
 }

@@ -71,16 +71,23 @@ export function useWhoAmI(source = '/api/whoami'): WhoAmIRead {
  * Which reason a refusal from `/api/whoami` is.
  *
  * The route relays the node's own `reason`, so this reads it rather than guessing
- * from the status: `no-role` is an account an officer can grant a role to, and
- * everything else at 401/403 is the deployment and the provider disagreeing. A 503
- * is the node not answering at all, which is not about the person.
+ * from the status: `no-role` is an account an officer can grant a role to,
+ * `provider-unattested` is the provider's own deployment not being the approved
+ * version (ADR-010 §6), and everything else at 401/403 is the deployment and the
+ * provider disagreeing. A 503 with no reason on it is the node not answering at
+ * all, which is not about the person.
+ *
+ * The body is read before the status is looked at, which is the fix SUP-1422
+ * needed: `provider-unattested` is relayed as a 503, and a function that answered
+ * the status first told everybody the provider had not answered — about a
+ * provider that had answered and published the wrong version.
  */
 async function unavailableOf(response: Response): Promise<Unavailable> {
-  if (response.status === 503) return 'unreachable';
   try {
     const body = (await response.json()) as { reason?: unknown };
     if (body.reason === 'no-role') return 'no-role';
     if (body.reason === 'no-session') return 'signed-out';
+    if (body.reason === 'provider-unattested') return 'provider-unattested';
   } catch {
     // No body to read; the status is all there is.
   }
