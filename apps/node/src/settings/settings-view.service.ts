@@ -5,6 +5,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { RECORDS, type RecordsPort } from '../agent/records.client.js';
 import { declaredDatasetsOf } from '../agent/vocabulary.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
+import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { IdentifierSetProvider } from '../psi/identifier-set.provider.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 import { SettingsService } from './settings.service.js';
 import { SECTION_ROLE } from './settings-apply.service.js';
@@ -27,6 +29,8 @@ export class SettingsViewService {
     @Inject(OrganizationStateService) private readonly state: OrganizationStateService,
     @Inject(BoundaryService) private readonly boundary: BoundaryService,
     @Inject(RECORDS) private readonly records: RecordsPort,
+    @Inject(IdentifierSetProvider) private readonly identifiers: IdentifierSetProvider,
+    @Inject(NODE_CONFIG) private readonly config: NodeConfig,
   ) {}
 
   /**
@@ -71,12 +75,32 @@ export class SettingsViewService {
    * configuration state rather than a fault — so is a records server that is
    * momentarily unreachable, which is logged and reported the same way rather
    * than failing the screen.
+   *
+   * MCP is not the only reader a dataset has, and a document that said so only
+   * about notes was the reason this screen called every laboratory's own binding
+   * "declared, not served" (SUP-1425). A laboratory's dataset is a pseudonymous
+   * identifier set, read by the PSI party inside the perimeter and never listed
+   * over MCP (SUP-1246) — so the row for *this deployment's own* dataset carries
+   * `identifierCount` where `node` loaded one, and what a reader is told is the
+   * reader it has rather than the absence of the other one.
    */
   async dataSources(now: Date = new Date()): Promise<ConsoleDataSources> {
     const declared = declaredDatasetsOf(this.boundary.engine.entityStore.entities as readonly unknown[]);
     const served = await this.#served();
+    const identifiers = this.identifiers.set;
+    /* Which dataset the set that `node` loaded *is*: the pack's own pointer, and
+       the pack's token rather than the last segment of the directory it resolved
+       to — the directory may be an override in development and in the suites, and a
+       document keyed on it would name a dataset the signed entity set does not. */
+    const identifierDataset = identifiers === null ? null : (this.config.boundary.datasetId ?? null);
 
-    const ids = [...new Set([...declared.map((entry) => entry.datasetId), ...served.map((entry) => entry.datasetId)])];
+    const ids = [
+      ...new Set([
+        ...declared.map((entry) => entry.datasetId),
+        ...served.map((entry) => entry.datasetId),
+        ...(identifierDataset === null ? [] : [identifierDataset]),
+      ]),
+    ];
     return consoleDataSourcesSchema.parse({
       version: '1',
       observedAt: now.toISOString(),
@@ -94,6 +118,7 @@ export class SettingsViewService {
           attributeClasses: [...(entity?.attributeClasses ?? [])],
           synthetic: entity?.synthetic ?? dataset?.synthetic ?? false,
           ...(dataset?.noteCount === undefined ? {} : { noteCount: dataset.noteCount }),
+          ...(identifiers !== null && datasetId === identifierDataset ? { identifierCount: identifiers.size } : {}),
         };
       }),
     } satisfies ConsoleDataSources);

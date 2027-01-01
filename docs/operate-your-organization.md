@@ -172,17 +172,31 @@ is what `verify` replays.
 
 The records server is a container of your own Pod and its address is part of the
 measured spec, so it is not a setting. What you bind is the **dataset**: the
-screen lists what that server reports over MCP, and *Bind this dataset* applies
-it as `settings.section: data.source`.
+screen lists everything this deployment could bind — what the records server
+reports over MCP, your own identifier set where you hold one, and every dataset
+the signed entity set declares — and *Bind this dataset* applies it as
+`settings.section: data.source`.
 
-Two rows the screen lists and will not bind, and they are mirror images of each
-other:
+One row and one row only the screen will not bind:
 
 - *Not in the signed boundary* — the signed entity set declares no
   `Cohort::Dataset` of that name, so the engine would have nothing to evaluate a
   request against. Declaring it is a boundary change, which is an officer's.
-- *Declared, not served* — the entity set declares it and the records server does
-  not hold it.
+
+That is the node's rule for the apply and the screen applies no other, so every
+binding your deployment can be in is one you can get back to from this screen.
+
+Two rows it does bind and labels, because what reads the dataset is worth saying:
+
+- *Read for the intersection, not over MCP* — a pseudonymous identifier set,
+  which the node reads inside the perimeter for a private set intersection. The
+  records server serves notes and does not list it. This is what a laboratory is
+  bound to, and the count beside it is the set's size.
+- *Declared, not served* — the entity set declares it and neither reader of this
+  deployment holds it: no notes to count, no identifier set loaded. It still
+  binds, and the row says what follows — the engine has an entity to evaluate a
+  request against and the agent has nothing to count, so sessions answer nothing
+  until that changes.
 
 Attribute classes and the synthetic flag come from the signed entity set, not
 from this screen.

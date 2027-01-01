@@ -429,6 +429,38 @@ export const datasets: Dataset[] = [
   },
 ];
 
+/**
+ * Laboratory A, which is the state all three laboratories ship in (SUP-1425).
+ *
+ * Its records server lists the image's note corpus — `clinic-records`, the same
+ * corpus in every role's container — and its own dataset is a pseudonymous
+ * identifier set that MCP does not list and the PSI party reads. `lab-a-aliquots`
+ * is the third state: declared by the officer and held by neither reader.
+ */
+export const laboratoryDatasets: Dataset[] = [
+  {
+    datasetId: 'clinic-records',
+    declaredInBoundary: true,
+    attributeClasses: ['age.band', 'biomarker.x.presence', 'dx.c50'],
+    synthetic: true,
+    noteCount: 120,
+  },
+  {
+    datasetId: 'lab-a-aliquots',
+    declaredInBoundary: true,
+    attributeClasses: ['lab-a.aliquot.state'],
+    synthetic: true,
+  },
+  {
+    datasetId: 'lab-a-assays',
+    declaredInBoundary: true,
+    attributeClasses: ['lab-a.assay.result'],
+    synthetic: true,
+    identifierCount: 900,
+    bound: true,
+  },
+];
+
 /** What this Pod's records server says it is (`GET …/facts`, the `mcp` row). */
 export const recordsServer = {
   name: 'cohort-agent-records',
