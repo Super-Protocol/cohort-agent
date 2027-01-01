@@ -95,20 +95,6 @@ export interface BuildPkiOptions {
   rootName?: string;
   intermediateName?: string;
   signerChallenge?: SignerChallengeFixture | undefined;
-  /**
-   * Bytes of filler to put in the root's TEE evidence extension, so the root has
-   * the size a pinned one has.
-   *
-   * A real cloud root carries the quote inside the certificate, and that is where
-   * nearly all of its size is: on the recording stand's `tdx-azure` clouds the
-   * extension holds the quote, the Azure HCL report, Intel's PCK chain and the
-   * Azure vTPM CA chain, 14,680 of the root's 15,833 DER bytes. The default root
-   * here carries none of it and is a twentieth of that, which is how a bound no
-   * real document could meet survived a test suite (SUP-1442). Nothing reads
-   * these bytes — the fixtures do not pretend to make a quote — they only give a
-   * test a root that is the length a pinned root is.
-   */
-  rootTeeEvidenceBytes?: number;
 }
 
 export interface BuildBundleOptions {
@@ -134,7 +120,7 @@ async function generateKeyPair(): Promise<{ privateKey: CryptoKey; publicKey: Cr
   return { privateKey: keys.privateKey, publicKey: keys.publicKey };
 }
 
-async function buildRoot(name: string, teeEvidenceBytes?: number): Promise<IssuedCert> {
+async function buildRoot(name: string): Promise<IssuedCert> {
   const { privateKey, publicKey } = await generateKeyPair();
   const notBefore = new Date(Date.now() - 60_000);
   const cert = await X509CertificateGenerator.createSelfSigned({
@@ -147,9 +133,6 @@ async function buildRoot(name: string, teeEvidenceBytes?: number): Promise<Issue
     extensions: [
       new BasicConstraintsExtension(true, undefined, true),
       new KeyUsagesExtension(KeyUsageFlags.keyCertSign | KeyUsageFlags.cRLSign, true),
-      ...(teeEvidenceBytes === undefined
-        ? []
-        : [new Extension(TEE_EVIDENCE_OID, false, Buffer.alloc(teeEvidenceBytes, 0x51))]),
     ],
   });
   return { cert, pem: cert.toString('pem'), privateKey, publicKey };
@@ -216,7 +199,7 @@ async function buildLeaf(options: {
 
 /** A three-certificate chain for one hostname, as a Swarm cloud's PKI authority issues it. */
 export async function buildPki(hostname: string, options: BuildPkiOptions = {}): Promise<Pki> {
-  const root = await buildRoot(options.rootName ?? 'cohort-agent-test-root', options.rootTeeEvidenceBytes);
+  const root = await buildRoot(options.rootName ?? 'cohort-agent-test-root');
   const intermediate = await buildIntermediate(options.intermediateName ?? 'cohort-agent-test-intermediate', root);
   const leaf = await buildLeaf({ hostname, parent: intermediate, challenge: options.signerChallenge });
   return { root, intermediate, leaf, hostname };
