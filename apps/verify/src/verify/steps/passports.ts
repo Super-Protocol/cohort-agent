@@ -1,5 +1,11 @@
 import { narrowingViolations, verifyPassportChain } from '@cohort-agent/passport';
-import { type IdentityDocument, importPublicKey as importIdentityKey, svidOf } from '@cohort-agent/peer-attestation';
+import {
+  type IdentityDocument,
+  type IdentityKeyEntry,
+  importPublicKey as importIdentityKey,
+  publishedKeys,
+  svidOf,
+} from '@cohort-agent/peer-attestation';
 import { type PassportClaims, passportClaimsSchema } from '@cohort-agent/schemas';
 import { compactVerify, decodeJwt, decodeProtectedHeader } from 'jose';
 import { type DisplayNames, fit, handle } from '../brief.js';
@@ -207,19 +213,24 @@ async function readProofs(
       continue;
     }
 
-    const document = [...params.documents.values()].find((candidate) => candidate.keys.identity.kid === kid);
-    if (document === undefined) {
+    // The document that publishes the key this proof names — in force, or retired with the process
+    // lifetime that made it (SUP-1430). A persistent session store keeps the proofs of every
+    // lifetime it spans, and the identity key is per process, so matching only the key in force
+    // left every proof but the newest attributed to nobody.
+    const signer = signerOf(params.documents, kid);
+    if (signer === undefined) {
       step.fail(
-        `${key} is signed by ${String(kid)}, which no verified identity document in this bundle lists`,
+        `${key} is signed by ${String(kid)}, which no verified identity document in this bundle publishes in force or as a retired per-process key`,
         undefined,
         fit(`${who}: its HandshakeProve is signed by a key no verified document here lists`),
       );
       continue;
     }
+    const { document, entry } = signer;
 
     let binding: { nonce?: unknown; calleeHost?: unknown; callerHost?: unknown; exchangeHash?: unknown };
     try {
-      const identityKey = await importIdentityKey(document.keys.identity.jwk, document.keys.identity.kid);
+      const identityKey = await importIdentityKey(entry.jwk, entry.kid);
       const verified = await compactVerify(jws, identityKey, { algorithms: ['ES256'] });
       binding = JSON.parse(new TextDecoder().decode(verified.payload)) as typeof binding;
     } catch (cause) {
@@ -249,16 +260,65 @@ async function readProofs(
     }
 
     proofs.set(peer, {
-      kid: document.keys.identity.kid,
+      kid: entry.kid,
       callerHost: document.hostname,
       exchangeHash: binding.exchangeHash,
     });
     step.pass(
-      `${peer}: HandshakeProve signed by ${document.hostname} with identity key ${document.keys.identity.kid}, bound to ${binding.exchangeHash} and callee ${binding.calleeHost}`,
+      `${peer}: HandshakeProve signed by ${document.hostname} with identity key ${entry.kid}${entry.kid === document.keys.identity.kid ? '' : ' (retired with an earlier process lifetime)'}, bound to ${binding.exchangeHash} and callee ${binding.calleeHost}`,
     );
   }
 
   return proofs;
+}
+
+/**
+ * The document that publishes one identity key, in force or retired (SUP-1430).
+ *
+ * Keyed on the `kid` the signature names rather than on the key in force, because a proof and a
+ * passport outlive the process that signed them in a persistent session store, and the document
+ * that publishes the retired key is the same deployment's — served on the same hostname, bound to
+ * the same evidence, with every `kid` held to the thumbprint of the key beside it in step 3.
+ */
+function signerOf(
+  documents: ReadonlyMap<string, IdentityDocument>,
+  kid: string | undefined,
+): { document: IdentityDocument; entry: IdentityKeyEntry } | undefined {
+  if (kid === undefined) return undefined;
+  for (const document of documents.values()) {
+    const entry = publishedKeys(document, 'identity').find((candidate) => candidate.kid === kid);
+    if (entry !== undefined) return { document, entry };
+  }
+  return undefined;
+}
+
+/**
+ * The key a workload SVID names: the stable id with a process instance appended (ADR-005 item 1).
+ *
+ * The instance in force resolves to the key in force; an instance a retired key records resolves
+ * to that key. One deployment, several lifetimes, and a passport is checked against the key of the
+ * lifetime that issued it.
+ */
+function issuerOf(
+  documents: ReadonlyMap<string, IdentityDocument>,
+  svid: string,
+  kid: string | undefined,
+): { document: IdentityDocument; entry: IdentityKeyEntry } | undefined {
+  for (const document of documents.values()) {
+    const publishes =
+      svidOf(document) === svid ||
+      (document.keys.retiredIdentity ?? []).some(
+        (entry) => svidOf({ spiffeId: document.spiffeId, instance: entry.instance }) === svid,
+      );
+    if (!publishes) continue;
+    // Among the keys this deployment publishes, the one the link was signed by. The instance
+    // segment is pinned by a node's chart and is therefore the same string across every lifetime
+    // of a deployment, so the SVID alone does not name a lifetime — the `kid` does, and the
+    // caller still refuses a link whose `kid` is not the one it resolved.
+    const entry = publishedKeys(document, 'identity').find((candidate) => candidate.kid === kid);
+    return { document, entry: entry ?? document.keys.identity };
+  }
+  return undefined;
 }
 
 /** The leaf's delegation depth when the chain verified and narrowed, and nothing otherwise. */
@@ -319,17 +379,21 @@ async function checkChain(
     audience: leaf.claims.aud,
     exchangeHash: leaf.claims.exchange.hash,
     holderKid: proof?.kid ?? leaf.claims.cnf.jkt,
-    resolveIssuer: async (svid) => {
-      const document = [...args.documents.values()].find((candidate) => svidOf(candidate) === svid);
-      if (document === undefined) {
+    resolveIssuer: async (svid, kid) => {
+      // The SVID carries the per-process instance (ADR-005 item 1), so a passport issued in an
+      // earlier lifetime of a deployment names an instance its current document no longer
+      // publishes — and the retired identity keys carry the instance they were in force for,
+      // which is what resolves it (SUP-1430).
+      const issuer = issuerOf(args.documents, svid, kid);
+      if (issuer === undefined) {
         return { ok: false, detail: `no verified identity document in this bundle publishes ${svid}` };
       }
       return {
         ok: true,
         issuer: {
           svid,
-          jwk: document.keys.identity.jwk,
-          kid: document.keys.identity.kid,
+          jwk: issuer.entry.jwk,
+          kid: issuer.entry.kid,
           source: 'attested-peer',
         },
       };

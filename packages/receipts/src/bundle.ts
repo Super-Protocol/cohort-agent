@@ -12,6 +12,17 @@ export interface BundleManifest {
   participants: string[];
   startedAt: string;
   endedAt: string;
+  /**
+   * Whether the journal these files were derived from outlives the process that
+   * wrote them. Absent where the exporter says nothing either way.
+   *
+   * It is the difference between two claims a reader cannot otherwise tell apart:
+   * `true` says "these are every receipt this store holds", `false` says "these
+   * are the receipts of the process you are talking to", and a reader who finds
+   * no span for a change the chain records knows from this field whether that is
+   * an absence of evidence or an absence of retention.
+   */
+  durable?: boolean;
   /** Relative path to sha256, for every file in the bundle except the manifest itself. */
   files: Record<string, string>;
 }
@@ -20,6 +31,8 @@ export interface ExportOptions {
   participants?: readonly string[];
   startedAt?: string;
   endedAt?: string;
+  /** Declared in the manifest as {@link BundleManifest.durable}; omitted when left out. */
+  durable?: boolean;
 }
 
 export interface ExportResult {
@@ -53,6 +66,7 @@ export async function exportBundle(store: ReceiptStore, options: ExportOptions =
     participants: [...(options.participants ?? [store.node])],
     startedAt: options.startedAt ?? window.startedAt,
     endedAt: options.endedAt ?? window.endedAt,
+    ...(options.durable === undefined ? {} : { durable: options.durable }),
     files: await hashTree(store.bundleDir),
   };
   await writeFile(join(store.bundleDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');

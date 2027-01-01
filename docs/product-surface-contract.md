@@ -115,6 +115,7 @@ rendering both.
 | `GET /internal/session/receipts` | viewer | `sessionReceiptStreamSchema` | this node's own receipts |
 | `GET /internal/session` | viewer | `nodeSessionSchema` | this node's own receipts and signed pack |
 | `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts of every session this node holds, plus the result that crossed |
+| `GET /internal/console/sessions/template` | viewer | `consoleSessionTemplateSchema` | what a start may be built out of: the four catalogues a parameter is checked against |
 | `POST /internal/console/sessions` | operator | `sessionStartSchema` | mints `s-<ulid>`, signs `sessions/<id>.json`, runs the act with the parameters |
 | `POST /internal/console/sessions/:id/stop` | operator | `sessionStoppedSchema` | closes this node's agreements for that session |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
@@ -124,6 +125,7 @@ rendering both.
 | `POST /internal/console/peers/proposals` | operator | `peerApprovalProposalSchema` | records a change; applies none |
 | `POST /internal/console/peers/inspect` | officer | `peerInspectionSchema` | the four checks over a pinned channel; applies nothing |
 | `POST /internal/console/peers/apply` | officer, fresh | `peersAppliedSchema` | signs a trust generation and puts it in force |
+| `POST /internal/console/roots/import` | officer, fresh | `rootImportedSchema` | signs a trust generation carrying a root `policy pin-root` verified |
 | `GET /internal/console/settings` | viewer | `consoleSettingsSchema` | the settings in force, with which role may change each section |
 | `POST /internal/console/settings/apply` | operator on the route, the **section** decides | `settingsAppliedSchema` | signs `settings/<g>.json`, emits `settings.applied` |
 | `GET /internal/console/data-sources` | operator | `consoleDataSourcesSchema` | `list_datasets` over MCP, joined to the signed entity set |
@@ -207,9 +209,45 @@ row about a session another organization started says nothing about the other pa
   session learnt from a caller's hello carries parameters that caller signed, not this one.
 - `stoppedAt` is when an operator stopped it. A stopped session keeps its store, its bundle and its
   row — it happened, and its receipts stay published — so "open" is the absence of a stop.
+- `open` is what is open **under** this session right now — the agreements this node holds bound to
+  it, and how many gate sessions they are driving — which is what a stop would close. Served beside
+  the row for the reason `ConsolePeer.open` is: the confirmation an operator reads says *this closes
+  two agreements and stops one run*, and the number has to come from the very store the stop will
+  empty rather than from a screen's arithmetic. `gateSessions` and not `sessions`, beside an `id`
+  that means the other thing entirely (SUP-1420).
+- `stoppable` is whether a stop of this session is one the node would carry out. `false` for exactly
+  one row — `COHORT_SESSION_ID`, which cannot end while everything unbound keeps filing into it —
+  and served so the console draws the control where the enforcement point would admit the write,
+  which is the same reason `editableBy` travels with the settings document. A stopped session stays
+  `true`: it was stoppable, and `stoppedAt` is what says it was stopped.
 - **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
   that reported its own session VERIFIED would be asserting the one thing the whole proof surface
   exists not to take on trust. The console fills that column from a `verify` run.
+
+### `GET /internal/console/sessions/template` — what a start may be built out of
+
+The four catalogues `POST /internal/console/sessions` checks a parameter against, read off the very
+documents it checks them against (ADR-010 §5.1, SUP-1420): `attributeClasses` are what the signed
+entity set declares, `outputKinds` are the kinds some permit policy of the set in force names for
+anybody, `peers` are the ones the officer-signed pack approves, and `criteria` are the criterion ids
+the published vocabulary carries, each with its closed domain where this build declares one.
+
+Served rather than published as a contract for a console to copy, for the reason `editableBy` is
+served with the settings: the node is the enforcement point, and a form assembled from a second
+catalogue offers the value this one answers 422 to — the person filling it in learning their own
+organization's rule by being refused by it.
+
+`parameters` is the signed brief's own, which is what a start that names none runs with and therefore
+what a form opens on; it is absent on a deployment that carries no brief, whose start answers
+`accepted: false` with `no-study-brief`. Two fields beside them are **not** parameters and are served
+because the screen *says* them rather than asks them: `minSampleSize`, the brief's floor, and
+`passportScope`, the root passport this node may issue for a request of its own — the bound `k` sits
+inside. An operator who could move either from a session screen would be editing the boundary from
+it, so the form states the bound and offers no field.
+
+A `viewer`'s read, not an `operator`'s: the screen it fills is a screen every role reads, and
+nothing in it sits behind a control the way the data-source list does — every field is already in the
+signed pack or the set in force, both of which a viewer reads elsewhere on this surface.
 
 ### `GET /internal/console/boundary` — the sentence and the Cedar beside it
 
@@ -459,6 +497,29 @@ records that it was revoked. The next handshake therefore reaches the digest sta
 there with the version the peer is running in its span — no new outcome and no new stage. It also
 closes every agreement with that peer and names the gate sessions in the document below.
 
+### `POST /internal/console/roots/import` — a cloud root an officer pinned out of band
+
+The one step of approving a peer that no console can take, and the route exists to say so. Pinning a
+root verifies the TEE quote embedded in the root certificate against a live control plane, and the
+verifier that does it is BUSL-1.1 code confined to `apps/verify` — so it stays `cohort-agent policy
+pin-root`, run on an operator's machine by somebody who is answerable for it, and what crosses here
+is the file that run wrote, verbatim (`pinnedRootSchema`), with the generation the screen was drawn
+against and the officer's reason around it.
+
+The node checks three things, all of them about the **document** rather than about the cloud: its
+shape; that the `fingerprint` recorded in it is the fingerprint of the certificate beside it; and
+that the pin-time verdict says `verified` on a `trusted` network — the same two assertions
+`TrustStore.load` holds a pack's own roots to. Each refusal is a 422 naming the field.
+
+It cannot re-verify the quote, and nothing on this surface pretends otherwise: the `root.imported`
+receipt carries `quote.verified_by: cli`, the record names the root by cloud, subject and fingerprint
+rather than repeating it, and the console's own copy is held to that by `wording.spec.ts`.
+
+An import widens and never narrows: the root is appended to the section's roots, because a cloud has
+more than one root across a control-plane rotation and every verification already done was against
+the roots that are there. A root this organization already pins is a 422 rather than a signed
+generation for nothing.
+
 ### `GET /internal/trust/applied` — what the gate reads instead of the mounted pack
 
 The one document that crosses the loopback seam in this direction, and it is **pulled**: on every
@@ -537,6 +598,11 @@ subject hash, and runs the opening act **with those parameters** (ADR-010 §5.1)
 every responder in `HandshakeHello.requesterSessionId`, so each of them files its half of the
 exchange under it and `verify --from` merges the parts without five deployments having been
 configured with one `COHORT_SESSION_ID`.
+
+`requestedBy` is optional and the operator console sends none (SUP-1420): who started a session is
+the token's subject, as an opaque hash the node takes off the token it verified, and a name in this
+body would be the one field §2.3 keeps out of the record appearing in the request that makes it. It
+stays for the clients that already send it.
 
 `parameters` is optional and its absence means the signed brief's own, which is the act a deployment
 runs at bootstrap. What it carries is the four things an operator chooses — `peerOrganizations`,

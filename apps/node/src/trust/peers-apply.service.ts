@@ -20,6 +20,7 @@ import { type NodeReceipts, RECEIPTS } from '../receipts/receipts.port.js';
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { LedgerService } from '../state/ledger.service.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
+import { attributesOf, changeActorOf } from './change-actor.js';
 
 /** The screen the officer was looking at is not the trust in force (409). */
 export class StaleTrust extends Error {
@@ -69,16 +70,6 @@ export class StaleTrust extends Error {
 @Injectable()
 export class PeersApplyService {
   readonly #log = new Logger(PeersApplyService.name);
-  /**
-   * One apply at a time.
-   *
-   * The compare-and-swap is over the generation in force, and two concurrent
-   * applies that both read the same base would both pass it: the second would be
-   * writing generation N+1 over a chain the first had already moved. A promise
-   * chain is enough — an apply is one signature and a handful of writes, there is
-   * one officer, and a queue of two is a correct outcome for both.
-   */
-  #applying: Promise<unknown> = Promise.resolve();
 
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
@@ -89,15 +80,6 @@ export class PeersApplyService {
     @Inject(PeerVerifier) private readonly verifier: PeerVerifier,
     @Inject(RECEIPTS) private readonly receipts: NodeReceipts,
   ) {}
-
-  /**
-   * The identity provider's own approved deployment digest, where the pack pins
-   * one (ADR-010 §6). Recorded on every change receipt so a reader can tell which
-   * Keycloak authorized it.
-   */
-  get #idpEvidenceDigest(): string | undefined {
-    return this.config.identityProvider?.evidence?.digest;
-  }
 
   /**
    * What a host is running, with nothing applied (ADR-010 §4.4).
@@ -191,14 +173,16 @@ export class PeersApplyService {
     });
   }
 
-  /** The officer's authorized change to who may ask, applied. */
+  /**
+   * The officer's authorized change to who may ask, applied.
+   *
+   * Serialised by {@link AppliedTrustService.change}, which is the chain's own
+   * queue rather than this service's: a root import writes the same chain, so a
+   * lock per service would let the two race past one compare-and-swap onto one
+   * generation number.
+   */
   async apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {
-    const run = this.#applying.then(
-      () => this.#apply(args),
-      () => this.#apply(args),
-    );
-    this.#applying = run.catch(() => undefined);
-    return await run;
+    return await this.applied.change(() => this.#apply(args));
   }
 
   async #apply(args: { request: PeersApply; actor: ConsoleActor; token?: string }): Promise<PeersApplied> {
@@ -249,7 +233,7 @@ export class PeersApplyService {
       record: {
         name: SPAN.peersApplied,
         at: new Date().toISOString(),
-        actor: changeActorOf(actor, this.#idpEvidenceDigest),
+        actor: changeActorOf(actor),
         reasonHash,
       },
       reason: request.reason,
@@ -283,7 +267,7 @@ export class PeersApplyService {
         'peer.changes': changesOf(request),
         ...(request.approve === undefined ? {} : { 'peer.approved_digest': request.approve.digest }),
         ...(request.revoke?.digest === undefined ? {} : { 'peer.revoked_digest': request.revoke.digest }),
-        ...attributesOf(actor, this.#idpEvidenceDigest),
+        ...attributesOf(actor),
       },
     });
     await this.applied.attachReceipt(generation, spanId);
@@ -553,41 +537,6 @@ function changesOf(request: PeersApply): string[] {
  */
 function sessionsOf(closed: readonly { sessionId?: string }[]): number {
   return new Set(closed.map((entry) => entry.sessionId).filter((id) => id !== undefined)).size;
-}
-
-/** The actor, as the published receipt carries them (§2.3). */
-function attributesOf(
-  actor: ConsoleActor,
-  idpEvidenceDigest: string | undefined,
-): Record<string, string | number | boolean | string[]> {
-  return {
-    'actor.role': actor.role,
-    'actor.subject_hash': actor.subjectHash,
-    'actor.token_hash': actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { 'actor.token_jti': actor.jti }),
-    ...(actor.authTime === undefined ? {} : { 'actor.auth_time': actor.authTime.toISOString() }),
-    'idp.issuer': actor.issuer,
-    ...(actor.kid === undefined ? {} : { 'idp.kid': actor.kid }),
-    ...(actor.acr === undefined ? {} : { 'actor.acr': actor.acr }),
-    ...(actor.amr === undefined ? {} : { 'actor.amr': [...actor.amr] }),
-    ...(idpEvidenceDigest === undefined ? {} : { 'idp.evidence_digest': idpEvidenceDigest }),
-  };
-}
-
-/** The same actor, as the durable record keeps them. */
-function changeActorOf(actor: ConsoleActor, idpEvidenceDigest: string | undefined) {
-  return {
-    subjectHash: actor.subjectHash,
-    role: actor.role,
-    tokenHash: actor.tokenHash,
-    ...(actor.jti === undefined ? {} : { tokenJti: actor.jti }),
-    ...(actor.authTime === undefined ? {} : { authTime: actor.authTime.toISOString() }),
-    ...(actor.acr === undefined ? {} : { acr: actor.acr }),
-    ...(actor.amr === undefined ? {} : { amr: [...actor.amr] }),
-    issuer: actor.issuer,
-    ...(actor.kid === undefined ? {} : { idpKid: actor.kid }),
-    ...(idpEvidenceDigest === undefined ? {} : { idpEvidenceDigest }),
-  };
 }
 
 /** A field is present or absent, never present and undefined. */

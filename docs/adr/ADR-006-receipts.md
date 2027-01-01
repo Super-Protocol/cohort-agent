@@ -33,6 +33,24 @@ over the span object alone would not cover Resource attributes; and
    The host is listed because the binding above is a statement about a hostname: a receipt that
    names it can be checked against `identity.json` without deriving the host from the trust domain
    (SUP-1244).
+
+   **The keys are per process and the store is not** (amended by SUP-1430). The identity key and
+   the receipt key are generated inside the workload and die with it, which is what binds them to
+   this deployment's evidence (ADR-001 item 3) — and since ADR-010 §3 the receipt store lives on a
+   `PersistentVolumeClaim`, so one store holds the spans of every process that ever wrote into it.
+   A document publishing one receipt key therefore left every earlier lifetime's spans checked
+   against a key nobody publishes any more: measured on the recording stand as 340 failures out of
+   357, on a store seven Pod lifetimes old (SUP-1417).
+
+   So at the first start after a process ends, the **public** halves it published are kept on the
+   sealed claim and published in `identity.json` as `keys.retiredIdentity[]` and
+   `keys.retiredReceipt[]`, each entry carrying the `kid`, the public JWK, the `instance` that
+   served it and the `retiredAt` of the start that observed the succession. Private halves are
+   never kept: a retired key verifies what it signed and signs nothing ever again. A deployment
+   with no sealed claim has no history and publishes neither list — its store goes with its Pod, so
+   there is nothing for an earlier key to verify, and an empty list would be a claim about a past
+   it does not have. The lists are not capped: dropping an entry is a decision to make one
+   lifetime's receipts unverifiable, which is the defect itself.
 4. **Attributes** per step are fixed in `docs/architecture.md` section 7; they are under `cohort.*`
    and contain hashes, ids, decisions and ranges — never text, never records. The local agent's
    four spans (`agent.plan`, `agent.tool.call`, `agent.model.call`, `agent.conclusion`, SUP-1248)
@@ -44,7 +62,11 @@ over the span object alone would not cover Resource attributes; and
    and a grid of the node's own choosing could be finer than the bucket that crossed and so
    disclose more than the message beside it.
 5. **Bundle layout** (`receipts/<session-id>/`): `manifest.json`; `spans/<node>.otlp.json`;
-   `signatures/<node>.jsonl`; `identity/<node>.json`; `evidence/<node>.bundle.json` and
+   `signatures/<node>.jsonl`; `identity/<node>.json` (what that node publishes about
+   itself) and `identity/observed/<node>-<identityHash>.json` (what **another** node
+   recorded seeing served there, one file per document observed — the two are
+   different claims and one name for both is a merge with no answer, SUP-1424);
+   `evidence/<node>.bundle.json` and
    `evidence/<node>.tls-leaf.pem` as fetched at session time; `trust/<cloud>.root.pem` and
    `trust/<cloud>.root-quote.json` (pin-time verdict and the collateral used);
    `trust/<org>.approved-digests.json` (the pack's approved list, officer-signed);
@@ -63,13 +85,28 @@ over the span object alone would not cover Resource attributes; and
       that admitted it for that cloud build;
    3. `identity.json` signature verifies with its own receipt key, and a peer's signed
       `handshake.peer.identity` span attests it was served on that host with that fingerprint
-      (printed as "attested by observation of <peer>");
-   4. every span signature verifies over `{resource, scope, span}` with the receipt key of its node;
+      (printed as "attested by observation of <peer>"). An archived observation of an **earlier
+      lifetime's** document (`identity/observed/`, SUP-1424) is accepted on the same terms plus
+      one: its receipt key has to be one the host publishes now, in force or retired, because the
+      file itself is an unsigned claim a peer made about another deployment (SUP-1430). An
+      observation recorded in that lifetime is then checked against the document it was made
+      against;
+   4. every span signature verifies over `{resource, scope, span}`, its signer resolved by `kid`
+      across the receipt key in force and `keys.retiredReceipt[]` of the node whose part carries
+      it (SUP-1430). A `kid` in neither list is still a span signed by a key the deployment does
+      not publish;
    5. every `handshake.policy.evaluate` span is replayed with cedar-wasm from
       `requests/<exchangeHash>.json` and `entities/<org>/<exchangeHash>.json` against the policy
       set whose meaning hash it names, and the decision and matching policy ids agree;
    6. every passport chain verifies and narrows monotonically; the last link's `cnf.jkt` matches
-      the key that signed the stored `handshake/<peer>.prove.jws`;
+      the key that signed the stored `handshake/<peer>.prove.jws`. A proof's signer and a link's
+      issuer are resolved across the identity key in force and `keys.retiredIdentity[]`: a
+      deployment's `instance` segment comes from its chart (`listing/chart/values.yaml`) and is the
+      same across every Pod of it, so the SVID does not name a lifetime and the `kid` does
+      (SUP-1430). ADR-005 item 1 describes that segment as per-process, and a Helm-deployed node's
+      is not — the disagreement is real, it is **not** settled here, and whether the instance should
+      become per-process is SUP-1436. Reading by `kid` is correct either way, which is why this step
+      does not wait on it;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two
@@ -104,6 +141,12 @@ over the span object alone would not cover Resource attributes; and
 
 ## Consequences
 
+- A session store that outlives its Pod makes the published key list a **history** (SUP-1430). The
+  keys stay per process, which is what decision 3 rests on; what changed is that the public halves
+  of the lifetimes before this one are published beside the ones in force, and that `verify`
+  resolves a signer by `kid` across them. Nothing is loosened by it: every key in a list is
+  published by one document, on one hostname, bound to one evidence digest, and every `kid` in it
+  is held to being the RFC 7638 thumbprint of the key beside it.
 - `verify` carries its own copy of the Cedar engine, the PSI result-hash rule and the schemas; it
   is a consumer of `packages/boundary`, `egress`, `passport`, `receipts`, `schemas`.
 - `pin-root` must cache the collateral into the pack, or the last scene has a network wait.

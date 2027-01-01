@@ -4,9 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { APPLIED_TRUST_CACHE_MS, AppliedTrustReader } from '@cohort-agent/gate';
-import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
+import { fingerprintOfRootPem, hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
+import { buildPki } from '@cohort-agent/peer-attestation/testing';
 import { SPAN } from '@cohort-agent/receipts';
-import type { AppliedTrust, ConsolePeers, Ledger, PeerInspection, PeersApplied } from '@cohort-agent/schemas';
+import type {
+  AppliedTrust,
+  ConsolePeers,
+  Ledger,
+  PeerInspection,
+  PeersApplied,
+  PinnedRootDocument,
+  RootImported,
+} from '@cohort-agent/schemas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppliedTrustService } from '../state/applied-trust.service.js';
@@ -333,6 +342,14 @@ describe('a version an officer approved on the console', () => {
       expect(receipt?.actor?.subjectHash).toMatch(/^sha256\/[A-Za-z0-9_-]{43}$/);
       expect(receipt?.actor?.issuer).toBe(idp.issuer);
       expect(receipt?.receiptSpanId).toBe(applied.receiptSpanId);
+      /* This pack pins no deployment evidence for its identity provider, so the
+         record names no digest for it — and `verify` prints "identity provider:
+         not attested" beside this change. The absence is the assertion: the
+         digest is written from what the node **observed** on the provider's own
+         deployment before it read the key that verified this token (ADR-010 §6,
+         SUP-1422), and a node that stamped the approved number without having
+         looked would put one here (SUP-1422). */
+      expect(receipt?.actor?.idpEvidenceDigest).toBeUndefined();
       // No name, no e-mail and no free text: the ledger is published.
       expect(JSON.stringify(receipt)).not.toContain('c.officer');
       expect(JSON.stringify(receipt)).not.toContain('Laboratory C has published');
@@ -619,6 +636,262 @@ describe('a version an officer approved on the console', () => {
       // A new agreement, not the one that was closed: the peer re-handshook.
       expect(hexDigest(decision.exchangeHash)).toMatch(/^[0-9a-f]{64}$/);
       expect(decision.sessionId).not.toBe(openSessionId);
+    });
+  });
+
+  /**
+   * The one step of approving a peer that does not happen in the console
+   * (ADR-010 §4.4).
+   *
+   * A cloud nobody pinned a root for is a cloud nothing served on it could ever be
+   * verified against, and the console cannot pin one: the quote verifier is
+   * confined to `apps/verify`, so `cohort-agent policy pin-root` is run on an
+   * operator's machine against a live control plane and writes a document. This is
+   * that document arriving — and the pair of assertions that make it worth having
+   * is the same peer refused before the import and accepted after it.
+   */
+  describe('importing a cloud root an officer pinned out of band', () => {
+    /** A cloud this organization's pack pins nothing for. */
+    const cloud = 'swarm-eu-2';
+    const newcomer = 'lab-e.conf-apps.superprotocol.dev';
+    let pinned: PinnedRootDocument;
+    let imported: RootImported;
+
+    const addLabE = async (token: string, baseGeneration: number): Promise<Response> =>
+      await post(
+        '/internal/console/peers/apply',
+        {
+          baseGeneration,
+          add: { hostname: newcomer, organization: 'lab-e', displayName: 'Laboratory E', cloud, cloudBuild: 'api-7a1' },
+          reason: 'Laboratory E joined the cohort',
+        },
+        token,
+      );
+
+    const importRoot = async (
+      token: string,
+      overrides: Partial<PinnedRootDocument> = {},
+      baseGeneration?: number,
+    ): Promise<Response> =>
+      await post(
+        '/internal/console/roots/import',
+        {
+          root: { ...pinned, ...overrides },
+          baseGeneration: baseGeneration ?? clinic.node.get(AppliedTrustService).generation,
+          reason: `the root of ${cloud} was pinned with the command-line tool`,
+        },
+        token,
+      );
+
+    beforeAll(async () => {
+      const pki = await buildPki('control-plane.swarm-eu-2.test', { rootName: 'swarm-eu-2-root' });
+      pinned = {
+        cloud,
+        name: pki.root.cert.subject,
+        pem: pki.root.pem,
+        fingerprint: await fingerprintOfRootPem(pki.root.pem),
+        quoteVerdict: {
+          verified: true,
+          kind: 'tdx',
+          networkType: 'trusted',
+          mrEnclave: 'b'.repeat(96),
+          checks: { 'tcb.up-to-date': true, 'mrsigner.expected': true },
+          verdictHash: `sha256/${'d'.repeat(43)}`,
+        },
+        pinnedBy: 'privacy-officer@clinic.example',
+        pinnedAt: new Date('2026-12-30T09:00:00Z').toISOString(),
+      };
+    }, 60_000);
+
+    it('refuses a peer on a cloud this organization pins no root for, naming the field', async () => {
+      const response = await addLabE(await officer(), clinic.node.get(AppliedTrustService).generation);
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'add.cloud' });
+    });
+
+    it('refuses an operator: a root is what every future verification of that cloud chains to', async () => {
+      const token = await idp.token({ roles: ['operator'], preferredUsername: 'c.operator' });
+      const response = await importRoot(token);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ requiredRole: 'officer' });
+    });
+
+    it('refuses an officer whose authentication is older than the step-up allows', async () => {
+      const stale = await idp.token({
+        roles: ['officer'],
+        preferredUsername: 'c.officer',
+        authenticatedMinutesAgo: 60,
+      });
+      const response = await importRoot(stale);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ reason: 'stale-auth' });
+    });
+
+    it('refuses a document whose recorded fingerprint is not the certificate beside it', async () => {
+      const response = await importRoot(await officer(), { fingerprint: `sha256/${'e'.repeat(43)}` });
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'root.fingerprint' });
+    });
+
+    it('refuses a verdict that did not pass, because a root is pinned on a verified quote', async () => {
+      const response = await importRoot(await officer(), {
+        quoteVerdict: { ...pinned.quoteVerdict, verified: false },
+      });
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'root.quoteVerdict.verified' });
+    });
+
+    it('refuses a root pinned on a network type that is not trusted', async () => {
+      const response = await importRoot(await officer(), {
+        quoteVerdict: { ...pinned.quoteVerdict, networkType: 'untrusted' },
+      });
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'root.quoteVerdict.networkType' });
+    });
+
+    it('refuses a document read against a generation that has moved, naming the one in force', async () => {
+      const response = await importRoot(await officer(), {}, 99);
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        status: 'stale-trust',
+        currentGeneration: clinic.node.get(AppliedTrustService).generation,
+      });
+    });
+
+    it('pins it as a generation of the trust chain, with a receipt that says the CLI verified the quote', async () => {
+      const before = clinic.node.get(AppliedTrustService).generation;
+      const response = await importRoot(await officer());
+
+      expect(response.status).toBe(200);
+      imported = (await response.json()) as RootImported;
+      expect(imported.generation).toBe(before + 1);
+      expect(imported.cloud).toBe(cloud);
+      expect(imported.fingerprint).toBe(pinned.fingerprint);
+      expect(imported.receiptSpanId).toMatch(/^[0-9a-f]{16}$/);
+
+      const record = clinic.node
+        .get(AppliedTrustService)
+        .records.find((signed) => signed.record.generation === imported.generation)?.record;
+      expect(record?.name).toBe(SPAN.rootImported);
+      // What it changed, named rather than repeated: the certificate itself is in
+      // the section this record's `trustHash` covers.
+      expect(record?.pinnedRoot).toEqual({ cloud, name: pinned.name, fingerprint: pinned.fingerprint });
+      expect(record?.actor?.role).toBe('officer');
+      expect(record?.receiptSpanId).toBe(imported.receiptSpanId);
+      // The officer's words stay in the private store, as on every other change.
+      expect(JSON.stringify(record)).not.toContain('c.officer');
+      expect(JSON.stringify(record)).not.toContain('pinned with the command-line tool');
+    });
+
+    it('is in force for the gate as well, which pulls the section rather than being told', async () => {
+      const document = (await (await fetch(`${clinic.nodeOrigin}/internal/trust/applied`)).json()) as AppliedTrust;
+
+      expect(document.trust.roots.some((root) => root.fingerprint === pinned.fingerprint)).toBe(true);
+      await afterTheCacheLapses();
+      expect(clinic.gate.get(AppliedTrustReader).generation).toBe(document.generation);
+    });
+
+    it('is what lets the peer the same officer was refused be added', async () => {
+      const response = await addLabE(await officer(), clinic.node.get(AppliedTrustService).generation);
+
+      expect(response.status).toBe(200);
+      const page = await peersPage();
+      expect(page.peers.find((peer) => peer.organization === 'lab-e')?.source).toBe('applied');
+    });
+
+    it('refuses a root this organization already pins, rather than signing a generation for nothing', async () => {
+      const response = await importRoot(await officer());
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({ field: 'root.fingerprint' });
+    });
+
+    /**
+     * One chain, one queue — whichever service is writing it (CTO review of
+     * SUP-1419).
+     *
+     * The compare-and-swap is over the generation in force and `append` has
+     * several awaits between reading it and assigning the next one, so two
+     * changes that both read generation N would both pass the swap and both
+     * write N+1: one sealed slot written twice, one published chain with a
+     * duplicate in it, and a receipt attached to whichever of the two lost. A
+     * lock per *service* does not close it, because a peers apply and a root
+     * import are two services and one chain — which is exactly this pair.
+     */
+    it('does not let a peers apply and a root import land on one generation', async () => {
+      const pki = await buildPki('control-plane.swarm-eu-4.test', { rootName: 'swarm-eu-4-root' });
+      const base = clinic.node.get(AppliedTrustService).generation;
+      const token = await officer();
+
+      const [imported, approved] = await Promise.all([
+        post(
+          '/internal/console/roots/import',
+          {
+            root: {
+              ...pinned,
+              cloud: 'swarm-eu-4',
+              name: pki.root.cert.subject,
+              pem: pki.root.pem,
+              fingerprint: await fingerprintOfRootPem(pki.root.pem),
+            },
+            baseGeneration: base,
+            reason: 'two changes against one generation',
+          },
+          token,
+        ),
+        post(
+          '/internal/console/peers/apply',
+          {
+            baseGeneration: base,
+            approve: {
+              hostname: labC.hostname,
+              cloudBuild: 'api-6d36444',
+              listingVersion: 'v0.4.0',
+              digest: 'f'.repeat(64),
+            },
+            reason: 'two changes against one generation',
+          },
+          await officer(),
+        ),
+      ]);
+
+      // One of them read the generation the other had already moved.
+      expect([imported.status, approved.status].sort()).toEqual([200, 409]);
+      const generations = clinic.node.get(AppliedTrustService).records.map((signed) => signed.record.generation);
+      expect(generations).toEqual([...new Set(generations)]);
+      expect(generations).toEqual([...Array(generations.length).keys()]);
+    });
+
+    it('answers a retried import with what it did, rather than with a 409 about an import that happened', async () => {
+      const pki = await buildPki('control-plane.swarm-eu-3.test', { rootName: 'swarm-eu-3-root' });
+      const second: PinnedRootDocument = {
+        ...pinned,
+        cloud: 'swarm-eu-3',
+        name: pki.root.cert.subject,
+        pem: pki.root.pem,
+        fingerprint: await fingerprintOfRootPem(pki.root.pem),
+      };
+      const token = await officer();
+      const body = {
+        root: second,
+        baseGeneration: clinic.node.get(AppliedTrustService).generation,
+        reason: 'an import whose answer was lost',
+      };
+      const first = (await (await post('/internal/console/roots/import', body, token)).json()) as RootImported;
+      // The same body with the same token, as a client whose first attempt timed
+      // out after the generation landed sends it.
+      const retry = await post('/internal/console/roots/import', body, token);
+
+      expect(retry.status).toBe(200);
+      await expect(retry.json()).resolves.toMatchObject({ generation: first.generation });
+      expect(clinic.node.get(AppliedTrustService).generation).toBe(first.generation);
     });
   });
 });

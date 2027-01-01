@@ -6,6 +6,7 @@ import { LoadReport } from '@/components/receipts/LoadReport';
 import { ReceiptsScreen } from '@/components/receipts/ReceiptsScreen';
 import { product } from '@/copy/product';
 import { fill, plural, receiptGroupsOf, verifyChecksOf, verifyClaimOf } from '@/lib/product/compose';
+import { nodeNameOf } from '@/lib/room';
 import { ProductUnavailable } from './ProductUnavailable';
 import { useLoadedReport } from './useLoadedReport';
 import { useProduct } from './useProduct';
@@ -53,7 +54,7 @@ export function LiveReceipts({ source }: { source?: string }) {
 
   const { board, receipts, spans } = read.product;
   const verify = loaded.report ?? read.product.verify;
-  const self = board.perimeter?.nodeName ?? board.organizations[0]?.name ?? '';
+  const self = nodeNameOf(board);
   const groups = receiptGroupsOf(receipts, { self, peers: board.peers, spans });
   /* The first receipt until a reader picks one: the third column is the point of
      the screen, and an empty one on arrival would hide it. */

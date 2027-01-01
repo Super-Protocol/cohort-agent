@@ -59,7 +59,7 @@ export interface SectionRefusal {
    * have landed — which is true of `failed` and false of this one twice over
    * (CTO review of PR #110). Its next step is the step-up, never a re-read.
    */
-  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed';
+  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed' | 'state';
   /** The field a 422 names, as the node named it. */
   field?: string;
   /** The node's own sentence, rendered verbatim. */
@@ -138,20 +138,7 @@ export function SettingsControl({
 
       {allowed && !stepUp ? (
         <div className="grid gap-3">
-          <div>
-            <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor={reasonId}>
-              {copy.reason}
-            </label>
-            <input
-              id={reasonId}
-              type="text"
-              value={reason ?? ''}
-              readOnly={onReason === undefined}
-              onChange={onReason === undefined ? undefined : (event) => onReason(event.target.value)}
-              className="mt-2 block h-9 w-full max-w-[72ch] rounded-[0.5625rem] border border-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            />
-            <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.reasonNote}</p>
-          </div>
+          <ReasonField id={reasonId} reason={reason} {...(onReason === undefined ? {} : { onReason })} />
           <div className="flex flex-wrap items-center gap-3">
             <Action
               tone="signing"
@@ -197,6 +184,47 @@ export function SettingsControl({
           {...(onReload === undefined ? {} : { onReload })}
         />
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The reason the node records with every generation it signs.
+ *
+ * Extracted from {@link SettingsControl} when the peers screen landed
+ * (SUP-1419): an apply on that screen is not a settings section — it has its own
+ * route, its own compare-and-swap and its own 409 — and it records a reason the
+ * same way, refuses without one the same way, and says so in the same two
+ * sentences. Two renderings of one field would be two places for the label to
+ * drift from what the node actually does with it.
+ */
+export function ReasonField({
+  id,
+  reason,
+  onReason,
+  className,
+}: {
+  id: string;
+  reason?: string;
+  /** Absent in a story, where this is a frame — the rule every control here follows. */
+  onReason?: (text: string) => void;
+  className?: string;
+}) {
+  const copy = operator.settings;
+  return (
+    <div className={className}>
+      <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor={id}>
+        {copy.reason}
+      </label>
+      <input
+        id={id}
+        type="text"
+        value={reason ?? ''}
+        readOnly={onReason === undefined}
+        onChange={onReason === undefined ? undefined : (event) => onReason(event.target.value)}
+        className="mt-2 block h-9 w-full max-w-[72ch] rounded-[0.5625rem] border border-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      />
+      <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.reasonNote}</p>
     </div>
   );
 }
@@ -249,6 +277,20 @@ export function SectionRefusalPanel({
           <ActionLink tone="signing" href={signInHref} className="mt-4">
             {copy.staleAuthAction}
           </ActionLink>
+        )}
+      </Panel>
+    );
+  }
+  if (refusal.kind === 'state') {
+    /* The node holds the thing and refuses the act in the state it is in — the
+       bootstrap session that cannot end, an id it has no store for (ADR-010
+       §5.1). Nothing to re-read and nothing to authenticate again for, so the
+       panel is the node's own sentence and no control: what it says is a fact
+       about that session, not a step the person has left to take. */
+    return (
+      <Panel title={copy.stateTitle} note={copy.stateNote} alert>
+        {refusal.reason === undefined ? null : (
+          <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{refusal.reason}</p>
         )}
       </Panel>
     );

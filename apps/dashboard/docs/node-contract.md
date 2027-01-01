@@ -11,6 +11,7 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/session` | `nodeSessionSchema` | the Session Room's perimeters, channels, four checks, sealed exchange, answer — via `composeBoard` |
 | `GET /internal/session/receipts` | `sessionReceiptStreamSchema` | the session rail |
 | `GET /internal/console/sessions` | `sessionListSchema` | the sessions list |
+| `GET /internal/console/sessions/template` | `consoleSessionTemplateSchema` | what a start may be built out of (SUP-1420) |
 | `GET /internal/console/boundary` | `consoleBoundarySchema` | the boundary sentence and the Cedar beside it |
 | `GET /internal/console/peers` | `consolePeersSchema` | the peers table, including each peer's last request |
 | `GET /internal/console/settings` | `consoleSettingsSchema` | all three settings screens: the document in force, `editableBy`, and what has been changed |
@@ -21,13 +22,22 @@ and this is not it; what follows is only the frontend's side of it.
 | `GET /internal/receipts/:sessionId/*path` | the session bundle | the receipts view: attributes verbatim, and each span's duration |
 
 `GET /internal/console/export` and `POST /internal/console/import` (`consoleExportSchema`,
-`setImportedSchema`) are on the node and deliberately **not** on this surface yet (SUP-1404). They
-are an officer's recovery path — the archive of both chains, and the import that brings the applied
-boundary, the peers and the history back after a listing version move or a boot of the confidential
-VM — and the export with `?includePrivate=true` is a file of access tokens. Until there is a screen
-designed for handing one of those to a browser, an officer takes it through the node's own loopback
-surface. The contract for both is in
-[`docs/product-surface-contract.md`](../../../docs/product-surface-contract.md).
+`setImportedSchema`) are an officer's recovery path — the archive of both chains, and the import that
+brings the applied boundary, the peers and the history back after a listing version move or a boot of
+the confidential VM. Both are on the organization's Settings screen since SUP-1429, relayed through
+`GET /api/console/export` and `POST /api/console/import` (`src/server/console-archive.ts`).
+
+Two things about the export are unlike everything else on this surface. It is a **file**, answered
+behind a link with `content-disposition` rather than read by a `fetch`: what the officer wants is
+something on their disk. And its bytes are **relayed, not parsed** — every document in the archive is
+its own evidence, its signatures are checked over canonical text on the far side, and a Zod
+round-trip in this container would put this build's schema between the node that signed a document
+and the node that will verify it. Every other document on this surface is parsed on the way through;
+this is the one that must not be.
+
+The export with `?includePrivate=true` is a file of access tokens and needs an authentication inside
+ten minutes, which `StateArchiveService` enforces and the screen asks for first. The contract for
+both is in [`docs/product-surface-contract.md`](../../../docs/product-surface-contract.md).
 
 ## The writes, and what the screen does with each answer
 
@@ -45,7 +55,9 @@ at all.
 | `GET /internal/console/boundary` | `GET /api/console/boundary` | the same document the page rendered on the server, re-read in the browser after a 409, after an apply, and after a write whose answer was lost |
 | `GET /internal/console/settings` | `GET /api/console/settings` | the same, for the three settings screens |
 | `GET /internal/console/data-sources` | `GET /api/console/data-sources` | the dataset list, re-read with the settings after a bind — `bound` is on it too, so a stale list would mark the previous dataset beside a receipt saying otherwise |
-| `GET /internal/console/ledger` | `GET /api/console/ledger` | re-read after a rotation, because the key the next document is signed with has just moved |
+| `GET /internal/console/ledger` | `GET /api/console/ledger` | re-read after a rotation **and after an import**, because both move the key the next document is signed with and the list of keys it succeeded |
+| `POST /internal/console/import` | `POST /api/console/import` | `consoleExportSchema` → `setImportedSchema`: both chains back in force as a new generation here, with a `set.imported` receipt. The widest officer write there is, anchored on the officer key of the pack this node runs with |
+| `GET /internal/console/export` | `GET /api/console/export` | the archive, as a download. Not a `fetch` and not parsed — see above |
 
 **Which role may change which section is served, not written here.** `editableBy` comes with the
 settings document precisely so this container keeps no second table of it (ADR-010 appendix): the

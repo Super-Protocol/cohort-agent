@@ -5,6 +5,7 @@ import { type JsonValue, jcsBytes } from '../jcs.js';
 import { generateNodeKey, type NodeKey } from '../keys.js';
 import type {
   ApprovedDigest,
+  IdentityProviderTrust,
   ModelEndpointTrust,
   OrganizationPackTrustSection,
   PackPeer,
@@ -18,6 +19,8 @@ export interface BuildPackOptions {
   peers: PackPeer[];
   approvedDigests: ApprovedDigest[];
   modelEndpoint?: ModelEndpointTrust;
+  /** The organization's identity provider and the version it approved for it (ADR-010 §6). */
+  identityProvider?: { evidence?: IdentityProviderTrust };
   officer?: NodeKey;
   /** Breaks the signature the way a pack edited after signing would. */
   tamper?: (trust: PackTrust) => PackTrust;
@@ -59,6 +62,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuiltPack> {
     peers: options.peers,
     approvedDigests: options.approvedDigests,
     ...(options.modelEndpoint ? { modelEndpoint: options.modelEndpoint } : {}),
+    ...(options.identityProvider ? { identityProvider: options.identityProvider } : {}),
   };
 
   const signedTrust = options.forge ? options.forge(built) : built;

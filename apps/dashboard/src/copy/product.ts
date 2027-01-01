@@ -319,6 +319,9 @@ export const product = {
       'console.initialised': 'The console started from the set and the peers in the signed pack',
       'state.restored': 'The applied state was restored and its chain was checked',
       'set.imported': 'A signed archive of this organization was imported',
+      /* The one console receipt whose quote was checked somewhere else, and the
+         sentence says so: the enclave cannot re-verify it (ADR-010 §4.4). */
+      'root.imported': 'A cloud root pinned with the command-line tool was imported',
     } as Record<string, string>,
     /** What has not happened yet, one line per act still ahead. */
     ahead: {
@@ -768,6 +771,17 @@ export const product = {
     noRoleNote: 'The node answered, and it has no role for this account. Taking you to the sign-in page.',
     rejected: 'The node rejected that token',
     rejectedNote: 'The node answered and would not accept this session. Taking you to the sign-in page.',
+    /**
+     * The node will read no key from this provider at all (ADR-010 §6).
+     *
+     * The one state of the five that is about neither the node nor this person:
+     * the provider's own deployment is not the version this organization
+     * approved. Said in the same half-second as the others, and for the same
+     * reason — the sign-in page is where it gets its screen.
+     */
+    providerUnattested: 'Your identity provider is not the approved version',
+    providerUnattestedNote:
+      'The node answered and will accept no token from this provider. Taking you to the sign-in page.',
     retry: 'Try again',
   },
 } as const;

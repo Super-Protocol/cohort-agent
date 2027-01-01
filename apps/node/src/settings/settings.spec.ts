@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { clinicConfig } from '../agent/__tests__/clinic-config.js';
 import type { NodeConfig } from '../config/node-config.js';
 import { packSettings } from '../testing/pack-settings.js';
-import { type AppliedSettings, SettingsService } from './settings.service.js';
+import { type AppliedSettings, PACK_SETTINGS_ONLY, SettingsService } from './settings.service.js';
 
 /**
  * Generation 0 of the settings, which **is** the pack (ADR-010 §5, §3.4).
@@ -112,5 +112,74 @@ describe('the settings in force', () => {
 
   it('is the pack’s own where it carries none', () => {
     expect(packSettings(clinicConfig()).inForce.generation).toBe(0);
+  });
+});
+
+/**
+ * The enforcement point follows the settings across a restart (ADR-010 §1.3,
+ * §6a.1, SUP-1422).
+ *
+ * `TokenValidator` is built from the **pack**: `AuthModule` is constructed before
+ * there is any applied state to read, and `reconfigure` had only ever been called
+ * from the apply itself. So a node that restarted after an officer moved the
+ * organization to another realm came back verifying tokens against the old issuer
+ * — applied on screen, unchanged in the lock, which is the one defect
+ * `reconfigure`'s own docblock exists to prevent — and, since this issue, would
+ * have come back attesting the old provider's pin too and writing the observation
+ * onto every receipt.
+ */
+describe('the provider the validator is pointed at after a restart', () => {
+  const applied = (settings: SettingsDocument): AppliedSettings => ({ settings, adoptSettings: () => undefined });
+  const provider = {
+    issuer: 'https://clinic-idp.conf-apps.superprotocol.dev/realms/clinic',
+    clientId: 'cohort-agent',
+    displayName: 'Clinic identity',
+    roleClaim: '/realm_access/roles',
+    roles: { officer: 'officer', operator: 'operator', viewer: 'viewer' },
+    audienceClaim: 'aud',
+  } as const;
+
+  /** As much of the validator as this hand-over touches. */
+  const recorder = () => {
+    const seen: string[] = [];
+    return { seen, validator: { reconfigure: (p: { issuer: string }) => seen.push(p.issuer) } };
+  };
+
+  it('is the one the applied document names, not the one the pack did', () => {
+    const config = clinicConfig({ identityProvider: provider });
+    const pack = packSettings(config).fromPack();
+    const moved: SettingsDocument = {
+      ...pack,
+      generation: 7,
+      identityProvider: { ...provider, issuer: 'https://clinic-idp-2.conf-apps.superprotocol.dev/realms/clinic' },
+    };
+    const { seen, validator } = recorder();
+
+    new SettingsService(config, applied(moved), validator as never).onModuleInit();
+
+    expect(seen).toEqual(['https://clinic-idp-2.conf-apps.superprotocol.dev/realms/clinic']);
+  });
+
+  /**
+   * On a deployment that applied nothing the hand-over is the pack's own value,
+   * which `reconfigure` compares and drops nothing for. Said here rather than
+   * assumed, because the cost of getting it wrong is every node paying a
+   * discovery round trip on its first console request after a restart.
+   */
+  it('hands over the pack’s own provider where nothing was applied', () => {
+    const config = clinicConfig({ identityProvider: provider });
+    const { seen, validator } = recorder();
+
+    new SettingsService(config, PACK_SETTINGS_ONLY, validator as never).onModuleInit();
+
+    expect(seen).toEqual([provider.issuer]);
+  });
+
+  it('hands over nothing at all on a deployment whose pack names no provider', () => {
+    const { seen, validator } = recorder();
+
+    new SettingsService(clinicConfig(), PACK_SETTINGS_ONLY, validator as never).onModuleInit();
+
+    expect(seen).toEqual([]);
   });
 });

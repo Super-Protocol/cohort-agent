@@ -1,7 +1,8 @@
 import { SignInScreen, type SignInState } from '@/components/operator/SignInScreen';
+import { publicProofsOf } from '@/lib/public-proofs';
 import { loadDashboardConfig } from '@/server/config';
 import { readIdentityProvider } from '@/server/oidc';
-import { readOrganizationName } from '@/server/organization';
+import { readOrganizationIdentity } from '@/server/organization';
 
 /**
  * The one screen in front of the door (ADR-010 §1.5, SUP-1389's design).
@@ -11,7 +12,7 @@ import { readOrganizationName } from '@/server/organization';
  * (`GET /internal/console/identity-provider`), and so does the organization's own
  * display name. Nothing on it is a guess, and nothing on it is a token.
  *
- * The four failure screens are states this page is navigated to with, by the
+ * The five failure screens are states this page is navigated to with, by the
  * routes that found them: `/auth/login` and `/auth/callback` redirect here with
  * `?state=` when the provider could not be reached or its answer did not verify,
  * and `/auth/logout` with `signedOut`. A deployment whose pack names no provider
@@ -26,6 +27,7 @@ const STATES: readonly SignInState[] = [
   'noRole',
   'unreachable',
   'rejected',
+  'providerUnattested',
   'noProvider',
 ];
 
@@ -38,7 +40,13 @@ export default async function SignInPage({
   const parameters = await searchParams;
 
   const provider = await readIdentityProvider(config).catch(() => null);
-  const organizationName = (await readOrganizationName(config)) ?? 'this organization';
+  /* The gate's public status page, read once for both halves: what to call this
+     organization, and the hostname its node attests on — which is where the
+     documents that need no sign-in are served, and therefore where the public
+     button goes (SUP-1418). A gate that has not answered leaves the screen with
+     no hostname to name, and it draws no button. */
+  const identity = await readOrganizationIdentity(config);
+  const organizationName = identity?.displayName ?? 'this organization';
   const requested = first(parameters.state);
   const next = pathWithin(first(parameters.next));
 
@@ -56,7 +64,7 @@ export default async function SignInPage({
         {...(provider === null
           ? { consoleHref: '/console' }
           : { signInHref: `/auth/login?next=${encodeURIComponent(next)}` })}
-        verifyHref="/receipts"
+        {...(identity === null ? {} : { publicProofs: publicProofsOf(identity.hostname) })}
       />
     </div>
   );

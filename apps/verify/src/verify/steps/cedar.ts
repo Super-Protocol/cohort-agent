@@ -19,6 +19,7 @@ import { BUNDLE, type Bundle, isDirectory, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { count, list, type Receipt, text } from '../spans.js';
 import type { LoadedTrust } from '../trust.js';
+import { reportIdentityProvider } from './identity-provider.js';
 
 export interface CedarCheckParams {
   bundle: Bundle;
@@ -434,13 +435,19 @@ async function checkProvenance(args: {
       fit(`${name}: boundary restored by an officer from an export — signed in the deployment it was exported from`),
     );
   }
-  if (newest.actor.idpEvidenceDigest === undefined) {
-    step.notProven(
-      `${organization}: the chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
-      undefined,
-      fit(`${name}: identity provider: not attested`),
-    );
-  }
+  /* Which provider authorized it, and whether this bundle can hold that number
+     to anything (SUP-1422). The comparison is the point: the first version of
+     this passed on the mere presence of a digest, which said "the version
+     <org> had approved" about a number nothing had been checked against
+     (CTO review of PR #128). */
+  reportIdentityProvider({
+    step,
+    organization,
+    name,
+    observed: newest.actor.idpEvidenceDigest,
+    pinned: args.trust.store.identityProvider,
+    chain: 'the chain',
+  });
   return true;
 }
 

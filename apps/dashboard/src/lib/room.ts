@@ -529,3 +529,23 @@ export function partiesOf(board: BoardState): { name: string; live: boolean }[] 
   }
   return [...seen.values()];
 }
+
+/**
+ * The node whose board this is, by name — the `from` side of every receipt row
+ * it wrote (SUP-1417).
+ *
+ * `board.self` is what answers it, and answering it is what that field exists
+ * for: it is the one claim a node makes about itself and it is there from the
+ * session's first moment, before anybody has verified anybody. The perimeter is
+ * not — it is drawn once the agent has read something or something has crossed —
+ * and behind the perimeter the receipts screen used to fall back to
+ * `organizations[0]`, the first card on the board. On a node whose session never
+ * got past the handshake that is some *other* organization, and every row then
+ * read `Clinic → Clinic` on Pharma's own board.
+ *
+ * An empty string where a board carries neither, because a name this screen
+ * invented would be worse than an absence: the row renders the gap.
+ */
+export function nodeNameOf(board: BoardState): string {
+  return board.self?.name ?? board.perimeter?.nodeName ?? '';
+}

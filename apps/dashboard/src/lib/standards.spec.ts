@@ -215,16 +215,18 @@ describe('the standards table, as the node feeds it', () => {
       expect(linked).toEqual({
         cedar: '/console',
         a2a: '/sessions',
+        rats: '/console/peers',
         otel: '/receipts',
       });
       /* `rats` had `/console#peers` until SUP-1400 — the fragment the read-only
          console's peer table answers to. A deployment with an identity provider
-         now has the boundary editor on that path and no peer table on it, so the
-         fragment would name an element the screen does not have; the row draws no
-         link until SUP-1381 gives it a peers screen. */
-      expect(linked.rats).toBeUndefined();
-      // The rest have nowhere to go yet (SUP-1381, SUP-1382) and draw no link
-      // rather than a control that does nothing (SUP-1344).
+         has the boundary editor on that path and no peer table on it, so the
+         fragment named an element the screen does not have and the row drew no
+         link at all. SUP-1419 gave it somewhere to go: `/console/peers` is where
+         an inspection's four checks are read, which is what this row is about. */
+      expect(rows.find((row) => row.id === 'rats')?.where).toBe('peers');
+      // The rest have nowhere to go yet and draw no link rather than a control
+      // that does nothing (SUP-1344).
       for (const row of rows.filter((candidate) => candidate.href === undefined)) {
         expect(row.where, row.id).toBeUndefined();
       }

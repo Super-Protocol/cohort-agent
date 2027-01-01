@@ -2,10 +2,11 @@ import {
   hexDigest,
   type IdentityDocument,
   identityHashOf,
+  publishedKeys,
   verifyIdentityDocument,
 } from '@cohort-agent/peer-attestation';
 import { type DisplayNames, digestHandle, fit, handle, nothingRechecked } from '../brief.js';
-import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
+import { type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { type Receipt, text } from '../spans.js';
 import type { EvidenceOutcome } from './evidence.js';
@@ -28,6 +29,22 @@ export interface IdentityOutcome {
 }
 
 /**
+ * One **earlier** process lifetime of a node, as a peer observed it (SUP-1430).
+ *
+ * Only the observations that verified and that are bound to the host by a receipt key its current
+ * document publishes. A persistent session store outlives a Pod, so an observation recorded in an
+ * earlier lifetime names a document that is no longer the one served — and these are what such an
+ * observation is checked against.
+ */
+interface EarlierLifetime {
+  document: IdentityDocument;
+  /** The hash the observer's own `handshake.peer.identity` span records. */
+  identityHash: string;
+  /** The bundle key it travels under, for a finding that names the file. */
+  key: string;
+}
+
+/**
  * Step 3 — `identity.json` verifies with its own receipt key, and a peer saw it served there.
  *
  * The document's trust does not come from its signature: it comes from having been served on the
@@ -47,7 +64,9 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
 
   for (const [node, hostname] of params.hosts) {
     const name = params.names.ofNode(node);
-    const key = BUNDLE.identity(node);
+    // This bundle's copy of the document: the node's own where its part is here,
+    // and otherwise the last observation of it another part archived (SUP-1424).
+    const key = bundle.identityKeyOf(node);
 
     // What nothing of this node could be re-checked against, said before anything is read of its
     // identity document.
@@ -123,9 +142,24 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
     }
 
     documents.set(node, document);
-    step.pass(`${node}: identity.json signed by receipt key ${document.keys.receipt.kid}, naming ${document.hostname}`);
+    const retiredReceipts = (document.keys.retiredReceipt ?? []).length;
+    step.pass(
+      `${node}: identity.json signed by receipt key ${document.keys.receipt.kid}, naming ${document.hostname}${
+        retiredReceipts === 0 ? '' : `, with ${retiredReceipts} retired per-process key pair(s) of earlier lifetimes`
+      }`,
+    );
 
-    await checkObservation({ ...params, node, hostname, observers, document, identityHash: checked.identityHash });
+    const lifetimes = await earlierLifetimes({ ...params, node, hostname, key, document });
+
+    await checkObservation({
+      ...params,
+      node,
+      hostname,
+      observers,
+      document,
+      identityHash: checked.identityHash,
+      earlier: lifetimes,
+    });
     checkSigningKey({ ...params, node, hostname, observers, document });
   }
 
@@ -134,6 +168,90 @@ export async function checkIdentity(params: IdentityCheckParams): Promise<Identi
   }
 
   return { documents };
+}
+
+/**
+ * The observations of this host's document a peer archived in lifetimes that have ended
+ * (SUP-1430).
+ *
+ * Since SUP-1424 a peer files what it saw under `identity/observed/<org>-<hash>.json`, one file
+ * per document observed, so a bundle out of a **persistent** store carries one per process
+ * lifetime the session spans — the store outlives the Pod and the keys do not. Each observation
+ * is held to two things and accepted on both:
+ *
+ * - it verifies on its own terms, against the receipt key **it** lists — the same check the
+ *   current document passes, and all the self-consistency a document has;
+ * - that receipt key is one the host publishes **now**, in force or as a retired per-process key.
+ *   This is what attributes the observation to the deployment rather than to whoever wrote the
+ *   file: an observation is an unsigned claim one node made about another, and without this
+ *   clause a bundle could carry any document at all under a host's name and have it read as that
+ *   host's past.
+ *
+ * One that fails either is a finding, not a silence: it is a document in this bundle claiming to
+ * be a deployment's, and a reader who is not told would take the lifetimes it carries as the whole
+ * of the session's history.
+ *
+ * Nothing is read here where the bundle has no part of the node's own: `identityKeyOf` has then
+ * already made the latest observation the document under check, and an observation cannot be both
+ * the document and the history behind it.
+ */
+async function earlierLifetimes(
+  args: IdentityCheckParams & { node: string; hostname: string; key: string; document: IdentityDocument },
+): Promise<EarlierLifetime[]> {
+  const { bundle, step, node, hostname, document } = args;
+  const name = args.names.ofNode(node);
+  const published = new Set(publishedKeys(document, 'receipt').map((key) => key.kid));
+  const lifetimes: EarlierLifetime[] = [];
+
+  for (const key of bundle.observedIdentities(node)) {
+    // The document under check itself, where the bundle carries no part of this node's own.
+    if (key === args.key) continue;
+    const raw = bundle.json<unknown>(key);
+    if (raw === null || raw === undefined) {
+      step.fail(
+        `${node}: ${key} is not JSON`,
+        undefined,
+        fit(`${name}: an archived observation of its document is not JSON`),
+      );
+      continue;
+    }
+    const checked = await verifyIdentityDocument({ raw });
+    if (!checked.ok) {
+      step.fail(
+        `${node}: ${key} does not verify (${checked.reason}): ${checked.detail}`,
+        undefined,
+        fit(`${name}: an archived observation of its document does not verify — ${checked.reason}`),
+      );
+      continue;
+    }
+    if (checked.document.hostname !== hostname) {
+      step.fail(
+        `${node}: ${key} names host ${checked.document.hostname} where its receipts name ${hostname}`,
+        undefined,
+        fit(`${name}: an archived observation of its document names another host`),
+      );
+      continue;
+    }
+    if (!published.has(checked.document.keys.receipt.kid)) {
+      step.fail(
+        `${node}: ${key} is signed by receipt key ${checked.document.keys.receipt.kid}, which ${args.key} publishes neither in force nor as a retired per-process key, so nothing attributes it to ${hostname}`,
+        undefined,
+        fit(`${name}: an archived observation of its document names a key it does not publish`),
+      );
+      continue;
+    }
+    lifetimes.push({ document: checked.document, identityHash: checked.identityHash, key });
+    // An observation of the key in force is the **running** lifetime's: a peer that fetched the
+    // document before a signing-key rotation archived bytes that differ from the ones served now
+    // and are the same process's. It is kept for the observation check and claims nothing about an
+    // earlier Pod, so it prints no line; only one from a lifetime that has ended does.
+    if (checked.document.keys.receipt.kid === document.keys.receipt.kid) continue;
+    step.pass(
+      `${node}: an earlier process lifetime (instance ${checked.document.instance}, receipt key ${checked.document.keys.receipt.kid}) was observed and archived in ${key}, and its key is published by ${args.key}`,
+    );
+  }
+
+  return lifetimes;
 }
 
 /**
@@ -177,7 +295,12 @@ function checkSigningKey(
   if (observed.length === 0) {
     const sawSomethingElse = args.observers
       .map((observer) => text(observer.attributes['peer.signing_key_kid']))
-      .filter((kid): kid is string => kid !== undefined);
+      .filter((kid): kid is string => kid !== undefined)
+      // A peer that observed a key this document **retired** observed an earlier generation of
+      // this deployment's signing key, not another deployment's key: a session whose store
+      // outlived a rotation carries both observations, and the retired list is what says the two
+      // are one node's (ADR-010 §5.5). Only a key in neither list is the accusation below.
+      .filter((kid) => !retired.includes(kid));
     if (sawSomethingElse.length > 0) {
       step.fail(
         `${node}: ${sawSomethingElse.join(', ')} was observed as its signing key on ${args.hostname} and identity.json lists ${signing.kid}`,
@@ -187,7 +310,7 @@ function checkSigningKey(
       return;
     }
     step.notProven(
-      `${node}: identity.json lists signing key ${signing.kid} and no other node's receipts record having observed it on ${args.hostname}, so the key a policy set was signed with is not attested by observation here`,
+      `${node}: identity.json lists signing key ${signing.kid} and no other node's receipts record having observed it on ${args.hostname}${retired.length > 0 ? ', though one records a key it has since retired' : ''}, so the key a policy set was signed with is not attested by observation here`,
       undefined,
       fit(`${name}: its signing key is not attested by observation`),
     );
@@ -249,6 +372,8 @@ async function checkObservation(
     observers: readonly Receipt[];
     document: IdentityDocument;
     identityHash: string;
+    /** The documents of earlier lifetimes, for an observation made in one of them (SUP-1430). */
+    earlier: readonly EarlierLifetime[];
   },
 ): Promise<void> {
   const { step, node, hostname, document, identityHash, observers } = args;
@@ -276,9 +401,18 @@ async function checkObservation(
 
   for (const observer of observers) {
     const observedHash = text(observer.attributes['peer.identity_hash']);
-    if (observedHash !== identityHash) {
+    // The document the observer actually fetched: the one served now, or — on a session whose
+    // store outlived the Pod that started it — the copy that observer archived in the lifetime it
+    // made the observation in (SUP-1430). Both are this host's own signed documents, and which of
+    // them an observation names is a fact about when the observation was made, not about whether
+    // the binding held.
+    const observed =
+      observedHash === identityHash
+        ? { document, identityHash }
+        : args.earlier.find((lifetime) => lifetime.identityHash === observedHash);
+    if (observed === undefined) {
       step.fail(
-        `${node}: ${observer.node} observed identity ${String(observedHash)} on ${hostname} and the bundle carries ${identityHash}`,
+        `${node}: ${observer.node} observed identity ${String(observedHash)} on ${hostname} and the bundle carries ${identityHash}${args.earlier.length > 0 ? ` and ${args.earlier.length} archived observation(s) of earlier lifetimes, none of them that one` : ''}`,
         undefined,
         fit(
           `${name}: ${args.names.ofNode(observer.node)} observed identity ${handle(String(observedHash))}, the bundle carries ${handle(identityHash)}`,
@@ -287,16 +421,18 @@ async function checkObservation(
       continue;
     }
     const observedReceiptKid = text(observer.attributes['peer.receipt_key_kid']);
-    if (observedReceiptKid !== document.keys.receipt.kid) {
+    if (observedReceiptKid !== observed.document.keys.receipt.kid) {
       step.fail(
-        `${node}: ${observer.node} observed receipt key ${String(observedReceiptKid)} and the document lists ${document.keys.receipt.kid}`,
+        `${node}: ${observer.node} observed receipt key ${String(observedReceiptKid)} and the document it observed lists ${observed.document.keys.receipt.kid}`,
         undefined,
         fit(
-          `${name}: ${args.names.ofNode(observer.node)} observed receipt key ${handle(String(observedReceiptKid))}, the document lists ${handle(document.keys.receipt.kid)}`,
+          `${name}: ${args.names.ofNode(observer.node)} observed receipt key ${handle(String(observedReceiptKid))}, the document lists ${handle(observed.document.keys.receipt.kid)}`,
         ),
       );
       continue;
     }
+    const lifetime =
+      observed.identityHash === identityHash ? '' : ` (an earlier lifetime, instance ${observed.document.instance})`;
 
     const pinned = args.receipts.find(
       (receipt) =>
@@ -329,7 +465,7 @@ async function checkObservation(
       continue;
     }
     step.pass(
-      `${node}: identity ${identityHash} attested by observation of ${observer.node} on ${hostname}, leaf ${fingerprint}${attested === undefined ? ' (no archived evidence to compare the leaf with)' : ''}`,
+      `${node}: identity ${observed.identityHash} attested by observation of ${observer.node} on ${hostname}${lifetime}, leaf ${fingerprint}${attested === undefined ? ' (no archived evidence to compare the leaf with)' : ''}`,
     );
   }
 }

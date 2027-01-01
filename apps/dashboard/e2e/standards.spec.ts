@@ -131,30 +131,51 @@ describe('the standards a reader can see', () => {
   });
 
   /**
-   * The row that lost its link, and why it had to (SUP-1400).
+   * The row that lost its link and got it back (SUP-1400, then SUP-1419).
    *
    * `IETF RATS` pointed at `/console#peers` — the fragment the read-only
    * console's peer table answers to — and that was the label keeping its word for
    * as long as `/console` was that screen. A deployment with an identity provider
-   * now has the operator console's boundary editor there, with no peer table on
-   * it, so the fragment would name an element the screen does not have and the
-   * reader would arrive at the boundary looking for peers. A row with nowhere to
-   * go draws no link (SUP-1344), and SUP-1381's peers screen is what it points at
-   * when there is one.
+   * has the operator console's boundary editor there, with no peer table on it,
+   * so the fragment would have named an element the screen does not have and the
+   * reader would have arrived at the boundary looking for peers. A row with
+   * nowhere to go draws no link (SUP-1344) — and this is the row arriving
+   * somewhere, which is the peers screen itself.
    */
-  it('draws no link on the row whose screen this release does not serve', async () => {
+  it('lands the attestation label on the screen where an inspection is read', async () => {
     await signIn('/console/overview');
     const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: standardLabel('rats') }) });
     await row.waitFor({ timeout: 30_000 });
 
-    await expect.poll(() => row.getByRole('link').count()).toBe(0);
-    /* And the row is still a row of facts: what it lost is the link, not the
+    /* And the row is still a row of facts: what it gained is the link, not the
        cloud and the evidence digest this node serves for that standard. The
        digest is grouped for reading, so the assertion is on the row's own words
        rather than on the number as one string. */
     const text = await row.innerText();
     expect(text).toContain('evidence');
     expect(text).toContain('cloud ');
+
+    await row.getByRole('link', { name: operator.nav.peers }).click();
+    await page.waitForURL((url) => url.pathname === '/console/peers', { timeout: 30_000 });
+    await page.getByText(operator.peers.title, { exact: true }).waitFor({ timeout: 30_000 });
+  });
+
+  /**
+   * The rows that still have nowhere to go.
+   *
+   * Four of the eight, and each draws a dash rather than a control that does
+   * nothing. The assertion is on the set rather than on a count, so the next
+   * screen to land moves one name from here to the test above.
+   */
+  it('draws no link on the rows whose screens this release does not serve', async () => {
+    await signIn('/console/overview');
+    for (const id of ['mcp', 'spiffe', 'guardrails', 'a2a'] as const) {
+      const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: standardLabel(id) }) });
+      if ((await row.count()) === 0) continue;
+      const facts = standardFactsOf(await nodeFacts()).find((fact) => fact.id === id);
+      if (facts?.href !== undefined) continue;
+      await expect.poll(() => row.getByRole('link').count()).toBe(0);
+    }
   });
 
   it('lands the boundary label on the boundary this node is running', async () => {

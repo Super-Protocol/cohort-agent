@@ -7,6 +7,7 @@ import { ProductUnavailable } from '@/components/product/ProductUnavailable';
 import { identityOf } from '@/lib/operator';
 import { standardFactsOf } from '@/lib/standards';
 import { loadDashboardConfig } from '@/server/config';
+import { readSessionList } from '@/server/console-sessions';
 import { readNodeFacts } from '@/server/facts';
 import { isNodeRefused } from '@/server/node-source';
 import { readOrganizationName } from '@/server/organization';
@@ -40,14 +41,21 @@ import { CONSOLE_HREFS, SIGN_IN_STATE } from '../hrefs';
  * screen and a reload is the retry. It is never the loading skeleton, which on a
  * page that does not re-fetch would wait for an answer that is not coming.
  *
- * ## What it does not draw
+ * ## The figures, one at a time
  *
  * The three figures the design opens the page with — boundary in force, peers
- * approved, sessions recorded — are deliberately absent until there is something
- * true to put in them: the first is a **generation**, which exists once the node
- * keeps the sealed state of ADR-010 §3 (SUP-1380), and a page that showed `0`
- * there would be claiming a history this node does not have. The evidence digest
- * is on the nav's own foot, where this console has always carried it.
+ * approved, sessions recorded — were absent until there was something true to put
+ * in each: a page that showed `0` under a label the node serves no count for
+ * would be claiming a history this node does not have (SUP-1344). **Sessions
+ * recorded** is filled here, because a node now holds a row per session rather
+ * than one: the bootstrap act's, every session an operator started from the
+ * console, and every session a caller announced in a hello (ADR-010 §5.1,
+ * SUP-1420). The other two stay absent and are each their own issue's to fill.
+ *
+ * A sessions read that failed leaves the figure absent rather than showing zero,
+ * for the same reason: this page does not re-fetch, so the one honest thing to do
+ * with a count nobody answered is not to print one. The evidence digest is on the
+ * nav's own foot, where this console has always carried it.
  */
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -65,10 +73,11 @@ export default async function ConsoleOverviewPage() {
   if (context.accessToken === undefined) redirect('/sign-in?next=/console/overview');
 
   try {
-    const [who, facts, organizationName] = await Promise.all([
+    const [who, facts, organizationName, sessions] = await Promise.all([
       readWhoAmI(config, context.accessToken),
       readNodeFacts(config, context.accessToken),
       readOrganizationName(config),
+      readSessionList(config, context.accessToken),
     ]);
     /* The node did not answer, which is not about the person: the screen the
        product already has for that says so, rather than sending somebody to a
@@ -97,7 +106,11 @@ export default async function ConsoleOverviewPage() {
           {/* A node that answered and serves nothing for a standard is a table of
               absences, which is a table; a node that did not answer has no table
               at all and is the screen above. */}
-          <OverviewPage identity={identity} facts={standardFactsOf(facts)} />
+          <OverviewPage
+            identity={identity}
+            facts={standardFactsOf(facts)}
+            {...(sessions === null ? {} : { deployment: { sessions: String(sessions.sessions.length) } })}
+          />
         </ConsoleShell>
       </div>
     );

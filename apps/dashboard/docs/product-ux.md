@@ -478,7 +478,8 @@ is ever rewound.
   screen adds is that it is never green either. The checks are the Session Room's own component and
   its own four names. **This console cannot pin a cloud root** (ADR-010 item 6): a host whose
   evidence chains to an unpinned root is not approvable, the reason is on the frame, and the
-  signed pinned-root document is imported beside it rather than discovered from a refusal.
+  pinned-root document the command-line tool wrote is imported beside it rather than discovered
+  from a refusal. (It carries no signature, and SUP-1419 corrected this copy where it said so.)
 - **Sessions** — the template offers only what the applied sentence permits, with k inside the
   passport's own floor and ceiling, and states the bound on the label rather than enforcing it
   silently. The list is the read-only console's own `SessionsList`, unchanged; what this release
@@ -570,7 +571,7 @@ ADR-010 appendix row the screen reads or writes.
 | `AgentSettingsPage` | `components/operator/AgentSettings.tsx` | `identity`, `settings`, `editableBy`, `editable?`, `endpointDraft?`, `samplingDraft?`, `endpointState?`, `samplingState?`, `signInHref?` and one handler per control — all optional, because a handler that is absent is a frame rather than a control | `GET /internal/console/settings`; `POST …/settings/apply` (`model.endpoint`, `model.sampling`) — both through `LiveAgentSettings`, which holds the state this component does not |
 | `SourcesPage` | `components/operator/SourcesPage.tsx` | `identity`, `editableBy`, `bound`, `datasets`, `available?`, `listed?`, `selected?`, `state?`, `server?`, `boundaryHref?`, `signInHref?` and one handler per control | `GET /internal/console/settings` (what is **bound**, every role); `GET /internal/console/data-sources` (the list, an **operator's**); `POST …/settings/apply` (`data.source`) — through `LiveSources` |
 | `LiveSources` | `components/operator/LiveSources.tsx` | `identity`, `initial: ConsoleSettings`, `initialSources: ConsoleDataSources \| null`, `server?`, `boundaryHref?`, `signInHref` | the flow: the bind, and the re-read of **both** documents a 409 or an apply calls for |
-| `OrganizationPage` | `components/operator/OrganizationPage.tsx` | `identity`, `organization`, `editableBy`, `editable?`, `nameDraft?`, `scheduleDraft?`, `providerDraft?`, `organizationState?`, `providerState?`, `stage?`, `rotated?`, `rotateReason?`, `rotateRefusal?`, `exports?`, `signInHref?` and one handler per control | `GET /internal/console/settings`; `GET …/ledger` (the signing key and the ones it succeeded); `POST …/settings/apply` (`organization`, `identity.provider`); `POST …/keys/rotate`. `exports` is absent on a mounted screen: this release serves no `GET …/export` and no `POST …/import`, and a control with nowhere to go is not drawn (SUP-1344) |
+| `OrganizationPage` | `components/operator/OrganizationPage.tsx` | `identity`, `organization`, `editableBy`, `editable?`, `nameDraft?`, `scheduleDraft?`, `providerDraft?`, `organizationState?`, `providerState?`, `stage?`, `rotated?`, `rotateReason?`, `rotateRefusal?`, `exportHrefs?`, `importState?`, `importFile?`, `signInHref?` and one handler per control | `GET /internal/console/settings`; `GET …/ledger` (the signing key and the ones it succeeded, re-read after a rotation and after an import); `POST …/settings/apply` (`organization`, `identity.provider`); `POST …/keys/rotate`; `GET …/export` as a download and `POST …/import` (SUP-1429). The archive card is absent on `editable: false`: such a deployment applies nothing, the node answers both routes 404, and a control with nowhere to go is not drawn (SUP-1344) |
 | `LiveAgentSettings`, `LiveOrganization` | `components/operator/*.tsx` | `identity`, `initial: ConsoleSettings`, `initialLedger?`, `signInHref` | the flow: a stage, a reason and a refusal **per section**, the compare-and-swap on the shared generation counter, and the re-read a 409, an apply or a lost answer calls for |
 | `SettingsControl` | `components/operator/SettingsControl.tsx` | `identity`, `section`, `editableBy`, `editable?`, `changed`, `applyLabel`, `stage?`, `refusal?`, `reason?`, `generation?`, `receiptSpanId?`, `signInHref?`, handlers | the control under all eleven settings sections and every answer the node can give it: whose it is (from `editableBy`), the reason the node records, the apply, the step-up, and the answers — signing, applied with the receipt, 409 on the shared counter, 422 with the field, 403 `role` with the role it needs, and 403 `stale-auth` as an answer the node gave with the step-up as its next step rather than a re-read (`SectionRefusalPanel`, which the key rotation draws too) |
 
@@ -780,16 +781,152 @@ Two things the screen says that it could not have said honestly any other way:
   refuses it as soon as a later generation added a slot, because a draft cannot say *this slot is
   not in that set at all*. The control is drawn for the officer alone and the editor it leads to
   checks the role again, because a URL is not a role.
-- **A receipt id and a change record have different lifetimes.** A receipt is signed by a key that
-  exists only in the node process that wrote it and the ledger's span store is emptied at start, so
-  the published ledger carries a `boundary.applied` span until the next restart; the signed record
-  of the change is on the state volume and outlives every restart. The console cannot know from a
-  screen which side of a restart a reader is on, so it says the thing that is true on both — beside
-  the span id on the applied screen, and as its own card on the history — rather than offering a
-  link that works today and resolves to nothing next week (ADR-010 §5, amended on SUP-1380).
+- **A receipt id and a change record are two things, no longer two lifetimes.** A receipt is signed
+  by a key that exists only in the node process that wrote it, and the published ledger keeps it
+  across restarts: the ledger's span store lives on the state claim and a start appends to it
+  (SUP-1431). The signed record of the change is on the state volume too and is what `verify`
+  replays. The console says both where the span id is — beside it on the applied screen, and as its
+  own card on the history — because a reader who takes an id away has to know what it is good for;
+  what it no longer says is that the id stops resolving at the next restart, which was true while
+  the store was emptied at start and would now send an officer to the history for a receipt the
+  ledger still serves (ADR-010 §5, amended on SUP-1380 and again on SUP-1431).
 
 **One thing it took away.** The Overview's `IETF RATS` row pointed at `/console#peers`, the fragment
 the read-only console's peer table answers to. A deployment with an identity provider now has the
 boundary editor on that path and no peer table on it, so the row draws no link until SUP-1381's
 peers screen exists — a label that sends a reader looking for something is the thing SUP-1387
-removed.
+removed. SUP-1419 gave it that screen and the link back.
+
+## What SUP-1420 mounted (the Sessions screen on the node)
+
+SUP-1389 drew the screen, SUP-1403 built the endpoints, and `0.2.1` shipped with the two not joined
+up: the Sessions screen listed nothing and started nothing. This is the wiring, and it keeps the
+division the design was reviewed on — **`SessionsPage` holds no state**. Every control takes its
+handler as a prop, a handler that is absent is a frame, and the conversation with the node lives in
+`components/operator/LiveSessions.tsx`.
+
+| Screen | Route | What it reads and writes |
+|---|---|---|
+| `app/console/sessions/page.tsx` | `/console/sessions` | the list and the template read **on the server**, so the screen opens on the sessions that exist; `/api/console/sessions`, `…/sessions/template` and `…/sessions/<id>/stop` for everything after that |
+
+The nav's `sessions` key pointed at `/sessions` — the read-only product's own list, which is a
+different screen and always was. It points at `/console/sessions` now; a deployment with no identity
+provider still lands on `/sessions`, unchanged.
+
+Five decisions worth naming, because each is a thing the screen could have got wrong:
+
+1. **The catalogue is the node's, and that is a new endpoint.** `GET
+   /internal/console/sessions/template` serves the four things a start is checked against — the
+   classes the signed entity set declares, the output kinds a permit policy of the set in force
+   names, the peers the pack approves, the criterion ids the published vocabulary carries — plus the
+   brief's own parameters, which is what the form opens on. A form built from a catalogue this
+   surface assembled itself is a form that offers the value the node answers 422 to, which is the
+   same fault `editableBy` exists to prevent on the settings screens. A template the node did not
+   answer is a screen with the list on it and **no start**.
+2. **The smallest group is stated, not asked.** The approved frame drew a number field for it inside
+   the passport's floor and ceiling. `sessionParametersSchema` carries no `minSampleSize`, on
+   purpose — it is the floor the boundary tests, and an operator who could lower it on the way into
+   a session would be editing the boundary from the session screen. So the card says what the floor
+   is, beside the passport bound that holds it, and offers no control: the same answer the agent
+   settings gave the `Set` / `Not set` badge the node serves nothing behind.
+3. **Criteria are chosen, not composed.** The rows are the brief's own criteria, in the brief's
+   order. What an operator chooses is which of them this session asks and — where the vocabulary
+   closes a criterion's domain — which members of each. How a criterion is compared is the study's:
+   a `between 35 and 44` is shown as the brief states it and never rewritten into members, because
+   that would change what is being compared. One member chosen sends `eq` and several send `in`,
+   which is how the node's own matcher reads them; a draft that kept `in` for one member would be a
+   criterion nothing can satisfy, refused by nobody.
+4. **Running is a fact, not a stage.** It was a `stage` in the approved frame, and a stage is
+   exactly what a reload loses. The card is drawn from the list — the newest session with no stop on
+   it — so an operator who reopens the console, or who was never the person who pressed Start, sees
+   the session that is running and can end it. The start stays on the head beside it, because a
+   session whose act has finished is still open and the next question is a real one.
+5. **What a stop closes is counted by the node.** `sessionSummarySchema` gained `open` — the
+   agreements held under that session and the runs they are driving — so the confirmation reads
+   *this closes 2 agreements and stops 1 run half-way* out of the very store the stop will empty. It
+   also gained `stoppable`, which is `false` for exactly one row: the session everything unbound
+   keeps filing into. The control is not drawn for it and the reason is on the screen, which is the
+   node's own answer rather than this console's guess at which id that is — and the 409 stays as the
+   second gate, drawn as a state (`SectionRefusal.kind: 'state'`) and never as *the screen moved*.
+
+6. **A refusal lands on the screen it came from, and a re-run came from the page.**
+   The two starts this screen has are not the same screen. One is the form, where
+   the draft is still on screen, the operator is going to change one field and
+   press again, and `starting` is that form's own busy state. The other is the
+   re-run, which has **no draft at all** — it asks the parameters this screen
+   already asked with. Sending its refusal to the form left the screen in a state
+   it cannot draw: no form, because there is no draft behind one; no running card
+   and no *Start a session*, because both are the page's; and the refusal panel's
+   re-read does not move a stage. Only a browser reload recovered it, and the node
+   produces that refusal for the most ordinary reason there is — pressing *Ask the
+   same question again* while the first act is still in flight, which a node that
+   runs one act at a time answers `already-running`. So the stage a start returns
+   to is an argument, the re-run's busy state is its own control's, and both the
+   declined re-run and the one in flight are stories (CTO review of PR #132).
+
+**Two things it does not do**, and both are the node's answers rather than omissions:
+
+- **A row does not open an arbitrary Session Room.** The room is the room of the session the node
+  reports as in force — the newest one it has written a receipt in — so a start lands on the new
+  `s-<ulid>` and the header carries that id. Every other row stays a row rather than a link to the
+  wrong room (SUP-1344). A room per session id is a node change: `GET /internal/session` and its
+  receipt stream are each **one** document about the session in force.
+- **A re-run is offered for the question this screen asked, and no other.** The node publishes a
+  session's parameters as a hash, not as a document, so a row this browser did not start has nothing
+  to re-run from — and a reload loses the control, which the end-to-end suite asserts rather than
+  leaves to a reader's surprise. The note on the card says so.
+
+**One thing it took away.** The sessions table drew its own `h1` reading *Sessions* under a
+`PageHead` reading *Sessions*: two first-level headings with one word between them, which a screen
+reader announces as two screens. `SessionsList` takes `heading={false}` inside the console and stays
+a named region by the same word; the read-only console is unchanged.
+
+
+## What SUP-1419 mounted (the peers screen on the node)
+
+SUP-1389 drew the screen and SUP-1381 built the endpoints; `0.2.1` shipped with neither joined, so
+`/console/peers` was a 404 on every board and `CONSOLE_HREFS` had no key for it — found by QA on the
+live stand while filming SUP-1385. This is the wiring, on the division the boundary editor keeps:
+**`PeersPage` holds no state**, every control takes its handler as a prop, a handler that is absent
+is a frame rather than a control, and the conversation lives in `components/operator/LivePeers.tsx`.
+
+| Screen | Route | What it reads and writes |
+|---|---|---|
+| `app/console/peers/page.tsx` | `/console/peers` | reads `whoami` and `GET /internal/console/peers` **on the server**, so the screen opens on the trust that is in force rather than on a skeleton. Unlike `/console`, a deployment with no identity provider is sent to the sign-in: this path did not exist before this release, so there is nothing for such a deployment to keep |
+
+Five decisions worth naming, because each is a thing the screen could have got wrong:
+
+1. **The four checks are the node's verdicts, carried through.** The approved frame derived the
+   strip from three booleans on the evidence card; a mounted screen cannot. `inspect` runs a real
+   verification and reports *which* check stopped it with the stable `AttestationReason` behind it,
+   and `chain` is red for an untrusted root, a chain that does not build, a cloud with no pinned
+   root **and** a signer that is not bound to measured hardware. A console that recomputed the strip
+   from the fields beside it would colour a different check than the node refused at — the role
+   table's mistake (SUP-1405), on the screen where somebody decides whom to trust. The node's own
+   sentence is rendered verbatim under the strip, because *which* is a bar and *why* is the next
+   step.
+2. **Adding and approving are one request.** A host the trust in force does not name gets two extra
+   fields on its card, and the button sends `add` and `approve` together: one generation, one
+   receipt, and a peer that is either askable or absent. An `add` on its own leaves a peer whose
+   first handshake is the verifier's `pack.no-approved-digests` — an error about a misconfigured
+   deployment rather than a decision about the peer (ADR-010 §4a item 4).
+3. **A peer with no approved version is a row, not an absence.** The trust section keeps the entry
+   and drops the digests, which is what makes the next handshake BLOCKED at the digest stage. A
+   table that filtered those out would hide exactly the peer an officer came to re-approve, so the
+   row stays and says what its next handshake meets.
+4. **The answer panel is at page level, not inside the card it came from.** Applying clears the
+   draft — the card's version is now a row of the table, the confirmation's approval is gone — so a
+   panel nested in either unmounts at the one moment it has something to say. The first build of
+   this screen applied a generation and showed nothing for it.
+5. **The import says who verified the quote.** `policy pin-root` writes a plain document; there is
+   no signature over it and the enclave cannot re-verify the quote, so the console reads four fields
+   of the file to show the officer what they chose, sends every byte of it unchanged, and prints the
+   sentence that the command-line tool verified it *and this enclave did not*. The earlier draft of
+   this copy said the node verified a signature, which is a claim no part of this system can
+   support; `wording.spec.ts` now fails the build on it.
+
+**One thing it reuses rather than redraws.** A peers apply is refused the same five ways a settings
+apply is — 409 on the one generation counter the whole organization shares, 422 with the validator's
+sentence and its field, 403 that keeps `role` and `stale-auth` apart, and an answer that was lost —
+so it draws `SectionRefusalPanel` and reads `operator.settings`'s words. Two renderings of one
+refusal would be two readings of it, and the one that drifted would be the one nobody looked at.

@@ -131,6 +131,27 @@ export interface IdentityKeyEntry {
 }
 
 /**
+ * A per-process key a previous lifetime of this deployment published, kept after
+ * that process ended (ADR-006 decision 3, SUP-1430).
+ *
+ * The same `{kid, jwk}` pair as a key in force, with the two facts that make it
+ * resolvable: the `instance` of the process that held it, so a reader can tell
+ * which lifetime a span or a proof belongs to, and the `retiredAt` of the start
+ * that observed the succession — never the end of the process itself, which no
+ * later process can know.
+ *
+ * Public halves only. The private halves stay per process and die with it, as
+ * ADR-001 item 3 and ADR-006 decision 3 decided: what a retired key does is
+ * verify what it signed, and it signs nothing ever again.
+ */
+export interface RetiredKeyEntry extends IdentityKeyEntry {
+  /** The `instance` the document published while this key was in force. */
+  instance: string;
+  /** When the start that found the process gone recorded the succession. */
+  retiredAt: string;
+}
+
+/**
  * `/.well-known/cohort-agent/identity.json`.
  *
  * Served by the node's own gate on the hostname whose TLS leaf is in its Deployment Evidence.
@@ -162,6 +183,31 @@ export interface IdentityDocumentBody {
     identity: IdentityKeyEntry;
     /** Signs receipt spans and this document (ADR-006 decision 2). */
     receipt: IdentityKeyEntry;
+    /**
+     * The identity keys of this deployment's earlier process lifetimes, and the
+     * receipt keys beside them (SUP-1430).
+     *
+     * Both keys are generated per process and die with it, which is right for a
+     * key bound to a deployment's evidence — and which leaves a **persistent**
+     * session store (ADR-010 §3) publishing receipts an earlier process signed
+     * with a key nothing publishes any more. A store that has outlived seven Pod
+     * lifetimes is seven sets of spans checked against one key, and six of them
+     * fail.
+     *
+     * So at the first start after a process ends, the public halves it published
+     * are kept on the sealed claim and published here: `verify` resolves a span's
+     * signer across `receipt` and `retiredReceipt[]`, and a handshake proof's or
+     * a passport's signer across `identity` and `retiredIdentity[]`. Private
+     * halves are never kept — a retired key verifies what it signed and signs
+     * nothing — so nothing here weakens the binding the evidence makes.
+     *
+     * Absent on a deployment with no sealed claim: such a node has no history to
+     * keep, its store goes with its Pod, and publishing an empty list would be a
+     * claim about a past it does not have. The document version stays `'1'`
+     * because both additions are optional, exactly as `signing` was.
+     */
+    retiredIdentity?: RetiredKeyEntry[];
+    retiredReceipt?: RetiredKeyEntry[];
     /**
      * The organization signing key — the fourth key (ADR-010 §2.1).
      *
@@ -250,6 +296,20 @@ export interface AttestationRefused {
   /** Prose for a human; never parsed. */
   detail: string;
   hostname: string;
+  /**
+   * The HTTP status the host answered a fetch with, where one was answered
+   * (SUP-1422).
+   *
+   * Here and not read out of `detail`, because `detail` is prose and a caller
+   * that matched on it would be a caller one rewording away from a wrong
+   * decision. It exists because 404 and a connection refused are the same
+   * `evidence.fetch` reason and are not the same fact about the host: a host that
+   * answers and publishes no Deployment Evidence is not an outage, and the
+   * identity provider's pass reads it that way (ADR-010 §6a.1). Nothing in the
+   * handshake path looks at it — a peer keeps the environment classification
+   * SUP-1281 settled.
+   */
+  status?: number;
 }
 
 export type AttestationVerdict = AttestationVerified | AttestationRefused;
@@ -292,8 +352,9 @@ export function blocked(
   stage: AttestationStage,
   reason: AttestationReason,
   detail: string,
+  status?: number,
 ): AttestationRefused {
-  return { outcome: 'BLOCKED', stage, reason, detail, hostname };
+  return { outcome: 'BLOCKED', stage, reason, detail, hostname, ...(status === undefined ? {} : { status }) };
 }
 
 export function errored(

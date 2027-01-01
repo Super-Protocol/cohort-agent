@@ -70,13 +70,22 @@ export const operator = {
     /** After `/auth/logout`: the provider ended the session too. */
     signedOutTitle: 'You are signed out',
     signedOutNote:
-      'This browser no longer holds a session, and {provider} ended its own. The public pages below never needed one.',
+      'This browser no longer holds a session, and {provider} ended its own. What the node publishes below never needed one.',
     signedOutAction: 'Sign in again',
-    /** What a person may still do without an identity. */
+    /**
+     * What a person may still do without an identity — **and where it is**.
+     *
+     * It is not here, and saying otherwise was SUP-1418: every page of the board
+     * is behind the door, `/receipts` included, so the sentence that promised
+     * public receipts sat above a button that sent the reader to this very
+     * screen. What is public is served by the node on its own hostname, so the
+     * note names that hostname and the button goes there.
+     */
     publicTitle: 'What stays public',
     publicNote:
-      'The proofs, the receipts and verify need no sign-in: anybody can check a session this organization took part in. Everything that changes something is behind this door.',
-    publicAction: 'Verify a session without signing in',
+      'The proofs need no sign-in, and they are not on this hostname: the node publishes them on its own — the receipts of every session this organization took part in, the ledger of every change its officer applied, and the identity document a peer reads before it trusts anything here. Everything on this console is behind this door, reading included.',
+    publicAction: 'Read the published receipts',
+    publicActionNote: 'Served by the node itself, on {hostname}, to anybody who asks.',
     errors: {
       noRole: {
         title: 'Your account has no role here',
@@ -85,13 +94,28 @@ export const operator = {
       },
       unreachable: {
         title: '{provider} did not answer',
-        note: 'The node could not reach the identity provider, so it cannot check anybody’s token and will not let anybody in. Nothing is wrong with the organization’s own data, and the public pages below still work.',
+        note: 'The node could not reach the identity provider, so it cannot check anybody’s token and will not let anybody in. Nothing is wrong with the organization’s own data, and what the node publishes is unaffected.',
         action: 'Try again',
       },
       rejected: {
         title: 'The node rejected that token',
         note: 'The token came back from {provider} but did not pass the node’s own checks — issuer, audience, signature or expiry. Signing in again gets a fresh one; if it fails twice, the deployment’s issuer settings and {provider} disagree.',
         action: 'Sign in again',
+      },
+      /**
+       * The provider answered and is not the deployment this organization
+       * approved (ADR-010 §6, SUP-1422).
+       *
+       * Not about this person's token, and the screen has to say so in its first
+       * line: nobody is being let in, and signing in again with a different
+       * account changes nothing. What it is about is a version — the one the
+       * officer approved for the provider's own deployment — so the sentence names
+       * the digest comparison in the words the Settings screen uses for it.
+       */
+      providerUnattested: {
+        title: '{provider} is not the version this organization approved',
+        note: 'The provider answered, and the proof its own deployment publishes is not the one an officer approved here. The node reads no key from it and accepts nobody’s token, yours included. An officer approves the version now running, or puts the approved one back; this page works the moment one of the two is done.',
+        action: 'Try again',
       },
       /**
        * The pack names no identity provider (ADR-010 §7.4).
@@ -397,19 +421,18 @@ export const operator = {
       receipt: 'This change is receipt {span}',
       /**
        * What that span id is good for, said where the id is (ADR-010 §5, amended
-       * on SUP-1380).
+       * on SUP-1380 and again on SUP-1431).
        *
-       * A receipt is signed by a key that exists only in the node process that
-       * wrote it, and the ledger's span store is emptied at start — so the id
-       * resolves in the published ledger until the next restart and not after it,
-       * while the signed record of the change is on the state volume and outlives
-       * every restart. Said once, always, rather than as a link that works today
-       * and 404s next week: the console cannot know from here which side of a
-       * restart a reader is on, and the honest line is the one that is true on
-       * both.
+       * It used to say the id resolved "until the next restart", because the
+       * ledger's span store was emptied at every start. The store is on the state
+       * claim now and a restart appends to it, so the id keeps resolving — and
+       * the sentence that promised less than the node delivers would send an
+       * officer to the change history for a receipt the ledger still serves.
+       * The key a receipt was signed under still dies with its process, which is
+       * what the first half says and why the node publishes its key history.
        */
       receiptNote:
-        'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart, and the change history is where to read it.',
+        'A receipt is signed by a key that exists only in the node process that wrote it, and the published ledger keeps it across restarts. The signed record of the change outlives every restart, and the change history is where to read it.',
       openReceipt: 'Open the receipt',
       history: 'See the change history',
     },
@@ -491,30 +514,47 @@ export const operator = {
     chainNote:
       'Each row’s previous hash is the row below it, back to generation 0, which is the set in the signed pack. Verify replays the same chain and fails a set it cannot reach this way.',
     /**
-     * What a span id in the receipt column is, and how long it resolves for
-     * (ADR-010 §5, amended on SUP-1380).
+     * What a span id in the receipt column is, and what it resolves to
+     * (ADR-010 §5, amended on SUP-1380 and again on SUP-1431).
      *
      * The row *is* the record; the span is the receipt that record was emitted
-     * as. The two have different lifetimes and the table has to say so, because a
-     * reader who takes a span id away and cannot resolve it later would otherwise
-     * read that as a change that was never recorded.
+     * as. They are still two things with two purposes — the record is what
+     * `verify` replays — but since the ledger's store lives on the claim they are
+     * no longer two lifetimes, and the column says so rather than warning about a
+     * restart that no longer takes the receipt away.
      */
     receiptLifetime: 'What a receipt id resolves to',
     receiptLifetimeNote:
-      'The span id is the receipt this change was written as. Receipts are signed by a key that exists only in the node process that wrote them, so the published ledger carries one until the next restart; the signed record in the hash column outlives every restart and is what verify replays.',
+      'The span id is the receipt this change was written as. Receipts are signed by a key that exists only in the node process that wrote them, and the published ledger keeps every one of them across restarts; the signed record in the hash column is what verify replays.',
     empty: 'No changes yet',
     emptyNote:
       'This node is running the set it was deployed with. The first change an officer applies is the first row here.',
   },
 
-  /** Adding a peer: the flow where only half the four checks can be answered. */
+  /**
+   * Who may ask this organization anything — applied, not proposed (ADR-010
+   * §4.4, SUP-1419).
+   *
+   * The screen where an officer does the four things the epic's definition of
+   * done names: inspect a hostname, approve a version for a cloud, revoke one,
+   * and import the pinned root that has to exist before any of it. The refusals
+   * are not here: an apply on this screen is refused the same five ways a
+   * settings apply is, and {@link operator.settings} is where those sentences
+   * live, because a person who learned what a 409 means on the boundary screen
+   * should meet the same sentence here rather than a paraphrase of it.
+   */
   peers: {
     title: 'What this organization has approved',
     lede: 'A peer may ask this organization something because an officer approved a version of it. Nothing else admits one.',
-    add: 'Add a peer',
+    add: 'Inspect a host',
     addNote: 'Approving a peer is an officer’s. You are signed in as {role}.',
     hostname: 'Its hostname',
     hostnamePlaceholder: 'name.conf-apps.superprotocol.dev',
+    /** The cloud an unknown host is checked against, which decides the root. */
+    inspectCloud: 'Cloud it runs on',
+    inspectCloudNote:
+      'Which cloud’s pinned root its evidence is checked against. Leave it empty for a host this organization already approves — the applied trust names its cloud.',
+    inspectBuild: 'Collecting-cloud API build',
     fetch: 'Fetch its evidence',
     fetching: 'Asking {hostname} for its evidence',
     fetchingNote:
@@ -522,6 +562,7 @@ export const operator = {
     fetchFailed: 'That host did not answer',
     fetchFailedNote:
       'No evidence came back, so there is nothing to approve. Check the hostname; a node that is up answers this without any credential.',
+    hostnameMissing: 'Type the hostname of the host to ask.',
     /** The card, and the sentence that keeps it honest. */
     evidenceTitle: 'What {hostname} says it is',
     answeredNow: 'Answered by the evidence',
@@ -538,25 +579,60 @@ export const operator = {
     decidedLater: 'At handshake',
     decidedLaterNote:
       'Two of the four checks cannot be answered here: nothing is approved until you approve it, and whether both rules agree is decided between the two enclaves at the handshake. Neither is drawn as passed.',
+    /** The node’s own sentence behind a check it refused at, rendered verbatim. */
+    checkRefused: 'What the node reported',
     cloud: 'Cloud',
+    build: 'Cloud build',
     version: 'Version it is running',
-    boundaryHash: 'Its boundary',
+    listingVersion: 'Approved as',
+    channel: 'Channel it was asked over',
+    published: 'Evidence published',
+    hardwareBound: 'Signer bound to measured hardware',
+    hardwareBoundYes: 'yes',
+    hardwareBoundNo: 'no',
+    /** `identity.json`, which is this application's document and not the platform's. */
     identity: 'Identity it published',
+    identityNote:
+      'Served over the same pinned channel as the evidence. It is this application’s own document rather than anything the cloud vouches for, which is why reading it is not one of the four checks.',
+    identityKeys: 'Keys in that document',
+    keyUse: {
+      identity: 'identity',
+      receipt: 'receipt',
+      signing: 'organization signing',
+      retired: 'retired signing',
+    },
+    identityMissing: 'It served no identity document',
     rootPinned: 'Chains to a root we pinned',
-    rootPinnedAt: 'pinned {when}',
     rootMissing: 'Chains to a root we have not pinned',
     rootMissingNote:
-      'This console cannot pin a cloud root: pinning one is a decision taken outside, with the command-line tool, and imported here as a signed document. Until the root is pinned, a version of this host cannot be approved.',
+      'This console cannot pin a cloud root: pinning one verifies the quote embedded in the root certificate against a live control plane, which happens with the command-line tool. Until a root for this cloud is imported, a version of this host cannot be approved.',
+    /** Approving the version the card is about. */
     approve: 'Approve this version',
     approveTitle: 'What you are about to approve',
     approveNote:
       'Approving writes this host, this cloud and this version digest into the organization’s applied trust, and the node signs the new generation. A peer running anything else stops at the third check.',
+    approveAsLabel: 'Approve it as',
+    approveAsNote:
+      'The listing version this digest is published as. It is recorded with the approval and nothing else.',
+    approveAsMissing: 'Name the listing version this digest is published as.',
     approving: 'The node is signing the approval',
+    /** Adding a host the trust in force does not name at all. */
+    addTitle: 'Add this host as a peer',
+    addNote2:
+      'It is not a peer of the trust in force, so approving a version of it adds it and approves that version in one change — one generation, one receipt, and a peer that is either askable or absent.',
+    addOrganization: 'Organization it is',
+    addOrganizationNote: 'The name the signed trust knows it under. Sessions name peers by it.',
+    addDisplayName: 'What to call it on screen',
+    addFieldsMissing: 'Name the organization and what to call it before adding it.',
+    addAndApprove: 'Add it and approve this version',
+    /** The applied table. */
     approved: 'Approved',
     /** The same shape as the boundary's: the node signs, the officer authorizes. */
     approvedBy: 'Approved {when} · applied by {who} · signed by the node',
+    approvedUnknown: 'Approved by the officer who signed the pack',
+    observed: 'last observed running {digest}',
     revoke: 'Revoke',
-    revokeTitle: 'Revoke {name}',
+    revokeTitle: 'Revoke {digest} of {name}',
     revokeNote:
       'The next handshake stops at the third check. Anything already agreed with this peer is closed when the revocation is applied, and it learns why by re-handshaking.',
     revokeCloses: 'Revoking closes {agreements} with {name} and stops {sessions}. Each gets a receipt saying why.',
@@ -564,7 +640,11 @@ export const operator = {
     revokeConfirm: 'Revoke',
     revokeConfirmNote: 'Your node signs and records it.',
     revokeCancel: 'Keep the approval',
+    revoking: 'The node is signing the revocation',
     notApproved: 'Not approved',
+    notApprovedNote:
+      'It is a peer of the trust in force with no approved version, so its next handshake is refused at the third check with the version it is running in the receipt. Inspect it to approve one.',
+    inspect: 'Inspect',
     columns: {
       organization: 'Organization',
       hostname: 'Hostname',
@@ -572,18 +652,43 @@ export const operator = {
       version: 'Approved version',
       approved: 'Applied',
     },
+    sourcePack: 'on the signed pack',
+    sourceApplied: 'added from this console',
     empty: 'No peer is approved',
     emptyNote:
       'Nobody may ask this organization anything until an officer approves a version of them. A handshake from an unapproved host stops before the boundary is consulted.',
     /** Importing the pinned-root document the command-line tool produced. */
     importTitle: 'Import a pinned root',
     importNote:
-      'A cloud root is pinned outside this console, with the command-line tool, and arrives here as a document the officer signed. The node verifies that signature before it adds anything.',
+      'A cloud root is pinned outside this console, with the command-line tool cohort-agent policy pin-root, which verifies the quote embedded in the root certificate against a live control plane. What arrives here is the document that run wrote: the node checks its shape, that the fingerprint in it is the fingerprint of the certificate in it, and that the verdict passed on a trusted network. It cannot re-verify the quote, and the receipt says so.',
     importAction: 'Choose the document',
     importNoFile: 'No document chosen',
     importSubmit: 'Import',
-    importDone: 'Imported. Its hosts can be approved from now on.',
-    importRefused: 'That document is not a pinned-root document this organization signed, so nothing was imported.',
+    importing: 'The node is signing the new generation',
+    importChosen: '{name}, {size}',
+    importUnreadable: 'That file is not JSON this console can read, so nothing was sent.',
+    importSummary: 'Root {name} of cloud {cloud}, pinned by {who} on {when}',
+    importVerifiedBy:
+      'The quote was verified by the command-line tool at pin time, on the machine it was run on, and not by this enclave. The receipt records it as such.',
+    importDone: 'Imported as generation {generation}. Hosts on {cloud} can be approved from now on.',
+    /** The change history of the trust chain, from the node's own records. */
+    historyTitle: 'Every change to who may ask',
+    historyNote:
+      'One row per generation of the applied trust, from this node’s own signed records. Append-only: revoking is a new generation, a new signature and a new receipt, not a row that disappears.',
+    historyColumns: { generation: 'Generation', when: 'When', who: 'Who', moved: 'What changed', hash: 'Trust hash' },
+    historyCurrent: 'in force',
+    historyAnchored: 'the section the officer signed in the pack',
+    historyEmpty: 'No change yet',
+    historyEmptyNote:
+      'This node is running the trust section its pack was signed with. The first change an officer applies is the first row here.',
+    /** The line in the *what changed* column, one per kind of generation. */
+    movedAnchor: 'the section the officer signed',
+    movedAdded: 'added {name}',
+    movedApproved: 'approved {digest} for {name}',
+    movedRevoked: 'revoked {digest} of {name}',
+    movedRevokedAll: 'revoked every version of {name}',
+    movedRoot: 'pinned the root of {cloud}',
+    movedNothing: 'no change recorded',
   },
 
   /** Running something, which is the operator's half of the product. */
@@ -600,24 +705,56 @@ export const operator = {
     classesUndeclared: 'not declared in the boundary',
     minimum: 'Smallest group',
     bounds: 'The passport allows {kMin} to {kMax}',
+    /**
+     * Why the floor is a figure and not a field (SUP-1420).
+     *
+     * `sessionParametersSchema` carries no `minSampleSize`, on purpose: it is the
+     * floor the boundary tests, and an operator who could lower it on the way into
+     * a session would be editing the boundary from the session screen. The
+     * approved frame drew a number input here; the node takes no such parameter,
+     * and a control with nothing behind it is the one thing this surface may not
+     * draw. The card says what is true instead.
+     */
+    minimumNote:
+      'The floor your study brief states, and not something a session changes: lowering it is a boundary change your officer applies.',
     peers: 'Who to ask',
     peersUnapproved: 'not approved',
+    criteria: 'What to ask about',
+    criteriaNote:
+      'Your brief’s own criteria. Which of them this session asks is yours; how each is compared is the study’s, and where the published vocabulary closes a criterion’s domain you choose among its members.',
+    criteriaUnnamed: 'not in the published vocabulary',
     launch: 'Start the session',
     launching: 'The node is signing the session',
     launchingNote:
       'It mints the session id, signs the parameters you chose and writes the first receipt. Everything after that is the Session Room.',
+    cancel: 'Discard this question',
+    /** What the node's own `min(1)` would refuse, said before the control is pressed. */
+    missing: {
+      peers: 'Choose at least one organization to ask.',
+      classes: 'Choose at least one attribute class this session is about.',
+      criteria: 'Choose at least one criterion, and at least one member of each criterion you ask.',
+    } as Record<string, string>,
     running: 'Running',
     runningNote: 'Started {when}. The Session Room shows every step as its receipt is written.',
+    /** What the node answered the start with: the id it minted, and whom it is asking. */
+    startedNote: 'Your node minted {id} and is asking {asking}. Every participant files its receipts under that id.',
     open: 'Open the Session Room',
     stop: 'Stop',
+    /** ADR-010 §5.1: the one session that cannot end, and why. */
+    notStoppable:
+      'This is the session this deployment falls back to. Everything not bound to an exchange keeps filing into it — a start-up record, a malformed envelope’s refusal — so it has no end to write, and your node refuses to write one.',
     stopTitle: 'Stop this session',
+    /** Counted by the store the stop will empty, never by this screen. */
+    stopImpact: 'This closes {agreements} and stops {runs} half-way.',
     stopNote:
       'Stopping closes what was agreed and writes a receipt saying so. Everything that already crossed stays recorded, and nothing is undone.',
     stopConfirm: 'Stop the session',
     stopConfirmNote: 'Your node signs and records it.',
     stopCancel: 'Let it run',
     rerun: 'Run again',
-    rerunNote: 'Starts a new session with the same parameters. The old one keeps its own receipts and its own id.',
+    rerunNote:
+      'Starts a new session with the same parameters. The old one keeps its own receipts and its own id. Your node serves a session’s parameters as a hash and not as a document, so this re-runs the question this screen asked and never another row’s.',
+    rerunAction: 'Ask the same question again',
     /** The agent itself, which is two settings with two different owners. */
     agentTitle: 'Agent settings',
     agentNote:
@@ -689,16 +826,15 @@ export const operator = {
     /**
      * The receipt, and what a receipt id resolves to — said where the id is.
      *
-     * The same two sentences the boundary's apply ends on, deliberately. A
-     * receipt is signed by a key that exists only in the node process that wrote
-     * it and the ledger's span store is emptied at start, while the signed record
-     * of the change is on the state volume; the console cannot know from here
-     * which side of a restart a reader is on, and the honest line is the one that
-     * is true on both (ADR-010 §5, amended on SUP-1380).
+     * The same two sentences the boundary's apply ends on, deliberately: the
+     * receipt key dies with its process, the published ledger keeps the receipt
+     * anyway because its store is on the state claim, and the signed record of
+     * the change is what `verify` replays (ADR-010 §5, amended on SUP-1380 and
+     * again on SUP-1431).
      */
     receipt: 'This change is receipt {span}',
     receiptNote:
-      'A receipt is signed by a key that exists only in the node process that wrote it, so the published ledger carries this one until the next restart. The signed record of the change outlives every restart.',
+      'A receipt is signed by a key that exists only in the node process that wrote it, and the published ledger keeps it across restarts. The signed record of the change outlives every restart.',
     /** 409 on the counter the whole organization shares (§3.3). */
     staleTitle: 'This screen was drawn against an earlier generation',
     staleNote:
@@ -729,6 +865,19 @@ export const operator = {
     staleAuthNote:
       'The node refused this change and applied nothing: it asks an officer to have authenticated within the last ten minutes before it signs anything, so that a session left open on a desk is not an authorization. Nothing was written and nothing is half-applied. Sign in again and apply the same change — it is still on this screen.',
     staleAuthAction: 'Prove it again',
+    /**
+     * The node holds the thing and refuses the act in the state it is in
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * Stopping the session this deployment falls back to, and stopping an id it
+     * has no store for. Its own sentence and not {@link staleTitle}, which would
+     * send somebody to re-read a screen that is perfectly current, and not
+     * {@link failedTitle}, which would claim the node might not have answered. The
+     * node's own line is printed under it, because the reason is the whole answer.
+     */
+    stateTitle: 'This session cannot be stopped',
+    stateNote:
+      'The node answered and changed nothing. Nothing about this screen is out of date and nothing of yours is half-applied — what it refused is the state, and this is the node’s own answer:',
     /** The node did not answer, or the answer was lost on the way back. */
     failedTitle: 'The node did not sign it',
     failedNote:
@@ -750,12 +899,31 @@ export const operator = {
   /** Where the records come from. */
   sources: {
     title: 'Where the records come from',
-    lede: 'The agent never reads a record. It asks this source for a count or a range over a class of attributes, inside the perimeter, and the boundary decides whether the answer may leave.',
+    /**
+     * What this screen may claim about reading, which is narrower than it read
+     * until 0.2.2 (SUP-1423).
+     *
+     * It said *"The agent never reads a record. It asks this source for a count
+     * or a range over a class of attributes"* — and two lines below it the card
+     * draws the records server's own tool names, as the client negotiated them:
+     * `search_notes`, `read_note`, `list_cohort_candidates`, `list_datasets`.
+     * There is no count tool and no range tool: the agent reads notes through
+     * this server and derives the count itself, and it is the egress gateway
+     * (ADR-004 §3) that turns what leaves into a bucketed range. A reader who
+     * compared the sentence with the list underneath it was right to conclude the
+     * sentence was false.
+     *
+     * What is true, and what it says now: nothing the agent reads is a file it
+     * opened — every read is a tool call to this server, inside the perimeter —
+     * and a record is not what crosses the boundary, an envelope is.
+     */
+    lede: 'The agent reads no record from disk. Everything it reads comes through this records server, over MCP, inside the perimeter — and what leaves is an envelope the boundary admits, never a record.',
     server: 'Records server',
     serverNote:
       'A container of this deployment’s own Pod, reachable from inside the perimeter only. Its address is part of the measured spec and is not a setting.',
     datasets: 'Datasets it serves',
-    datasetsNote: 'Listed by the records server over MCP. Binding one is what decides which records a session reads.',
+    datasetsNote:
+      'Everything this deployment could bind: what the records server lists over MCP, this organization’s own identifier set where it holds one, and every dataset the signed entity set declares. Binding one is what decides which records a session reads.',
     /** On a row: this is the one the apply below would bind. */
     choose: 'Choose this dataset',
     bind: 'Bind this dataset',
@@ -789,9 +957,31 @@ export const operator = {
     boundNone: 'No dataset is bound',
     /** The one dataset fact the records server answers and the entity set does not. */
     notes: 'Notes held',
+    /**
+     * The laboratory's row: its dataset has a reader, and it is not MCP.
+     *
+     * The screen used to call this state *Declared, not served* and withhold the
+     * bind — which is the verdict it passed on all three laboratories' own
+     * shipped binding, because a pseudonymous identifier set is read by the PSI
+     * party inside the perimeter and the records server, which serves notes,
+     * correctly never lists it (SUP-1246, SUP-1425).
+     */
+    identifierSet: 'Read for the intersection, not over MCP',
+    identifierSetNote:
+      'A pseudonymous identifier set: the node reads it inside the perimeter to intersect with a sponsor’s cohort, and the records server — which serves notes — does not list it. No note, count or range is ever answered from it, and no identifier in it leaves the perimeter.',
+    identifiers: 'Pseudonyms held',
     declaredNotServed: 'Declared, not served',
+    /**
+     * Declared by the officer and held by neither reader of this deployment.
+     *
+     * It stays bindable, because the node's rule for the apply is the declaration
+     * and nothing else: a screen that withheld the control here is a screen an
+     * operator cannot get back from, and the binding that becomes unreachable is
+     * the one their deployment shipped with (SUP-1425). So the row states the
+     * consequence and leaves the decision where the node leaves it.
+     */
     declaredNotServedNote:
-      'The signed entity set declares this dataset and the records server does not hold it. Binding it would give the engine something to evaluate against and the agent nothing to count, so it is listed and not offered.',
+      'The signed entity set declares this dataset and nothing in this deployment holds it — the records server serves no notes for it and the node loaded no identifier set from it. It can be bound: the engine has an entity to evaluate a request against, and the agent has nothing to count, so every session answers nothing until that changes.',
     unbind: 'Bind no dataset',
     unbindNote:
       'The agent then answers nothing until a dataset is bound again. Every receipt already written stays exactly as it is.',
@@ -815,8 +1005,18 @@ export const operator = {
     clientId: 'Client id',
     roleClaim: 'Role claim',
     idpEvidence: 'Its approved version',
+    /**
+     * What the node actually does with this pin, in the words the check was
+     * built in (SUP-1422).
+     *
+     * It said "a replaced one is refused the way a replaced peer is" before the
+     * node checked anything, which was the defect: the screen described a
+     * comparison nobody ran. The sentence stays, because the comparison is now
+     * run — and it gains the two facts that make it checkable, *when* the node
+     * looks and *what* the receipt then carries.
+     */
     idpEvidenceNote:
-      'The provider runs in its own deployment with proof of its own, pinned like a peer’s. A replaced one is refused the way a replaced peer is.',
+      'The provider runs in its own deployment with proof of its own, pinned like a peer’s. The node checks that proof before it reads a key from the provider and every time it reads its keys again, so a replaced one is refused the way a replaced peer is — and every change receipt carries the version the node saw, not the version it was told.',
     idpUnpinned: 'Not pinned',
     idpUnpinnedNote:
       'This organization has not pinned the provider’s own version, so a verify run prints “identity provider: not attested” beside every change it authorized. It is the one claim on this screen that is not proven.',
@@ -885,25 +1085,68 @@ export const operator = {
     officersEmptyNote:
       'A subject hash is something a token produced, and this organization’s pack was written before anybody had signed in — so the list starts empty and stays empty until the signed settings name somebody. This console reports the list; it does not write it, because a console that added people to it would be claiming to decide who may authorize a change.',
     officerUnnamed: 'No name in this deployment’s records',
-    exports: 'Exports',
+    /**
+     * The archive, and the way it comes back (ADR-010 §3.7, SUP-1429).
+     *
+     * Two downloads and not three. Until 0.2.1 this screen described *the signed
+     * set*, *the receipts* and *the state archive* as three exports, against a
+     * node that serves one route: the archive carries the chain, the receipts
+     * bundle and the set of every generation in one JSON document, and the only
+     * thing a second request changes is whether the private store travels with
+     * it (`?includePrivate=true`).
+     */
+    exports: 'Export and import',
     exportsNote:
-      'Each is served by the node with the signatures that cover it. None of them is produced by this screen.',
-    exportSet: 'The signed set',
-    exportSetNote: 'The policy set in force, its manifest and its signature.',
-    exportReceipts: 'The receipts',
-    exportReceiptsNote: 'Every receipt this node has written, as the bundle a verify run reads.',
-    exportState: 'The state archive',
-    exportStateNote:
-      'Every generation this organization has applied, with its signatures and the chain between them. It is what lets this organization come back on another deployment.',
-    exportStateRole: 'Exporting the state archive is an officer’s. You are signed in as {role}.',
-    importTitle: 'Import a signed pack',
+      'Everything this organization has applied, in one file, with every signature that covers it. The node produces it; this screen asks for it. It is the only durability across a listing version move and a boot of the confidential VM, so take one before a planned version move.',
+    exportArchive: 'The state archive',
+    exportArchiveNote:
+      'Every generation this organization has applied, with its signatures and the chain between them, the public halves of the keys those signatures resolve against, the two published provenance documents and the ledger bundle as it is served. One JSON document, and what lets this organization come back on another deployment.',
+    exportArchiveAction: 'Download the archive',
+    exportPrivate: 'The archive with the private store',
+    exportPrivateNote:
+      'The same archive, and with it the access tokens the receipts carry hashes of and the names behind the subject hashes. No private key material is in either — a retired key checks what it signed and signs nothing ever again, so the public half is all an import needs.',
+    exportPrivateAction: 'Download it with the private store',
+    /**
+     * Why the second download asks for a sign-in and the first does not — said
+     * before the provider round-trip rather than after it.
+     *
+     * An export authorizes nothing, so the archive itself carries no step-up
+     * (`@RequiresRole('officer')`, no `fresh`). The private store is a file of
+     * bearer credentials, and the node refuses that one behind an authentication
+     * older than ten minutes. An officer who met that as a bare refusal after
+     * pressing a button would have no way of knowing the other button works.
+     */
+    exportPrivateStepUp:
+      'That file carries the access tokens themselves, so the node asks an officer to have authenticated within the last ten minutes before it serves it. The archive above needs no such proof, and downloading it does not sign you out of anything.',
+    exportRole: 'Downloading the archive is an officer’s. You are signed in as {role}.',
+    importTitle: 'Import an archive',
     importNote:
-      'An archive this organization produced, here or on another deployment whose signing keys this node already knows. The node verifies every signature and the whole chain before it applies the newest generation as a new one here.',
-    importAction: 'Choose the archive',
-    importSubmit: 'Import',
-    importSubmitNote: 'Your node verifies every signature and the whole chain before it applies anything.',
-    importRefused:
-      'That archive is signed by keys this node does not know. Moving an organization to a new deployment goes through a re-signed pack, not through an import.',
+      'An archive this organization produced, here or on a deployment of the same pack. The node holds every key to its own thumbprint, checks every record’s signature, walks both chains and loads every generation’s set the way a start does — all before anything is in force. The newest generation of each chain is then applied as a new generation here, and the archive’s signing keys are adopted as retired ones of this node.',
+    importFile: 'Archive file',
+    importFileNote: 'One JSON document, as the download above produced it.',
+    importChosen: 'Ready to send: {file}.',
+    importAction: 'Import this archive',
+    importActionNote: 'Your node verifies the whole archive, then signs and records the generation it applies.',
+    importRole: 'Importing an archive is an officer’s. You are signed in as {role}.',
+    importStepUp:
+      'The node asks an officer to have authenticated within the last ten minutes before it puts a boundary in force out of a file.',
+    importSendingTitle: 'The node is verifying the archive',
+    importSendingNote:
+      'Every key to its own thumbprint, every record’s signature, every link of both chains, and every generation’s set through the loader a start uses. Nothing is in force until all of it has passed.',
+    importDoneTitle: 'The archive is in force',
+    importDoneNote:
+      'Generation {generation} is what this node now runs under, taken from {source} at its generation {sourceGeneration}. The boundary in force, the peers and the history are what they were there, and the keys that archive was signed under are listed under the signing key above as retired.',
+    /**
+     * A file this console could not read, which is not a refusal of the node's.
+     *
+     * The uncheckable panel ends on *“this is the node’s own answer”*, and a
+     * local parse failure said through it would be attributing a sentence to a
+     * node that was never asked. Nothing left this container, and the panel says
+     * whose answer it is.
+     */
+    importUnreadableTitle: 'This file is not an archive',
+    importUnreadableNote:
+      'An archive is one JSON document the node produced. Nothing was sent to the node, and this is this screen’s own answer rather than the node’s:',
     /**
      * What survives a restart, in one paragraph, on the screen (deliverable 6).
      *
@@ -914,7 +1157,7 @@ export const operator = {
      */
     recoveryTitle: 'What survives a restart',
     recoveryNote:
-      'Every generation this organization applies is written, sealed, to a volume of its own and verified back on the next start: a restart loads the newest generation and the chain behind it, and the boundary that was in force is in force again. The volume is sealed with a key that exists only inside the perimeter, so a host operator can destroy it but cannot rewrite it — and a destroyed one is why the state archive above exists. If the pack is ever re-signed with a different officer key, that pack wins: the node archives the old chain and starts again from it, which is the officer’s way back in when everything else is lost.',
+      'Every generation this organization applies is written, sealed, to a volume of its own and verified back on the next start: a restart loads the newest generation and the chain behind it, and the boundary that was in force is in force again. The volume is sealed with a key that exists only inside the perimeter, so a host operator can destroy it but cannot rewrite it — and a destroyed one is why the state archive below exists. If the pack is ever re-signed with a different officer key, that pack wins: the node archives the old chain and starts again from it, which is the officer’s way back in when everything else is lost.',
   },
 
   /**

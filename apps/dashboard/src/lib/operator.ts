@@ -50,8 +50,7 @@ const RANK: Record<Role, number> = { viewer: 0, operator: 1, officer: 2 };
  * {@link mayChange} is what the three settings screens ask. What is left in this
  * table is the writes the node does **not** describe in a served document: the
  * two applies whose role is on the route, the sessions it starts, the key
- * rotation, and the exports and the import, which this release serves no
- * endpoint for at all.
+ * rotation, the two exports and the import.
  */
 export const REQUIRED = {
   /** `POST /internal/console/boundary/apply`. */
@@ -69,10 +68,24 @@ export const REQUIRED = {
    * has no row for it to be drawn from.
    */
   'keys.rotate': 'officer',
-  /** `GET /internal/console/export` of the receipts alone. */
-  'export.receipts': 'operator',
-  /** `GET /internal/console/export` of the signed set and the state archive. */
-  'export.state': 'officer',
+  /**
+   * `GET /internal/console/export` — the published archive.
+   *
+   * An officer and not an operator, which is the node's own split and not a
+   * tightening invented here: the archive is every document this deployment holds
+   * in one file, and a surface a viewer or an operator could pull the whole
+   * sealed chain through is a wider surface than reading the pages it was taken
+   * from (`console.controller.ts`, `@RequiresRole('officer')` with no `fresh`).
+   *
+   * Until SUP-1429 this table named three exports — the signed set, the receipts
+   * alone at `operator`, and the state archive — against a node that serves one
+   * route. Two of the three were a design for endpoints that never landed, and
+   * the `operator` row would have drawn an operator a control the node answers
+   * 403 to.
+   */
+  'export.archive': 'officer',
+  /** `GET /internal/console/export?includePrivate=true` — the same archive, with the private store. */
+  'export.private': 'officer',
   /** `POST /internal/console/import`. */
   'import.set': 'officer',
 } as const satisfies Record<string, Role>;
@@ -153,18 +166,41 @@ export function sessionStateOf(identity: Identity): SessionState {
 const STEP_UP_AFTER_MINUTES = 10;
 
 /**
+ * The capabilities the node re-checks `auth_time` on, named rather than inferred.
+ *
+ * It used to be inferred — *every* officer capability was treated as one the node
+ * wants a fresh authentication for — and that held while every officer capability
+ * was a write. The published archive broke it: `GET /internal/console/export` is
+ * an officer's and carries **no** `fresh`, because an export authorizes nothing
+ * and a step-up in front of reading would be a step-up in front of reading
+ * (ADR-010 §3.7a). Asking for one would have sent an officer back through the
+ * provider to download a file the node would have served them.
+ *
+ * So the set is the route decorators, listed: `@RequiresRole('officer', { fresh:
+ * true })` on the two applies, the rotation and the import, and
+ * `StateArchiveService`'s own check on the private half of the export,
+ * which a route decorator cannot carry because it hangs off a query parameter.
+ */
+const FRESH = new Set<Capability>(['boundary.apply', 'peers.apply', 'keys.rotate', 'export.private', 'import.set']);
+
+/**
  * Whether this person has to authenticate again before the node will sign.
  *
- * Only for an officer write, and only on `auth_time`: the node re-checks it on
- * the apply, so a console that did not ask first would let an officer compose a
- * whole change and meet the refusal at the one moment it costs the most. A role
- * that cannot do the thing at all is not "stepping up" — it is the wrong person,
- * and `may` is what says so.
+ * Only for a write the node wants it for ({@link FRESH}), and only on
+ * `auth_time`: the node re-checks it on the apply, so a console that did not ask
+ * first would let an officer compose a whole change and meet the refusal at the
+ * one moment it costs the most. A role that cannot do the thing at all is not
+ * "stepping up" — it is the wrong person, and `may` is what says so.
  */
 export function stepUpNeeded(identity: Identity, capability: Capability): boolean {
-  if (REQUIRED[capability] !== 'officer') return false;
+  if (!FRESH.has(capability)) return false;
   if (!may(identity.role, capability)) return false;
   return identity.authenticatedMinutesAgo > STEP_UP_AFTER_MINUTES;
+}
+
+/** Whether the node re-checks `auth_time` on this capability at all. */
+export function needsFreshAuthentication(capability: Capability): boolean {
+  return FRESH.has(capability);
 }
 
 /**
@@ -357,69 +393,168 @@ export interface BoundaryGeneration {
 }
 
 /**
- * What a host said about itself when the console asked it.
+ * What a host said about itself when the console asked it
+ * (`POST /internal/console/peers/inspect`).
  *
- * A fetch is a public request to a well-known endpoint over a pinned channel
- * (`POST /internal/console/peers/inspect`): it answers what the host is running
- * and what its own proof says, and it cannot answer either of the two checks that
- * are not about the host alone.
+ * Every field is the node's answer and none is computed here. The node opens a
+ * pinned channel to the hostname, fetches that host's Deployment Evidence and the
+ * `identity.json` it serves over the same channel, and reports the four checks'
+ * verdicts with the stable reason behind any failure. Nothing is applied by
+ * asking, which is why inspecting has no generation and no receipt of its own.
+ *
+ * ## The checks come from the node, not from these fields
+ *
+ * SUP-1389 drew this card from three booleans and derived the strip from them.
+ * It cannot stay that way now that the screen is mounted: the node runs a real
+ * verification and reports *which* check stopped it and why
+ * (`peerCheckSchema`), and a console that recomputed the strip from two
+ * booleans would colour a different check than the node refused at — the role
+ * table's mistake (SUP-1405), in the one place a person decides whom to trust.
+ * So {@link checksOfEvidence} reads `checks` and the reasons travel beside them.
  */
 export interface PeerEvidence {
   hostname: string;
-  /** The organization name in its own identity document. */
-  name: string;
-  cloud: string;
-  /** The digest of the version it is running. */
-  versionDigest: string;
-  /** The meaning hash of its boundary, as its own status page serves it. */
-  boundaryHash: string;
-  evidenceFresh: boolean;
-  hardwareGenuine: boolean;
-  /** Whether this node already has the cloud root its evidence chains to. */
-  rootPinned: boolean;
+  /**
+   * The cloud and build the evidence was checked against: the peer entry's, or
+   * the officer's where the trust in force names no entry.
+   *
+   * Absent where the inspection could establish neither — a host that is not a
+   * peer and whose request named no cloud. Nothing pins a root for a cloud nobody
+   * named, so there was nothing to check the evidence against, and the `chain`
+   * check says so.
+   */
+  cloud?: string;
+  cloudBuild?: string;
+  /** Whether this host is a peer of the trust in force at all. */
+  approved: boolean;
+  /** The digests approved for it right now, which the third check is decided against. */
+  approvedDigests: readonly string[];
+  /** The four checks in protocol order, as the node's own verdicts. */
+  checks: readonly CheckState[];
+  /** The node's sentence behind each failed check, by check id. */
+  details: Partial<Record<'evidence' | 'chain' | 'digest' | 'boundary', string>>;
+  /** What the host attested to, where its evidence verified. */
+  observedDigest?: string;
+  /** The listing version the observed digest is approved as, where one is. */
+  listingVersion?: string;
+  /** `sha256/<base64url>` of the TLS leaf the channel was pinned to. */
+  tlsFingerprint?: string;
+  /**
+   * What the inspection established about the root this host's evidence chains
+   * to — **three** answers and not two.
+   *
+   * `pinned` is a root the node named, which it does only for evidence that
+   * verified. `missing` is the node saying so: `pack.no-root-for-cloud`,
+   * `evidence.untrusted-root` or a host whose cloud nothing could be established
+   * for. `unknown` is everything else — a bundle that was stale, a host that did
+   * not answer — where the verification stopped before the root was reached.
+   *
+   * A boolean collapsed the last two, and the screen then told an officer to
+   * import a root for a cloud whose root is already pinned, because the evidence
+   * happened to be a day old (CTO review of SUP-1419). Absence is drawn as
+   * absence: an unknown root is no row at all.
+   */
+  root: 'pinned' | 'missing' | 'unknown';
   /**
    * Which root, when there is one.
    *
    * The pinned fact without the root it names is a label with nothing under it,
    * and "which root" is exactly what an auditor asks: it was pinned out of band,
    * with the collateral cached at pin time, by somebody who is answerable for it.
-   * Absent when `rootPinned` is false, because then there is no root to name.
    */
   rootName?: string;
-  rootKid?: string;
-  rootPinnedAt?: string;
+  rootFingerprint?: string;
+  /** Whether the evidence signer is bound to measured hardware (ADR-001 item 1). */
+  hardwareBound?: boolean;
+  bundleIssuedAt?: string;
+  /**
+   * The keys the host published in `identity.json`, in the order the screen reads
+   * them out.
+   *
+   * The document itself rather than anything the platform vouches for, which is
+   * why the step that reads it is not one of the four: a host whose evidence
+   * verified and whose document did not is three truthful checks, an absent
+   * document, and {@link PeerEvidence.refusal} beside them.
+   */
+  keys: readonly { use: 'identity' | 'receipt' | 'signing' | 'retired'; kid: string }[];
+  /** The stable SPIFFE id that document publishes, which Cedar names as the principal. */
+  spiffeId?: string;
+  /** The step that stopped the inspection after the platform's half verified. */
+  refusal?: { reason: string; detail: string };
 }
 
 /**
- * The four checks, as a *fetch* can answer them.
+ * The four checks, as the **node** answered them.
  *
- * Only the first two are about the host by itself. The third is this
- * organization's own decision and has not been taken yet; the fourth happens
- * between two enclaves at the handshake and cannot happen here at all. Both stay
- * `pending` — the design's rule is that a check which never ran is neutral and
- * never red, and the rule this release adds is that it is never green either.
+ * A pass-through with one job: pad the node's list into the strip's four slots in
+ * `CHECK_ORDER`. `digest` is this organization's own decision and `boundary`
+ * happens between two enclaves at a handshake, so the node reports both as
+ * `pending` on an inspection — and the rule this screen keeps is the design's: a
+ * check that never ran is neutral, never red, and never green either.
  */
 export function checksOfEvidence(evidence: PeerEvidence): CheckState[] {
-  return CHECK_ORDER.map((id) => {
-    if (id === 'evidence') return evidence.evidenceFresh ? 'pass' : 'fail';
-    if (id === 'chain') return evidence.hardwareGenuine && evidence.rootPinned ? 'pass' : 'fail';
-    return 'pending';
-  });
+  return CHECK_ORDER.map((_, index) => evidence.checks[index] ?? 'pending');
 }
 
-/** A peer this organization has approved, as the applied trust carries it. */
+/**
+ * A peer of the trust in force, with what this organization has approved for it.
+ *
+ * One row per **peer** and not per approved digest: a peer is the thing an
+ * officer adds, revokes and re-approves, and two builds approved for one host
+ * across a cloud move are two versions of one relationship rather than two
+ * relationships. `versions` is therefore a list, and a peer whose every version
+ * an officer withdrew is a row with an empty one — still a peer, with nothing
+ * approved against it, which is exactly the state the next handshake is BLOCKED
+ * at the digest stage for (ADR-010 §4.2).
+ */
 export interface ApprovedPeer {
   name: string;
+  /** The organization name the signed trust knows it under, which `apply` names. */
+  organization: string;
   hostname: string;
   cloud: string;
-  versionDigest: string;
+  /** The API build of the cloud that collects this peer's evidence. */
+  cloudBuild: string;
+  /** Every version approved for it right now. Empty on a peer an officer revoked. */
+  versions: readonly string[];
+  /** Whether it came in on the pack or on a generation this console applied. */
+  source: 'pack' | 'applied';
   /** The display name behind the `peers.applied` record's `actor.subject_hash`. */
-  approvedBy: string;
-  approvedWhen: string;
+  approvedBy?: string;
+  approvedWhen?: string;
   /** The `peers.applied` span id this approval was written by. */
   receiptSpanId?: string;
   /** What is open with this peer right now — what a revoke would close. */
   open?: Closes;
+  /** What this node last observed it running, where it has observed anything. */
+  observedDigest?: string;
+}
+
+/**
+ * One generation of the trust chain, as the change history reads it.
+ *
+ * The same shape the boundary's history uses and for the same reason: *when ·
+ * who · what moved · hash old → new*, where the column worth having is **what
+ * moved**. {@link ApprovedPeer} is what is in force; this is how it got there,
+ * and a console that can change who may ask has to show every change it made
+ * from the same records an auditor would read.
+ */
+export interface TrustGeneration {
+  generation: number;
+  hash: string;
+  previousHash?: string;
+  /** The display name behind `actor.subject_hash`, or nothing where there is none. */
+  who?: string;
+  role?: Role;
+  when: string;
+  /** What changed, in the screen's own words: `approved 3f2a… for lab-c`. */
+  moved: string;
+  /** The officer's own reason, from this node's private store. */
+  reason?: string;
+  receiptSpanId?: string;
+  /** Generation 0: the section the officer signed in the pack, not this node. */
+  anchored?: boolean;
+  current?: boolean;
 }
 
 /**
@@ -428,18 +563,72 @@ export interface ApprovedPeer {
  * Every option is one the applied boundary permits and the passport scope
  * bounds: ADR-010 §5.1 has the node mint the id and sign the parameters, so a
  * form that offered a value outside them would be a form whose submit is a 422.
+ *
+ * It is the node's own `GET …/sessions/template` projected onto the fields
+ * (`lib/session-draft.ts`) and never a catalogue this surface keeps: a second
+ * list of what may be asked is a list that can disagree with the enforcement
+ * point, which is the fault `editableBy` exists to prevent on the settings
+ * screens (SUP-1420).
  */
 export interface SessionTemplate {
   /** `context.outputKind`. */
   outputKind: string;
   outputKinds: readonly string[];
   classes: readonly { id: string; selected: boolean; declared: boolean }[];
-  /** `context.minSampleSize`, within the passport's own floor and ceiling. */
-  minimum: number;
+  /**
+   * `context.minSampleSize` — the brief's floor, **stated and not asked**.
+   *
+   * Not a parameter: `sessionParametersSchema` carries no field for it, because
+   * an operator who could lower a floor on the way in would be editing the
+   * boundary from the session screen. The form says what it is, beside the
+   * passport bound that holds it, and offers no control — the same rule the agent
+   * settings follow for a credential the node serves nothing for.
+   *
+   * Absent on a deployment that carries no study brief, which has no floor of its
+   * own to state.
+   */
+  minimum?: number;
   /** The passport scope this session would act under: k is bounded by it. */
-  kMin: number;
-  kMax: number;
-  peers: readonly { name: string; hostname: string; selected: boolean; approved: boolean }[];
+  kMin?: number;
+  kMax?: number;
+  peers: readonly { name: string; organization: string; selected: boolean; approved: boolean }[];
+  /** The question itself: which criteria, and which members of each. */
+  criteria: readonly SessionCriterion[];
+}
+
+/**
+ * One criterion of the question, as the form asks it.
+ *
+ * `op` and `literal` are the brief's and are not edited: how a criterion is
+ * compared is a property of the study, and a console that turned `between 35 and
+ * 44` into a list of members would be rewriting the question rather than choosing
+ * among its parts. What an operator chooses is **which criteria this session is
+ * about** and, where the published vocabulary closes the domain, which members of
+ * each — which is exactly the pair the node checks (`CRITERION_VOCABULARY`,
+ * `domainOf`).
+ */
+export interface SessionCriterion {
+  id: string;
+  /** The comparison the brief states. `eq` for one member, `in` for several. */
+  op: 'eq' | 'in' | 'gte' | 'lte' | 'between';
+  /** Whether this session asks this criterion at all. */
+  selected: boolean;
+  /** Whether the published vocabulary names this id. A criterion it does not is a 422. */
+  named: boolean;
+  /** The closed domain, with what this draft asks for. Empty where the build declares none. */
+  values: readonly { value: string; selected: boolean }[];
+  /**
+   * The brief's own value, kept whole.
+   *
+   * What a criterion with no members to choose among is sent with — a range, a
+   * bound, a token the vocabulary does not close a domain for. Kept as the value
+   * rather than re-parsed from what the screen printed, because a rendered range
+   * is a string and a body that had to be read back out of one is a body with a
+   * parser on each end of it.
+   */
+  value: string | readonly string[] | { low: number; high: number };
+  /** How that value reads on screen, where the form offers no members for it. */
+  literal?: string;
 }
 
 /**
@@ -459,6 +648,17 @@ export interface Dataset {
   synthetic: boolean;
   /** What the records server holds, where it holds this dataset at all. */
   noteCount?: number;
+  /**
+   * Pseudonyms this deployment's own identifier set holds, where this dataset
+   * **is** that set — a laboratory's, read by the PSI party and never served over
+   * MCP (SUP-1246).
+   *
+   * Present instead of {@link Dataset.noteCount} and never beside it: the two are
+   * the two readers a dataset can have, and which one a row has is the whole of
+   * what the screen says about it. A row with neither is declared and held by
+   * nobody in this deployment — still bindable, because that is the node's rule.
+   */
+  identifierCount?: number;
   bound?: boolean;
 }
 

@@ -27,6 +27,7 @@ import type {
   PeerEvidence,
   SessionTemplate,
   StandardFact,
+  TrustGeneration,
 } from '@/lib/operator';
 import { boundarySlots, cedarSource } from './product';
 
@@ -251,67 +252,174 @@ export const generations: BoundaryGeneration[] = [
 
 /* --------------------------------------------------------------------- peers */
 
-/** A host the console has just fetched evidence from, approved by nobody yet. */
+/**
+ * What the node reported about a host nobody has approved yet.
+ *
+ * `checks` is four verdicts in protocol order, as `POST …/peers/inspect` serves
+ * them, and the two `pending` ones are not a gap in the fixture: nothing is
+ * approved until this organization approves it, and whether both rules agree is
+ * decided between two enclaves at the handshake.
+ */
 export const fetchedPeer: PeerEvidence = {
   hostname: 'lab-d.conf-apps.superprotocol.dev',
-  name: 'Lab D',
-  cloud: 'Confidential cloud, eu-west',
-  versionDigest: 'sha256:5a1c7e30b9d24f86c0b7a3e1d82f4059c6b7d8e9f0a1b2c3d4e5f60718293a4b',
-  boundaryHash: '9c2e71a0b4d58f36c1a9e7b2d4f80a65',
-  evidenceFresh: true,
-  hardwareGenuine: true,
-  rootPinned: true,
-  rootName: 'Confidential cloud root, eu-west',
-  rootKid: 'f10c7a2e93b4d85601af7c2e94d8b350',
-  rootPinnedAt: '02 Dec 2026',
+  cloud: 'swarm-eu-west',
+  cloudBuild: 'api-6d36444',
+  approved: false,
+  approvedDigests: [],
+  checks: ['pass', 'pass', 'pending', 'pending'],
+  details: {},
+  observedDigest: '5a1c7e30b9d24f86c0b7a3e1d82f4059c6b7d8e9f0a1b2c3d4e5f60718293a4b',
+  tlsFingerprint: 'sha256/Nt9Kz1Qy7Xb3Wc5Vd8Ef0Gh2Ij4Kl6Mn8Op0Qr2St4',
+  root: 'pinned',
+  rootName: 'CN=swarm-eu-west-root',
+  rootFingerprint: 'sha256/Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4',
+  hardwareBound: true,
+  bundleIssuedAt: '2026-12-20T09:14:00.000Z',
+  keys: [
+    { use: 'identity', kid: 'f10c7a2e93b4d85601af7c2e94d8b350' },
+    { use: 'receipt', kid: '8b3d1f90a6c27e45b0d9f3a1c82e4076' },
+    { use: 'signing', kid: '2e7c4a81b9d36f05a8c1e4b7d20f9635' },
+  ],
+  spiffeId: 'spiffe://cohort.superprotocol.dev/organization/lab-d/agent',
 };
 
-/** The same host, with evidence older than the maximum age. */
-export const stalePeer: PeerEvidence = { ...fetchedPeer, evidenceFresh: false };
+/** A host the same organization already approves a version of. */
+export const approvedEvidence: PeerEvidence = {
+  ...fetchedPeer,
+  hostname: 'lab-a.conf-apps.superprotocol.dev',
+  approved: true,
+  approvedDigests: ['7c2a9e10b8d35f74c9a0e6b1d42f8035a7b8c9d0e1f2a3b4c5d6e7f809a1b2c3'],
+  observedDigest: '7c2a9e10b8d35f74c9a0e6b1d42f8035a7b8c9d0e1f2a3b4c5d6e7f809a1b2c3',
+  checks: ['pass', 'pass', 'pass', 'pending'],
+  listingVersion: 'v0.2.1',
+};
+
+/** The same host, with evidence older than the maximum age the node allows. */
+export const stalePeer: PeerEvidence = {
+  ...fetchedPeer,
+  checks: ['fail', 'pending', 'pending', 'pending'],
+  details: {
+    evidence:
+      'lab-d.conf-apps.superprotocol.dev published its evidence 9 days ago, and this organization accepts evidence no older than 7 days',
+  },
+  observedDigest: undefined,
+  /* The verification stopped at the first check, so nothing was established
+     about the root and the card says nothing about it. */
+  root: 'unknown',
+  rootName: undefined,
+  rootFingerprint: undefined,
+  keys: [],
+  spiffeId: undefined,
+};
 
 /** A host on a cloud whose root nobody has pinned: not approvable here. */
 export const unpinnedPeer: PeerEvidence = {
   ...fetchedPeer,
   hostname: 'lab-e.conf-apps.superprotocol.dev',
-  name: 'Lab E',
-  cloud: 'Confidential cloud, ap-south',
-  rootPinned: false,
+  cloud: 'swarm-ap-south',
+  checks: ['pass', 'fail', 'pending', 'pending'],
+  details: {
+    chain:
+      'this organization pins no attestation root for swarm-ap-south, so nothing served by lab-e.conf-apps.superprotocol.dev could be verified; import a root for that cloud first',
+  },
+  root: 'missing',
   rootName: undefined,
-  rootKid: undefined,
-  rootPinnedAt: undefined,
+  rootFingerprint: undefined,
+  observedDigest: undefined,
 };
 
 export const approvedPeers: ApprovedPeer[] = [
   {
     name: 'Sponsor',
+    organization: 'pharma',
     hostname: 'pharma.conf-apps.superprotocol.dev',
-    cloud: 'Confidential cloud, eu-west',
-    versionDigest: 'sha256:3f8b1d20a7c64e95b0d8c2f1e73a4068b5c6d7e8f9a0b1c2d3e4f5061728394a',
+    cloud: 'swarm-eu-west',
+    cloudBuild: 'api-6d36444',
+    versions: ['3f8b1d20a7c64e95b0d8c2f1e73a4068b5c6d7e8f9a0b1c2d3e4f5061728394a'],
+    source: 'pack',
     approvedBy: 'M. Halvorsen',
-    approvedWhen: '19 Dec 2026',
+    approvedWhen: '19 Dec 2026, 11:04 UTC',
     receiptSpanId: '0c8714b2',
     /* What is open with this peer right now — what a revoke would close. */
     open: { agreements: 2, sessions: 1 },
+    observedDigest: '3f8b1d20a7c64e95b0d8c2f1e73a4068b5c6d7e8f9a0b1c2d3e4f5061728394a',
   },
   {
     name: 'Lab A',
+    organization: 'lab-a',
     hostname: 'lab-a.conf-apps.superprotocol.dev',
-    cloud: 'Confidential cloud, eu-west',
-    versionDigest: 'sha256:7c2a9e10b8d35f74c9a0e6b1d42f8035a7b8c9d0e1f2a3b4c5d6e7f809a1b2c3',
+    cloud: 'swarm-eu-west',
+    cloudBuild: 'api-6d36444',
+    /* Two builds approved for one host, which a pack written across a cloud move
+       has to say — and which is why the screen lists versions rather than one. */
+    versions: [
+      '7c2a9e10b8d35f74c9a0e6b1d42f8035a7b8c9d0e1f2a3b4c5d6e7f809a1b2c3',
+      '0d5f8b21c7a93e46b1c8d0a2e53f7049b6a7c8d9e0f1a2b3c4d5e6f708192a3b',
+    ],
+    source: 'applied',
     approvedBy: 'M. Halvorsen',
-    approvedWhen: '19 Dec 2026',
+    approvedWhen: '19 Dec 2026, 11:06 UTC',
     receiptSpanId: '0c8714b3',
+    open: { agreements: 0, sessions: 0 },
   },
   {
     name: 'Lab B',
+    organization: 'lab-b',
     hostname: 'lab-b.conf-apps.superprotocol.dev',
-    cloud: 'Confidential cloud, us-east',
-    versionDigest: 'sha256:1e9d7c40a2b68f35c0d9a7e3b51f4082d6c7b8a9e0f1d2c3b4a5968778695a4b',
-    approvedBy: 'K. Devi',
-    approvedWhen: '11 Dec 2026',
-    receiptSpanId: '0a4432e8',
-    /* Approved, and nothing open with it at the moment. */
+    cloud: 'swarm-us-east',
+    cloudBuild: 'api-7a1f003',
+    /* A peer whose every version an officer withdrew: still a peer, with nothing
+       approved against it, which is what the next handshake is BLOCKED at the
+       digest stage for (ADR-010 §4.2). */
+    versions: [],
+    source: 'pack',
     open: { agreements: 0, sessions: 0 },
+    observedDigest: '1e9d7c40a2b68f35c0d9a7e3b51f4082d6c7b8a9e0f1d2c3b4a5968778695a4b',
+  },
+];
+
+/** The trust chain behind them, newest first, as the history table reads it. */
+export const trustGenerations: TrustGeneration[] = [
+  {
+    generation: 3,
+    hash: 'sha256/Qr2St4Uv6Wx8Yz0Ab2Cd4Ef6Gh8Ij0Kl2Mn4Op6Qr8',
+    previousHash: 'sha256/Kl6Mn8Op0Qr2St4Uv6Wx8Yz0Ab2Cd4Ef6Gh8Ij0Kl2',
+    who: 'M. Halvorsen',
+    role: 'officer',
+    when: '19 Dec 2026, 11:06 UTC',
+    moved: 'revoked 1e9d7c40a2b6 of Lab B',
+    reason: 'Laboratory B is re-publishing under the new cloud build',
+    receiptSpanId: '0c8714b4',
+    current: true,
+  },
+  {
+    generation: 2,
+    hash: 'sha256/Kl6Mn8Op0Qr2St4Uv6Wx8Yz0Ab2Cd4Ef6Gh8Ij0Kl2',
+    previousHash: 'sha256/Ef6Gh8Ij0Kl2Mn4Op6Qr8St0Uv2Wx4Yz6Ab8Cd0Ef2',
+    who: 'M. Halvorsen',
+    role: 'officer',
+    when: '19 Dec 2026, 11:04 UTC',
+    moved: 'added Lab A · approved 7c2a9e10b8d3 for lab-a.conf-apps.superprotocol.dev',
+    reason: 'Laboratory A joined the cohort and published its first build',
+    receiptSpanId: '0c8714b3',
+  },
+  {
+    generation: 1,
+    hash: 'sha256/Ef6Gh8Ij0Kl2Mn4Op6Qr8St0Uv2Wx4Yz6Ab8Cd0Ef2',
+    previousHash: 'sha256/Cd4Ef6Gh8Ij0Kl2Mn4Op6Qr8St0Uv2Wx4Yz6Ab8Cd0',
+    who: 'M. Halvorsen',
+    role: 'officer',
+    when: '18 Dec 2026, 16:20 UTC',
+    moved: 'pinned the root of swarm-us-east',
+    reason: 'the root of swarm-us-east was pinned with the command-line tool',
+    receiptSpanId: '0c8714b1',
+  },
+  {
+    generation: 0,
+    hash: 'sha256/Cd4Ef6Gh8Ij0Kl2Mn4Op6Qr8St0Uv2Wx4Yz6Ab8Cd0',
+    when: '02 Dec 2026, 07:02 UTC',
+    moved: 'the section the officer signed',
+    anchored: true,
   },
 ];
 
@@ -330,9 +438,49 @@ export const sessionTemplate: SessionTemplate = {
   kMin: 10,
   kMax: 50,
   peers: [
-    { name: 'Lab A', hostname: 'lab-a.conf-apps.superprotocol.dev', selected: true, approved: true },
-    { name: 'Lab B', hostname: 'lab-b.conf-apps.superprotocol.dev', selected: true, approved: true },
-    { name: 'Lab D', hostname: 'lab-d.conf-apps.superprotocol.dev', selected: false, approved: false },
+    { name: 'Lab A', organization: 'lab-a', selected: true, approved: true },
+    { name: 'Lab B', organization: 'lab-b', selected: true, approved: true },
+    { name: 'Lab D', organization: 'lab-d', selected: false, approved: false },
+  ],
+  /* The three shapes a criterion takes on this screen: members of a closed
+     domain, a range the brief states and the form does not rewrite, and an id the
+     published vocabulary no longer names — which cannot be asked at all. */
+  criteria: [
+    {
+      id: 'dx.primary',
+      op: 'eq',
+      selected: true,
+      named: true,
+      value: 'c50',
+      values: [
+        { value: 'c50', selected: true },
+        { value: 'c34', selected: false },
+        { value: 'c18', selected: false },
+        { value: 'c61', selected: false },
+      ],
+    },
+    {
+      id: 'age.band',
+      op: 'in',
+      selected: true,
+      named: true,
+      value: ['45-54', '55-64'],
+      values: [
+        { value: '35-44', selected: false },
+        { value: '45-54', selected: true },
+        { value: '55-64', selected: true },
+        { value: '65-74', selected: false },
+      ],
+    },
+    {
+      id: 'enrolment.window',
+      op: 'between',
+      selected: true,
+      named: false,
+      value: { low: 2026, high: 2027 },
+      values: [],
+      literal: '2026–2027',
+    },
   ],
 };
 
@@ -400,6 +548,21 @@ export const uncheckableIssuer: SectionRefusal = {
 /** What a 403 `stale-auth` looks like: the node answered, and nothing landed. */
 export const staleAuthRefusal: SectionRefusal = { kind: 'stale-auth' };
 
+/**
+ * What a 422 on an imported archive looks like (ADR-010 §3.7, SUP-1429).
+ *
+ * `field: officer` is the one refusal of this route every reader is owed in
+ * words: an archive whose generation 0 another officer signed is refused by
+ * design, because changing officers is a re-signed pack and not an import. *It
+ * does not import* would be useless beside the node's own sentence.
+ */
+export const archiveAnotherOfficer: SectionRefusal = {
+  kind: 'uncheckable',
+  field: 'officer',
+  reason:
+    'generation 0 of this archive does not verify against the officer key of the pack this node runs with; moving an organization to a different officer is a re-signed pack and not an import',
+};
+
 /** What a 422 on the data source looks like. */
 export const uncheckableDataset: SectionRefusal = {
   kind: 'uncheckable',
@@ -426,6 +589,38 @@ export const datasets: Dataset[] = [
     attributeClasses: ['age.band', 'dx.c50', 'medication.class'],
     synthetic: true,
     noteCount: 86,
+  },
+];
+
+/**
+ * Laboratory A, which is the state all three laboratories ship in (SUP-1425).
+ *
+ * Its records server lists the image's note corpus — `clinic-records`, the same
+ * corpus in every role's container — and its own dataset is a pseudonymous
+ * identifier set that MCP does not list and the PSI party reads. `lab-a-aliquots`
+ * is the third state: declared by the officer and held by neither reader.
+ */
+export const laboratoryDatasets: Dataset[] = [
+  {
+    datasetId: 'clinic-records',
+    declaredInBoundary: true,
+    attributeClasses: ['age.band', 'biomarker.x.presence', 'dx.c50'],
+    synthetic: true,
+    noteCount: 120,
+  },
+  {
+    datasetId: 'lab-a-aliquots',
+    declaredInBoundary: true,
+    attributeClasses: ['lab-a.aliquot.state'],
+    synthetic: true,
+  },
+  {
+    datasetId: 'lab-a-assays',
+    declaredInBoundary: true,
+    attributeClasses: ['lab-a.assay.result'],
+    synthetic: true,
+    identifierCount: 900,
+    bound: true,
   },
 ];
 

@@ -2,6 +2,7 @@ import type {
   BoundaryProposal,
   ConsoleBoundary,
   ConsolePeers,
+  ConsoleSessionTemplate,
   NodeSessionState,
   SessionList,
   SessionReceiptStream,
@@ -272,6 +273,38 @@ describe('the console and the receipt stream a product frontend reads', () => {
       expect(Date.parse(session?.startedAt ?? '')).not.toBeNaN();
     });
 
+    /**
+     * What a start may be built out of, on a deployment with no provider at all
+     * (SUP-1420).
+     *
+     * The catalogues are the signed pack's and the set in force's, so they are
+     * there whether or not this deployment has a door — and the brief's own
+     * parameters are there on the node whose brief asks the question and absent on
+     * the one that carries none, which is the difference a form has to draw.
+     */
+    it('serves the catalogues a start is checked against, and the brief’s own question with them', async () => {
+      const template = await get<ConsoleSessionTemplate>('pharma', '/internal/console/sessions/template');
+
+      expect(template.version).toBe('1');
+      expect(template.parameters?.peerOrganizations).toEqual(['clinic']);
+      expect(template.attributeClasses).toEqual(['age.band', 'biomarker.x.presence', 'dx.c50']);
+      expect(template.outputKinds).toEqual(['aggregate', 'range', 'psi-cardinality']);
+      expect(template.peers.map((peer) => peer.displayName)).toEqual(['Clinic', 'Lab A', 'Lab B', 'Lab C']);
+      expect(template.minSampleSize).toBe(10);
+      expect(template.passportScope).toEqual({ kMin: 10, kMax: 20 });
+    });
+
+    it('carries no question on a node that asks nothing, and the catalogues still', async () => {
+      const template = await get<ConsoleSessionTemplate>('clinic', '/internal/console/sessions/template');
+
+      // A laboratory or a clinic answers a start with `no-study-brief`, so a form
+      // on it would be a form with nothing to ask — and an absent field says so,
+      // rather than an empty one that reads as a question with no parts.
+      expect(template.parameters).toBeUndefined();
+      expect(template.minSampleSize).toBeUndefined();
+      expect(template.attributeClasses.length).toBeGreaterThan(0);
+    });
+
     it('answers a start on a node that asks nothing with the reason, not an error', async () => {
       const response = await post('clinic', '/internal/console/sessions', { requestedBy: 'operator' });
 
@@ -295,7 +328,21 @@ describe('the console and the receipt stream a product frontend reads', () => {
       const response = await post('pharma', '/internal/console/sessions', { by: 'operator' });
 
       expect(response.status).toBe(400);
-      expect(JSON.stringify(await response.json())).toContain('requestedBy');
+      /* The key it does not recognise, and not a missing `requestedBy`: since
+         SUP-1420 the console sends no name at all, so an absent one is a start
+         with the brief's own parameters and the only thing wrong with this body is
+         the field nobody declared. */
+      expect(JSON.stringify(await response.json())).toContain('by');
+    });
+
+    it('starts with the brief’s own parameters when the body names nobody', async () => {
+      // What the operator console sends: who started a session is the token's
+      // subject, as an opaque hash, and never a name a body carried (§2.3).
+      const response = await post('pharma', '/internal/console/sessions', {});
+
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ accepted: true, asking: ['Clinic'] });
+      await cohort.peer('pharma').driver.opening;
     });
   });
 
@@ -363,6 +410,10 @@ describe('the console and the receipt stream a product frontend reads', () => {
       // difference between an officer's download and a public one (ADR-010 §3.7).
       '/internal/console/export',
       '/internal/console/import',
+      // The root import SUP-1419 added. A root is what every future verification of
+      // a cloud chains to, so a route that could add one from the network would be
+      // the widest surface this Pod has (ADR-010 §4.4).
+      '/internal/console/roots/import',
       // The rails sidecar's one address. Open to the sidecar only while the node is
       // waiting on a completion of its own, and on the network never (ADR-010 §8.1).
       '/internal/model/complete',

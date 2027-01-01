@@ -89,6 +89,24 @@ const BANNED: { pattern: RegExp; why: string }[] = [
     pattern: /independently verified(?!.*collateral)/i,
     why: 'ADR-008: only ever with "with the collateral cached at pin time"',
   },
+  {
+    /**
+     * The claim the peers screen exists to keep honest (ADR-010 §4.4, SUP-1419).
+     *
+     * The quote verifier is BUSL-1.1 code confined to `apps/verify`, so the
+     * enclave cannot re-verify a root's embedded TEE quote and never says it
+     * did. Saying the **command-line tool** verified it is the whole point of the
+     * sentence and is not banned — what is banned is putting this node, this
+     * console or the enclave in the subject position of that verb.
+     */
+    pattern: /quote (was )?verified by (this|the) (node|console|enclave|deployment)/i,
+    why: 'ADR-010 §4.4: the quote is verified by the command-line tool at pin time, not by this enclave',
+  },
+  {
+    /** The same claim in the other direction: a console that could pin a root. */
+    pattern: /(this|the) console (can |may |will )?pins?\b|pin a (cloud )?root (here|from here|in this console)/i,
+    why: 'ADR-010 item 6: pinning a cloud root is a command-line step, outside this console',
+  },
 ];
 
 /** Every string value in a copy tree, with the path it sits at. */
@@ -165,6 +183,97 @@ describe('the wording ADR-010 §2.6 fixes', () => {
 });
 
 /**
+ * The door's own promise about what it does not hide (SUP-1418).
+ *
+ * The sentence under **What stays public** is the one sentence of this product a
+ * reader meets before they have any reason to trust it, and it used to be wrong
+ * twice over: it offered "the proofs, the receipts and verify" as needing no
+ * sign-in, when every page of this console — `/receipts`, `/sessions`, `/verify`
+ * — is behind the door, `viewer` included. The proofs are real and they are
+ * public; they are served by the node, on the node's own hostname.
+ *
+ * So the copy has to do two things a banned-phrase list cannot check: name the
+ * hostname, and not claim anything about this one.
+ */
+describe('what the sign-in page says is public', () => {
+  const door = operator.signIn;
+
+  it('says the proofs are not on this hostname, and that the node publishes them', () => {
+    expect(door.publicNote).toContain('not on this hostname');
+    expect(door.publicNote).toContain('the node publishes them on its own');
+  });
+
+  it('does not offer a page of this console as the thing that needs no sign-in', () => {
+    expect(door.publicNote).not.toMatch(/\bverify\b/i);
+    expect(door.publicNote).not.toMatch(/below|on this page|this console is public/i);
+  });
+
+  it('says the console is shut to reading too, and not only to writing', () => {
+    // "Everything that changes something is behind this door" was the old half
+    // of the claim, and it read as an invitation to come and read the rest.
+    expect(door.publicNote).toContain('reading included');
+  });
+
+  it('names the hostname under the button rather than leaving it to be guessed', () => {
+    expect(door.publicActionNote).toContain('{hostname}');
+    expect(door.publicAction).not.toMatch(/\{hostname\}/);
+  });
+});
+
+/**
+ * What the Settings screen says about the identity provider's own deployment
+ * (ADR-010 §6, SUP-1422).
+ *
+ * This sentence was the defect. It said "a replaced one is refused the way a
+ * replaced peer is" while the node read the pinned digest and stamped it onto
+ * every change receipt without checking anything — so a Keycloak replaced by one
+ * serving the same issuer was accepted, and its changes were receipted with the
+ * digest of the provider that was gone.
+ *
+ * The check is built now, and the sentence stays. What these assertions hold is
+ * the two halves that make it checkable rather than a promise: **when** the node
+ * looks, and **which** digest a receipt then carries. A rewrite that dropped
+ * either would be back to a screen describing a comparison a reader cannot place.
+ */
+describe('the identity provider’s own version, as the Settings screen states it', () => {
+  const note = operator.organization.idpEvidenceNote;
+
+  it('says the node checks the proof before it reads a key, and on every later read', () => {
+    expect(note).toContain('before it reads a key');
+    expect(note).toContain('every time it reads its keys again');
+  });
+
+  it('keeps the claim the check now supports', () => {
+    expect(note).toContain('refused the way a replaced peer is');
+  });
+
+  it('says the receipt carries the version the node saw, not the one it was told', () => {
+    expect(note).toContain('the version the node saw, not the version it was told');
+  });
+
+  /**
+   * And the other branch, unchanged: an organization that pinned nothing is told
+   * so, and told what `verify` will print about every change it authorizes.
+   */
+  it('still says an unpinned provider is the one claim on the screen that is not proven', () => {
+    expect(operator.organization.idpUnpinnedNote).toContain('identity provider: not attested');
+    expect(operator.organization.idpUnpinnedNote).toContain('not proven');
+  });
+
+  /**
+   * The screen in front of the door for the same fact. It has to say, in its
+   * first line, that this is not about the person's token — otherwise the
+   * reader's next move is to go and get another one.
+   */
+  it('gives the refusal a sign-in screen that does not blame the person’s token', () => {
+    const screen = operator.signIn.errors.providerUnattested;
+    expect(screen.title).toContain('not the version this organization approved');
+    expect(screen.note).toContain('yours included');
+    expect(screen.note).not.toMatch(/did not answer|unreachable/i);
+  });
+});
+
+/**
  * The standards table's own promise, which is about **this** release (SUP-1387).
  *
  * The lede is the sentence that says the table makes no claims, so it is the one
@@ -187,6 +296,44 @@ describe('the standards table does not promise a link it does not draw', () => {
 
   it('says nothing about every row linking somewhere', () => {
     expect(operator.overview.standardsLede).not.toMatch(/each links|every row links|all of them link/i);
+  });
+});
+
+/**
+ * The Data sources lede, which is read against the tool list two lines below it
+ * (SUP-1423).
+ *
+ * It said *"The agent never reads a record. It asks this source for a count or a
+ * range over a class of attributes"*, and the card underneath draws the records
+ * server's own tool names: `search_notes`, `read_note`, `list_cohort_candidates`,
+ * `list_datasets`. There is no count tool and no range tool — the agent reads
+ * notes through this server and derives the count itself, and it is the egress
+ * gateway (ADR-004 §3) that rounds what leaves into a bucketed range. The one
+ * screen that prints the tool names is the one screen where that sentence could
+ * be checked against them, and it failed.
+ *
+ * The negative assertions are the guard that matters: the tool names are the
+ * server's and are not this file's to soften, so the only thing that can drift
+ * back is the sentence above them.
+ */
+describe('the Data sources lede does not contradict the tools the card lists', () => {
+  /**
+   * The qualifier is the whole claim: *reads no record from disk* is true of the
+   * `node` container and *never reads a record* is not, so the pattern bans the
+   * unqualified form and leaves the qualified one alone.
+   */
+  it('does not claim the agent never reads a record', () => {
+    expect(operator.sources.lede).not.toMatch(/never reads? a record|reads no record(?! from disk)/i);
+  });
+
+  it('does not claim this source answers with a count or a range', () => {
+    expect(operator.sources.lede).not.toMatch(/\b(count|counts|range|ranges)\b/i);
+  });
+
+  it('says how the agent reads instead, and what crosses the boundary', () => {
+    expect(operator.sources.lede).toContain('records server');
+    expect(operator.sources.lede).toContain('perimeter');
+    expect(operator.sources.lede).toContain('envelope');
   });
 });
 
@@ -269,7 +416,7 @@ describe('the four refusals a settings apply can come back as', () => {
 
   it('names an applied change by its receipt, in the words the boundary uses', () => {
     expect(settings.receipt).toBe(operator.boundary.done.receipt);
-    expect(settings.receiptNote).toContain('until the next restart');
+    expect(settings.receiptNote).toContain('keeps it across restarts');
     expect(settings.receiptNote).toContain('outlives every restart');
   });
 
@@ -312,5 +459,75 @@ describe('what the organization screen reports rather than decides', () => {
     expect(operator.sessions.apiKeyNote).toContain('cannot tell you whether one is set');
     expect(operator.sessions).not.toHaveProperty('apiKeySet');
     expect(operator.sessions).not.toHaveProperty('apiKeyUnset');
+  });
+});
+
+/**
+ * The peers screen's own two claims, which are the ones the product is most
+ * tempted to overstate (ADR-010 §4.4, SUP-1419).
+ *
+ * A console that decides whom to trust has exactly two sentences it must not get
+ * wrong: *what an inspection answered*, and *who verified the root*. Both are
+ * easy to round up — four checks with two of them grey look like a screen that
+ * failed to finish, and a root arriving as a file looks like a root this enclave
+ * checked. The first cost the design a review item; the second is a claim no part
+ * of this system can support.
+ */
+describe('what the peers screen may and may not claim', () => {
+  const peers = operator.peers;
+
+  it('says the two checks an inspection cannot answer are not yet, and never passed', () => {
+    expect(peers.decidedByYou).toBe('Your decision');
+    expect(peers.decidedLater).toBe('At handshake');
+    expect(peers.decidedLaterNote).toContain('Neither is drawn as passed');
+    expect(peers.decidedLaterNote).toContain('between the two enclaves at the handshake');
+  });
+
+  it('says where a root is pinned, and that it is not here', () => {
+    expect(peers.rootMissingNote).toContain('cannot pin a cloud root');
+    expect(peers.rootMissingNote).toContain('command-line tool');
+  });
+
+  /**
+   * The line under the import, which is the positive half of the banned claim.
+   *
+   * The node checks the document's shape, the fingerprint against the certificate
+   * in it and the pin-time verdict, and it cannot re-verify the quote — which is
+   * why the receipt records `quote.verified_by: cli`. A note that merely said
+   * "the node checks it" would pass every banned pattern and still let a reader
+   * take the import for an attestation.
+   */
+  it('names who verified the quote, and says this enclave did not', () => {
+    expect(peers.importVerifiedBy).toContain('command-line tool');
+    expect(peers.importVerifiedBy).toContain('not by this enclave');
+    expect(peers.importNote).toContain('cannot re-verify the quote');
+  });
+
+  it('never claims the document it imports carries a signature this node checks', () => {
+    // `policy pin-root` writes a plain document; there is no signature over it,
+    // and the earlier draft of this copy said the node verified one.
+    for (const text of [peers.importNote, peers.importVerifiedBy, peers.importSummary]) {
+      expect(text).not.toMatch(/signature|signed document|the officer signed/i);
+    }
+  });
+
+  it('keeps a revoked peer a peer, and says what its next handshake meets', () => {
+    expect(peers.notApproved).toBe('Not approved');
+    expect(peers.notApprovedNote).toContain('third check');
+    expect(peers.notApprovedNote).not.toMatch(/\berror\b/i);
+  });
+
+  it('says a revoke closes what was agreed, counted, before it says what it means', () => {
+    expect(peers.revokeCloses).toContain('{agreements}');
+    expect(peers.revokeCloses).toContain('{sessions}');
+    expect(peers.revokeClosesNothing).not.toMatch(/0 /);
+  });
+
+  /* Append-only is the one property the history table is for: a row that
+     disappeared when somebody undid a change would be a history that cannot be
+     audited. */
+  it('says the change history is append-only', () => {
+    expect(peers.historyNote).toContain('Append-only');
+    expect(peers.historyNote).toContain('new receipt');
   });
 });

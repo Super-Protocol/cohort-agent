@@ -2,8 +2,13 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import { PROVIDER } from '../../fixtures/operator';
+import { fill } from '../../lib/product/compose';
+import { publicProofsOf } from '../../lib/public-proofs';
 import { Stage } from '../../test/stage';
 import { SignInScreen } from './SignInScreen';
+
+/** The hostname this organization's node attests on, as its signed pack names it. */
+const NODE_HOSTNAME = 'cohort-rec-clinic.conf-apps.superprotocol.dev';
 
 /**
  * The one screen in front of the door, in every state a person can meet it in.
@@ -23,14 +28,14 @@ const meta = {
     docs: {
       description: {
         component:
-          'What this console is for, the way in, and what a person can still do without going in. The third is not a courtesy: the proofs, the receipts and verify are public by design, and a login page that implied they were not would be the first screen of the product saying the opposite of what the product is for.',
+          'What this console is for, the way in, and what a person can still do without going in. The third is not a courtesy: the receipts, the ledger and the identity document are public by design, and a login page that implied they were not would be the first screen of the product saying the opposite of what the product is for. It says where they are, too — on the node, not on this console, whose every page is behind the door (SUP-1418).',
       },
     },
   },
   args: {
     organizationName: 'Clinic',
     provider: PROVIDER,
-    verifyHref: '/receipts',
+    publicProofs: publicProofsOf(NODE_HOSTNAME),
   },
 } satisfies Meta<typeof SignInScreen>;
 
@@ -44,8 +49,19 @@ export const Ready: Story = {
     </Stage>
   ),
   play: async ({ canvas }) => {
-    /* The public pages are named on the way in, not behind it. */
+    /* The public documents are named on the way in, not behind it. */
     await expect(canvas.getByText(operator.signIn.publicTitle)).toBeInTheDocument();
+
+    /* And the button goes where they actually are: the node's own hostname. A
+       path on this origin is a page of the console, and the console is behind
+       the door — which is what it used to link to (SUP-1418). */
+    await expect(canvas.getByRole('link', { name: operator.signIn.publicAction })).toHaveAttribute(
+      'href',
+      `https://${NODE_HOSTNAME}/.well-known/cohort-agent/receipts`,
+    );
+    await expect(
+      canvas.getByText(fill(operator.signIn.publicActionNote, { hostname: NODE_HOSTNAME })),
+    ).toBeInTheDocument();
   },
 };
 
@@ -89,6 +105,25 @@ export const ProviderUnreachable: Story = {
   ),
 };
 
+/**
+ * The provider answered and is not the deployment this organization approved
+ * (ADR-010 §6, SUP-1422).
+ *
+ * The one refusal on this screen that is about nobody's token: the node checks
+ * the provider's own Deployment Evidence before it reads a key from it, and a
+ * Keycloak replaced by one serving the same issuer is refused there. So the
+ * screen must not read as "your sign-in failed" — the person in front of it
+ * cannot fix it, and an officer can.
+ */
+export const ProviderUnattested: Story = {
+  args: { state: 'providerUnattested' },
+  render: (args) => (
+    <Stage>
+      <SignInScreen {...args} />
+    </Stage>
+  ),
+};
+
 /** A token came back and did not pass the node's own checks. */
 export const TokenRejected: Story = {
   args: { state: 'rejected' },
@@ -119,6 +154,27 @@ export const NoProvider: Story = {
       'href',
       '/console',
     );
+  },
+};
+
+/**
+ * The gate has not answered, so the screen has no hostname to send anybody to.
+ *
+ * It still says what stays public — that sentence is about the product and not
+ * about this moment — and it draws no button, because a button whose destination
+ * this page could not read is the dead control SUP-1344 took off every other
+ * screen. A starting Pod is the ordinary way to meet it.
+ */
+export const PublicProofsUnknown: Story = {
+  args: { publicProofs: undefined },
+  render: (args) => (
+    <Stage>
+      <SignInScreen {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.signIn.publicTitle)).toBeInTheDocument();
+    await expect(canvas.queryByRole('link', { name: operator.signIn.publicAction })).toBeNull();
   },
 };
 

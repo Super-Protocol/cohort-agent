@@ -22,6 +22,7 @@ import {
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
 import { admittedBy, type LoadedTrust, peerEntry } from '../trust.js';
+import { reportIdentityProvider } from './identity-provider.js';
 
 /** How far outside the session window a bundle's `issuedAt` may fall. Producers re-sign every 60 s. */
 const SESSION_WINDOW_SLACK_MS = 5 * 60_000;
@@ -208,13 +209,16 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       step.pass(
         `trust of ${trust.organization} at generation ${applied.generation} (${applied.trustHash}): applied through the console by an officer, authorized by ${applied.issuer ?? 'an unnamed issuer'} (identity attested by the identity provider, not by hardware); signed by ${applied.signerKid}`,
       );
-      if (applied.idpEvidenceDigest === undefined) {
-        step.notProven(
-          `${trust.organization}: the applied trust chain names no approved deployment digest for its identity provider, so which provider authorized the change is not attested`,
-          undefined,
-          fit(`${params.names.ofNode(trust.organization)}: identity provider: not attested`),
-        );
-      }
+      /* The same three answers step 5a gives about the other signed document,
+         through the one function both of them say them with (SUP-1422). */
+      reportIdentityProvider({
+        step,
+        organization: trust.organization,
+        name: params.names.ofNode(trust.organization),
+        observed: applied.idpEvidenceDigest,
+        pinned: trust.store.identityProvider,
+        chain: 'the applied trust chain',
+      });
     }
 
     for (const root of trust.roots) {

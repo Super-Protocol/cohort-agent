@@ -8,6 +8,7 @@ import {
   type Identity,
   may,
   mayChange,
+  needsFreshAuthentication,
   type PeerEvidence,
   REQUIRED,
   type Role,
@@ -21,18 +22,20 @@ import { CHECK_ORDER } from './room';
 
 const fetched: PeerEvidence = {
   hostname: 'lab-d.conf-apps.superprotocol.dev',
-  name: 'Lab D',
-  cloud: 'eu-west',
-  versionDigest: 'sha256:1111111111111111111111111111111111111111111111111111111111111111',
-  boundaryHash: '0000111122223333444455556666777',
-  evidenceFresh: true,
-  hardwareGenuine: true,
-  rootPinned: true,
+  cloud: 'swarm-eu-west',
+  cloudBuild: 'api-6d36444',
+  approved: false,
+  approvedDigests: [],
+  checks: ['pass', 'pass', 'pending', 'pending'],
+  details: {},
+  observedDigest: '1'.repeat(64),
+  root: 'pinned',
+  keys: [],
 };
 
 const CAPABILITIES = Object.keys(REQUIRED) as Capability[];
 
-describe('a fetch answers two of the four checks', () => {
+describe("the four checks of an inspection are the node's verdicts", () => {
   it('leaves the version and the boundary check unanswered, however good the evidence is', () => {
     const states = checksOfEvidence(fetched);
     expect(states).toEqual(['pass', 'pass', 'pending', 'pending']);
@@ -43,17 +46,31 @@ describe('a fetch answers two of the four checks', () => {
     expect(states[CHECK_ORDER.indexOf('boundary')]).not.toBe('pass');
   });
 
-  it('fails the check the evidence itself failed, and still answers no more than two', () => {
-    expect(checksOfEvidence({ ...fetched, evidenceFresh: false })).toEqual(['fail', 'pass', 'pending', 'pending']);
-    expect(checksOfEvidence({ ...fetched, hardwareGenuine: false })).toEqual(['pass', 'fail', 'pending', 'pending']);
+  it('colours the check the node refused at, and never one this screen picked', () => {
+    /* The reason this is a pass-through and not a derivation: `chain` is red for
+       an untrusted root, a certificate chain that does not build, a cloud nobody
+       pinned a root for **and** a signer that is not bound to measured hardware,
+       and only the node knows which. A console that recomputed the strip from the
+       fields beside it would colour a different check than the node refused at —
+       on the one screen where somebody decides whom to trust. */
+    expect(checksOfEvidence({ ...fetched, checks: ['fail', 'pending', 'pending', 'pending'] })).toEqual([
+      'fail',
+      'pending',
+      'pending',
+      'pending',
+    ]);
+    expect(checksOfEvidence({ ...fetched, checks: ['pass', 'fail', 'pending', 'pending'] })).toEqual([
+      'pass',
+      'fail',
+      'pending',
+      'pending',
+    ]);
   });
 
-  it('fails the hardware check when the root this evidence chains to is not pinned', () => {
-    /* "Genuine confidential hardware" is the check that a proof chains to a root
-       somebody pinned before the session. A host whose signer is hardware-bound
-       but whose root this node has never pinned is exactly the case that check
-       exists for, and ADR-010 item 6 keeps pinning a root off this console. */
-    expect(checksOfEvidence({ ...fetched, rootPinned: false })).toEqual(['pass', 'fail', 'pending', 'pending']);
+  it('pads a shorter answer with pending rather than leaving the strip a bar short', () => {
+    // A node that reported three checks is a node this console does not recognise,
+    // and a missing bar is a bar a reader would not know was missing.
+    expect(checksOfEvidence({ ...fetched, checks: ['pass'] })).toEqual(['pass', 'pending', 'pending', 'pending']);
   });
 });
 
@@ -69,6 +86,30 @@ describe('what each role may do (ADR-010 §1.4)', () => {
   it('gives sessions to the operator', () => {
     expect(may('operator', 'sessions.run')).toBe(true);
     expect(may('viewer', 'sessions.run')).toBe(false);
+  });
+
+  /**
+   * The archive is an officer's at both halves, and it used to be drawn as three
+   * exports against a node that serves one route (SUP-1429).
+   *
+   * The `export.receipts` row said `operator`, which would have drawn an operator
+   * a download the node answers 403 to — the dead control SUP-1344 removed, with a
+   * role on it. The node's own reason for the floor is in
+   * `console.controller.ts`: the archive is every document this deployment holds
+   * in one file, and a surface a viewer could pull the whole sealed chain through
+   * is wider than the pages it was taken from.
+   */
+  it('gives the whole archive to the officer, in both directions', () => {
+    for (const capability of ['export.archive', 'export.private', 'import.set'] as const) {
+      expect(requiredRole(capability)).toBe('officer');
+      expect(may('operator', capability)).toBe(false);
+    }
+  });
+
+  it('keeps no capability for an export route the node does not serve', () => {
+    // One route, twice: `?includePrivate=true` and nothing else.
+    expect(CAPABILITIES).not.toContain('export.receipts');
+    expect(CAPABILITIES).not.toContain('export.state');
   });
 
   /**
@@ -232,6 +273,35 @@ describe('stepping up before the node will sign (ADR-010 §6)', () => {
   it('does not ask for a write that is not an officer write', () => {
     const operator: Identity = { ...officer, role: 'operator', authenticatedMinutesAgo: 90 };
     expect(stepUpNeeded(operator, 'sessions.run')).toBe(false);
+  });
+
+  /**
+   * The published archive, which is the one officer capability with no step-up on
+   * it (ADR-010 §3.7a).
+   *
+   * `GET /internal/console/export` carries `@RequiresRole('officer')` and no
+   * `fresh`: an export authorizes nothing, and a step-up in front of reading
+   * would be a step-up in front of reading. Asking for one would have sent an
+   * officer back through the provider for a file the node would have served them.
+   */
+  it('does not ask for the archive, which the node serves an officer without one', () => {
+    const stale: Identity = { ...officer, authenticatedMinutesAgo: 90 };
+    expect(stepUpNeeded(stale, 'export.archive')).toBe(false);
+    expect(needsFreshAuthentication('export.archive')).toBe(false);
+  });
+
+  /** The private store is a file of bearer credentials, and the import is a write. */
+  it('asks for the private store and for the import', () => {
+    const stale: Identity = { ...officer, authenticatedMinutesAgo: 11 };
+    expect(stepUpNeeded(stale, 'export.private')).toBe(true);
+    expect(stepUpNeeded(stale, 'import.set')).toBe(true);
+  });
+
+  /** Nothing the node checks `auth_time` on is below an officer. */
+  it('asks only for officer capabilities', () => {
+    for (const capability of CAPABILITIES) {
+      if (needsFreshAuthentication(capability)) expect(requiredRole(capability)).toBe('officer');
+    }
   });
 
   it('does not ask somebody who may not do the thing at all', () => {

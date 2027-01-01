@@ -856,7 +856,8 @@ receipts/<session-id>/
   manifest.json                     # session id, participants, started/ended, sha256 of every file below
   spans/<node>.otlp.json            # standard OTLP ExportTraceServiceRequest JSON
   signatures/<node>.jsonl           # {spanId, jws} per span; payload = JCS({resource, scope, span})
-  identity/<node>.json              # identity.json as fetched by the peer
+  identity/<node>.json              # identity.json, as that node publishes it about itself
+  identity/observed/<node>-<hash>.json # identity.json as another node saw it served, by its digest
   evidence/<node>.bundle.json       # /.well-known/swarm-evidence as fetched at session time
   evidence/<node>.tls-leaf.pem      # the TLS leaf observed on the pinned channel
   trust/<cloud>.root.pem            # pinned roots

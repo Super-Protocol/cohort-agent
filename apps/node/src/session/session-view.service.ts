@@ -31,6 +31,7 @@ import type { CohortAssessment } from '../agent/contracts.js';
 import { type CrossedCohortResult, SessionStateService } from '../agent/session-state.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
+import { type AdmittedExchange, AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { NodeIdentityService } from '../identity/node-identity.service.js';
 import { type SessionReceipts, SessionRecorders } from '../receipts/session-recorders.service.js';
 import { type ObservedReceipt, SessionProjection } from './session-projection.service.js';
@@ -71,6 +72,10 @@ export class SessionViewService {
     // The agent's own session state. The perimeter's conclusion, assessment and verdict are the
     // node telling its screen what it decided, which no receipt carries (SUP-1248).
     @Inject(SessionStateService) private readonly agent: SessionStateService,
+    // What is open under each session, for the row a stop is confirmed from
+    // (ADR-010 §5.1). The same store the stop empties, so the count an operator
+    // reads and the agreements the stop closes cannot disagree.
+    @Inject(AdmittedExchangeStore) private readonly admitted: AdmittedExchangeStore,
   ) {}
 
   /**
@@ -192,9 +197,15 @@ export class SessionViewService {
       // that exists and an act that has not begun, and a row of zeroes would be a
       // different claim from an absent row (the same distinction `publicStatus`
       // makes with a status code).
-      sessions: this.recorders.sessions
-        .filter((session) => session.projection.startedAt !== null)
-        .map((session) => this.#summary(session)),
+      /* The agreements are read once for the whole list rather than once per row:
+         this document is on the product surface's own poll (250 ms on a stand),
+         and `live` builds an array each time it is asked. */
+      sessions: (() => {
+        const live = this.admitted.live(now.getTime());
+        return this.recorders.sessions
+          .filter((session) => session.projection.startedAt !== null)
+          .map((session) => this.#summary(session, live));
+      })(),
     });
   }
 
@@ -233,7 +244,7 @@ export class SessionViewService {
    * session has been running is `observedAt - startedAt`, which the reader of this
    * document already has, so no duration is served.
    */
-  #summary(session: SessionReceipts): SessionSummary {
+  #summary(session: SessionReceipts, live: readonly AdmittedExchange[]): SessionSummary {
     const { projection } = session;
     const crossed = this.#endOf(session.sessionId);
     const outcomes = { admitted: 0, declined: 0, blocked: 0 };
@@ -253,6 +264,32 @@ export class SessionViewService {
       ...optional('endedAt', this.#endedAt(projection)),
       ...optional('parametersHash', session.parametersHash),
       ...optional('stoppedAt', session.stoppedAt?.toISOString()),
+      open: this.#openUnder(session.sessionId, live),
+      /* The one row a stop is refused on, answered here rather than left for the
+         409: the console draws the control where this says it would be carried
+         out (ADR-010 §5.1). */
+      stoppable: session.sessionId !== this.config.sessionId,
+    };
+  }
+
+  /**
+   * The agreements this node holds under one session, and how many runs they are
+   * driving.
+   *
+   * The same join the stop performs (`ConsoleSessionsService.stop`): an agreement
+   * is bound to a session by the id its caller announced in the hello, and the
+   * registry says which store an exchange files in. Counted here rather than on
+   * screen so that the confirmation an operator reads is the store the stop will
+   * empty — and zero on a stopped session, because a stop closed them.
+   */
+  #openUnder(sessionId: string, live: readonly AdmittedExchange[]): { agreements: number; gateSessions: number } {
+    const open = live.filter((agreement) => this.recorders.forExchange(agreement.exchangeHash).sessionId === sessionId);
+    return {
+      agreements: open.length,
+      /* An agreement binds a gate session on its first message, so one nobody has
+         sent a message on stops no run: the two numbers are the pair
+         `SessionStopped.closed` reports and are counted the same way. */
+      gateSessions: new Set(open.map((agreement) => agreement.sessionId).filter((id) => id !== undefined)).size,
     };
   }
 

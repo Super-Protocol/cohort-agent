@@ -215,6 +215,39 @@ export const sessionSummarySchema = z
     parametersHash: sha256Schema.optional(),
     /** When an operator stopped it. Absent on a session nobody stopped. */
     stoppedAt: z.iso.datetime().optional(),
+    /**
+     * What is open under this session right now — what a stop would close
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * Served beside the row for the reason `ConsolePeer.open` is (appendix, #88):
+     * the confirmation an operator reads before stopping says *this closes two
+     * agreements and stops one run*, and the number has to come from the very
+     * store the stop will empty, not from a screen's arithmetic over a list.
+     *
+     * `gateSessions` and not `sessions`, beside an `id` that means the other thing
+     * entirely: an agreement binds a **gate** session on its first message, while
+     * the id above is the cohort session a reader merges a bundle by
+     * (`SessionStopped.closed` keeps the same pair under the same names). Zero on
+     * a session this node admitted nothing under, which is a fact and not an
+     * absence.
+     */
+    open: z.object({ agreements: z.int().min(0), gateSessions: z.int().min(0) }).strict(),
+    /**
+     * Whether a stop of this session is a stop the node would carry out
+     * (ADR-010 §5.1, SUP-1420).
+     *
+     * `false` for exactly one row: the session this deployment falls back to
+     * (`COHORT_SESSION_ID`), which cannot end while everything unbound keeps
+     * filing into it — a start-up record, a malformed envelope's refusal, a
+     * `0.1.8` caller's exchange. A stop of it is refused with 409
+     * `bootstrap-session` whatever a screen offers, and this is the same answer
+     * served **before** the control is drawn, for the reason `editableBy` is
+     * served with the settings: a console that decided from its own copy of which
+     * id that is would draw a button the enforcement point refuses. A stopped
+     * session stays `true` — it was stoppable, and it was stopped; `stoppedAt` is
+     * what says so.
+     */
+    stoppable: z.boolean(),
   })
   .strict();
 
@@ -437,11 +470,12 @@ export const importedSourceSchema = z
 /**
  * One generation's durable record — the signed half of a `*.applied` receipt.
  *
- * Signed by the organization signing key and kept in the node's sealed state, so
- * it survives the restart the receipt does not: a `boundary.applied` span is
- * signed by a receipt key that exists only in the process that wrote it
- * (ADR-006), and the chain `verify` step 5a walks has to be checkable years
- * later. The span id is named here so a reader can line the two up.
+ * Signed by the organization signing key and kept in the node's sealed state,
+ * which is what makes the chain `verify` step 5a walks checkable years later: a
+ * `boundary.applied` span is signed by a receipt key that exists only in the
+ * process that wrote it (ADR-006), while this key is persisted. The span itself
+ * is kept too, on the state claim and across restarts (SUP-1431), and the span id
+ * is named here so a reader can line the two up.
  *
  * `previousHash` is absent on generation 0 and present on every generation
  * after it, which is what makes the chain a chain.
@@ -533,9 +567,10 @@ export const signedRecordSchema = z
  *
  * Every record from generation 0 to the one in force, each signed. The keys the
  * signatures are checked against are **not** here: they are in
- * `identity/<org>.json`, which a peer observed being served by the attested
- * deployment, and a chain that carried its own keys would prove only that it
- * agrees with itself.
+ * `identity/<org>.json`, the document that deployment publishes about itself and
+ * that a peer is recorded observing served there — `identity/observed/` is where
+ * the observation itself travels (SUP-1424). A chain that carried its own keys
+ * would prove only that it agrees with itself.
  */
 export const provenanceSchema = z
   .object({
@@ -806,7 +841,7 @@ export const consolePeerSchema = z
     /** The display name of whoever applied the generation that approved it, from the private store. */
     approvedBy: z.string().min(1).max(200).optional(),
     approvedAt: z.iso.datetime().optional(),
-    /** The `peers.applied` span that approved it, which resolves until the next restart. */
+    /** The `peers.applied` span that approved it, in the published ledger (SUP-1431). */
     receiptSpanId: z.string().min(1).max(64).optional(),
   })
   .strict();
@@ -893,6 +928,88 @@ export const packPeerSchema = z
   })
   .strict();
 
+/**
+ * A cloud root a human pinned, as `cohort-agent policy pin-root` writes the file
+ * (ADR-010 §4.4, ADR-001 item 4).
+ *
+ * The same shape `PinnedRoot` has in `@cohort-agent/peer-attestation`, written
+ * here because `POST /internal/console/roots/import` takes one as a body and the
+ * trust section it lands in is a document this node signs and parses on the way
+ * in and out.
+ *
+ * **The node cannot re-verify the quote and this schema is why the document
+ * exists.** The quote verifier is BUSL-1.1 code confined to `apps/verify`, so
+ * pinning a root stays a command-line step taken on an operator's machine against
+ * a live control plane; what arrives here is that run's verdict, and the node
+ * checks the document's shape, that the recorded fingerprint is the fingerprint
+ * of the certificate beside it, and that the verdict says `verified` on a
+ * `trusted` network. The `root.imported` receipt therefore records
+ * `quote.verified_by: cli` rather than claiming this enclave checked anything
+ * about the quote.
+ */
+export const pinnedRootSchema = z
+  .object({
+    cloud: tokenSchema,
+    /** The certificate's subject, as the tool read it off the root. */
+    name: z.string().min(1).max(200),
+    pem: z.string().min(1).max(20_000),
+    /** `sha256/<base64url>` over the root certificate DER. */
+    fingerprint: sha256Schema,
+    quoteVerdict: z
+      .object({
+        verified: z.boolean(),
+        kind: z.string().min(1).max(64),
+        networkType: z.string().min(1).max(64),
+        mrEnclave: z.string().min(1).max(128).optional(),
+        /** Every policy clause `pin-root` evaluated, by name, as the officer signed it off. */
+        checks: z.record(z.string().min(1).max(64), z.union([z.boolean(), z.literal('not-evaluated')])).optional(),
+        /** `sha256/<base64url>` over the canonical form of the verifier's verdict at pin time. */
+        verdictHash: sha256Schema.optional(),
+      })
+      .strict(),
+    pinnedBy: z.string().min(1).max(200),
+    pinnedAt: z.iso.datetime(),
+  })
+  .strict();
+
+/**
+ * `POST /internal/console/roots/import` — the pinned-root document, with the
+ * generation it was read against and the officer's reason (ADR-010 §4.4).
+ *
+ * The document travels **verbatim**, as `policy pin-root` wrote the file, which
+ * is the appendix's own contract for this route: a console that re-authored it
+ * would be a console deciding something about a root, and the one thing this
+ * route exists to say is that it decides nothing.
+ *
+ * `baseGeneration` and `reason` are around it rather than in it, and both are
+ * there because this is a generation of the trust chain like any other. The
+ * compare-and-swap is what stops two imports racing onto one generation; the
+ * reason is what the chain's every other link carries, and a generation whose
+ * record could not say why it exists would be the one link an auditor cannot
+ * read.
+ */
+export const rootImportSchema = z
+  .object({ root: pinnedRootSchema, baseGeneration: z.int().min(0), reason: z.string().min(1).max(500) })
+  .strict();
+
+/**
+ * What importing a pinned root answers with.
+ *
+ * A generation of the trust chain like any other, because that is what it is: the
+ * roots live in the same signed section the peers do, so a root arriving is a new
+ * section, a new signature and a published receipt — not a side table.
+ */
+export const rootImportedSchema = z
+  .object({
+    generation: z.int().min(1),
+    trustHash: sha256Schema,
+    previousHash: sha256Schema,
+    receiptSpanId: z.string().min(1).max(64),
+    cloud: tokenSchema,
+    fingerprint: sha256Schema,
+  })
+  .strict();
+
 /** One version approved for one peer on one collecting-cloud API build (ADR-007 item 6). */
 export const approvedDigestSchema = z
   .object({
@@ -968,6 +1085,20 @@ export const peersAppliedSchema = z
   })
   .strict();
 
+/**
+ * The root a `root.imported` generation pinned, named rather than repeated
+ * (ADR-010 §4.4).
+ *
+ * The cloud, the subject and the fingerprint and **not** the PEM or the verdict:
+ * the whole document is in the trust section this record's `trustHash` covers, so
+ * a reader who wants the certificate reads it there. What a record is for is
+ * saying what this generation changed, and for a root that is *which* root — the
+ * fingerprint being the thing an auditor lines up with the pin-time report.
+ */
+export const importedRootSchema = z
+  .object({ cloud: tokenSchema, name: z.string().min(1).max(200), fingerprint: sha256Schema })
+  .strict();
+
 /** What one applied trust generation changed, as the history screen reads it. */
 export const trustChangeSchema = z
   .object({
@@ -986,6 +1117,8 @@ export const trustChangeSchema = z
     added: packPeerSchema.optional(),
     approved: approvedDigestSchema.optional(),
     revoked: peerRevokeSchema.optional(),
+    /** The root this generation pinned, on a `root.imported` generation. */
+    pinnedRoot: importedRootSchema.optional(),
   })
   .strict();
 
@@ -1023,6 +1156,15 @@ export const trustRecordSchema = z
     added: packPeerSchema.optional(),
     approved: approvedDigestSchema.optional(),
     revoked: peerRevokeSchema.optional(),
+    /**
+     * The root this generation pinned (§4.4).
+     *
+     * A fourth thing a generation of this chain can change, beside the three a
+     * peers apply names — the roots are in the same signed section the peers are,
+     * so importing one is a generation of this very chain and a record that could
+     * not say so would be a link in it that says nothing changed.
+     */
+    pinnedRoot: importedRootSchema.optional(),
     /** Why generation 0 was rebuilt, on a re-anchored chain (§3.4). */
     reason: z.enum(['pack.superseded', 'state.absent']).optional(),
     /**
@@ -1296,6 +1438,68 @@ export const sessionParametersSchema = z
   .strict();
 
 /**
+ * What a start may be built out of (ADR-010 §5.1, SUP-1420).
+ *
+ * The four questions `POST /internal/console/sessions` checks, answered by the
+ * documents it checks them against: the peers the officer-signed pack approves,
+ * the attribute classes the signed entity set declares, the output kinds some
+ * permit policy of the set in force names, and the criterion ids the published
+ * vocabulary carries. Plus the brief's own parameters, which are what a start
+ * that names none runs with and therefore what a form opens on.
+ *
+ * **Served by the node rather than composed by the console**, for the reason
+ * `editableBy` is (§5.2): the node is the enforcement point, and a form built
+ * from a catalogue a screen assembled itself would offer a value the node
+ * answers 422 to — the person filling it in learning their own organization's
+ * rule by being refused by it. Every field here is read off the same object
+ * `ConsoleSessionsService.#check` reads, so an option offered is an option that
+ * would be admitted.
+ *
+ * Two facts on it are **not** parameters and are served because the screen says
+ * them rather than asks them: `minSampleSize` is the brief's floor, and
+ * `passportScope` is the root passport this node may issue for a request of its
+ * own. An operator who could move either from a session screen would be editing
+ * the boundary from it, so the form states the bound and offers no field.
+ */
+export const consoleSessionTemplateSchema = z
+  .object({
+    version: z.literal('1'),
+    observedAt: z.iso.datetime(),
+    /**
+     * The brief's own parameters — what a start that names none runs with.
+     *
+     * Absent on a deployment that carries no study brief, which is every
+     * laboratory: such a node answers a start with `accepted: false` and
+     * `no-study-brief`, and a form on it would be a form with nothing to ask.
+     */
+    parameters: sessionParametersSchema.optional(),
+    /** The attribute classes the signed entity set declares (`attributeClassesOf`). */
+    attributeClasses: z.array(z.string().min(1)),
+    /** The output kinds the set in force permits for anybody, off Cedar's own JSON form. */
+    outputKinds: z.array(tokenSchema),
+    /** The peers the pack approves, by the token a parameter names them with. */
+    peers: z.array(z.object({ organization: tokenSchema, displayName: z.string().min(1) }).strict()),
+    /**
+     * The criterion ids the published vocabulary carries, each with its closed
+     * domain where this build declares one.
+     *
+     * `values` is empty for a criterion whose domain is open — the vocabulary
+     * names the id and nothing constrains what it may be compared against — and a
+     * screen draws such a criterion as the brief states it rather than as a list
+     * of members it would have made up.
+     */
+    criteria: z.array(z.object({ id: tokenSchema, values: z.array(z.string().min(1)) }).strict()),
+    /** The smallest sample the brief asks for. The floor the boundary tests, not a parameter. */
+    minSampleSize: z.int().min(1).optional(),
+    /** The root passport this node may issue: `k` is bounded by it (`passportScope`). */
+    passportScope: z
+      .object({ kMin: z.int().min(0), kMax: z.int().min(0) })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/**
  * Start a session (ADR-010 §5.1).
  *
  * `parameters` is optional, and its absence means the brief's own: a deployment
@@ -1304,13 +1508,17 @@ export const sessionParametersSchema = z
  * parameters" — the brief's are written into the signed document and hashed onto
  * the receipt either way, so every session says what it was run with.
  *
- * `requestedBy` is kept for the client that already sends it and is not what the
- * receipt records: who started a session is the token's subject, as an opaque
- * hash, and never a name a body carried (§1.4, §2.3).
+ * `requestedBy` is **optional**, and the operator console sends none (SUP-1420).
+ * It is kept for the clients that already send it — the verify walkthrough and
+ * the node's own suites — and it is not what the receipt records: who started a
+ * session is the token's subject, as an opaque hash, and never a name a body
+ * carried (§1.4, §2.3). A console that filled it in would be putting the one
+ * field §2.3 keeps out of the record into the request that makes it, and a relay
+ * that invented a value for it would be inventing an author.
  */
 export const sessionStartRequestSchema = z
   .object({
-    requestedBy: z.string().min(1).max(200),
+    requestedBy: z.string().min(1).max(200).optional(),
     parameters: sessionParametersSchema.optional(),
   })
   .strict();
@@ -1439,6 +1647,7 @@ export type PeerApprovalChangeRequest = z.infer<typeof peerApprovalChangeRequest
 export type ConsolePeers = z.infer<typeof consolePeersSchema>;
 export type SessionCriterion = z.infer<typeof sessionCriterionSchema>;
 export type SessionParameters = z.infer<typeof sessionParametersSchema>;
+export type ConsoleSessionTemplate = z.infer<typeof consoleSessionTemplateSchema>;
 export type SessionDocument = z.infer<typeof sessionDocumentSchema>;
 export type SignedSession = z.infer<typeof signedSessionSchema>;
 export type ConsolePackPeer = z.infer<typeof packPeerSchema>;
@@ -1446,6 +1655,10 @@ export type ConsoleApprovedDigest = z.infer<typeof approvedDigestSchema>;
 export type PeerRevoke = z.infer<typeof peerRevokeSchema>;
 export type PeersApply = z.infer<typeof peersApplySchema>;
 export type PeersApplied = z.infer<typeof peersAppliedSchema>;
+export type ImportedRoot = z.infer<typeof importedRootSchema>;
+export type PinnedRootDocument = z.infer<typeof pinnedRootSchema>;
+export type RootImport = z.infer<typeof rootImportSchema>;
+export type RootImported = z.infer<typeof rootImportedSchema>;
 export type TrustChange = z.infer<typeof trustChangeSchema>;
 export type TrustRecord = z.infer<typeof trustRecordSchema>;
 export type SignedTrustRecord = z.infer<typeof signedTrustRecordSchema>;
@@ -1539,9 +1752,14 @@ export const identityProviderSchema = z
      * Optional, and its absence is a fact a reader is told rather than a default
      * that hides: a change authorized through an unpinned provider is recorded
      * with no `idp.evidence_digest`, and `verify` prints "identity provider: not
-     * attested" in the section of things it could not prove. Checking it against
-     * the running provider is SUP-1380's, with the applied receipts; this version
-     * carries it and records it.
+     * attested" in the section of things it could not prove.
+     *
+     * Where it **is** pinned, the node verifies it against the running provider
+     * before it reads a single key from it, on a channel pinned to the leaf that
+     * served it, against the cloud root the officer pinned — the `verifyHostname`
+     * path a peer and the Router get (SUP-1422). So the digest here is what a
+     * replaced Keycloak is refused against, and `idp.evidence_digest` on a
+     * receipt is what the node observed rather than a copy of this field.
      */
     evidence: z
       .object({
@@ -1553,7 +1771,30 @@ export const identityProviderSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  /**
+   * The evidence has to be the **issuer's own host** (ADR-010 §6).
+   *
+   * A pin on some other hostname is a pin that proves nothing about the
+   * deployment the keys come from: the node would attest one host and then read
+   * `/.well-known/openid-configuration` and the key set from another, and the
+   * console would say a replaced provider is refused while the check was aimed
+   * somewhere else. Refused here, at the one place both halves of the document
+   * are in view, rather than discovered at the first sign-in.
+   */
+  .refine((provider) => provider.evidence === undefined || provider.evidence.hostname === hostOf(provider.issuer), {
+    path: ['evidence', 'hostname'],
+    error: 'must be the host of `issuer`: evidence pinned on another host says nothing about the keys this node reads',
+  });
+
+/** The host of a URL, or the string itself when it does not parse as one. */
+function hostOf(issuer: string): string {
+  try {
+    return new URL(issuer).hostname;
+  } catch {
+    return issuer;
+  }
+}
 
 /**
  * `GET /internal/console/whoami` — the token this request arrived with, as the
@@ -2064,6 +2305,15 @@ export const settingsAppliedSchema = z
  * on; the server's own view of the same dataset is what `noteCount` is. A node
  * with no records server serves no datasets and says so with `available: false`,
  * which is the Pharma and laboratory deployments and not a fault.
+ *
+ * `noteCount` and `identifierCount` are the two readers a dataset can have, and a
+ * row carries at most one of them. MCP serves notes; the PSI party reads a
+ * laboratory's pseudonymous identifier set inside the perimeter and MCP never
+ * lists it (SUP-1246). A row with neither is declared and held by nobody here —
+ * which the node still **lets an operator bind**, because `declaredInBoundary` is
+ * the whole of the apply's rule (SUP-1425): the console may not be stricter than
+ * the enforcement point, or a binding a deployment shipped with becomes
+ * unreachable from every screen.
  */
 export const consoleDataSourcesSchema = z
   .object({
@@ -2082,7 +2332,23 @@ export const consoleDataSourcesSchema = z
           attributeClasses: z.array(z.string().min(1)),
           /** The signed entity's own `synthetic` attribute, else the server's. */
           synthetic: z.boolean(),
+          /** Notes the records server holds for it, where it holds this dataset. */
           noteCount: z.int().min(0).optional(),
+          /**
+           * Pseudonyms this deployment's own identifier set holds, where this
+           * dataset **is** that set.
+           *
+           * Present on one row at most and only on the deployment's own dataset
+           * pointer: `node` loads the set at start-up and nothing else in the
+           * cohort can be asked how large somebody else's is. The size is public
+           * in every candidate PSI protocol (architecture 5.4), and the
+           * identifiers themselves never reach a document this console reads.
+           *
+           * It is the fact that keeps every laboratory's row honest. Its dataset
+           * is declared, its records server does not list it, and that is the
+           * deployment working as designed rather than "declared, not served".
+           */
+          identifierCount: z.int().min(0).optional(),
         })
         .strict(),
     ),

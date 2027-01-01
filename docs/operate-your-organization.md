@@ -41,6 +41,24 @@ The session lives in the dashboard container, referenced by an `HttpOnly`,
 JavaScript. The dashboard has one replica and keeps sessions in memory, so a Pod
 restart signs everybody out.
 
+### What needs no sign-in, and where it is
+
+Nothing on the board — the proofs are the **node's**, on the node's own hostname,
+and a sceptic needs no account for any of them:
+
+| Document | Where |
+| --- | --- |
+| The sessions this node publishes, newest first | `https://<node>/.well-known/cohort-agent/receipts` |
+| Each session's receipt bundle, which `verify` replays | `https://<node>/.well-known/cohort-agent/receipts/<session-id>/` |
+| The organization ledger — every change its officer applied | `https://<node>/.well-known/cohort-agent/ledger` |
+| The identity document a peer reads before it trusts anything here | `https://<node>/.well-known/cohort-agent/identity.json` |
+| The platform's Deployment Evidence for the board | `https://<board>/.well-known/swarm-evidence` |
+
+The sign-in page says so and its one button goes to the first of them. It used to
+offer `/receipts` on the board instead, which is a page of this console and
+therefore a redirect back to the sign-in — the gate is right and the button was
+wrong (SUP-1418).
+
 ### When it refuses
 
 Four refusals, four screens, because four different people can fix them.
@@ -61,7 +79,7 @@ your role can reach and the node refuses the rest again anyway.
 | --- | --- |
 | **Viewer** | Read every screen behind the sign-in. Changes nothing. |
 | **Operator** | Everything a viewer may; bind the data source, change sampling, start and stop sessions, export receipts. |
-| **Officer** | Everything an operator may; apply a boundary, approve and revoke peers, change the model endpoint, change the organization and its identity provider, rotate the signing key, export and import the state archive. See *What is not in the console yet* for the two of those the console does not draw. |
+| **Officer** | Everything an operator may; apply a boundary, approve and revoke peers, change the model endpoint, change the organization and its identity provider, rotate the signing key, export and import the state archive. See *What is not in the console yet* for the one of those the console does not draw. |
 
 Where a control is out of reach the console prints the sentence instead of a
 disabled button — *Applying a boundary is an officer's. You are signed in as
@@ -143,33 +161,220 @@ sentence again* opens an earlier generation's slots as a draft.
 A rollback is a new generation whose meaning equals an older one, with a new
 signature and a new receipt. History is never rewound.
 
-A receipt id in that table resolves in the published ledger **until the next
-restart** — a span is signed by a receipt key that exists only in the process
-that wrote it. The signed record in the hash column outlives every restart and
-is what `verify` replays.
+A receipt id in that table resolves in the published ledger **across restarts**:
+the ledger's span store is on your state claim and every start appends to it, so
+a change applied by a process that has since ended is still published as the
+receipt it was written as. The signed record in the hash column is what `verify`
+replays.
 
-## 4. Bind a dataset
+## 4. Approve and revoke peers
+
+**Peers** in the nav. Reading is everybody's; every control on it is an officer's.
+
+The headline is the claim: *what this organization has approved*. Each row is a
+host, a cloud and the version digests in the applied trust your node signed, and
+a peer running anything else stops at the third check before your boundary is
+ever consulted.
+
+### Inspect a host
+
+Type a hostname and *Fetch its evidence*. Your node opens a pinned channel to
+that host, reads its Deployment Evidence and the `identity.json` it serves over
+that same channel, and reports what it verified. **Nothing is approved by
+asking** and no generation moves.
+
+What comes back is the four checks of the Session Room, in the same order and
+with the same names:
+
+| Check | An inspection can answer it | Why |
+|---|---|---|
+| Fresh proof | yes | the evidence is the host's own and this node just fetched it |
+| Genuine confidential hardware | yes | it chains to a root you pinned, and its signer is bound to measured hardware |
+| Approved version | **no** | that is your decision, and it is what the button underneath takes |
+| Both rules agree | **no** | a Cedar decision happens between two enclaves at a handshake |
+
+The last two are drawn grey with a word under each — *Your decision*, *At
+handshake* — and never green. A card that showed four passes would be claiming a
+handshake's result before the handshake.
+
+Under the strip is the node's own sentence for any check it refused at. It is
+rendered verbatim, because `evidence.untrusted-root` and
+`evidence.signer-not-hardware-bound` are both a red *Genuine confidential
+hardware* and they are a different next step for whoever is reading.
+
+A host this organization does not yet approve has two extra fields on its card —
+the organization name and what to call it on screen. **Adding and approving
+travel in one request:** one generation, one receipt, and a peer that is either
+askable or absent. A peer added with no approved version is not a revoked peer;
+its first handshake would meet the verifier's *the pack approves no digest for
+this peer*, which is an error about a misconfigured deployment rather than a
+decision about the peer.
+
+### Import a pinned root
+
+A cloud root is pinned **outside this console**. Pinning one verifies the TEE
+quote embedded in the root certificate against a live control plane, and the
+verifier that does it is confined to `apps/verify`:
+
+```console
+$ node apps/verify/dist/cli.js policy pin-root <cloud-hostname> \
+    --cloud <cloud> --operator you@example.org --out root.json
+```
+
+*Import a pinned root* on the screen takes `root.json`. Your node checks the
+document's shape, that the fingerprint recorded in it is the fingerprint of the
+certificate in it, and that the verdict passed on a trusted network — and then
+signs a generation of the trust chain carrying it. It **cannot** re-verify the
+quote, and the `root.imported` receipt records `quote.verified_by: cli` rather
+than implying it did.
+
+Until a root for a cloud is imported, a host on that cloud cannot be approved:
+the inspection's *Genuine confidential hardware* check is red with
+`pack.no-root-for-cloud`, and the import is beside it rather than a prerequisite
+you discover from a refusal.
+
+### Revoke a version
+
+*Revoke* stands beside the version it is about. The confirmation says what it
+closes before you apply it — **counted by the node**, from the very store the
+revoke will empty: `Revoking closes 2 open agreements with Lab A and stops 1
+run.`
+
+A revoke produces no new handshake outcome and no new stage. The peer's entry
+stays in the list with no approved version against it, so its next handshake
+reaches the digest stage and is **BLOCKED** there with the version it is running
+in the span. That is the difference between *the organization revoked this peer*
+and *somebody half-filled a pack*.
+
+What it closes goes at once: this node's agreements with that peer, and — in the
+applied-trust document your gate pulls over loopback — the sessions the gate
+holds for it. Each gets a `session.closed` receipt saying why.
+
+### What it refuses, and what each refusal means
+
+The same five answers a settings apply gives, in the same words:
+
+| Answer | What happened | What to do |
+|---|---|---|
+| 409 | the generation this screen was drawn against has moved — a peers, settings or boundary apply all move one counter | *Read what is in force*, then make the change again on top of it |
+| 422 | the signed trust makes the change uncheckable: a digest for a build the peer does not run, a host nobody added, a cloud with no pinned root | read the node's sentence and the field it names |
+| 403 role | the node accepted your sign-in and will not let this role do this | an officer applies it |
+| 403 stale-auth | the node wants an authentication inside ten minutes before it signs | *Prove it again*, then apply; the change is still on the screen |
+| no answer | the apply may have landed | read what is in force — that is what says which |
+
+### The change history
+
+Under the table: one row per generation of the applied trust, from this node's
+own signed records — *generation · when · who · what changed · trust hash*. It is
+append-only. Revoking is a new generation, a new signature and a new receipt, not
+a row that disappears; generation 0 is the section the officer signed in the
+pack, and its row says so rather than naming an actor it has not got.
+## 5. Run a session
+
+**Sessions** in the nav. Operator.
+
+The list is one row per session your node holds a receipt store for, newest
+first: the session it falls back to, every session an operator started here, and
+every session a peer opened by naming its id in a hello — your node files its own
+half of those, so the row is what **it** saw and never what it was told.
+
+*Start a session* opens the question. Four things are yours to choose and every
+option offered is one your signed set admits, because the form is built from what
+your node serves rather than from a list the console keeps:
+
+| Field | Where the options come from |
+| --- | --- |
+| **Kind of answer** | the output kinds a `permit` policy of the boundary in force names |
+| **Attribute classes** | what the signed entity set declares |
+| **Who to ask** | the peers your officer-signed pack approves |
+| **What to ask about** | your study brief's criteria, narrowed to the members the published vocabulary closes each domain with |
+
+A class your boundary no longer declares, or a peer your pack no longer approves,
+is shown on its row and cannot be chosen: being told *your boundary does not
+declare this* is the point, and a row that quietly disappeared would leave you
+looking for it.
+
+**Smallest group is stated and not asked.** It is your study brief's floor — the
+number the boundary tests before anything leaves — and the passport bound beside
+it is what your pack grants a request of its own. Lowering either is a boundary
+change your officer applies; a session does not move it.
+
+*Start the session* mints `s-<ulid>`, signs the parameters into
+`sessions/<id>.json`, writes `session.started` and runs the act. The answer comes
+back before the act finishes, because a handshake per organization plus a model
+call per note is minutes of work: what you get is the id, and everything after
+that is the **Session Room**, which opens on the session your node reports as in
+force. Every participant files its receipts under that id, which is what
+`verify --from` merges a bundle by.
+
+### Watch, stop, run again
+
+The card for the session that is running is drawn from the list and not from
+having just started it, so it is still there after a reload and it is there for
+somebody who was not the person who pressed Start.
+
+- **Stop** asks first and says what it closes, counted by the store the stop will
+  empty: *this closes 2 agreements and stops 1 run half-way*. After it, nothing
+  new is admitted or sent under that session — see *What a session stops being
+  able to do* below.
+- **The session your deployment falls back to cannot be stopped.** Everything not
+  bound to an exchange keeps filing into it, so it has no end to write. Its row
+  is served as not stoppable, the control is not drawn, and the reason is on the
+  screen.
+- **Run again** starts a new session with the same parameters and a new id. The
+  old one keeps its own receipts. It is offered for the question this screen
+  asked and no other: your node publishes a session's parameters as a hash rather
+  than as a document, so a row it did not start here has nothing to ask again
+  from.
+
+### What it refuses
+
+- **422** names the parameter and the field it is on — a class the entity set
+  does not declare, an output kind no policy permits, a peer the pack does not
+  approve, a criterion the vocabulary does not carry. Nothing is minted.
+- **403** is two different facts and two different screens: a **viewer** may read
+  this page and not start anything, and an authentication your node wants proved
+  again is its own panel with the step-up on it.
+- **Nothing started** is an answer and not a fault: a deployment with no study
+  brief has no question to ask, and a node already running an act runs one at a
+  time.
+
+## 6. Bind a dataset
 
 **Data sources** in the nav. Operator.
 
 The records server is a container of your own Pod and its address is part of the
 measured spec, so it is not a setting. What you bind is the **dataset**: the
-screen lists what that server reports over MCP, and *Bind this dataset* applies
-it as `settings.section: data.source`.
+screen lists everything this deployment could bind — what the records server
+reports over MCP, your own identifier set where you hold one, and every dataset
+the signed entity set declares — and *Bind this dataset* applies it as
+`settings.section: data.source`.
 
-Two rows the screen lists and will not bind, and they are mirror images of each
-other:
+One row and one row only the screen will not bind:
 
 - *Not in the signed boundary* — the signed entity set declares no
   `Cohort::Dataset` of that name, so the engine would have nothing to evaluate a
   request against. Declaring it is a boundary change, which is an officer's.
-- *Declared, not served* — the entity set declares it and the records server does
-  not hold it.
+
+That is the node's rule for the apply and the screen applies no other, so every
+binding your deployment can be in is one you can get back to from this screen.
+
+Two rows it does bind and labels, because what reads the dataset is worth saying:
+
+- *Read for the intersection, not over MCP* — a pseudonymous identifier set,
+  which the node reads inside the perimeter for a private set intersection. The
+  records server serves notes and does not list it. This is what a laboratory is
+  bound to, and the count beside it is the set's size.
+- *Declared, not served* — the entity set declares it and neither reader of this
+  deployment holds it: no notes to count, no identifier set loaded. It still
+  binds, and the row says what follows — the engine has an entity to evaluate a
+  request against and the agent has nothing to count, so sessions answer nothing
+  until that changes.
 
 Attribute classes and the synthetic flag come from the signed entity set, not
 from this screen.
 
-## 5. Move the agent settings
+## 7. Move the agent settings
 
 **Agent settings** in the nav. Two sections, two roles.
 
@@ -188,14 +393,15 @@ generation counter is one counter for the whole organization: a boundary apply,
 a peers apply and a settings apply all move it, so a settings screen drawn before
 somebody else's boundary change is refused with the generation in force.
 
-## 6. Organization settings
+## 8. Organization settings
 
 **Settings** in the nav. Officer, except where noted.
 
 - **Name** — what peers see in a handshake and receipts carry.
-- **People and roles** — read-only. Roles are granted and revoked in your
-  identity provider. This console records who used a role; it does not decide who
-  has one.
+- **Officers of this organization** — read-only and informational. Roles are
+  granted and revoked in your identity provider; authority comes from the role
+  claim on a verified token and from nothing on this list. This console records
+  who used a role; it does not decide who has one.
 - **Identity provider** — issuer, client id, role claim, and whether the
   provider's own deployment evidence is pinned. Changing it is an officer change,
   recorded like every other, and the node re-points its own validator at the new
@@ -209,10 +415,48 @@ somebody else's boundary change is refused with the generation in force.
 - **Scheduled export** — off, daily or weekly, optionally including the private
   store. It writes onto the state volume, so it is not durability on its own;
   see below.
-- **Officers** — informational. Authority comes from the role claim on a verified
-  token and from nothing on this list.
+- **Export and import** — the archive out and the archive back in. Both are an
+  officer's, and the card is absent on a deployment that applies nothing.
 
-## 7. What survives a restart, and what does not
+### Export the archive
+
+*Download the archive* gives you one JSON document: every generation this
+organization has applied, with its signatures and the chain between them, the
+public halves of the keys those signatures resolve against, the two published
+provenance documents and the ledger bundle as it is served. No private key
+material is in it — a retired key checks what it signed and signs nothing ever
+again, so the public half is all an import needs.
+
+*Download it with the private store* gives you the same archive and, with it, the
+access tokens the receipts carry hashes of and the names behind the subject
+hashes. That is a file of bearer credentials, so the node serves it only to an
+officer who authenticated within the last ten minutes; the screen says so before
+it sends you back to your provider. The archive above needs no such proof,
+because reading it authorizes nothing.
+
+Take one before a planned listing version move. See *What survives a restart*
+below for why it is the only durability across one.
+
+### Import an archive
+
+Choose the file and press *Import this archive*. Your node holds every key in it
+to its own thumbprint, checks every record's signature, walks both chains and
+loads every generation's set through the loader a start uses — all before
+anything is in force. Then the newest generation of each chain is applied as a new
+generation here, with a `set.imported` receipt naming the deployment it came from,
+and the archive's signing keys are adopted as **retired** keys of this node: the
+screen lists them under the signing key, and everything they signed keeps
+verifying.
+
+What it is anchored on is the officer, not a key id: generation 0 of the archive
+has to verify against the officer key of the pack **this** node runs with. So an
+archive another officer signed is refused with `officer` as the field, and the
+refusal says why — changing officers is a re-signed pack
+([Deploy your own organization](deploy-your-organization.md)), which is a
+different act from an import. The node's own sentence is what the screen shows,
+whatever it refuses.
+
+## 9. What survives a restart, and what does not
 
 Every generation is written sealed to a `PersistentVolumeClaim` of its own and
 verified back on the next start. A restart loads the newest generation and the
@@ -236,33 +480,26 @@ What sealing does not stop is somebody truncating the chain to an earlier
 generation, which is detected from outside the volume —
 [Identity and authorization](identity-and-authorization.md) says where.
 
-**The export and import controls are not drawn in this release.** The node
-serves both routes, and the settings screen draws a control only where the
-dashboard has somewhere to send it
-(`apps/dashboard/src/components/operator/OrganizationPage.tsx`). Until it does,
-a lost volume is a node that comes back on generation 0 of whichever pack it is
-mounted with, and the applied history does not come back with it.
+Both controls are on the **Settings** screen — *Export and import*, described
+under section 8 above. An officer takes the archive before a version move and
+imports it on the deployment that comes back, and the boundary in force, the
+peers and the history are what they were.
 
-## What is not in the console yet
+## What is not in the console
 
-Said here rather than left to be discovered. The node applies all three and
-signs and records each one; the console draws no control for them, and a nav
-item with nowhere to go is deliberately not drawn
-(`apps/dashboard/src/app/console/hrefs.ts`).
+Nothing, as of this release. Every write the node's console surface serves has a
+screen behind the sign-in: the boundary and its history, the peers and the roots
+they chain to, the data source, the agent settings, the organization and its key,
+the archive, and starting and stopping a session. A nav item with nowhere to go is
+deliberately not drawn (`apps/dashboard/src/app/console/hrefs.ts`), which is why
+this section used to have a list in it — and why `/console/peers` answering 404
+while its nav key was missing was a bug and not a gap (SUP-1419).
 
-- **Peers.** `POST /internal/console/peers/inspect` and `…/peers/apply` inspect
-  a host's evidence, approve a version and revoke one. Until there is a screen,
-  approving a peer is a re-signed pack, as in
-  [Deploy your own organization](deploy-your-organization.md).
-- **Starting a session.** `POST /internal/console/sessions` mints `s-<ulid>`,
-  signs the parameters and runs the act; `…/sessions/<id>/stop` closes it. The
-  **Sessions** screen lists what the node holds and starts nothing.
-- **Export and import.** `GET /internal/console/export` and
-  `POST /internal/console/import`, covered under *What survives a restart* above.
-
-All three are on the node's loopback surface, which is reachable from inside the
-Pod and from nowhere on the network. So this is a statement about where the work
-stands, not a way around the console.
+One thing the console does and only for one session: a row opens the **Session
+Room** when it is the session your node reports as in force, which is the newest
+one it has written a receipt in. `GET /internal/session` and its receipt stream
+are each one document about that session, so a room per session id is a node
+change and not a missing link.
 
 ## What a session stops being able to do
 

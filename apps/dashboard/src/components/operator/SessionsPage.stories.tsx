@@ -27,7 +27,22 @@ const meta = {
   parameters: {
     layout: 'fullscreen',
     review: {
-      order: ['List', 'Template', 'Starting', 'Running', 'Stopping', 'Many', 'Laptop1440', 'AsViewer', 'Empty'],
+      order: [
+        'List',
+        'Template',
+        'TemplateIncomplete',
+        'Starting',
+        'Running',
+        'NotStoppable',
+        'Stopping',
+        'Refused',
+        'RerunDeclined',
+        'Rerunning',
+        'Many',
+        'Laptop1440',
+        'AsViewer',
+        'Empty',
+      ],
     },
     docs: {
       description: {
@@ -64,7 +79,32 @@ export const Template: Story = {
     /* A class the signed entity set does not declare cannot be asked about,
        whatever the form looks like. */
     await expect(context.canvas.getByRole('checkbox', { name: /medication/ })).toBeDisabled();
+    /* Nor can a criterion the published vocabulary does not name, and the members
+       of one it does are a choice among its own closed domain. */
+    await expect(context.canvas.getByRole('checkbox', { name: /enrolment\.window/ })).toBeDisabled();
+    await expect(context.canvas.getByRole('checkbox', { name: /^45-54$/ })).toBeChecked();
+    await expect(context.canvas.getByRole('checkbox', { name: /^35-44$/ })).not.toBeChecked();
     await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/** Nothing chosen to ask: what the node's own `min(1)` would refuse, said first. */
+export const TemplateIncomplete: Story = {
+  args: {
+    stage: 'template',
+    template: {
+      ...sessionTemplate,
+      peers: sessionTemplate.peers.map((peer) => ({ ...peer, selected: false })),
+    },
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.sessions.missing.peers ?? '')).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.launch })).toBeDisabled();
   },
 };
 
@@ -77,18 +117,61 @@ export const Starting: Story = {
   ),
 };
 
+/**
+ * A session is running, which is a fact about the node and not a stage of this
+ * screen: the card is drawn beside the list and the start stays on the head, so
+ * a reload does not lose sight of it (SUP-1420).
+ */
 export const Running: Story = {
-  args: { stage: 'running', running: { id: 's-0042', startedAt: '14:02 UTC' }, roomHref: '/' },
+  args: {
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+    started: { id: 's-0042', asking: ['Lab A', 'Lab B'] },
+    roomHref: '/',
+  },
   render: (args) => (
     <Stage>
       <SessionsPage {...args} />
     </Stage>
   ),
+  play: async ({ canvas }) => {
+    // The id the node minted and whom it is asking, which is the whole of what a
+    // 202 says: the act it opened is still running.
+    await expect(canvas.getByText(/s-0042/)).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.stop })).toBeInTheDocument();
+    // And the start is still on the head: a session that is running does not take
+    // the next question away.
+    await expect(canvas.getByRole('button', { name: operator.sessions.start })).toBeInTheDocument();
+  },
+};
+
+/**
+ * The session this deployment falls back to, which cannot end (ADR-010 §5.1).
+ *
+ * No control and a sentence where it would have been — never a disabled button
+ * with a `title`, which is a reason that does not exist in a recording.
+ */
+export const NotStoppable: Story = {
+  args: {
+    running: { id: 's-cohort', startedAt: '09:14 UTC', stoppable: false },
+    roomHref: '/',
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole('button', { name: operator.sessions.stop })).toBeNull();
+    await expect(canvas.getByText(operator.sessions.notStoppable)).toBeInTheDocument();
+  },
 };
 
 /** Stopping is two steps, and the second one says what it leaves behind. */
 export const Stopping: Story = {
-  args: { stage: 'stopping', running: { id: 's-0042', startedAt: '14:02 UTC' } },
+  args: {
+    stage: 'stopping',
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+  },
   render: (args) => (
     <Stage>
       <SessionsPage {...args} />
@@ -96,6 +179,86 @@ export const Stopping: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(operator.sessions.stopNote)).toBeInTheDocument();
+    // Counted by the store the stop will empty, and read before the explanation.
+    await expect(canvas.getByText('This closes 2 agreements and stops 1 run half-way.')).toBeInTheDocument();
+  },
+};
+
+/**
+ * A parameter the signed set makes uncheckable: the node's own sentence and the
+ * field it is on, with the question still on screen.
+ */
+export const Refused: Story = {
+  args: {
+    stage: 'template',
+    refusal: {
+      kind: 'uncheckable',
+      field: 'parameters.attributeClasses',
+      reason: '"medication" is not an attribute class this organization’s signed entity set declares',
+    },
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: (context) => expectNothingCropped({ ...context, scrolls: ['main'] }),
+};
+
+/**
+ * A re-run the node declined, which is the most ordinary refusal this screen has.
+ *
+ * A node runs one act at a time, so *Ask the same question again* pressed while
+ * the first one is still in flight is answered `already-running` — and a re-run
+ * has **no draft behind it**, because it asks the parameters this screen already
+ * asked with. The screen it lands on therefore has to be the page and not the
+ * form: sending it to the form left no form (there is no draft), no running card
+ * and no start, and only a browser reload recovered it (CTO review of PR #132).
+ *
+ * What the story pins is that the page is still a page: the node's own sentence,
+ * and every control that was there before it.
+ */
+export const RerunDeclined: Story = {
+  args: {
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+    refusal: {
+      kind: 'state',
+      reason:
+        'This node is already running an act, and it runs one at a time. The session on this list is the one it is running; start another once it has finished.',
+    },
+    onRerun: () => {},
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.settings.stateTitle, { exact: true })).toBeInTheDocument();
+    await expect(canvas.getByText(/already running an act/)).toBeInTheDocument();
+    // The three controls a refused re-run used to take away with it.
+    await expect(canvas.getByRole('button', { name: operator.sessions.start })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.stop })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.rerunAction })).toBeEnabled();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/** While the node is answering it: the control says so, and refuses a second press. */
+export const Rerunning: Story = {
+  args: {
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true },
+    rerunning: true,
+    onRerun: () => {},
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: operator.sessions.launching })).toBeDisabled();
   },
 };
 

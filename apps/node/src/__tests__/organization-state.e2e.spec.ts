@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { IdentityDocument } from '@cohort-agent/peer-attestation';
-import { SPAN } from '@cohort-agent/receipts';
-import type { Ledger } from '@cohort-agent/schemas';
+import { type BundleManifest, payloadsFromSpansFile, SPAN, spanIdOf } from '@cohort-agent/receipts';
+import type { BoundaryApplied, ConsoleBoundary, Ledger, Provenance } from '@cohort-agent/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { BoundaryService } from '../boundary/boundary.service.js';
@@ -49,6 +49,62 @@ describe('the applied state a start finds', () => {
       stateKeys: { 'lab-a': options.stateKey },
       ...(options.policySet === undefined ? {} : { policySets: { 'lab-a': options.policySet } }),
     });
+
+  /**
+   * An officer raising the floor on the console, which is the change the chain
+   * and the ledger's spans then have to agree about.
+   */
+  const raiseTheFloor = async (
+    run: Cohort,
+    provider: FakeIdentityProvider,
+    minimum: string,
+    baseGeneration: number,
+  ): Promise<BoundaryApplied> => {
+    const origin = run.peer('lab-a').nodeOrigin;
+    const token = await provider.token({ roles: ['officer'], preferredUsername: 'a.officer' });
+    const authorized = { accept: 'application/json', authorization: `Bearer ${token}` };
+    const page = (await (
+      await fetch(`${origin}/internal/console/boundary`, { headers: authorized })
+    ).json()) as ConsoleBoundary;
+    const response = await fetch(`${origin}/internal/console/boundary/apply`, {
+      method: 'POST',
+      headers: { ...authorized, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        slots: page.slots.map((slot) => (slot.id === 'minimum' ? { ...slot, value: minimum } : slot)),
+        // Pre-filled from the set in force, as the screen hands them back: the
+        // summary is the officer's own reading of the rule and sits inside the
+        // hashed AST.
+        summaries: Object.fromEntries(
+          page.source
+            .flatMap((file) => [...file.text.matchAll(/@id\("([^"]+)"\)\s*\n@summary\("((?:[^"\\]|\\.)*)"\)/g)])
+            .map((match) => [match[1] as string, (match[2] as string).replace(/\\(["\\])/g, '$1')]),
+        ),
+        baseGeneration,
+        reason: 'the ethics board raised the floor',
+      }),
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as BoundaryApplied;
+  };
+
+  /** The ledger as an unauthenticated reader on the gate gets it. */
+  const publishedLedger = async (
+    run: Cohort,
+  ): Promise<{ manifest: BundleManifest; spanIds: string[]; names: string[]; provenance: Provenance }> => {
+    const gate = `${run.peer('lab-a').gateOrigin}/.well-known/cohort-agent/ledger`;
+    const manifest = (await (await fetch(gate)).json()) as BundleManifest;
+    const spans = payloadsFromSpansFile(await (await fetch(`${gate}/spans/lab-a.otlp.json`)).text());
+    const provenance = (await (await fetch(`${gate}/provenance.json`)).json()) as Provenance;
+    return {
+      manifest,
+      spanIds: spans.map(spanIdOf),
+      names: spans.map((payload) => (payload.span as { name: string }).name),
+      provenance,
+    };
+  };
+
+  const identityOf = async (run: Cohort): Promise<IdentityDocument> =>
+    (await (await fetch(`${run.peer('lab-a').nodeOrigin}/internal/identity`)).json()) as IdentityDocument;
 
   const ledgerOf = async (run: Cohort, provider: FakeIdentityProvider): Promise<Ledger> =>
     (await (
@@ -102,6 +158,48 @@ describe('the applied state a start finds', () => {
     // identity key would be a key the deployment's evidence no longer binds.
     expect(after.keys.identity.kid).not.toBe(before.keys.identity.kid);
     expect(after.keys.receipt.kid).not.toBe(before.keys.receipt.kid);
+  }, 120_000);
+
+  it('publishes the public halves the previous process held, so its receipts stay checkable', async () => {
+    idp = await startIdentityProvider();
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'cohort-state-'));
+    const stateKey = randomBytes(32).toString('base64');
+
+    const first = await start({ stateDirectory, stateKey, provider: idp });
+    const before = await identityOf(first);
+    await first.stop();
+
+    cohort = await start({ stateDirectory, stateKey, provider: idp });
+    const after = await identityOf(cohort);
+
+    // The session store on this claim outlives the Pod, so the spans the first
+    // process signed are still published — and the key each of them was signed
+    // with is published here or nowhere (SUP-1430).
+    expect(after.keys.retiredIdentity).toEqual([
+      expect.objectContaining({ kid: before.keys.identity.kid, instance: before.instance }),
+    ]);
+    expect(after.keys.retiredReceipt).toEqual([
+      expect.objectContaining({ kid: before.keys.receipt.kid, instance: before.instance }),
+    ]);
+    // `retiredAt` is this start and not the end of the process that held them:
+    // no later process can know when an earlier one stopped.
+    expect(Date.parse(String(after.keys.retiredReceipt?.[0]?.retiredAt))).toBeGreaterThan(
+      Date.parse(before.issuedAt) - 1,
+    );
+    // Public halves only. A retired key verifies what it signed and signs nothing
+    // ever again, so there is no private material to keep and none is kept.
+    expect(JSON.stringify(after.keys.retiredReceipt)).not.toContain('"d"');
+  }, 180_000);
+
+  it('gives a deployment with no claim no history at all, not an empty one', async () => {
+    // No identity provider, so no state volume: such a node's receipt store goes
+    // with its Pod, and a published empty list would be a claim about a past it
+    // does not have.
+    cohort = await Cohort.start(['lab-a']);
+    const document = await identityOf(cohort);
+
+    expect(document.keys).not.toHaveProperty('retiredIdentity');
+    expect(document.keys).not.toHaveProperty('retiredReceipt');
   }, 120_000);
 
   it("re-anchors from a pack whose origin set is not the chain's, and archives what was there", async () => {
@@ -158,4 +256,43 @@ describe('the applied state a start finds', () => {
     // And the ledger is not served at all, rather than served empty.
     expect((await fetch(`${peer.gateOrigin}/.well-known/cohort-agent/ledger`)).status).toBe(404);
   }, 120_000);
+  it('publishes the spans of every start, so a restart does not empty the ledger it serves', async () => {
+    idp = await startIdentityProvider();
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'cohort-state-'));
+    const stateKey = randomBytes(32).toString('base64');
+
+    const first = await start({ stateDirectory, stateKey, provider: idp });
+    const generation1 = await raiseTheFloor(first, idp, '15', 0);
+    const before = await publishedLedger(first);
+    expect(before.names.filter((name) => name === SPAN.boundaryApplied)).toHaveLength(1);
+    await first.stop();
+
+    // The restart: the same claim, a new process, and therefore a new receipt key
+    // — the very thing the store used to be emptied for.
+    cohort = await start({ stateDirectory, stateKey, provider: idp });
+    const generation2 = await raiseTheFloor(cohort, idp, '20', generation1.generation);
+    const after = await publishedLedger(cohort);
+
+    // The chain and the spans say the same thing. Before SUP-1431 this was
+    // `provenance.json` with the whole chain beside a spans file of 26 bytes —
+    // an empty OTLP request — which is the one shape a reader cannot tell from a
+    // node that invented its chain.
+    expect(after.provenance.records.map((entry) => entry.record.generation)).toEqual([0, 1, 2]);
+    expect(after.names.filter((name) => name === SPAN.boundaryApplied)).toHaveLength(2);
+    // Every span the first process published is still published, including the
+    // `console.initialised` of the start that rebuilt generation 0.
+    expect(before.spanIds.every((id) => after.spanIds.includes(id))).toBe(true);
+    // And every record that names a receipt can be lined up with it. Generation 0
+    // was rebuilt from the pack and names none — no console request produced it;
+    // generation 1 was applied by a process that is gone.
+    const named = after.provenance.records
+      .map((entry) => entry.record.receiptSpanId)
+      .filter((id): id is string => id !== undefined);
+    expect(named).toEqual([generation1.receiptSpanId, generation2.receiptSpanId]);
+    for (const id of named) expect(after.spanIds).toContain(id);
+
+    // And the manifest says the store is durable, so a reader who finds no span
+    // for a record knows which of the two absences it is looking at.
+    expect(after.manifest.durable).toBe(true);
+  }, 180_000);
 });

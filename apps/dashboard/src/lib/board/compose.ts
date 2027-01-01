@@ -515,6 +515,17 @@ function stepsOf(verdict: PeerVerdictView | undefined, handshake: HandshakeView 
     } else if (handshake.outcome === 'ERROR') {
       state.boundary = 'fail';
       detail.boundary = handshake.reason;
+    } else if (Object.hasOwn(STEP_OF_STAGE, handshake.stage)) {
+      /* The same refusal in the verifier's own spelling. Both halves of a handshake
+         write an outcome and they name the stage differently — the node writes
+         `attestation.identity` and the verifier writes `identity` — and a row off the
+         second one used to match no branch at all, so a BLOCKED receipt drew four
+         checks all reading "not started" (SUP-1417). `hasOwn` rather than a lookup,
+         for the reason `refusalStageOf` uses it: the stage comes off a document the
+         node served, and `constructor` must not read as a check. */
+      const failed = stepOfStage(handshake.stage);
+      state[failed] = 'fail';
+      detail[failed] = handshake.reason;
     }
   }
 

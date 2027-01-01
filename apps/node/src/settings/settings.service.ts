@@ -8,7 +8,8 @@ import type {
 } from '@cohort-agent/schemas';
 import { settingsDocumentSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-
+import type { TokenValidator } from '../auth/token-validator.js';
+import { CONSOLE_TOKEN_VALIDATOR } from '../auth/token-validator.provider.js';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { OrganizationStateService } from '../state/organization-state.service.js';
 
@@ -66,6 +67,7 @@ export class SettingsService implements OnModuleInit {
   constructor(
     @Inject(NODE_CONFIG) private readonly config: NodeConfig,
     @Inject(OrganizationStateService) private readonly state: AppliedSettings,
+    @Inject(CONSOLE_TOKEN_VALIDATOR) private readonly validator: TokenValidator | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -74,6 +76,16 @@ export class SettingsService implements OnModuleInit {
     // hand-over is then a no-op.
     this.state.adoptSettings(this.fromPack());
     const settings = this.inForce;
+    /* The validator is built from the **pack** — `AuthModule` is constructed
+       before there is any applied state to read — and `reconfigure` has only ever
+       been called from the apply itself. So a node that restarts after an officer
+       moved the provider came back verifying against the old issuer, and now also
+       attesting the old pin (§6a.1): applied on screen, unchanged in the lock,
+       which is the defect `reconfigure`'s own docblock exists to prevent. The
+       hand-over happens here because this is the first moment both documents are
+       in view, and it is a no-op on every deployment that has applied none
+       (`reconfigure` compares before it drops anything). */
+    if (settings.identityProvider !== undefined) this.validator?.reconfigure(settings.identityProvider);
     this.#log.log(
       `settings of ${this.config.organization} at generation ${settings.generation}: dataset ${String(settings.dataSource.datasetId)}, model ${settings.model?.name ?? 'none'}`,
     );

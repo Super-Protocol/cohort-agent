@@ -93,6 +93,8 @@ const sessions = {
       end: 'range',
       outcomes: { admitted: 1, declined: 0, blocked: 0 },
       startedAt: '2026-12-27T14:02:41.000Z',
+      open: { agreements: 1, gateSessions: 1 },
+      stoppable: true,
     },
   ],
 };

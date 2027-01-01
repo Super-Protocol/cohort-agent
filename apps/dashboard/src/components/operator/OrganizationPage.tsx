@@ -3,11 +3,12 @@ import { operator } from '@/copy/operator';
 import { cn } from '@/lib/cn';
 import { type EditableBy, type Identity, may, mayChange, type OrganizationState, stepUpNeeded } from '@/lib/operator';
 import { fill } from '@/lib/product/compose';
-import { Action, ActionLink, Confirm, RoleNote } from './Action';
+import { Action, ActionLink, Confirm, RoleNote, SigningNote } from './Action';
 import { ConsoleMain, PageHead } from './ConsoleShell';
 import {
   Field,
   ReadOnlyDeployment,
+  ReasonField,
   type SectionRefusal,
   SectionRefusalPanel,
   type SectionState,
@@ -72,7 +73,9 @@ export function OrganizationPage({
   rotateReason,
   rotateRefusal,
   rotateBusy,
-  exports,
+  exportHrefs,
+  importState,
+  importFile,
   signInHref,
   onName,
   onSchedule,
@@ -88,6 +91,8 @@ export function OrganizationPage({
   onRotateReason,
   onConfirmRotate,
   onCancelRotate,
+  onChooseArchive,
+  onImport,
   onReload,
 }: {
   identity: Identity;
@@ -108,14 +113,17 @@ export function OrganizationPage({
   /** The node is signing the succession right now. */
   rotateBusy?: boolean;
   /**
-   * The three exports and the import, where this deployment serves them.
+   * Where this container relays the node's export route, for the two downloads.
    *
-   * Absent, always, on a mounted screen in this release: the node has no
-   * `GET /internal/console/export` and no `POST …/import` yet, and a control with
-   * nowhere to go is not drawn (SUP-1344). The frame keeps the prop so the
-   * approved design stays a story rather than being deleted and re-invented.
+   * Absent in a story, where this is a frame: the rule every control on this
+   * surface follows, and the link becomes a button that navigates nowhere rather
+   * than disappearing — the section is what the story is about.
    */
-  exports?: { setHref?: string; receiptsHref?: string; stateHref?: string; importHref?: string };
+  exportHrefs?: { archive: string; withPrivateStore: string };
+  /** The import's conversation with the node. */
+  importState?: ImportState;
+  /** The archive an officer has chosen, by the name their own filesystem gave it. */
+  importFile?: string;
   signInHref?: string;
   onName?: (value: string) => void;
   onSchedule?: (schedule: OrganizationState['export']['schedule']) => void;
@@ -131,6 +139,9 @@ export function OrganizationPage({
   onRotateReason?: (text: string) => void;
   onConfirmRotate?: () => void;
   onCancelRotate?: () => void;
+  /** The file an officer picked, or nothing where they cleared the control. */
+  onChooseArchive?: (file: File | null) => void;
+  onImport?: () => void;
   onReload?: () => void;
 }) {
   const copy = operator.organization;
@@ -475,7 +486,22 @@ export function OrganizationPage({
             </section>
           )}
 
-          {exports === undefined ? null : <Exports identity={identity} exports={exports} />}
+          {/* Nothing on a deployment that applies nothing: its pack names no
+              identity provider, so the node answers both routes 404
+              `no-identity-provider` and there is no archive to take or to bring
+              back. A card with two dead downloads on it is what SUP-1344
+              removed. */}
+          {editable ? (
+            <Archive
+              identity={identity}
+              {...(exportHrefs === undefined ? {} : { exportHrefs })}
+              {...(importState === undefined ? {} : { importState })}
+              {...(importFile === undefined ? {} : { file: importFile })}
+              {...(signInHref === undefined ? {} : { signInHref })}
+              {...(onChooseArchive === undefined ? {} : { onChoose: onChooseArchive })}
+              {...(onImport === undefined ? {} : { onImport })}
+            />
+          ) : null}
         </div>
       </div>
     </ConsoleMain>
@@ -514,7 +540,6 @@ function RotateConfirm({
   onCancel?: () => void;
 }) {
   const copy = operator.organization;
-  const settings = operator.settings;
   if (stage === 'rotated' && rotated !== undefined) {
     return (
       <section
@@ -534,20 +559,11 @@ function RotateConfirm({
   }
   return (
     <div className="mt-5 grid gap-4">
-      <div>
-        <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor="rotate-reason">
-          {settings.reason}
-        </label>
-        <input
-          id="rotate-reason"
-          type="text"
-          value={reason ?? ''}
-          readOnly={onReason === undefined}
-          onChange={onReason === undefined ? undefined : (event) => onReason(event.target.value)}
-          className="mt-2 block h-9 w-full max-w-[72ch] rounded-[0.5625rem] border border-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        />
-        <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{settings.reasonNote}</p>
-      </div>
+      <ReasonField
+        id="rotate-reason"
+        {...(reason === undefined ? {} : { reason })}
+        {...(onReason === undefined ? {} : { onReason })}
+      />
       <Confirm
         title={copy.rotateTitle}
         note={copy.rotateNote}
@@ -592,91 +608,268 @@ function Fact({ label, children, className }: { label: string; children: React.R
 }
 
 /**
- * The three exports and the import — a story in this release, and not a screen.
+ * The archive: the two downloads, and the way one comes back (ADR-010 §3.7,
+ * SUP-1429).
  *
- * The node serves no `GET /internal/console/export` and no `POST …/import` yet,
- * so a mounted page passes no `exports` and this is not drawn at all: a control
- * with nowhere to go is what made the first board read as a mock-up (SUP-1344).
- * The frame is kept so that the approved design is still reviewable rather than
- * deleted and re-invented when the endpoints land.
+ * ## Two downloads, because the node serves one route
+ *
+ * Until 0.2.1 this frame described three exports — the signed set, the receipts
+ * and the state archive — and drew none of them. There is one route. The archive
+ * carries both chains whole, every generation's signed set, the ledger bundle as
+ * it is served and the public halves of the keys those signatures resolve
+ * against; `?includePrivate=true` adds the private store and changes nothing
+ * else. So the screen offers what the node has: the published archive, and the
+ * same archive with the tokens in it.
+ *
+ * ## The one of them that asks for a sign-in says so before the button
+ *
+ * An export authorizes nothing, so the archive itself carries no step-up. The
+ * private store is a file of bearer credentials and the node refuses that one
+ * behind an authentication older than ten minutes — on the service rather than on
+ * the route, because a route decorator cannot see a query parameter. An officer
+ * who met that as a refusal *after* pressing the button would have learnt
+ * nothing about the button beside it, which still works.
+ *
+ * ## The import is the widest write here and the one panel that is not the node's
+ *
+ * Everything the node refuses is drawn by {@link SectionRefusalPanel}, whose
+ * uncheckable sentence ends on *"this is the node's own answer"* — true of the
+ * 422 `field: officer` an archive another officer signed comes back as, and false
+ * of a file this console could not parse. A local failure gets its own panel,
+ * because attributing this screen's sentence to the node would be the one thing
+ * this surface may never do.
  */
-function Exports({
+export interface ImportState {
+  stage?: 'read' | 'sending' | 'imported' | 'refused' | 'unreadable';
+  /** What the node answered, on `imported`. */
+  imported?: { generation: number; source: string; sourceGeneration: number; receiptSpanId: string };
+  /** The node's refusal, on `refused`. */
+  refusal?: SectionRefusal;
+  /** Why this console could not read the file, in its own words, on `unreadable`. */
+  unreadable?: string;
+}
+
+function Archive({
   identity,
-  exports,
+  exportHrefs,
+  importState,
+  file,
+  signInHref,
+  onChoose,
+  onImport,
 }: {
   identity: Identity;
-  exports: { setHref?: string; receiptsHref?: string; stateHref?: string; importHref?: string };
+  exportHrefs?: { archive: string; withPrivateStore: string };
+  importState?: ImportState;
+  file?: string;
+  signInHref?: string;
+  onChoose?: (file: File | null) => void;
+  onImport?: () => void;
 }) {
   const copy = operator.organization;
-  const canExportState = may(identity.role, 'export.state');
-  const canExportReceipts = may(identity.role, 'export.receipts');
+  const settings = operator.settings;
+  const canExport = may(identity.role, 'export.archive');
+  const canImport = may(identity.role, 'import.set');
+  /* One condition, because both gated controls are an officer's and both are the
+     same ten minutes. The sentence saying why stands at each of them and the
+     button that fixes it stands once, at the foot of the card: two identical
+     step-up panels on one card would be the same remedy offered twice. */
+  const stepUp = stepUpNeeded(identity, 'export.private');
+  const stage = importState?.stage ?? 'read';
+
   return (
     <section className="rounded-xl border border-border bg-surface-1 p-6" aria-label={copy.exports}>
       <h2 className="text-xl leading-tight font-semibold">{copy.exports}</h2>
       <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.exportsNote}</p>
 
-      <ul className="mt-5 grid gap-4">
-        <Export
-          title={copy.exportSet}
-          note={copy.exportSetNote}
-          {...(canExportState && exports.setHref !== undefined ? { href: exports.setHref } : {})}
-        />
-        <Export
-          title={copy.exportReceipts}
-          note={copy.exportReceiptsNote}
-          {...(canExportReceipts && exports.receiptsHref !== undefined ? { href: exports.receiptsHref } : {})}
-        />
-        <Export
-          title={copy.exportState}
-          note={copy.exportStateNote}
-          {...(canExportState && exports.stateHref !== undefined ? { href: exports.stateHref } : {})}
-          {...(canExportState ? {} : { roleNote: copy.exportStateRole, role: identity.role })}
-        />
-      </ul>
-
-      {exports.importHref === undefined ? null : (
-        <div className="mt-5 border-t border-border pt-5">
-          <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.importTitle}</p>
-          <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.importNote}</p>
-          {may(identity.role, 'import.set') ? (
-            <ActionLink href={exports.importHref} tone="quiet" className="mt-3">
-              {copy.importAction}
-            </ActionLink>
-          ) : null}
-        </div>
+      {canExport ? (
+        <ul className="mt-5 grid gap-4">
+          <Download
+            title={copy.exportArchive}
+            note={copy.exportArchiveNote}
+            action={copy.exportArchiveAction}
+            {...(exportHrefs === undefined ? {} : { href: exportHrefs.archive })}
+          />
+          <Download
+            title={copy.exportPrivate}
+            note={copy.exportPrivateNote}
+            action={copy.exportPrivateAction}
+            {...(stepUp || exportHrefs === undefined ? {} : { href: exportHrefs.withPrivateStore })}
+            {...(stepUp ? { gate: copy.exportPrivateStepUp } : {})}
+          />
+        </ul>
+      ) : (
+        <RoleNote className="mt-5" note={copy.exportRole} role={identity.role} />
       )}
+
+      <div className="mt-5 border-t border-border pt-5">
+        <h3 className="text-base font-semibold">{copy.importTitle}</h3>
+        <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.importNote}</p>
+
+        {canImport ? null : <RoleNote className="mt-4" note={copy.importRole} role={identity.role} />}
+
+        {canImport && stepUp ? (
+          <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.importStepUp}</p>
+        ) : null}
+
+        {canImport && !stepUp ? (
+          <div className="mt-4 grid gap-3">
+            <div>
+              <label className="text-eyebrow font-semibold uppercase text-faint-foreground" htmlFor="archive-file">
+                {copy.importFile}
+              </label>
+              <input
+                id="archive-file"
+                type="file"
+                accept="application/json,.json"
+                disabled={onChoose === undefined}
+                onChange={onChoose === undefined ? undefined : (event) => onChoose(event.target.files?.[0] ?? null)}
+                className="mt-2 block w-full max-w-[72ch] rounded-[0.5625rem] border border-border bg-surface-2 px-3 py-1.5 text-sm text-foreground file:mr-3 file:rounded-[0.4375rem] file:border file:border-border-strong file:bg-surface-1 file:px-3 file:py-1 file:text-sm file:font-semibold file:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              />
+              <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.importFileNote}</p>
+              {file === undefined ? null : (
+                <p className="mt-1.5 max-w-[72ch] text-sm text-muted-foreground">{fill(copy.importChosen, { file })}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Action
+                tone="signing"
+                disabled={file === undefined || stage === 'sending'}
+                aria-busy={stage === 'sending' || undefined}
+                {...(onImport === undefined ? {} : { onClick: onImport })}
+              >
+                {copy.importAction}
+              </Action>
+            </div>
+            <SigningNote>{copy.importActionNote}</SigningNote>
+          </div>
+        ) : null}
+
+        {stage === 'sending' ? <ImportPanel title={copy.importSendingTitle} note={copy.importSendingNote} /> : null}
+
+        {stage === 'imported' && importState?.imported !== undefined ? (
+          <ImportPanel
+            title={copy.importDoneTitle}
+            note={fill(copy.importDoneNote, {
+              generation: importState.imported.generation,
+              source: importState.imported.source,
+              sourceGeneration: importState.imported.sourceGeneration,
+            })}
+            tone="applied"
+          >
+            <p className="mt-3 font-mono text-sm break-all">
+              {fill(settings.receipt, { span: importState.imported.receiptSpanId })}
+            </p>
+            <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{settings.receiptNote}</p>
+          </ImportPanel>
+        ) : null}
+
+        {stage === 'unreadable' ? (
+          <ImportPanel title={copy.importUnreadableTitle} note={copy.importUnreadableNote} alert>
+            {importState?.unreadable === undefined ? null : (
+              <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{importState.unreadable}</p>
+            )}
+          </ImportPanel>
+        ) : null}
+
+        {stage === 'refused' && importState?.refusal !== undefined ? (
+          <div className="mt-4">
+            <SectionRefusalPanel
+              refusal={importState.refusal}
+              identity={identity}
+              {...(signInHref === undefined ? {} : { signInHref })}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* The one button behind both gated controls, once. */}
+      {stepUp ? (
+        <StepUpNote className="mt-5" identity={identity} {...(signInHref === undefined ? {} : { href: signInHref })} />
+      ) : null}
     </section>
   );
 }
 
-/** One export, with its control or the sentence that says whose it is. */
-function Export({
+/**
+ * One download, with its control or the sentence that says what stands in front
+ * of it.
+ *
+ * `gate` is not a disabled button with a reason in a `title`: the private archive
+ * behind a stale authentication is a control the node would refuse, and the rule
+ * this console has followed since SUP-1344 is that such a control is a sentence.
+ */
+function Download({
   title,
   note,
+  action,
   href,
-  roleNote,
-  role,
+  gate,
 }: {
   title: string;
   note: string;
+  action: string;
   href?: string;
-  roleNote?: string;
-  role?: Parameters<typeof RoleNote>[0]['role'];
+  gate?: string;
 }) {
   return (
     <li className="flex flex-wrap items-start gap-4 border-t border-border pt-4 first:border-t-0 first:pt-0">
       <div className="min-w-64 flex-1">
         <p className="text-base font-semibold">{title}</p>
         <p className="mt-1.5 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{note}</p>
-        {roleNote === undefined || role === undefined ? null : (
-          <RoleNote className="mt-3" note={roleNote} role={role} />
+        {gate === undefined ? null : (
+          <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{gate}</p>
         )}
       </div>
-      {href === undefined ? null : (
-        <ActionLink href={href} tone="quiet">
-          {title}
-        </ActionLink>
-      )}
+      {gate === undefined ? (
+        href === undefined ? (
+          <Action tone="quiet">{action}</Action>
+        ) : (
+          /* `download` rather than a `fetch`: what the officer wants is a file on
+             their disk, and the relay answers with `content-disposition` so the
+             browser saves it and the screen stays where it was. */
+          <ActionLink href={href} download tone="quiet">
+            {action}
+          </ActionLink>
+        )
+      ) : null}
     </li>
+  );
+}
+
+/**
+ * One answer about the import, in the shape every answer on this surface takes.
+ *
+ * The same panel `SettingsControl` draws and a copy of it rather than a shared
+ * one, for the reason it is private there: it is four lines of markup, and the
+ * alternative was exporting a layout primitive from a module whose subject is the
+ * settings applies. What is shared is the thing that matters — every refusal the
+ * *node* produces goes through `SectionRefusalPanel`.
+ */
+function ImportPanel({
+  title,
+  note,
+  tone,
+  alert,
+  children,
+}: {
+  title: string;
+  note: string;
+  tone?: 'applied';
+  alert?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      {...(alert === true ? { role: 'alert' } : {})}
+      className={cn(
+        'mt-4 rounded-xl border p-5',
+        tone === 'applied' ? 'border-primary-border bg-primary-surface' : 'border-border-strong bg-surface-2',
+      )}
+    >
+      <h4 className="text-base font-semibold">{title}</h4>
+      <p className="mt-2 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">{note}</p>
+      {children}
+    </div>
   );
 }

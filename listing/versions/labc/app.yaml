@@ -18,7 +18,7 @@ metadata:
     receipts — and that is the point: a peer refuses it on its code digest alone, before any
     question is asked, because this digest is not on the list its officer approved. Deploy
     "Cohort Agent" instead; this version exists to be refused.
-  version: "0.2.0-labc.1"
+  version: "0.2.1-labc.2"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -186,18 +186,17 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.2.0"
-    # Built from `demo/lab-c-patch` at 903b3989e1639e3e5a1d39fabb36a829e2e9547b by
-    # the Images workflow, run 53039783374, and copied from the digests that run
-    # read back from the registry after pushing each manifest (ADR-007 item 4)
-    # rather than from a local pull. Each of the five is what the build-provenance
-    # attestation that run pushed names: `gh attestation verify
-    # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to that commit
-    # for all five, checked before these lines were written (SUP-1305).
+    # Built from `demo/lab-c-patch` at 469e57360f25... by the Images workflow, run
+    # 53048167381, and copied from the digests that run read back from the
+    # registry after pushing each manifest (ADR-007 item 4). `gh attestation
+    # verify oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to that
+    # commit for all four that moved, checked before these lines were written
+    # (SUP-1305).
     #
-    # That commit is the trunk at `4c91e4c` — the commit the honest `0.2.0` pins —
-    # plus one line in `packages/egress/src/rules/k-threshold.ts`, re-cut for this
-    # version with `git merge origin/main`, conflict-free, and checked the way the
-    # listing README says to check it: `git diff origin/main --stat` names that one
+    # That commit is the trunk at `670ef3d` — the commit the honest `0.2.1` pins —
+    # plus one line in `packages/egress/src/rules/k-threshold.ts`, re-cut with
+    # `git merge origin/main`, conflict-free, and checked the way the listing
+    # README says to check it: `git diff 670ef3d 469e573 --stat` names that one
     # file and nothing else. The two listing versions have to differ in that line
     # and in nothing else, or the refusal on screen is a refusal of some other
     # difference.
@@ -208,15 +207,21 @@ components:
     # `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
     # reach it.
     #
-    # What differs from the honest version's images is the one line and the
-    # bookkeeping a rebuild leaves: from 0.1.6 on that has been checked in the
-    # images themselves rather than only in git — of the layers whose blob digest
-    # differs between the two versions, unpacked and compared entry by entry,
-    # `node` differs in `@cohort-agent/egress`'s `k-threshold.ts` and its compiled
-    # output, `gate` and `records-mcp` in pnpm bookkeeping timestamps, and
-    # `dashboard` in the Next.js `BUILD_ID` and the files that embed it. The
-    # `guardrails` image is Python and carries none of the TypeScript sources, so
-    # it differs from the trunk's only where a rebuild differs at all.
+    # **`guardrails` is the honest version's digest, not a second build of it.**
+    # That image's content is a function of `apps/guardrails/` and a base image
+    # pinned by digest and of nothing else, so the patched branch produces the same
+    # manifest: the registry holds one set of build-provenance attestations for it
+    # naming eight commits, `670ef3d` and `469e573` among them. So the whole
+    # difference between this version's render and the honest one's is **four**
+    # image references rather than five.
+    #
+    # What differs in those four is the one line and the bookkeeping a rebuild
+    # leaves: from 0.1.6 on that has been checked in the images themselves rather
+    # than only in git — of the layers whose blob digest differs between the two
+    # versions, unpacked and compared entry by entry, `node` differs in
+    # `@cohort-agent/egress`'s `k-threshold.ts` and its compiled output, `gate` and
+    # `records-mcp` in pnpm bookkeeping timestamps, and `dashboard` in the Next.js
+    # `BUILD_ID` and the files that embed it.
     #
     # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
     # a name a registry may point anywhere, so a moving tag leaves these
@@ -229,15 +234,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:909fae528bf08ef86bc0f8101e52004f6b131e596889516ea534c47f45a49346
+        digest: sha256:c2075cc71e882202ce402f0d8ef7214aae0017ac4146033b4d9357eafd21db6f
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:e1d7f2907aa283672797bb836cd8f8e9daa6dcf1538d326e542c3f8a5abb7a08
+        digest: sha256:748b209025f7a748a6665b8f03787edaca3c5234c87400543c30344784687364
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:f96f50a2f9e12ec66c23e52cfa57dff9b14b03ed2c4e075957f7f8e1d737c258
+        digest: sha256:d4ffe7dde3054706332bba8505ae37c048f59fdf7961f614d5a7dc46afc9f947
       - name: ghcr.io/super-protocol/cohort-agent/guardrails
-        digest: sha256:cf86979d3e885e7562d7c6a8f1999a4cc92534ce5c0dda5b0f43868ee41174bc
+        digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:44fa1bf4caad7f1a48592ade884c9292a97968a49cb395cfdb2934407b534202
+        digest: sha256:9b39108bd1eb489d5a040dc3d6c16dd8fac109fb33d95fd8637afa021006fce4
     deployment:
       values:
         base:
@@ -322,19 +327,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:909fae528bf08ef86bc0f8101e52004f6b131e596889516ea534c47f45a49346
+              digest: sha256:c2075cc71e882202ce402f0d8ef7214aae0017ac4146033b4d9357eafd21db6f
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:e1d7f2907aa283672797bb836cd8f8e9daa6dcf1538d326e542c3f8a5abb7a08
+              digest: sha256:748b209025f7a748a6665b8f03787edaca3c5234c87400543c30344784687364
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:f96f50a2f9e12ec66c23e52cfa57dff9b14b03ed2c4e075957f7f8e1d737c258
+              digest: sha256:d4ffe7dde3054706332bba8505ae37c048f59fdf7961f614d5a7dc46afc9f947
             guardrails:
               repository: ghcr.io/super-protocol/cohort-agent/guardrails
-              digest: sha256:cf86979d3e885e7562d7c6a8f1999a4cc92534ce5c0dda5b0f43868ee41174bc
+              digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:44fa1bf4caad7f1a48592ade884c9292a97968a49cb395cfdb2934407b534202
+              digest: sha256:9b39108bd1eb489d5a040dc3d6c16dd8fac109fb33d95fd8637afa021006fce4
 
 outputs:
   - id: identityDocument
@@ -402,36 +407,43 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured, not derived — two real deployments of `0.2.0-labc.0`, which renders
+  # Measured, not derived — two real deployments of `0.2.1-labc.0`, which renders
   # exactly what this version renders, on 2026-12-31:
   #
-  #   Laboratory B  `cohort-rec-a`, deployment 12076ab5-50df-42a2-baf6-932ceed7db8c
-  #   Laboratory C  `cohort-rec-b`, deployment 090844a4-a277-4829-9a1e-aee044fbbd21
+  #   Laboratory B  `cohort-rec-a`, deployment 61d5d9d2-ca78-4931-b530-b82a6a685de5
+  #   Laboratory C  `cohort-rec-b`, deployment 450150b9-3160-49d8-a325-a707a6467e8c
   #
   # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
-  # officer keys, two signed packs and two policy sets, and the published
-  # snapshots are **byte-identical**: 10 resources, 12,069 bytes. Read from the
-  # cloud (`GET …/deployments/<id>/evidence`), never from the pre-apply render.
+  # officer keys, two signed packs and two policy sets, and the published snapshots
+  # are **byte-identical**: 10 resources, 12,069 bytes. Read from the cloud
+  # (`GET …/deployments/<id>/evidence`), never from the pre-apply render.
   #
-  # **The whole difference between this snapshot and the honest version's is five
-  # lines** — the five image references, and nothing else — diffed resource by
-  # resource against the Clinic's own published snapshot of the same day. That is
-  # the property this version exists for: a node that approved `1cca0e05…` refuses
-  # a node attesting to the number below on its digest alone, before a question is
-  # asked, and the only thing behind that difference is one line in
-  # `packages/egress/src/rules/k-threshold.ts`.
+  # **The whole difference between this snapshot and the honest version's is four
+  # lines** — four of the five image references, diffed resource by resource
+  # against the Clinic's own published snapshot of the same run. One fewer than
+  # `0.2.0-labc.1`'s five, and for a reason worth knowing: `guardrails` is the same
+  # digest in both versions, because that image's content is a function of
+  # `apps/guardrails/` and a base image pinned by digest and of nothing else, so the
+  # patched branch rebuilds it to the same manifest.
   #
-  # Both of these packs name an identity provider too, both nodes bootstrapped
-  # generation 0 and published `console.initialised`, and both came up with five
-  # ready containers and zero restarts — the patched version is the honest one
-  # with a privacy control switched off, not a version built differently.
+  # That is still the property this version exists for: a node that approved
+  # `6bb70cdf…` refuses a node attesting to the number below on its digest alone,
+  # before a question is asked, and the only thing behind that difference is one
+  # line in `packages/egress/src/rules/k-threshold.ts`.
   #
-  # Declared on `0.2.0-labc.1` rather than on the `0.2.0-labc.0` that was measured,
-  # for the reason the honest version's number is declared one label along: the
-  # marketplace leaves an already-published version alone, so a digest added in
-  # place would never reach it (SUP-108). A version label is not in the render, so
-  # the number a prerelease publishes is this version's own.
-  expectedDigest: "fcda11dbdcf3fee243f9e438292722fd801f390805af57e4ecb9b3caee05c6b3"
+  # Declared on `0.2.1-labc.2` and not on `labc.1`, which is two labels along from
+  # the `0.2.1-labc.0` that was measured rather than one. `labc.1` was seeded
+  # carrying the **honest** `0.2.0` number: this file is regenerated from
+  # `listing/app.yaml`, so the digest it inherits is whatever the honest definition
+  # held at that moment, and the edit that should have replaced it matched a string
+  # that was no longer there. `listing/tests/app.sh` cannot catch that — it checks
+  # that the two versions declare *different* numbers, and a stale honest number is
+  # different — and the stand did, within minutes, by answering
+  # `matchesExpected: false` on both Lab C measurement deployments. That is the
+  # whole reason the runbook reads the number back from the cloud after declaring
+  # it rather than trusting the file. `labc.1` stays published on the stand and
+  # nothing deploys from it; this repository names `labc.2`.
+  expectedDigest: "367075385d65a8a43cfd26c55e4135555c0811f54c7daa88ee2d12fa35bd4b86"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

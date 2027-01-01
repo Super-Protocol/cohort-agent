@@ -4,6 +4,7 @@ import { operator } from '../../copy/operator';
 import {
   datasets,
   editableBy,
+  laboratoryDatasets,
   officer,
   operatorIdentity,
   recordsServer,
@@ -29,6 +30,11 @@ import { SourcesPage } from './SourcesPage';
  * is owed *this one exists and your boundary does not declare it* rather than an
  * empty list. The refusal that follows from trying anyway is the node's 422, and
  * `Uncheckable` is what it reads as.
+ *
+ * It is also the **only** rule the screen applies, because the node's apply
+ * applies no other: `Laboratory` and `LaboratoryAfterBindingTheNotes` are the two
+ * halves of SUP-1425 — the reader a laboratory's own dataset has, and the way
+ * back to it from the one the records server serves.
  */
 const meta = {
   title: 'Operator console/Data sources',
@@ -39,6 +45,8 @@ const meta = {
       order: [
         'Datasets',
         'Chosen',
+        'Laboratory',
+        'LaboratoryAfterBindingTheNotes',
         'Applied',
         'Uncheckable',
         'StaleGeneration',
@@ -253,5 +261,61 @@ export const Unreachable: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText(operator.sources.unreachable)).toBeInTheDocument();
+  },
+};
+
+/**
+ * A laboratory, which is how all three of them ship.
+ *
+ * Its own dataset is bound and the records server does not list it — because a
+ * pseudonymous identifier set is read by the PSI party inside the perimeter and
+ * MCP serves notes (SUP-1246). The row says the reader it has rather than the
+ * absence of the other one, and the count beside it is the set's size, which is
+ * public in every candidate protocol. `lab-a-aliquots` is the state that really
+ * is held by nobody, and it still offers the bind.
+ */
+export const Laboratory: Story = {
+  args: { bound: 'lab-a-assays', datasets: laboratoryDatasets },
+  render: (args) => (
+    <Stage>
+      <SourcesPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByText(operator.sources.identifierSet)).toBeInTheDocument();
+    await expect(canvas.getByText(operator.sources.identifierSetNote)).toBeInTheDocument();
+    await expect(canvas.getByText('900')).toBeInTheDocument();
+    // The one row neither reader holds keeps the words for that state.
+    await expect(canvas.getByText(operator.sources.declaredNotServed)).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/**
+ * The same laboratory after an operator bound the dataset the records server does
+ * serve — the state SUP-1383 left Laboratory A in.
+ *
+ * Every declared row offers the bind, so the binding this deployment shipped with
+ * is one click away. Before the fix this screen drew no choice control at all and
+ * the only remaining one was *Bind no dataset*, while the node accepted the very
+ * apply the screen refused to offer.
+ */
+export const LaboratoryAfterBindingTheNotes: Story = {
+  args: {
+    bound: 'clinic-records',
+    datasets: laboratoryDatasets.map((dataset) =>
+      dataset.datasetId === 'clinic-records' ? { ...dataset, bound: true } : { ...dataset, bound: false },
+    ),
+  },
+  render: (args) => (
+    <Stage>
+      <SourcesPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    // One per declared row that is not the bound one: the identifier set and the
+    // dataset nobody holds. The way back is on the screen.
+    await expect(canvas.getAllByRole('button', { name: operator.sources.choose })).toHaveLength(2);
   },
 };

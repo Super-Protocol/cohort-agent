@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 
 import { loadDashboardConfig } from '@/server/config';
+import { statusOf } from '@/server/console-route';
 import { isNodeRefused } from '@/server/node-source';
 import { SESSION_COOKIE, sessionContext } from '@/server/session';
 import { readWhoAmI } from '@/server/whoami';
@@ -38,10 +39,7 @@ export async function GET(): Promise<Response> {
     return Response.json(who, { headers: { 'cache-control': 'no-store' } });
   } catch (cause) {
     if (isNodeRefused(cause)) {
-      return Response.json(
-        { status: 'forbidden', reason: cause.refusal },
-        { status: cause.refusal === 'no-role' ? 403 : 401 },
-      );
+      return Response.json({ status: 'forbidden', reason: cause.refusal }, { status: statusOf(cause.refusal) });
     }
     throw cause;
   }
