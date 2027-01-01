@@ -175,6 +175,19 @@ async function checkEndpoint(args: ModelCheckParams & { call: Receipt; host: str
       undefined,
       fit(`${name}: no trust section, so its model endpoint cannot be checked against a pack`),
     );
+  } else if (trust.incomplete !== undefined) {
+    /* The third place the rule of SUP-1452 reaches: an organization whose trust
+       in force is not in the bundle decides nothing here either. The endpoint and
+       the digests that *are* here are the officer pack's, and an applied
+       generation carries a whole trust section — `set.imported` appends the
+       newest section of another deployment's archive verbatim (ADR-010 §3.7), so
+       the endpoint and the Router's approved digest are both things a generation
+       can move. With that generation absent, every answer this block gives is
+       about a document the node was not using: "its pack declares no model
+       endpoint", "its pack declares a different one", "attested to a digest its
+       pack does not approve" — three failures over a node that called exactly
+       what its officer's archive told it to. Step 2 has named the missing part
+       and that is the statement. */
   } else if (trust.modelEndpoint === null) {
     step.fail(
       `${organization}: its pack declares no model endpoint and its agent called ${host}`,
