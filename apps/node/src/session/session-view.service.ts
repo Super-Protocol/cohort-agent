@@ -246,7 +246,6 @@ export class SessionViewService {
    */
   #summary(session: SessionReceipts, live: readonly AdmittedExchange[]): SessionSummary {
     const { projection } = session;
-    const crossed = this.#endOf(session.sessionId);
     const outcomes = { admitted: 0, declined: 0, blocked: 0 };
     for (const outcome of projection.outcomes) {
       if (outcome.outcome === 'ADMITTED') outcomes.admitted += 1;
@@ -258,7 +257,7 @@ export class SessionViewService {
     return {
       id: session.sessionId,
       participants: this.#participants(projection),
-      end: crossed === null ? 'none' : crossed.result.cohortSize.kind,
+      end: this.#endOf(session),
       outcomes,
       startedAt: (projection.startedAt ?? session.startedAt).toISOString(),
       ...optional('endedAt', this.#endedAt(projection)),
@@ -294,20 +293,43 @@ export class SessionViewService {
   }
 
   /**
-   * What one session produced, out of the results this node holds.
+   * What one session produced, in the framing it crossed in.
    *
-   * A result belongs to the session its **exchange** belongs to, which is the join
-   * `SessionRecorders` already answers: the agent's session state is keyed by
-   * exchange hash, and the registry says which store that exchange files in. The
-   * last such result is the session's end, because one exchange produces one result
-   * and a session that produced two would be two rows a reader has to choose
-   * between.
+   * Read off the `egress.message` receipt that carried the result out — the very
+   * receipt {@link #endedAt} times — and not out of the results the agent holds:
+   * that list is this process's own, so a node read after a restart reported
+   * `none` for every session an earlier lifetime ran, beside a duration off the
+   * receipts that was right (SUP-1451). The receipt carries the framing as
+   * `egress.suppressed`, which is the gateway's own answer to whether the message
+   * left as a band or as a suppression marker, so nothing here re-derives one.
+   *
+   * The agent's state is still the answer on the side that **received** a result:
+   * a receipt is written when something leaves, so the sponsor's node has none
+   * for the result that arrived, which is the same asymmetry `endedAt` has. A
+   * received result belongs to the session its **exchange** belongs to, which is
+   * the join `SessionRecorders` already answers. The last such result is the
+   * session's end, because one exchange produces one result and a session that
+   * produced two would be two rows a reader has to choose between.
    */
-  #endOf(sessionId: string): CrossedCohortResult | null {
+  #endOf(session: SessionReceipts): SessionSummary['end'] {
+    const released = session.projection.receipts
+      .filter((receipt) => receipt.name === 'egress.message' && receipt.schema === COHORT_RESULT)
+      .at(-1);
+    if (released !== undefined) return released.suppressed === true ? 'suppressed' : 'range';
+    const received = this.#receivedBy(session.sessionId);
+    return received === null ? 'none' : received.result.cohortSize.kind;
+  }
+
+  /** The last result this node took delivery of under one session, or `null`. */
+  #receivedBy(sessionId: string): CrossedCohortResult | null {
     return (
       [...this.agent.results]
         .reverse()
-        .find((crossed) => this.recorders.forExchange(crossed.result.exchangeHash).sessionId === sessionId) ?? null
+        .find(
+          (crossed) =>
+            crossed.direction === 'in' &&
+            this.recorders.forExchange(crossed.result.exchangeHash).sessionId === sessionId,
+        ) ?? null
     );
   }
 
