@@ -35,6 +35,10 @@ import { SessionBanner } from './SignedInAs';
  * enforcement point, which is the same fault `editableBy` exists to prevent on
  * the settings screens.
  *
+ * And where that catalogue carries no question at all there is no form: a node
+ * whose pack holds no study brief serves no `parameters`, so the start is not
+ * offered and the screen says which deployment this is (SUP-1454).
+ *
  * ## The running card is a fact, not a stage
  *
  * What is running is the node's answer and not something this screen remembers
@@ -56,6 +60,7 @@ export function SessionsPage({
   identity,
   sessions,
   template,
+  brief = true,
   stage = 'list',
   running,
   refusal,
@@ -83,6 +88,21 @@ export function SessionsPage({
   sessions: readonly SessionSummary[];
   /** What a new session would be started with. */
   template?: SessionTemplate;
+  /**
+   * Whether this node carries a study brief at all (SUP-1454).
+   *
+   * `false` where `GET /internal/console/sessions/template` serves no
+   * `parameters`: the question a session asks is the brief's, so such a node has
+   * none, and the start is not offered. It was offered, and the form behind it
+   * drew an empty *What to ask about* over a *Start the session* that nothing
+   * could enable — a dead end ending on a sentence that blamed the operator for
+   * not choosing what they were never offered.
+   *
+   * Not a permission and not a fault: every laboratory of a cohort is in this
+   * state, and it is the half of the product they have. The screen says which
+   * deployment this is, as the agent settings say a pack declares no model.
+   */
+  brief?: boolean;
   stage?: SessionsStage;
   /**
    * The session that is running, and what a stop of it would close.
@@ -147,14 +167,33 @@ export function SessionsPage({
     <ConsoleMain>
       <SessionBanner identity={identity} />
       <PageHead title={copy.title} lede={copy.lede}>
-        {operatorMay && stage === 'list' ? (
+        {operatorMay && brief && stage === 'list' ? (
           <Action tone="quiet" {...(onStart === undefined ? {} : { onClick: onStart })}>
             {copy.start}
           </Action>
         ) : null}
       </PageHead>
 
-      {operatorMay ? null : <RoleNote note={copy.startNote} role={identity.role} />}
+      {/* A role that may not start a session reads why — unless this deployment
+          has no session to start, which is the sentence below. One absent
+          control, so one sentence, and the deployment's own is the stronger of
+          the two: a laboratory's operator is not short of a permission to ask
+          the question their organization does not ask. The running card follows
+          the same rule for a session that cannot be stopped. */}
+      {brief && !operatorMay ? <RoleNote note={copy.startNote} role={identity.role} /> : null}
+
+      {/* A node with no study brief has no question, so there is no start and no
+          form — the screen says which deployment this is instead of drawing a
+          *Start the session* nothing can enable (SUP-1454). */}
+      {brief ? null : (
+        <section
+          className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-6"
+          aria-label={copy.noBrief}
+        >
+          <h2 className="text-xl leading-tight font-semibold">{copy.noBrief}</h2>
+          <p className="mt-2 max-w-[80ch] text-sm leading-relaxed text-muted-foreground">{copy.noBriefNote}</p>
+        </section>
+      )}
 
       {(stage === 'template' || stage === 'starting') && template !== undefined ? (
         <TemplateForm
@@ -247,7 +286,11 @@ export function SessionsPage({
       {/* The page head already reads *Sessions*; the table does not say it twice. */}
       <SessionsList sessions={sessions} hrefs={sessionHrefs} heading={false} />
 
-      {operatorMay && sessions.length > 0 ? (
+      {/* Not on a node that states no brief: a deployment with no question to
+          ask has none to ask again, and the card would promise *starts a new
+          session with the same parameters* under the sentence saying this
+          organization asks nothing (SUP-1454). */}
+      {operatorMay && brief && sessions.length > 0 ? (
         <div className="rounded-xl border border-border bg-surface-1 p-4">
           <p className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.rerun}</p>
           <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{copy.rerunNote}</p>

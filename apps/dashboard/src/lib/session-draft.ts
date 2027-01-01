@@ -28,15 +28,42 @@ import type { SessionCriterion, SessionTemplate } from './operator';
  * 4. **The floor is not in here at all.** `minSampleSize` and `roundingWidth` are
  *    the brief's, and {@link parametersBody} cannot send them because
  *    `sessionParametersSchema` has no field for them.
+ * 5. **A document with no brief in it is no form.** There is nothing to choose
+ *    among the parts of, so there is no form — see {@link hasBrief} and
+ *    {@link templateOf}.
  */
 
-/** The form's fields, from the node's own catalogue and the brief's own question. */
-export function templateOf(document: ConsoleSessionTemplate): SessionTemplate {
+/**
+ * Whether this node carries a question of its own (SUP-1454).
+ *
+ * The one fact the screen needs before a start is offered, and the rule
+ * {@link templateOf} refuses to build a form against — named once here so the
+ * console and the projection cannot come to disagree about what a brief-less
+ * deployment is.
+ */
+export function hasBrief(document: ConsoleSessionTemplate): boolean {
+  return document.parameters !== undefined;
+}
+
+/**
+ * The form's fields, from the node's own catalogue and the brief's own question —
+ * and `undefined` where the node serves no brief at all (SUP-1454).
+ *
+ * The question this form asks is the brief's, so a document with no `parameters`
+ * in it has no question: the criteria rows are the brief's own, and a form drawn
+ * without them is one {@link missingOf} answers `'criteria'` for ever, under a
+ * fieldset offering nothing to choose. That is the state a laboratory's console
+ * is in — a published vocabulary and no brief of its own — and it is not an empty
+ * form but a different deployment, which the screen says instead of drawing a
+ * *Start the session* nothing can enable.
+ */
+export function templateOf(document: ConsoleSessionTemplate): SessionTemplate | undefined {
   const asked = document.parameters;
+  if (asked === undefined) return undefined;
   const declared = new Set(document.attributeClasses);
-  const chosenClasses = new Set(asked?.attributeClasses ?? []);
+  const chosenClasses = new Set(asked.attributeClasses);
   const approved = new Map(document.peers.map((peer) => [peer.organization, peer.displayName]));
-  const chosenPeers = new Set(asked?.peerOrganizations ?? []);
+  const chosenPeers = new Set(asked.peerOrganizations);
   const domains = new Map(document.criteria.map((criterion) => [criterion.id, criterion.values]));
 
   /* The catalogue first and the brief's extras after it, each marked with whether
@@ -63,10 +90,10 @@ export function templateOf(document: ConsoleSessionTemplate): SessionTemplate {
      narrowed and into what. A criterion the brief does not name is not offered —
      the form chooses among the parts of one question rather than composing a new
      study. */
-  const criteria = (asked?.criteria ?? []).map((criterion) => criterionOf(criterion, domains.get(criterion.id)));
+  const criteria = asked.criteria.map((criterion) => criterionOf(criterion, domains.get(criterion.id)));
 
   return {
-    outputKind: asked?.outputKind ?? document.outputKinds[0] ?? '',
+    outputKind: asked.outputKind,
     outputKinds: document.outputKinds,
     classes,
     ...(document.minSampleSize === undefined ? {} : { minimum: document.minSampleSize }),

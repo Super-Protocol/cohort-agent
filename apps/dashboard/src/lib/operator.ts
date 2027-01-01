@@ -584,8 +584,8 @@ export interface SessionTemplate {
    * passport bound that holds it, and offers no control — the same rule the agent
    * settings follow for a credential the node serves nothing for.
    *
-   * Absent on a deployment that carries no study brief, which has no floor of its
-   * own to state.
+   * Absent where the node serves none: the floor is the brief's, and a document
+   * with no brief in it is no form at all (`templateOf`, SUP-1454).
    */
   minimum?: number;
   /** The passport scope this session would act under: k is bounded by it. */

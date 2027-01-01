@@ -697,6 +697,19 @@ export const operator = {
     lede: 'One row per collaboration this organization took part in. A session is started here, with parameters the node signs.',
     start: 'Start a session',
     startNote: 'Starting a session is an operator’s. You are signed in as {role}.',
+    /**
+     * A node whose pack carries no study brief (SUP-1454).
+     *
+     * Not a fault and not an empty form: `GET /internal/console/sessions/template`
+     * serves no `parameters` there, so there is no question to choose among the
+     * parts of — and a node with a published vocabulary and no brief of its own is
+     * a laboratory, which answers sessions rather than starting them. The screen
+     * says which deployment this is, the way the agent settings say a pack
+     * declares no model.
+     */
+    noBrief: 'This organization states no study brief',
+    noBriefNote:
+      'Its signed pack carries no question of its own, so a session started here would have nothing to ask. This deployment answers the sessions its peers start, under the boundary on this console.',
     parameters: 'What to ask',
     parametersNote:
       'Only what the applied sentence permits is offered here, and k is bounded by the passport this session would act under. A question your own boundary forbids is not a question this form can build.',
