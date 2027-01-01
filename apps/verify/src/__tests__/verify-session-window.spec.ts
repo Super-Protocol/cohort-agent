@@ -102,3 +102,90 @@ describe('a session stopped long after its last exchange', () => {
     expect(await failuresOf(prompt.dir, 'passports')).toEqual([]);
   }, 60_000);
 });
+
+/**
+ * The clock of a chain **nobody accepted** (SUP-1448).
+ *
+ * SUP-1441 left one case on the window's end: a chain a peer refused, or one a retry superseded
+ * before it was ever presented, records no `passport.verify` accepting it — so it was still judged
+ * at the extent of every span in the bundle, and one late span expired it. `s-cohort`, the opening
+ * act each node runs at start-up, is mostly chains of that kind, and a node restart writes a
+ * `policy.loaded` half an hour after the arc.
+ *
+ * The rule is the same one: the instant has to be one the bundle names. For a chain nobody
+ * accepted that is where the bundle records its life **ending** — the refusal, or the issuance of
+ * what superseded it — and never its own issuance, which sits at `iat`.
+ */
+describe('a chain no node accepted', () => {
+  const linesOf = async (dir: string, status: StepStatus): Promise<string[]> => {
+    const report = await verifyBundle(dir, { anchor });
+    const findings = report.steps.find((entry) => entry.id === 'passports')?.findings ?? [];
+    return findings.filter((finding) => finding.status === status).map((finding) => finding.line);
+  };
+
+  // An hour past the fifteen minutes the link lived: the arithmetic of the restart on the stand.
+  const LATE = 75 * 60;
+
+  it('reads a chain the peer refused as refused, not as expired an hour later', async () => {
+    const session = await writeLateStopSession({
+      stoppedAfterSeconds: LATE,
+      acceptanceReceipt: false,
+      refusedAfterSeconds: 60,
+    });
+    expect(session.endedAt).toBeGreaterThanOrEqual((session.expiresAt + 60 * 60) * 1000);
+
+    expect(await linesOf(session.dir, 'failed')).toEqual([]);
+    const passes = (await linesOf(session.dir, 'ok')).join('\n');
+    expect(passes).toContain(`as of ${new Date(1798444800000 + 60 * 1000).toISOString()}`);
+    expect(passes).toContain('when a peer refused this chain');
+  }, 30_000);
+
+  it('reads a chain a retry superseded at the retry, and the retry at its own acceptance', async () => {
+    // Two chains for one exchange, as Pharma's three passports on the stand are: the first carries
+    // no acceptance because the second replaced it, and the second was accepted a second later.
+    const session = await writeLateStopSession({
+      stoppedAfterSeconds: LATE,
+      acceptanceReceipt: false,
+      supersededAfterSeconds: 5 * 60,
+    });
+
+    expect(await linesOf(session.dir, 'failed')).toEqual([]);
+    const passes = (await linesOf(session.dir, 'ok')).join('\n');
+    expect(passes).toContain(`as of ${new Date(1798444800000 + 5 * 60 * 1000).toISOString()}`);
+    expect(passes).toContain('when a later passport for the same exchange superseded this chain');
+    expect(passes).toContain(`(${session.supersededByJti}): 1 link(s)`);
+    expect(passes).toContain('when this chain was last accepted');
+    expect((await linesOf(session.dir, 'not-proven')).join('\n')).toContain(
+      '1 of 2 passport chain(s) carry no passport.verify receipt accepting them',
+    );
+  }, 30_000);
+
+  it('still refuses a chain the bundle records refused after it had already lapsed', async () => {
+    // The check stays load-bearing: the end of a chain's life is an instant like any other, and a
+    // chain presented sixteen minutes after it was minted was presented expired. A fix that simply
+    // stopped checking an unaccepted chain would pass the two cases above and fail this one.
+    const session = await writeLateStopSession({
+      stoppedAfterSeconds: LATE,
+      acceptanceReceipt: false,
+      refusedAfterSeconds: 16 * 60,
+    });
+
+    const failures = (await linesOf(session.dir, 'failed')).join('\n');
+    expect(failures).toContain('passport.expired');
+    expect(failures).toContain(`the link expired at ${session.expiresAt}`);
+    expect(failures).toContain('when a peer refused this chain');
+  }, 30_000);
+
+  it('holds a chain with no acceptance and no recorded end to the end of the window', async () => {
+    // Nothing is taken off the window's end by an absence: dropping the acceptance span alone
+    // leaves the bundle with nothing that says the chain's life was over, and the stricter instant
+    // is what it is held to — the same claim SUP-1441's review asked for, restated here because
+    // this suite is where the fallback now lives.
+    const session = await writeLateStopSession({ stoppedAfterSeconds: LATE, acceptanceReceipt: false });
+
+    expect((await linesOf(session.dir, 'failed')).join('\n')).toContain('passport.expired');
+    expect((await linesOf(session.dir, 'not-proven')).join('\n')).toContain(
+      '1 of 1 passport chain(s) carry no passport.verify receipt accepting them and nothing in the bundle ends their life either',
+    );
+  }, 30_000);
+});
