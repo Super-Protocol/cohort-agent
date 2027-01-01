@@ -56,33 +56,73 @@ Measured on 2027-01-01, on the recording clouds, and declared:
 
 | | |
 |---|---|
-| `cohort-agent` 0.2.2 | `2342f35d5aa78a39567cc6d6020ea7566de511ea29627f2ad173cfd1c46ac069` |
-| `cohort-agent` 0.2.2-labc.1 | `3ac62c54187eb9b2ecfb82a9b26d7464e2f352d5df0864f2bba313ef0dbd6513` |
+| `cohort-agent` 0.2.4 | `fe9ec6d4d6e0d541808802c2d6d8bc8696d47779556c30c144063c7e431008e8` |
+| `cohort-agent` 0.2.4-labc.1 | `fb5232e359a2f4c4cbc671255c595307379ba60397d2cdfe36088ab7db9f84ee` |
 
-Pinned to `main` at `62b4afc` (Images run 53077908749) and, for the Lab C
-version, to `demo/lab-c-patch` at `4a23afd` (run 53078494793) — the same trunk
+Pinned to `main` at `f785af6` (Images run 53102464700) and, for the Lab C
+version, to `demo/lab-c-patch` at `1f530ab` (run 53105560394) — the same trunk
 plus the one line. Each digest is also what the build-provenance attestation
 pushed beside it names, resolving to the commit its own run built (SUP-1305),
 checked before the pin was written: all nine distinct manifests verify with `gh
 attestation verify --bundle-from-oci`, the four that moved on each branch naming
-that branch's commit and `guardrails` naming twenty-four, its own among them.
+that branch's commit and `guardrails` naming thirty-four, both of these among
+them.
 
-**`0.2.2` is the version the session chapters can be filmed on.** `0.2.1` could
-not be: every exchange of the recording cohort ERRORed at the Cedar pre-check,
-because a `Cohort::Agent` id embeds the first twelve hex of the deployment digest
-and the re-pin had moved `trust.approvedDigests` while leaving every entity store
-naming the version before it (SUP-1417). The pack still verified, the node still
-started, the four checks still passed. Two checks now hold the pair together, and
-both are in these images: `tools/make-pack.mjs` refuses a store that does not name
-the agent of every peer version the pack approves, and the node refuses to start on
-one that does not name its own. Beside that fix this version carries the peers
-screen (SUP-1419), the Sessions screen (SUP-1420), the sign-in page's own copy
-(SUP-1418), the retired receipt keys a restarted node publishes (SUP-1430) and the
-ledger store that survives one (SUP-1431).
+**`0.2.4` is the version a session an operator started and then stopped can be
+verified on, and `0.2.2` is not.** `0.2.2` reached every exchange the storyboard
+needs and `verify --from` over it still answered NOT VERIFIED, for three reasons
+that are all product code and none of them a pin — SUP-1437 (an admitted message's
+payload filed under the rendered session rather than the one its own `egress.message`
+span names, so five required parts were missing), SUP-1438 (after a Pod restart only
+the rendered session's bundle was published, so a console-started id answered 404
+although its receipts were on the claim) and SUP-1441 (`verify` judged every passport
+chain at `window.endedAt`, the extent of every span in the bundle, so a
+`session.stopped` written more than fifteen minutes after a passport was issued read
+as `passport.expired` for a chain that was valid when it was presented). The third is
+why this is a version and not a fourth re-pin: as `0.2.2` stands a session verifies
+only if nothing is written to it for the fifteen minutes after its last passport, and
+the Stop control on the Sessions screen makes that impossible to arrange on camera.
 
-Earlier numbers: 0.2.1 measured `6bb70cdf…` and `367075385d…` on the images built
-from `670ef3d`, and is the record of what the stand ran between 22:43 UTC on
-2026-12-31 and this version's redeploy.
+**Five more fixes ride this pin, and one of them the walkthrough needs.** They
+landed on `main` while the first pin of this round was being measured, and the
+number is `0.2.4` rather than `0.2.3` because of it:
+
+  SUP-1442  `pinnedRootSchema` capped a root certificate at 20,000 characters and
+            every real `pin-root` document is about 21,500, so the console's
+            *Import a pinned root* refused 100 % of its input — on every version up
+            to and including the superseded `0.2.3`. `ROOT_PEM_MAX_CHARS` is
+            64,000 now and the import is in this version's acceptance
+  SUP-1428   the agent entities are derived from the approved digests rather than
+            restated in the signed store, so the pair SUP-1417 broke cannot come
+            apart and *approve a version* in the console takes effect
+  SUP-1443   a stop is drawn only for a role the node would carry one out for
+  SUP-1445   an authorizing token is filed under the generation it authorized
+  SUP-1446   an archive passes the ingress, and a refusal that is not the node's
+            is on screen
+
+Earlier numbers: **0.2.3 measured `e3435087…` and `2e818a4c…`** on the images built
+from `cd53a929`, was declared, deployed to all five recording organizations and
+passed the session acceptance — and was then superseded before it was merged
+anywhere, because the pin had to move to `f785af6` to carry SUP-1442. It is the
+record of what the stand ran between 06:32 and 07:35 UTC on 2027-01-01, and it is
+published on the stand, which is why this is `0.2.4` and not a second `0.2.3`: the
+marketplace refuses to redefine a published version (`Version 0.2.3 is already
+published. Bump metadata.version to submit a change.`, SUP-108). 0.2.2 measured
+`2342f35d…` and `3ac62c54…` on the images built from `62b4afc`; 0.2.1 measured
+`6bb70cdf…` and `367075385d…` on the images built from `670ef3d`.
+
+**`0.2.2` existed for the SUP-1417 fix**, and is where the cohort exchanged again
+after `0.2.1` could not: every exchange of the recording cohort ERRORed at the Cedar
+pre-check, because a `Cohort::Agent` id embeds the first twelve hex of the deployment
+digest and the re-pin had moved `trust.approvedDigests` while leaving every entity
+store naming the version before it. The pack still verified, the node still started,
+the four checks still passed. Two checks hold the pair together from `0.2.2` on, and
+they are in these images too: `tools/make-pack.mjs` refuses a store that does not
+name the agent of every peer version the pack approves, and the node refuses to start
+on one that does not name its own. Beside that fix `0.2.2` carried the peers screen
+(SUP-1419), the Sessions screen (SUP-1420), the sign-in page's own copy (SUP-1418),
+the retired receipt keys a restarted node publishes (SUP-1430) and the ledger store
+that survives one (SUP-1431).
 
 **`0.2.1` existed for one line**, and its two numbers were four image references
 apart from `0.2.0`'s and `0.2.0-labc.1`'s respectively. `0.2.0` was
@@ -193,47 +233,94 @@ sponsor — never runs an arc at all; what settles the version's own verdict the
 is `verify --from` over the recording set once it is redeployed, which is where
 0.1.8's VERIFIED below comes from.
 
-**0.2.2 has four measurement deployments and five migrated ones**, every one of
+**0.2.4 has four measurement deployments and five migrated ones**, every one of
 them reporting `matchesExpected: true` against the number its own listing version
 declares, and **fifteen sign-ins** — officer, operator and viewer on each of the
 five, with the role read back from the node's `/api/whoami` rather than off the
 screen.
 
-**The cohort exchanges again, and that is what this version exists for.** One arc
-on the migrated set replays 14 of 14 Cedar decisions and every exchange the
+**The cohort exchanges, and a session an operator stopped now verifies — which is
+what this version exists for.** One arc started from **Pharma's** console on the
+migrated set at 07:36:49 UTC replays 26 of 26 Cedar decisions and every exchange the
 storyboard needs: the sponsor and Laboratory A ADMITTED, Laboratory B DECLINED on
 `within-passport-ceiling` and once more because no boundary policy permits the
 exchange it proposed, and Laboratory C BLOCKED on `attestation.digest` naming
-`3ac62c54…`, the digest its own version publishes and nobody approved. On `0.2.1`
-not one of those was reached.
+`fb5232e3…`, the digest its own version publishes and nobody approved. The arc's
+last span is 07:39:50; the operator stopped the session from the Sessions screen at
+**07:55:51, sixteen minutes later**, and `cohort-agent verify --from <the five
+hostnames> --trust recordings/2027-01-01/anchor` reports **VERIFIED**, exit code 0:
+311 span signatures verify and are bound to each node's digest, **7 passport chains
+narrow at every link**, 121 model calls run under NeMo Guardrails 0.25.0 against an
+endpoint whose own evidence is re-checked against the `azure-prod` root, and the PSI
+result hash matches the `CohortResult` provenance. The seven passports expire between
+07:51:49 and 07:54:49, all of them **before** the stop that closes the window, so on
+`0.2.2` every one of the seven would have read `passport.expired` (SUP-1441); here
+every one verifies.
 
-**`verify --from` over that session is INCOMPLETE, and for a reason in the product
-rather than in the pin.** Two things about a session a console started, both found
-here and neither fixed by a re-pin:
+**Verified again after a restart, and again offline.** The Clinic was restarted
+(`unpublish → reconfigure → publish`, which keeps the claim) and every one of the
+five hostnames still answers for that session — the console-started id included,
+which on `0.2.2` answered 404 (SUP-1438) — and the assembly reports VERIFIED a
+second time, with the Clinic's 276 spans verifying under its new receipt key and the
+one retired with its earlier lifetime. The same bundle re-checked offline, with no
+host reachable, gives the same verdict check for check: the only line that differs
+between the two reports is the assembly-time note below.
 
-- its admitted messages' payloads are written to the store of the rendered
-  `COHORT_SESSION_ID` rather than to the session's own, so the bundle names one
-  required part per admitted message that is in `s-cohort`'s bundle instead
-  (`apps/node/src/egress/egress.service.ts` files the span on the caller's
-  per-session recorder and the payload on the injected one);
-- after a Pod restart the node serves only the rendered session's bundle: the
-  console-started id answers 404, although `COHORT_RECEIPTS_DIR` is on the state
-  claim and its receipts are still there.
+**A console-started session assembles from four hosts, not five, and that is not a
+gap.** Laboratory C is refused at `attestation.digest` by the Clinic reading its
+evidence, before Lab C is ever asked anything, so Lab C opens no store for that
+session and its manifest answers 404 — `verify` is given five hostnames and says so.
+`s-cohort`, the opening act each node runs on its own start-up, is the session that
+assembles from all five, because Lab C files its own receipts there.
 
-The arc a node runs on its own start-up, filed under `s-cohort`, carries its own
-messages and is served after a restart; so the session acceptance of SUP-1430 is
-met for that session and not for one an operator starts.
+**Two of the report's steps read `not-proven` on a console-started session where
+`s-cohort` reads `ok`.** The identity documents of the four nodes are fetched once
+per process lifetime, during the opening act, so it is `s-cohort`'s bundle that
+records having observed them; this session's reads *"not attested by observation
+here"*, eight lines rather than four, and that is the sentence being exact rather
+than a check failing. `verify` distinguishes the two: 0 failures and 0 missing parts
+is what VERIFIED means.
+
+**The anchor this verdict was taken against is in this repository**, under
+`recordings/2027-01-01/anchor/<organization>/pack.json`: the five deployed packs
+with the unsigned `credentials` sibling removed and the `trust` section untouched,
+signature included. Three rounds in a row reported a verdict taken against a
+directory that existed on one agent host, which is a claim nobody else can check;
+this one can be re-run from a fresh clone. `verify` refuses a pack that still
+carries a credential and names the file, so the committed directory is its own
+check — tried deliberately before committing it:
+
+```console
+$ node apps/verify/dist/cli.js verify <bundle> --trust <the packs with credentials>
+cohort-agent verify: …/clinic/pack.json carries credentials — key material, by the
+name it is under. … Strip the field before committing the pack.
+```
+
+**A pinned root a privacy officer imports on screen is accepted, and until this
+version it was not** (SUP-1442). `pinnedRootSchema` capped the root certificate at
+20,000 characters; every document `cohort-agent policy pin-root` writes is about
+21,500 — `root-cohort-rec-b.json` is 21,495 — so *Import a pinned root* on the Peers
+screen refused 100 % of its input with a schema 400, on every version up to and
+including the superseded `0.2.3`. On this one, Laboratory A's officer imports
+`root-azure-prod.json` (21,434 characters of PEM, a cloud its own pack does not pin)
+and the node answers **trust generation 1**, `root.imported`, receipt
+`a2a64710102cbd8f`, fingerprint `sha256/0PuqQXrC…` — signed by the organization
+signing key generated inside the enclave and not by the officer key, which is §1's
+"the browser authorizes and the enclave signs" as a published record. Importing
+`root-cohort-rec-b.json` there answers `422 uncheckable`, naming the subject the
+pack already pins: the refusal of a duplicate, which is the node reasoning about a
+document it *parsed* — on `0.2.2` the same request never reached that check.
 
 **After one restart each, all five publish their retired per-process keys.**
 `identity.json` carries `keys.retiredIdentity[]` and `keys.retiredReceipt[]` with
 one entry per earlier lifetime, and `verify` re-checks spans a retired process
 wrote against the key the document publishes for it (SUP-1430).
 
-**This version's dashboard and node moved together, and had to** (SUP-1420).
+**`0.2.2`'s dashboard and node moved together, and had to** (SUP-1420).
 `sessionSummarySchema` gains two **required** fields — `open`, what a stop would
 close, and `stoppable`, which is `false` for the session everything unbound files
 into — so the sessions list a `0.2.1` node serves does not parse against the
-schema this version's dashboard reads it with, and that container renders the list as a
+schema a `0.2.2` or later dashboard reads it with, and that container renders the list as a
 node it could not read rather than as a node with no sessions. Every image of a
 listing version is pinned to one commit and deployed as one Pod, so nothing in
 this application can reach that mixture on purpose; what it rules out is the
@@ -242,31 +329,43 @@ debugging shortcut of pointing a newer `dashboard` at an older `node` over
 reader is unaffected in the other direction: an older dashboard ignores two
 fields it has no use for.
 
-**The session reaches VERIFIED on this version too.** The five recording
-organizations redeployed from 0.1.8 ran one arc on 2026-12-30, and
-`cohort-agent verify --from <the five hostnames> --trust <the five published
-packs>` assembles `s-cohort` from five hosts and reports **VERIFIED**, exit code
-0: **385** span signatures verify and are bound to each node's digest, every
-node's evidence chains to a root its officer pinned, all five policy sets are
-archived and signature-checked, **22 of 22 Cedar decisions are replayed** from
-the archived requests and entity sets, passport chains narrow at every link, the
-PSI result hash matches the `CohortResult` provenance, seven exchanges replay —
-four ADMITTED, Laboratory B DECLINED twice (once on `within-passport-ceiling`
-and once because no boundary policy permits the exchange it proposed) and
-Laboratory C BLOCKED on `digest.not-approved` with 0 bytes of payload — and the
-Clinic's 121 calls to the Confidential Router name an endpoint whose own
-evidence is re-checked against the `azure-prod` root. 0.1.7's run reported the
-same verdict over 337 spans and 17 decisions, 0.1.6's over 303 spans and 8; the
-node files more receipts and asks the boundary more questions at each version,
-and nothing in the report regressed.
+**On earlier versions the session that carried this verdict was `s-cohort`.** The
+five organizations redeployed from 0.1.8 ran one arc on 2026-12-30 and the
+five-host assembly of `s-cohort` reported VERIFIED over 385 spans and 22 of 22
+decisions; 0.1.7's run reported the same over 337 spans and 17 decisions, 0.1.6's
+over 303 spans and 8. From `0.2.2` on the session the acceptance turns on is one an
+operator starts from a console, because that is what the walkthrough films, and on
+this version that session is the one above.
 
-Four of the report's lines are `!` rather than `×` and stay that way by design:
-the three pinned roots' TCB status, revocation and registry clauses need Intel's
-collateral and the measurement registry (`--collateral`, SUP-1268); the
-Confidential Router's signer is not hardware-bound and the requirement is waived
-for it alone; Laboratory C publishes no archived evidence, because nothing
-admitted it; and one approved peer of one organization was never asked, because
-this session is one arc rather than a full mesh.
+**`s-cohort` itself does not reach VERIFIED on this round, and neither reason is in
+this pin.** Assembled from all five hosts after the rollout it answers NOT VERIFIED,
+with two families of refusal worth keeping apart:
+
+- **three passport chains read `passport.expired`** — the SUP-1441 shape in the one
+  case that fix does not cover. `verify` now judges a chain at the exchange that
+  presented it, off the accepting node's own signed `passport.verify` receipt; a
+  chain *nobody accepted* — refused, or superseded before it was presented — records
+  no such receipt, so it still falls back to the end of the session window. The
+  Clinic's restart wrote a `policy.loaded` into `s-cohort` at 06:55:20, twenty-two
+  minutes after the opening arcs ended at 06:33:45 and fourteen after those three
+  chains lapsed at 06:41. Filed as its own issue; it does not touch a session an
+  operator started, where every chain has an acceptance on record.
+- **one archived evidence document and one missing one** — `s-cohort` is each
+  node's own opening act and the rollout moves the five one at a time, so Pharma's
+  opening arc at 06:25:37 read and archived the Clinic's evidence while the Clinic
+  was still the `0.2.2` deployment it replaced at 06:26:30. Merging that archive
+  with the Clinic's current identity document is a genuine mismatch about a genuine
+  fact: the bundle spans the migration. A session started after the last
+  organization has moved — which is every session the recording uses — cannot
+  contain one.
+
+Lines that are `!` rather than `×` and stay that way by design: the three pinned
+roots' TCB status, revocation and registry clauses need Intel's collateral and the
+measurement registry (`--collateral`, SUP-1268); the Confidential Router's signer is
+not hardware-bound and the requirement is waived for it alone; Laboratory C
+publishes no archived evidence, because nothing admitted it; the identity documents
+were observed in the opening act rather than in this session; and approved peers
+that were never asked, because one arc is not a full mesh.
 
 **Which anchor `verify` is given decides what it can say, and only the published
 packs are an anchor.** Run with the default — this repository's `policies/` — the
@@ -388,8 +487,10 @@ above when the seed left it where it was.
 
 ## The migration of the five recording organizations
 
-Done twice on 2026-12-31 (SUP-1384) — to `0.2.0` and then to `0.2.1` — and again on
-2027-01-01 to `0.2.2` (SUP-1421), in the order ADR-010 §7 item 3 sets. A reconfigure re-renders the version a deployment was
+Done twice on 2026-12-31 (SUP-1384) — to `0.2.0` and then to `0.2.1` — and twice on
+2027-01-01, to `0.2.2` (SUP-1421) and to `0.2.4` (SUP-1439, which deployed `0.2.3`
+on the way and superseded it before it was merged), in the order ADR-010 §7
+item 3 sets. A reconfigure re-renders the version a deployment was
 created from and `POST …/deployments` takes no version at all, so moving listing
 version is delete and create, from whichever version is **current** at that moment,
 on the **same two hostnames**, which are immutable and pinned by the other four
@@ -399,11 +500,11 @@ Where they are now:
 
 | | cloud | listing | published evidence |
 |---|---|---|---|
-| Pharma | `cohort-rec-a` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
-| Clinic | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
-| Laboratory A | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
-| Laboratory B | `cohort-rec-b` | **0.2.2** | `2342f35d…`, `matchesExpected: true` |
-| Laboratory C | `cohort-rec-b` | **0.2.2-labc.1** | `3ac62c54…`, `matchesExpected: true` |
+| Pharma | `cohort-rec-a` | **0.2.4** | `fe9ec6d4…`, `matchesExpected: true` |
+| Clinic | `cohort-rec-b` | **0.2.4** | `fe9ec6d4…`, `matchesExpected: true` |
+| Laboratory A | `cohort-rec-b` | **0.2.4** | `fe9ec6d4…`, `matchesExpected: true` |
+| Laboratory B | `cohort-rec-b` | **0.2.4** | `fe9ec6d4…`, `matchesExpected: true` |
+| Laboratory C | `cohort-rec-b` | **0.2.4-labc.1** | `fb5232e3…`, `matchesExpected: true` |
 
 Six facts worth keeping.
 
@@ -449,7 +550,7 @@ Six facts worth keeping.
   e2e realm was an export of 0.1.1 and still had `profile`, which is why the suite
   passed while the product could not sign in; it carries 0.1.2's two changes now and
   fails on the old scope.
-- **Fifteen sign-ins, on 0.2.1 and again on 0.2.2.** Officer, operator and viewer on
+- **Fifteen sign-ins, on 0.2.1, on 0.2.2, on 0.2.3 and again on 0.2.4.** Officer, operator and viewer on
   each of the five, in a real browser against each organization's own realm, with the
   role read back from the node's `/api/whoami` rather than off the screen — the
   node's answer to the token is the only thing that says the token was accepted
@@ -462,7 +563,10 @@ Six facts worth keeping.
   `0.2.2` round had to delete five `otp` credentials through the admin API and
   enrol again because the enrolment before it was not kept. The secret is written
   down beside the officer keys now; deleting the credential and setting
-  `requiredActions: [CONFIGURE_TOTP]` is the way back in when it is not.
+  `requiredActions: [CONFIGURE_TOTP]` is the way back in when it is not. The `0.2.3`
+  and `0.2.4` rounds are the first that cost nothing here: the five secrets kept by
+  the `0.2.2` round answered every officer's second factor first time, which is the
+  whole point of writing them down.
 
 ### The traps these rounds paid for
 
@@ -478,12 +582,19 @@ after declaring it instead of trusting the file. The number is declared on
 `0.2.1-labc.2`; `labc.1` stays published on the stand, nothing deploys from it, and
 this repository names `labc.2`.
 
-> **Retired by SUP-1428.** What follows is what `0.2.2` was rolled out under and is
-> kept because it is what happened. From the version that carries SUP-1428 the
-> agents are derived from `trust.approvedDigests` at load time and `entities.json`
-> names none, so a re-pin is a new pack and **no** regenerated or re-signed policy
-> set. What the store still has to name is one `Cohort::Organization` per approved
-> trust domain, and the peers' roles moved into `trust.peers[].role`.
+> **Retired by SUP-1428, and that covers the next two paragraphs.** What follows is
+> what `0.2.2` and the superseded `0.2.3` were rolled out under, kept because it is
+> what happened and because the second of them is how the `0.2.3` round lost twenty
+> minutes. From the version that carries SUP-1428 the agents are derived from
+> `trust.approvedDigests` at load time and `entities.json` names none, so a re-pin is
+> a new pack and **no** regenerated or re-signed policy set — and therefore no stale
+> manifest to strand a node on. What the store still has to name is one
+> `Cohort::Organization` per approved trust domain, whose `trustDomain` is the
+> hostname that peer answers on, and the peers' roles moved into
+> `trust.peers[].role`. The `0.2.4` round signed each set once and assembled the
+> packs twice, which is the shape from here on: the two passes are about
+> `trust.approvedDigests` — both versions while the cohort is half moved, the new one
+> alone afterwards — and never about the policy set.
 
 **A re-pin is a regenerated entity store, and nothing in a pack says so.** This is
 SUP-1417, and it cost the stand the whole of `0.2.1`: `trust.approvedDigests` moved
@@ -497,15 +608,73 @@ assemble. Only `entities.json` is rewritten, so the meaning hash generation 0
 records does not move — `sha256/W18uro1h…` for four of them and
 `sha256/oesYNkwB…` for Laboratory B, the same values the 2026-12-30 bundle names.
 
+**"Re-sign each set" is a step, not a turn of phrase, and the `0.2.3` round paid to
+learn it.** `policy-set.json` is the manifest the officer signed and it lists every
+file of the set **by hash**, so a regenerated `entities.json` makes the set stop
+loading until `policy-set sign` has rewritten the manifest and the signature over
+it. Neither guard above catches a pack built in between: `tools/make-pack.mjs`
+checks that `policy-set.sig` covers the `policy-set.json` on disk and that the store
+names the right agents, and both are true of a stale manifest whose hash for
+`entities.json` is a file that no longer exists. What catches it is the node, on a
+cloud, with
+
+```
+BoundaryError: policy-set.json does not describe /etc/cohort/policies
+  - entities.json: on disk as sha256/8KON72VL…, approved as sha256/1BbiEro0…
+```
+
+— four measurement Pods in `CrashLoopBackOff` with the other four containers ready,
+which is what it looks like from the marketplace. Reproduce it in thirty seconds by
+running the pinned `node` image over the pack and the policy set by hand, which is
+how this one was diagnosed: a published cluster space is frozen, so there is no exec
+and no logs, and the error never leaves the container otherwise.
+
+**A first start that failed still sealed a key onto the claim, so the repair is
+delete and create.** `SigningKeyService` generates the organization signing key and
+seals it into the state volume *before* `OrganizationStateService` loads the policy
+set, so a node that died on the set above has a claim holding a key sealed under
+that pack's `credentials.stateKey`. Re-signing the pack generates a fresh one
+(`tools/make-pack.mjs` does unless a spec names one), and `unpublish → reconfigure →
+publish` keeps the claim — so the repair that looks cheapest produces a second
+CrashLoopBackOff, this time on an envelope the node cannot open, with nothing in the
+marketplace to tell the two apart. For a measurement deployment, delete and create:
+it is a new namespace and a new claim, and nothing on it is worth keeping.
+
+**A number the stand has published is spent, and that is why `0.2.3` has no entry in
+the table above.** The `0.2.4` round is the `0.2.3` round re-pinned: `0.2.3` was
+measured, declared, seeded, deployed to all five organizations and put through the
+whole session acceptance, and then five fixes on `main` — SUP-1442 among them, which
+the walkthrough needs — made the pin move. Keeping the label looked free, because
+nothing called `0.2.3` was merged in either repository. It is not free: the
+marketplace had the version, and
+
+```console
+$ POST …/organizations/<org>/apps   # the definition, metadata.version 0.2.3
+409 {"message":"Version 0.2.3 is already published. Bump metadata.version to submit
+     a change.","error":"Conflict"}
+```
+
+A seed of the same label answers `[seed] cohort-agent is already published at this
+version, left as it is`, which is the same refusal without the exit code, so a round
+that trusted it would have deployed the new images against the **old** declared
+number and read `matchesExpected: false` on all five — the `0.2.1-labc.1` failure
+again, one version up. SUP-108 is the rule and this is what it costs: **a re-pin
+after the number has been seeded is the next version, not the same one.** Check the
+stand's current version list before deciding a label, not only `git log`.
+
 **Seeding a version that is already published leaves the current version where it
-is and rewrites the card anyway**, in both directions. On this round the Lab C
+is and rewrites the card anyway**, in both directions. On the `0.2.2` round the Lab C
 version had been seeded during the measurement, so seeding it again before Lab C's
 own deployment left `currentVersion: 0.2.2` while rewriting the app's title to
 `Cohort Agent [demo: egress threshold disabled]` — the SUP-1328 combination with
 the two halves swapped, and a Lab C created then would have rendered the honest
 images. Both moves in this round's order therefore end with
 `POST …/versions/<id>/publish`, whose argument is the version's **id**, and with
-reading `currentVersion` and the card's title back.
+reading `currentVersion` and the card's title back. The `0.2.3` and `0.2.4` rounds
+drove the whole sequence that way — four moves between the honest and the
+demonstration version each time, every one of them a seed followed by the publish
+call and a read-back — and the card ends at `Cohort Agent` / `0.2.4` with nothing to
+repair.
 
 ## The Lab C version
 
@@ -513,9 +682,9 @@ reading `currentVersion` and the card's title back.
 changed in `packages/egress/src/rules/k-threshold.ts` — the line that suppresses
 a count below the admitted minimum sample size. It exists for one scene: a node
 that approved the honest version refuses it, by digest, with the reason on
-screen. Confirmed on the stand again on 2026-12-30, on 0.1.8-labc.1, in the one
-arc the five redeployed recording organizations ran — the Clinic, whose officer
-approved `b552a2ea…` for every laboratory in its pack:
+screen. Confirmed on the stand again on 2027-01-01, on 0.2.4-labc.1, in the arc an
+operator started from Pharma's console — the Clinic, whose officer approved
+`fe9ec6d4…` for every laboratory in its pack:
 
 ```
 inbound   pharma  ADMITTED  boundary.admitted           Permitted by clinic-aggregates.
@@ -523,14 +692,14 @@ outbound  lab-a   ADMITTED  boundary.admitted           Permitted by clinic-aggr
 outbound  lab-b   DECLINED  boundary.counter-proposal   counter-proposal of 50:
     Forbidden by within-passport-ceiling.
 outbound  lab-c   BLOCKED   attestation.digest
-    digest.not-approved: cohort-rec-lab-c… attests to b131e9cf9724…, which this
+    digest.not-approved: cohort-rec-lab-c… attests to fb5232e359a2…, which this
     organization has not approved for cloud build api-pin-077ba74c
 ```
 
 All three laboratories were on the same cloud, at the same cloud build, with
 hardware-bound signers and fresh evidence; the only difference between the two
 that got as far as the boundary and the one refused before it is which listing
-version each runs. Witnessed the same way on 0.1.2, 0.1.3, 0.1.6 and 0.1.7.
+version each runs. Witnessed the same way on 0.1.2, 0.1.3, 0.1.6, 0.1.7, 0.1.8 and 0.2.2.
 
 It is **stand only**. A public listing that disables a privacy control is a bad
 artefact even labelled, so it is seeded as a one-app slice to the recording
@@ -552,8 +721,9 @@ therefore here rather than in the ADR:
   **Re-cut it whenever the trunk's images move, before measuring either version.**
   The two listing versions have to differ in the one line and in nothing else, or
   the refusal on screen is a refusal of some other difference. SUP-1292 re-cut it
-  onto `5574899c`, SUP-1297 onto `3c4eeef`, SUP-1300 onto `9494f8d` and SUP-1328
-  onto `7663b71` and SUP-1346 onto `a262f38`, all with `git merge`, which is
+  onto `5574899c`, SUP-1297 onto `3c4eeef`, SUP-1300 onto `9494f8d`, SUP-1328
+  onto `7663b71`, SUP-1346 onto `a262f38`, SUP-1421 onto `62b4afc` and SUP-1439
+  onto `cd53a92`, all with `git merge`, which is
   conflict-free as long as the trunk does not touch `k-threshold.ts`, and `git
   diff origin/main --stat` naming that one file is the check that it worked. The
   honest version pins `main` at the same commit the branch was cut from, so the
@@ -561,9 +731,12 @@ therefore here rather than in the ADR:
   tree plus one line — and from 0.1.6 on that is checked in the images themselves,
   not only in git: of the layers whose blob digest differs between the two
   versions, unpacked and compared entry by entry, `node` differs in
-  `@cohort-agent/egress`'s `k-threshold.ts` and its compiled output, `gate` and
-  `records-mcp` differ in two pnpm bookkeeping timestamps, and `dashboard` in the
-  Next.js `BUILD_ID` and the 39 files that embed it.
+  `@cohort-agent/egress`'s `k-threshold.ts`, its compiled output and that output's
+  source map, `gate` and `records-mcp` differ in two pnpm bookkeeping files each
+  (`.modules.yaml` and `.pnpm-workspace-state-v1.json`), and `dashboard` in the
+  Next.js `BUILD_ID`, the 49 manifests that embed it and the `static/<BUILD_ID>`
+  directory named after it. Those counts are this round's, re-checked on the four
+  references `0.2.4` and `0.2.4-labc.1` differ in.
 - **How its images are built.** `image.yml` publishes that branch under
   `:labc-<sha>`, its own namespace, so nothing resolving the trunk's tag can
   reach it, and `:main-<sha>` is unreachable from any branch but `main`. Its

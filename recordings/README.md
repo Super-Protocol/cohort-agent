@@ -24,6 +24,15 @@ CI does the same on every commit, offline, over every bundle committed here
 (`apps/verify/src/__tests__/recordings.spec.ts`, ADR-007 item 3). The closing
 scene's claim is that a sceptic can repeat this, so the build repeats it.
 
+| | session | what it is |
+|---|---|---|
+| `2026-12-28` | `s-cohort` | the first full arc on the product, on listing 0.1.6 — five hosts, the audit board the application has since retired |
+| `2026-12-30` | `s-cohort` | the same arc on 0.1.8, the version the pitch was cut from |
+| `2027-01-01` | `s-01MB82W43RSS5KA560Q2SZAYVM` | on 0.2.4, the first session an **operator started and stopped** rather than one a node opens at start-up, and the first whose stop lands after every passport it presented had lapsed |
+
+Both `s-cohort` recordings are kept: a recording is the evidence of what ran on
+the day it ran, and the clouds of the earlier ones no longer exist.
+
 ## The anchor is why `--trust` points here
 
 A bundle carries the officer-signed trust section it was verified against, and
