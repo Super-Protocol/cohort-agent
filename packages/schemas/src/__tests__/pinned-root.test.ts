@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
+import type { PinnedRootDocument } from '../console.js';
 import { pinnedRootSchema, ROOT_PEM_MAX_CHARS, rootImportSchema, trustRecordSchema } from '../console.js';
 
 /**
@@ -13,40 +16,29 @@ import { pinnedRootSchema, ROOT_PEM_MAX_CHARS, rootImportSchema, trustRecordSche
  * schema refuses is therefore part of the design rather than hygiene — a field it
  * let through loosely is a field no later check is written against.
  */
+/** A stand-in for the chain hashes a trust record carries; not this root's. */
 const FINGERPRINT = `sha256/${'A'.repeat(43)}`;
-const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
 /**
- * A certificate of `length` characters, in the shape a PEM has — the body's size
- * is the only thing these tests read off it, because the bound is the only thing
- * the schema says about it.
+ * A real pinned-root document, as `cohort-agent policy pin-root` wrote it.
+ *
+ * The root of cloud `cohort-rec-b`, pinned by `denis` on 28 Dec 2026 for the five
+ * recording organizations — the same certificate `cohort-rec-lab-a` serves at the
+ * end of the chain in its Deployment Evidence, and the same two roots the anchored
+ * pack of `recordings/2026-12-30` carries. It is checked in rather than built
+ * here, and it is checked in *whole*, because a stub is how this schema came to
+ * cap the certificate at twenty thousand characters when no document the tool
+ * writes is under twenty-one thousand (SUP-1442). A contract tested against a
+ * 54-character certificate is a contract tested against nothing the enclave will
+ * ever be given.
+ *
+ * Nothing in it is a secret: a cloud's root certificate is published at
+ * `/.well-known/swarm-evidence` by the cloud itself, and the verdict beside it is
+ * the command-line tool's report on that public certificate.
  */
-const pemOf = (length: number): string => {
-  const head = '-----BEGIN CERTIFICATE-----\n';
-  const tail = '-----END CERTIFICATE-----\n';
-  const body = length - head.length - tail.length;
-  const lines = Math.ceil(body / 65);
-  return `${head}${Array.from({ length: lines }, () => 'A'.repeat(64))
-    .join('\n')
-    .slice(0, body - 1)}\n${tail}`;
-};
-
-const ROOT = {
-  cloud: 'swarm-eu-2',
-  name: 'CN=swarm-eu-2-root',
-  pem: PEM,
-  fingerprint: FINGERPRINT,
-  quoteVerdict: {
-    verified: true,
-    kind: 'tdx',
-    networkType: 'trusted',
-    mrEnclave: 'b'.repeat(96),
-    checks: { 'tcb.up-to-date': true, 'mrsigner.expected': 'not-evaluated' },
-    verdictHash: `sha256/${'B'.repeat(43)}`,
-  },
-  pinnedBy: 'privacy-officer@clinic.example',
-  pinnedAt: '2026-12-30T09:00:00.000Z',
-};
+const ROOT = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./fixtures/root-cohort-rec-b.json', import.meta.url)), 'utf8'),
+) as PinnedRootDocument;
 
 describe('the pinned-root document the command-line tool writes', () => {
   it('parses the file `policy pin-root` produces, whole', () => {
@@ -67,24 +59,27 @@ describe('the pinned-root document the command-line tool writes', () => {
     expect(pinnedRootSchema.safeParse({ ...ROOT, quoteVerdict: { ...ROOT.quoteVerdict, checks } }).success).toBe(false);
   });
 
-  /* The document this route exists for, at the size it actually has. A Swarm
-     cloud root carries the TEE quote inside the certificate — on the recording
-     stand's `tdx-azure` clouds that extension is 14,680 of the root's 15,833 DER
-     bytes — so every file `pin-root` writes is over twenty thousand characters,
-     and the bound that used to stand there refused all of them (SUP-1442). */
-  it('parses a root the size a quote-carrying one is: 21,495 characters, as measured on the stand', () => {
-    const pem = pemOf(21_495);
-
-    expect(pem).toHaveLength(21_495);
-    expect(pinnedRootSchema.safeParse({ ...ROOT, pem }).success).toBe(true);
+  /* The size the bound has to hold, stated as a number so a later edit cannot
+     quietly fall under it again. The quote lives in extension
+     `0.6.9.42.840.113741.1337.6` of the certificate — for
+     `TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE` it carries Intel's PCK chain with it —
+     and that extension is 14,680 of this root's 15,833 DER bytes. */
+  it('carries a certificate of 21,495 characters, which is what a pinned root is', () => {
+    expect(ROOT.pem).toHaveLength(21_495);
+    expect(ROOT.quoteVerdict.kind).toBe('TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE');
   });
 
-  /* Raised, not removed: the node parses this certificate and hashes it before it
-     reads another field, and a field with no bound at all is one the parser can
-     be made to work through. */
-  it('still refuses a certificate past the bound', () => {
-    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: pemOf(ROOT_PEM_MAX_CHARS) }).success).toBe(true);
-    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: pemOf(ROOT_PEM_MAX_CHARS + 1) }).success).toBe(false);
+  /* Raised, not removed (ADR-010 §3.7 item 4): the body of this route is an
+     allocation the caller sizes, and the certificate is parsed inside the enclave.
+     One character over is refused — on the real document, so what the bound is
+     measured against is the thing it exists for. */
+  it('still refuses a certificate one character past the bound', () => {
+    const atTheBound = ROOT.pem + 'A'.repeat(ROOT_PEM_MAX_CHARS - ROOT.pem.length);
+    const overIt = `${atTheBound}A`;
+
+    expect(atTheBound).toHaveLength(ROOT_PEM_MAX_CHARS);
+    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: atTheBound }).success).toBe(true);
+    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: overIt }).success).toBe(false);
   });
 
   it('refuses a fingerprint that is not sha256/<base64url>, which the node compares against the certificate', () => {
@@ -108,7 +103,7 @@ describe('the pinned-root document the command-line tool writes', () => {
 });
 
 describe('importing one', () => {
-  const IMPORT = { root: ROOT, baseGeneration: 3, reason: 'the root of swarm-eu-2 was pinned with the CLI' };
+  const IMPORT = { root: ROOT, baseGeneration: 3, reason: 'the root of cohort-rec-b was pinned with the CLI' };
 
   it('carries the document verbatim, with the generation it was read against and a reason', () => {
     expect(rootImportSchema.safeParse(IMPORT).success).toBe(true);
@@ -135,8 +130,8 @@ describe('importing one', () => {
     // Not the PEM and not the verdict: the whole document is in the trust section
     // this record's `trustHash` covers, and a record that repeated it would be a
     // second copy of the thing the hash is over.
-    expect(trustRecordSchema.safeParse({ ...record, pinnedRoot: { ...record.pinnedRoot, pem: PEM } }).success).toBe(
-      false,
-    );
+    expect(
+      trustRecordSchema.safeParse({ ...record, pinnedRoot: { ...record.pinnedRoot, pem: ROOT.pem } }).success,
+    ).toBe(false);
   });
 });

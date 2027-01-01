@@ -931,23 +931,29 @@ export const packPeerSchema = z
 /**
  * How long the certificate in a pinned-root document may be, in characters.
  *
- * A Swarm cloud root is not a plain CA certificate: the TEE quote is embedded in
- * it, which is the whole reason `pin-root` exists. On the `tdx-azure` clouds the
- * evidence extension carries the quote, the Azure HCL report, Intel's PCK chain
- * and the Azure vTPM CA chain — 14,680 of the root's 15,833 DER bytes on
- * `cohort-rec-lab-a`, 21,495 characters as PEM. The 20,000 this bound used to be
- * therefore refused every document `pin-root` has ever written, on every cloud,
- * and the one import path ADR-010 §4.4 gives an officer refused 100 % of its
- * input (SUP-1442).
+ * What it has to hold is **one certificate with one quote and that quote's
+ * collateral chain**. A Swarm cloud root is not a plain CA certificate: the TEE
+ * quote is embedded in it, which is the whole reason `pin-root` exists, and for
+ * `TEE_EVIDENCE_TYPE_INTEL_TDX_AZURE` that quote carries Intel's PCK certificate
+ * chain with it. The roots of the recording clouds are 15,833 DER bytes — 14,680
+ * of them that one extension — and 21,495 characters as PEM. This bound used to
+ * be 20,000, a plain-CA number chosen with no such document in front of it, so
+ * the one import path ADR-010 §4.4 gives an officer refused every file the tool
+ * has ever written (SUP-1442).
  *
- * 64 KiB is three times the largest document measured, and the headroom is what
- * the extension's contents need: the measurement log and the two certificate
- * chains inside it differ per host and per CA generation, and none of that is
- * this repository's to predict. It is still a bound — a field refused here is
- * refused long before the node's 16 MB body limit, and the certificate is parsed
- * and fingerprinted before any other field of the document is read.
+ * 64,000 is about three times the largest root any of our network types produces
+ * today; SGX DCAP, SEV-SNP with its VCEK/ASK/ARK chain and Nitro attestation
+ * documents are all smaller than the TDX-Azure one measured here. The headroom is
+ * the point — a bound sized to today's 21,495 would be met again by the next
+ * Intel collateral revision.
+ *
+ * It stays a bound rather than being removed: ADR-010 §3.7 item 4 is explicit
+ * that a body parsed inside the enclave is an allocation the caller sizes, and
+ * the route's 16 MB JSON limit is not a substitute for a per-field one. It is
+ * hygiene and not a check — `RootsImportService#validate` parses the certificate
+ * and matches its fingerprint before any other field of the document is read.
  */
-export const ROOT_PEM_MAX_CHARS = 65_536;
+export const ROOT_PEM_MAX_CHARS = 64_000;
 
 /**
  * A cloud root a human pinned, as `cohort-agent policy pin-root` writes the file
