@@ -356,17 +356,46 @@ export class SessionBundleService {
   }
 
   /**
-   * A peer this node served, as the gate attested it.
+   * A peer this node served, as the gate attested it: its identity document, its Deployment
+   * Evidence and the leaf the channel was pinned to (SUP-1453).
    *
-   * The gate holds the pinned channel for an inbound caller, so the node archives what the gate
-   * forwarded: the caller's identity document. The evidence bundle and the leaf stay with the
-   * gate's own half of the session, and `verify` says so rather than implying it checked them.
+   * The gate holds the pinned channel for an inbound caller, so what is archived here is what the
+   * gate forwarded — and it forwards the evidence bundle and the leaf whole, not only the digest
+   * and the fingerprint it summarised them into. They are archived **where the verdict was
+   * reached**, which for a caller is here, because a session's bundle exists to let a sceptic
+   * re-check every participant's deployment offline and a verdict is no less reached for having
+   * been reached inbound.
+   *
+   * Archiving them only outbound is the defect SUP-1453 is: a peer that asked a question this node
+   * never answered — a responder that could not gather from a laboratory, a laboratory that was
+   * down, an operator who stopped the session early — left no Deployment Evidence of that peer in
+   * the session at all, and `verify --from` read the session `INCOMPLETE` for a reason that had
+   * nothing to do with what went wrong. The sponsor whose question went unanswered is exactly the
+   * participant a reader would want to check.
+   *
+   * **Not** under the names {@link recordPeer} writes, which is the one thing this could not do:
+   * `evidence/<organization>.bundle.json` is where the node that initiated to a peer archives what
+   * it pinned, and the platform re-signs a deployment's evidence every 60 s (architecture 5.3,
+   * SUP-1281). A session in which this node serves an organization and another node calls it — the
+   * storyboard's own arc, Pharma to the Clinic to a laboratory — has two parts holding different
+   * bytes of one claim, and under one name `verify --from` refuses the merge and fails a session in
+   * which nothing went wrong. So an observation is named by a digest of the bytes observed, the way
+   * {@link #putObservedIdentity} names a document, and for the same reason: identical copies merge,
+   * different ones sit beside each other and say so. `Bundle.evidenceKeysOf` is what reads them.
+   *
+   * Two attempts and not one, so a store that refuses the evidence still files the document: they
+   * are separate claims, and before SUP-1453 the document was filed here unconditionally.
    */
-  async recordCallerIdentity(hostname: string, identity: unknown): Promise<void> {
-    const name = this.#nameOf(hostname);
-    await this.#attempt(`the identity document of ${hostname}`, async () =>
-      this.#putObservedIdentity(name, identity, await identityHashOf(identity as IdentityDocument)),
+  async recordCaller(caller: AttestedCaller): Promise<void> {
+    const name = this.#nameOf(caller.hostname);
+    await this.#attempt(`the identity document of ${caller.hostname}`, async () =>
+      this.#putObservedIdentity(name, caller.identity, await identityHashOf(caller.identity as IdentityDocument)),
     );
+    await this.#attempt(`the evidence of the caller ${caller.hostname}`, async () => {
+      const stem = `${name}-${createHash('sha256').update(caller.evidenceBundleJson, 'utf8').digest('hex').slice(0, 12)}`;
+      await this.#put(join('evidence', 'observed', `${stem}.bundle.json`), caller.evidenceBundleJson);
+      await this.#put(join('evidence', 'observed', `${stem}.tls-leaf.pem`), caller.tlsLeafPem);
+    });
   }
 
   /**
@@ -534,6 +563,22 @@ export class SessionBundleService {
       this.#logger.warn(`${what} could not be archived in the session bundle: ${messageOf(cause)}`);
     }
   }
+}
+
+/**
+ * What an inbound caller's verdict leaves to archive, as the gate forwarded it.
+ *
+ * A structural subset of the gate's admitted-caller envelope rather than the envelope itself: this
+ * module files documents and has no business knowing what else travels beside them.
+ */
+export interface AttestedCaller {
+  hostname: string;
+  /** The identity document the gate fetched; hashed here to name the observation. */
+  identity: unknown;
+  /** The exact bytes served at `/.well-known/swarm-evidence`, as the gate read them. */
+  evidenceBundleJson: string;
+  /** PEM of the leaf the channel those bytes came over was pinned to. */
+  tlsLeafPem: string;
 }
 
 /** The bundle as one capture: the manifest and the bytes its hashes were taken over. */

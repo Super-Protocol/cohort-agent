@@ -11,7 +11,7 @@ export interface RecordedArtifact {
     | 'policy-set'
     | 'guardrails'
     | 'peer'
-    | 'caller-identity'
+    | 'caller'
     | 'model-endpoint'
     | 'exchange'
     | 'proof'
@@ -62,8 +62,8 @@ export class RecordingBundle {
     this.artifacts.push({ kind: 'peer', subject: peer.hostname });
   }
 
-  async recordCallerIdentity(hostname: string): Promise<void> {
-    this.artifacts.push({ kind: 'caller-identity', subject: hostname });
+  async recordCaller(caller: { hostname: string }): Promise<void> {
+    this.artifacts.push({ kind: 'caller', subject: caller.hostname });
   }
 
   async recordModelEndpoint(endpoint: { hostname: string }): Promise<void> {

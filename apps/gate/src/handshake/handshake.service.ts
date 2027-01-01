@@ -209,6 +209,12 @@ export class HandshakeService {
         // passport chain against the identity key it lists, so that key travels signed rather
         // than as a field this envelope asserts (ADR-005 item 4).
         identity: peer.identity,
+        // And the evidence behind that channel, whole: the node files it under the
+        // session the caller named, so an exchange this gate admitted is
+        // re-checkable offline even if the node never calls this peer back
+        // (SUP-1453).
+        evidenceBundleJson: peer.evidenceBundleJson,
+        tlsLeafPem: peer.tlsLeafPem,
         policyHash: hello.callerPolicyHash,
         policySigner: hello.callerPolicySigner,
         exchangeHash: hello.exchangeHash,

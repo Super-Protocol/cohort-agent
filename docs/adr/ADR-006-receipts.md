@@ -67,7 +67,12 @@ over the span object alone would not cover Resource attributes; and
    recorded seeing served there, one file per document observed — the two are
    different claims and one name for both is a merge with no answer, SUP-1424);
    `evidence/<node>.bundle.json` and
-   `evidence/<node>.tls-leaf.pem` as fetched at session time; `trust/<cloud>.root.pem` and
+   `evidence/<node>.tls-leaf.pem` as the node that **called** it fetched them, and
+   `evidence/observed/<node>-<bundleHash>.bundle.json` with its `.tls-leaf.pem` as a **responder**
+   fetched them for a caller — two names because the platform re-signs a deployment's evidence
+   every 60 s, so two parts that pinned one organization minutes apart hold different bytes of one
+   claim and under a single name the merge has no answer, the same contest the observed identity
+   documents above settle (SUP-1453); `trust/<cloud>.root.pem` and
    `trust/<cloud>.root-quote.json` (pin-time verdict and the collateral used);
    `trust/<org>.approved-digests.json` (the pack's approved list, officer-signed);
    `policies/<org>/…` with `policy-set.sig`; `requests/<exchangeHash>.json` (the canonical AuthZEN

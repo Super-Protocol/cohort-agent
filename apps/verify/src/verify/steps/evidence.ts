@@ -433,7 +433,12 @@ async function checkNode(
   const { bundle, step, node, hostname, roots } = args;
 
   const required = args.requiredNodes.has(node);
-  const bundleFile = BUNDLE.evidenceBundle(node);
+  /* The copy this bundle carries and the leaf it was fetched over, which is the
+     node's own `evidence/<node>.bundle.json` where a part archived one and
+     otherwise the latest observation a responder archived of it calling in
+     (SUP-1453). Resolved as a pair: a bundle and a leaf from two different
+     observations would be a pair nothing ever served. */
+  const { bundle: bundleFile, leaf: leafFile } = bundle.evidenceKeysOf(node);
   const evidenceText = bundle.text(bundleFile);
   if (evidenceText === undefined) {
     const line = `${node}: ${bundleFile} is not in the bundle, so its Deployment Evidence cannot be re-checked`;
@@ -471,10 +476,10 @@ async function checkNode(
     return;
   }
 
-  const leafPem = bundle.text(BUNDLE.evidenceTlsLeaf(node));
+  const leafPem = bundle.text(leafFile);
   let observedTlsFingerprint: string | undefined;
   if (leafPem === undefined) {
-    const line = `${node}: ${BUNDLE.evidenceTlsLeaf(node)} is not in the bundle, so the binding to an observed TLS leaf rests on what the producer asserted`;
+    const line = `${node}: ${leafFile} is not in the bundle, so the binding to an observed TLS leaf rests on what the producer asserted`;
     const camera = fit(
       `${args.names.ofNode(node)}: no archived TLS leaf, the binding rests on what the producer asserted`,
     );
@@ -485,7 +490,7 @@ async function checkNode(
       observedTlsFingerprint = await sha256Fingerprint(new Uint8Array(new X509Certificate(leafPem).rawData));
     } catch (cause) {
       step.fail(
-        `${node}: ${BUNDLE.evidenceTlsLeaf(node)} does not parse: ${messageOf(cause)}`,
+        `${node}: ${leafFile} does not parse: ${messageOf(cause)}`,
         undefined,
         fit(`${args.names.ofNode(node)}: its archived TLS leaf does not parse`),
       );
