@@ -27,7 +27,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Where each one sits: Cedar on the rule both engines evaluate, IETF RATS on the four checks, OAuth 2.1 · OIDC on the provider fact in who-am-I, OpenTelemetry on the receipt column of the change history, MCP on the records server, SPIFFE on the agent passport, A2A on the envelopes that crossed. NeMo Guardrails has no placement until the rails run (SUP-1394), and its Overview row says so.',
+          'Where each one sits: Cedar on the rule this node’s engine evaluates, IETF RATS on the four checks, OAuth 2.1 · OIDC on the provider fact in who-am-I, OpenTelemetry on the receipt column of the change history, MCP on the records server, SPIFFE on the agent passport, A2A on the envelopes that crossed. NeMo Guardrails has no placement until the rails run (SUP-1394), and its Overview row says so.',
       },
     },
   },

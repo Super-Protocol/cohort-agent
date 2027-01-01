@@ -383,7 +383,16 @@ export const product = {
     meaningHash: 'Meaning hash',
     meaningHashNote: 'Every peer sees this hash in the handshake. One changed character needs approval again.',
     sourceTitle: 'The rule as the engine sees it',
-    sourceNote: 'The sentence above is this policy. Both engines evaluate this text, character for character.',
+    /**
+     * Whose engine reads this text, which is this node’s (ADR-003 §4, SUP-1457).
+     *
+     * It said *“Both engines evaluate this text”*. Neither side loads the
+     * other’s policy text: each evaluates the same canonical request against its
+     * own set, and the hash the two compare at the handshake is the other side’s
+     * meaning hash, not its rule.
+     */
+    sourceNote:
+      'The sentence above is this policy. This node’s engine evaluates this text, character for character; the peer’s engine evaluates the same request against its own.',
     activeVersion: 'Active',
     proposeChange: 'Propose a change',
     changeHistory: 'Change history',

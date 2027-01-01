@@ -50,6 +50,11 @@ export function CedarPreview({ lines, className }: { lines: readonly CedarLine[]
             ? review.unchanged
             : fill(review.diffCount, { added: counts.added, removed: counts.removed })}
         </p>
+        {/* The question the heading now raises, answered where it is asked: the
+            peer runs its own rule over the same request and never sees this
+            text (ADR-003 §4). It is a sentence and not an eyebrow, so it sits on
+            a row of its own in sentence case rather than in the caps above. */}
+        <p className="basis-full max-w-[72ch] text-xs leading-relaxed text-muted-foreground">{review.cedarNote}</p>
       </header>
       {/* biome-ignore lint/a11y/useSemanticElements: the semantic form of role=group is a form grouping element, which is not what this is */}
       <div

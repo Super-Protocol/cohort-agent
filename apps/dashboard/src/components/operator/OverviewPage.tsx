@@ -15,9 +15,9 @@ import { SessionBanner } from './SignedInAs';
  * visible in it, "but reasonably"; the CTO fixed what reasonably means — one
  * table, a chip where each standard acts, and nothing else. The chips are the
  * sightings; this is the explanation. A reader who meets `Cedar` beside the rule
- * both engines evaluate and wants to know what that means has exactly one place
- * to go, and it is one click away in the nav rather than a tooltip they have to
- * discover.
+ * this node’s engine evaluates and wants to know what that means has exactly one
+ * place to go, and it is one click away in the nav rather than a tooltip they
+ * have to discover.
  *
  * ## Every row is a fact, or it is nothing
  *
