@@ -2,7 +2,7 @@ import type { TrustAnchor } from './anchor.js';
 import { DisplayNames, fit } from './brief.js';
 import { Bundle } from './bundle.js';
 import { reportOf, type StepId, StepRecorder, type VerifyReport } from './report.js';
-import { nodeFactsOf, type Receipt, receiptsOf, text } from './spans.js';
+import { nodeFactsOf, type Receipt, receiptsOf, spanTimes, text } from './spans.js';
 import { checkCedar } from './steps/cedar.js';
 import { checkEvidence } from './steps/evidence.js';
 import { checkIdentity } from './steps/identity.js';
@@ -224,9 +224,7 @@ function sessionWindow(bundle: Bundle, receipts: readonly Receipt[]): { startedA
   let start: number | undefined;
   let end: number | undefined;
   for (const receipt of receipts) {
-    const span = receipt.payload.span as { startTimeUnixNano?: unknown; endTimeUnixNano?: unknown };
-    const from = millisecondsOf(span.startTimeUnixNano);
-    const to = millisecondsOf(span.endTimeUnixNano);
+    const { startedAt: from, endedAt: to } = spanTimes(receipt);
     if (from !== undefined && (start === undefined || from < start)) start = from;
     if (to !== undefined && (end === undefined || to > end)) end = to;
   }
@@ -277,20 +275,4 @@ function windowFindings(args: {
   args.step.pass(
     `session window ${new Date(args.window.startedAt).toISOString()}..${new Date(args.window.endedAt).toISOString()}, from the signed spans and within the manifest's`,
   );
-}
-
-/**
- * An OTLP nanosecond timestamp in milliseconds, or `undefined` for anything that is not one.
- *
- * `BigInt('not-a-number')` throws, and a bundle is a document a stranger hands you: a span with an
- * edited timestamp must come out as a finding of some step, not as a `SyntaxError` that takes the
- * whole run down before a single line has been printed.
- */
-function millisecondsOf(value: unknown): number | undefined {
-  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
-  try {
-    return Number(BigInt(value) / 1_000_000n);
-  } catch {
-    return undefined;
-  }
 }

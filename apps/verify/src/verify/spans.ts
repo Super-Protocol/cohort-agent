@@ -86,6 +86,34 @@ function anyValue(raw: unknown): AttributeValue | undefined {
   return undefined;
 }
 
+/**
+ * The instant a receipt covers, in milliseconds, or nothing where its timestamps are not readable.
+ *
+ * The clocks a bundle is read against come from here and not from the manifest, which nothing
+ * signs: a span's timestamps are inside the signature step 4 checks, so a reader who moved one
+ * moved it where a signature can be held to it. `BigInt('not-a-number')` throws, and a bundle is a
+ * document a stranger hands you — an edited timestamp must come out as a finding of some step, not
+ * as a `SyntaxError` that takes the whole run down before a line has been printed.
+ */
+export function spanTimes(receipt: Receipt): { startedAt?: number; endedAt?: number } {
+  const span = receipt.payload.span as { startTimeUnixNano?: unknown; endTimeUnixNano?: unknown };
+  const startedAt = millisecondsOf(span.startTimeUnixNano);
+  const endedAt = millisecondsOf(span.endTimeUnixNano);
+  return {
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(endedAt === undefined ? {} : { endedAt }),
+  };
+}
+
+function millisecondsOf(value: unknown): number | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  try {
+    return Number(BigInt(value) / 1_000_000n);
+  } catch {
+    return undefined;
+  }
+}
+
 export function text(value: AttributeValue | undefined): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }

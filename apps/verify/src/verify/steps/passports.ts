@@ -11,7 +11,7 @@ import { compactVerify, decodeJwt, decodeProtectedHeader } from 'jose';
 import { type DisplayNames, fit, handle } from '../brief.js';
 import { BUNDLE, type Bundle, messageOf } from '../bundle.js';
 import type { StepRecorder } from '../report.js';
-import { type Receipt, text } from '../spans.js';
+import { type Receipt, spanTimes, text } from '../spans.js';
 
 export interface PassportCheckParams {
   bundle: Bundle;
@@ -43,8 +43,9 @@ interface ArchivedToken {
  * it carried, and reporting it as a boundary decision would put the wrong word on screen.
  *
  * The clock is the session's, not the reader's. Every passport in a recorded session has expired
- * by the time anybody verifies it; the question the step answers is whether it was valid while
- * the session ran.
+ * by the time anybody verifies it; the question the step answers is whether it was valid at the
+ * exchange that presented it — which is the instant the bundle's own receipts put that exchange
+ * at, and not the end of the session window (SUP-1441).
  */
 export async function checkPassports(params: PassportCheckParams): Promise<void> {
   const { step } = params;
@@ -321,6 +322,68 @@ function issuerOf(
   return undefined;
 }
 
+/**
+ * The receipts that name each link of one chain, by `jti`.
+ *
+ * `passport.issue` and `passport.verify` are the two spans that name a token — the issuer's and
+ * the audience's side of the same exchange — and both carry the link's `jti`. A refusal carries
+ * no `jti` at all (`refusedAttributes`), so nothing here is a record of a chain that was turned
+ * down: every receipt this returns is one of the two sides recording that the link was used.
+ */
+function receiptsNaming(chain: readonly ArchivedToken[], receipts: readonly Receipt[]): Map<string, Receipt[]> {
+  const named = new Map<string, Receipt[]>(chain.map((link) => [link.jti, []]));
+  for (const receipt of receipts) {
+    if (receipt.name !== 'passport.issue' && receipt.name !== 'passport.verify') continue;
+    const jti = text(receipt.attributes['token.jti']);
+    if (jti === undefined) continue;
+    named.get(jti)?.push(receipt);
+  }
+  return named;
+}
+
+/**
+ * The instant one chain is judged at: the last exchange this bundle records it in (SUP-1441).
+ *
+ * Not the end of the session window, which is the extent of **every** signed span in the bundle:
+ * a link lives fifteen minutes (`PASSPORT_MAX_LIFETIME_SECONDS`), and a session an operator stops
+ * by hand is open for longer than that by construction, so one `session.stopped` written about
+ * nothing this exchange did used to expire every chain in the bundle.
+ *
+ * The **leaf's** receipts and not the whole chain's, because the chain is the leaf's: the
+ * exchange that presented it is the one the leaf was written for, and one instant serves every
+ * link above it. A child never outlives its parent — `issueDelegatedPassport` takes the minimum
+ * of its own expiry and the parent's — and never predates it, so an instant inside the leaf's
+ * validity is inside every link's. A parent may be named again later, by a second delegation of
+ * the same task, and that later exchange is not this chain's.
+ *
+ * The latest of them rather than the earliest: the claim to support is that the link was still
+ * valid when it was last presented, so a bundle recording a use past an expiry is a bundle that
+ * says so and the step still refuses it.
+ *
+ * Nothing is taken on the bundle's word that a signature does not cover: these are span
+ * timestamps, which step 4 holds to the receipt key of the node that wrote them, and they are
+ * inside the window for the same reason — the window is their own extent.
+ */
+function presentedAt(
+  chain: readonly ArchivedToken[],
+  named: ReadonlyMap<string, readonly Receipt[]>,
+): number | undefined {
+  const leaf = chain[chain.length - 1] as ArchivedToken;
+  // A chain whose leaf no receipt names, while some link of it is named, is still a chain the
+  // bundle says something about the timing of — and step 6 reports the missing receipt anyway.
+  return lastOf(named.get(leaf.jti) ?? []) ?? lastOf([...named.values()].flat());
+}
+
+/** When the last of these receipts was written, in milliseconds. */
+function lastOf(receipts: readonly Receipt[]): number | undefined {
+  let last: number | undefined;
+  for (const receipt of receipts) {
+    const { endedAt } = spanTimes(receipt);
+    if (endedAt !== undefined && (last === undefined || endedAt > last)) last = endedAt;
+  }
+  return last;
+}
+
 /** The leaf's delegation depth when the chain verified and narrowed, and nothing otherwise. */
 async function checkChain(
   args: PassportCheckParams & {
@@ -374,6 +437,12 @@ async function checkChain(
     );
   }
 
+  // The receipts of this chain, read once: they fix the clock it is judged by, and a link no
+  // receipt names is reported below.
+  const named = receiptsNaming(chain, args.receipts);
+  const presented = presentedAt(chain, named);
+  const now = presented ?? args.window.endedAt;
+
   const verdict = await verifyPassportChain({
     chain: chain.map((link) => link.token),
     audience: leaf.claims.aud,
@@ -398,13 +467,20 @@ async function checkChain(
         },
       };
     },
-    // While the session ran, not while the bundle is read.
-    now: new Date(args.window.endedAt),
+    // The exchange that presented this chain, not the end of the session window and not the
+    // moment the bundle is read (SUP-1441).
+    now: new Date(now),
   });
 
   if (!verdict.ok) {
+    // Which instant refused it, on the clock lines only: "the link expired at 1798777099" is a
+    // number a reader cannot place without the one it was compared against.
+    const clock =
+      verdict.reason === 'passport.expired' || verdict.reason === 'passport.not-yet-valid'
+        ? `, as of ${asOf(now, presented)}`
+        : '';
     step.fail(
-      `${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`,
+      `${where}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}${clock}`,
       undefined,
       fit(`${shown}: ${verdict.reason} at link ${verdict.link ?? 0} — ${verdict.detail}`),
     );
@@ -438,18 +514,13 @@ async function checkChain(
   }
 
   step.pass(
-    `${where}: ${chain.length} link(s), depth ${leaf.claims.task.depth}, scope k≥${leaf.claims.scope.kMin}..${leaf.claims.scope.kMax} width≥${leaf.claims.scope.roundingWidthMin}, monotone${moves.length > 0 ? ` (${moves.join(' -> ')})` : ''}`,
+    `${where}: ${chain.length} link(s), depth ${leaf.claims.task.depth}, scope k≥${leaf.claims.scope.kMin}..${leaf.claims.scope.kMax} width≥${leaf.claims.scope.roundingWidthMin}, monotone${moves.length > 0 ? ` (${moves.join(' -> ')})` : ''}, valid as of ${asOf(now, presented)}`,
   );
 
   // The receipts both sides wrote about this chain must name it, or the spans describe a
   // delegation the bundle does not carry.
   for (const link of chain) {
-    const named = args.receipts.filter(
-      (receipt) =>
-        (receipt.name === 'passport.issue' || receipt.name === 'passport.verify') &&
-        text(receipt.attributes['token.jti']) === link.jti,
-    );
-    if (named.length === 0) {
+    if ((named.get(link.jti) ?? []).length === 0) {
       step.notProven(
         `${where}: no passport.issue or passport.verify receipt names link ${link.jti}`,
         undefined,
@@ -459,4 +530,12 @@ async function checkChain(
   }
 
   return leaf.claims.task.depth;
+}
+
+/** The instant a chain was judged at, and where it came from. */
+function asOf(now: number, presented: number | undefined): string {
+  const at = new Date(now).toISOString();
+  return presented === undefined
+    ? `${at}, the end of the session window, as no receipt here names the chain`
+    : `${at}, the last exchange this bundle records it in`;
 }
