@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BoundaryEngine, exchangeHash, loadEntityStore, loadPolicySet, verifyPolicySet } from '@cohort-agent/boundary';
+import {
+  BoundaryEngine,
+  evaluatedStore,
+  exchangeHash,
+  loadEntityStore,
+  loadPolicySet,
+  verifyPolicySet,
+} from '@cohort-agent/boundary';
 import {
   buildIdentityDocument,
   generateNodeKeys,
@@ -168,7 +175,25 @@ describe('the responder-side handshake', () => {
     const directory = join(repoRoot, 'policies', organization);
     const pack = packOf(organization);
     const policySet = await verifyPolicySet(await loadPolicySet({ organization, directory }), pack.officer);
-    const engine = new BoundaryEngine(policySet, await loadEntityStore(directory));
+    /* The **evaluated** set, as the node builds it: the signed store plus one
+       `Cohort::Agent` per approved `(hostname, digest)` (SUP-1428). The signed
+       store alone names no principal at all, so every case here would be an ERROR
+       at the pre-check and none of them would be about the boundary. */
+    const roles = new Map(pack.trust.peers.map((peer) => [peer.hostname, peer.role ?? '']));
+    const own = `${organization}.conf-apps.superprotocol.dev`;
+    const engine = new BoundaryEngine(
+      policySet,
+      await evaluatedStore(await loadEntityStore(directory), [
+        ...(pack.trust.approvedDigests as { hostname: string; digest: string }[])
+          .filter((approved) => roles.has(approved.hostname) || approved.hostname === own)
+          .map((approved) => ({
+            hostname: approved.hostname,
+            digest: approved.digest,
+            role: roles.get(approved.hostname) ?? pack.trust.boundary.role,
+          })),
+        { hostname: own, digest: pack.trust.boundary.evidenceDigest, role: pack.trust.boundary.role },
+      ]),
+    );
     evaluate = vi.spyOn(engine, 'evaluate');
 
     receipts = new RecordingReceipts();

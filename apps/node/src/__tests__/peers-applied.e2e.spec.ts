@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppliedTrustService } from '../state/applied-trust.service.js';
 import { type FakeIdentityProvider, startIdentityProvider } from '../testing/identity-provider.js';
-import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
+import { CLINIC_PROPOSAL, Cohort, type Peer, policySetNaming } from '../testing/index.js';
 
 /**
  * A version an officer approved on the console, and a version they revoked — end
@@ -45,6 +45,8 @@ import { CLINIC_PROPOSAL, Cohort, type Peer } from '../testing/index.js';
  * and the only stand-in is the provider's login page.
  */
 describe('a version an officer approved on the console', () => {
+  /** The sixth organization: named by the Clinic's officer, approved for nothing. */
+  const LAB_E = 'lab-e.conf-apps.superprotocol.dev';
   let cohort: Cohort;
   let clinic: Peer;
   let labC: Peer;
@@ -58,6 +60,20 @@ describe('a version an officer approved on the console', () => {
   beforeAll(async () => {
     idp = await startIdentityProvider({ displayName: 'Clinic identity' });
     cohort = await Cohort.start(['clinic', 'lab-c', 'pharma'], {
+      /* The Clinic's officer has named Laboratory E's organization and has
+         approved no version of it — which is the state an officer adds a peer
+         from (SUP-1428). Every derived agent is a child of the organization entry
+         of its trust domain, so an add of a host the signed store describes
+         nowhere is refused: the committed set names the five of the storyboard and
+         nothing else, and a suite that wants to exercise the add needs a set whose
+         officer named the sixth. Re-signed with the committed demonstration key;
+         the meaning hash does not move. */
+      policySets: {
+        clinic: await policySetNaming({
+          organization: 'clinic',
+          organizations: [{ id: 'lab-e', trustDomain: LAB_E }],
+        }),
+      },
       identityProviders: { clinic: idp.pack },
       oidcClientSecrets: { clinic: 'the-dashboards-secret' },
       stateDirectories: { clinic: mkdtempSync(join(tmpdir(), 'cohort-state-clinic-')) },
@@ -653,7 +669,7 @@ describe('a version an officer approved on the console', () => {
   describe('importing a cloud root an officer pinned out of band', () => {
     /** A cloud this organization's pack pins nothing for. */
     const cloud = 'swarm-eu-2';
-    const newcomer = 'lab-e.conf-apps.superprotocol.dev';
+    const newcomer = LAB_E;
     let pinned: PinnedRootDocument;
     let imported: RootImported;
 

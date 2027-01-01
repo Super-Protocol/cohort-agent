@@ -9,7 +9,7 @@ Deployment Evidence digest (ADR-003 item 7).
 policies/<org>/
   schema.cedarschema       the Cohort namespace, byte-identical in every set
   boundary.cedar           the policies, each with an @id("...") annotation
-  entities.json            organization, datasets, attribute classes, approved peers
+  entities.json            organizations, datasets, attribute classes — and no agents
   policy-set.json          version, author, approvedBy, approvedAt, cedarLangVersion,
                            mappingVersion, every file with its digest, and the meaningHash
   policy-set.sig           JWS (ES256) by the privacy officer over JCS(policy-set.json)
@@ -45,28 +45,49 @@ re-signs with the committed demonstration officer key.
 The evidence digests are placeholders derived from a label that says what they
 are. A real one can only be read from a real deployment (ADR-007, consequences).
 
-## The digests and the entity store are one fact, twice
+## The digests are one fact, in one place
 
 A Cedar principal is `Cohort::Agent::"spiffe://<trust domain>/cohort-agent/node/<first
-12 hex of the deployment digest>"`, so `entities.json` and `trust.approvedDigests`
-are two statements about the same version and have to agree. A re-pinned listing
-moves the second and leaves the first: the pack still verifies, the node still
-starts, the four checks still pass, and then every exchange is refused at the Cedar
-pre-check as a principal nobody described. That is SUP-1417, and it cost the
-recording stand an evening on listing `0.2.1`.
+12 hex of the deployment digest>"`, so for a long time `entities.json` and
+`trust.approvedDigests` were two statements about the same version and had to
+agree. A re-pinned listing moved the second and left the first: the pack still
+verified, the node still started, the four checks still passed, and then every
+exchange was refused at the Cedar pre-check as a principal nobody described. That
+is SUP-1417, and it cost the recording stand an evening on listing `0.2.1`. The
+same seam the other way round made the console's *approve a version* inert, because
+an approval moves the applied trust section and never a signed entity store.
 
-So **a new measured digest means a regenerated and re-signed entity store**, for
-every organization that approves it. Two checks hold the pair together:
-`tools/make-pack.mjs` refuses to assemble a pack whose entity store does not name
-the agent of every peer version the spec approves, and the node refuses to start
-when the set in force does not name its own agent — the first where somebody can
-still regenerate the file, the second because there is no degraded mode to leave it
-in. Both ask the same question through `missingAgentEntities`, so there is one
-answer to it and not two.
+So **`entities.json` carries no agents** (SUP-1428). The node derives one
+`Cohort::Agent` per approved `(hostname, digest)` at load time — from the pack's
+signed trust section and from every applied approval generation — and its own from
+`boundary.evidenceDigest`, which is the version it *runs*. A new measured digest
+therefore means a new pack and **no** re-signed policy set, and approving a version
+on the console takes effect at the next handshake and survives a restart.
 
-An organization's own entry in `approvedDigests` is deliberately not checked: it is
-about nobody, and Laboratory C's pack approves a version it does not run so that the
-refusal can be demonstrated.
+What the entity store still has to say is the half only the officer can say: **one
+`Cohort::Organization` per approved trust domain**, because every derived agent is
+a child of the organization of its trust domain. An approved peer with no
+organization entry gets no agent and can never be admitted, so `tools/make-pack.mjs`
+refuses to assemble such a pack and the node refuses to start on one — the first
+where somebody can still regenerate the file, the second because there is no
+degraded mode to leave it in. Both ask the same question through
+`approvedWithoutOrganization`, so there is one answer to it and not two; the console
+refuses to *add* such a peer for the same reason, so no apply can produce what the
+start-up check refuses.
+
+The **role** of a trust domain is in the trust section and not here:
+`trust.boundary.role` for this organization, where it has always been, and
+`trust.peers[].role` for each peer. It belongs under the officer's signature either
+way — it is the organization's own word about who its peers are and never a peer's
+word about itself (SUP-1352) — and it is not in `entities.json` because
+`Cohort::Organization` has no `role` attribute and the canonical schema is hashed
+into the meaning hash. Adding one would re-sign every pack and leave every
+published recording unverifiable by any later build.
+
+An organization's own entry in `approvedDigests` is deliberately not held to its
+running version: Laboratory C's pack approves a version it does not run so that the
+refusal can be demonstrated, and the node's own agent comes from
+`boundary.evidenceDigest` beside it.
 
 ## A deployed pack is not publishable as it stands
 
@@ -113,11 +134,11 @@ Lab C's policy set is identical in meaning to Lab A's, and a test asserts it. La
 C is refused because of the **listing version it runs**, not because of its
 boundary: that is the point of the scene, and the policy sets have to say so.
 
-Peer agents in `entities.json` are derived from the digests the pack
-**approves**, never from what a peer runs. A principal whose deployment digest
-nobody approved is therefore not an entity either, so the engine refuses it as
-`principal-missing` for the same reason attestation blocks it — the two refusals
-read the same list.
+Peer agents are derived from the digests the pack **approves**, never from what a
+peer runs. A principal whose deployment digest nobody approved is therefore not an
+entity at all, so the engine refuses it as `principal-missing` for the same reason
+attestation blocks it — the two refusals read the same list, which since SUP-1428
+is literally one list.
 
 ## Signing and checking
 

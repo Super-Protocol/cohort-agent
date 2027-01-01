@@ -137,9 +137,11 @@ export class BoundaryApplyService {
     /* The pair this generation would be in force as, and not its meaning hash
        alone: the `classes` slot compiles into `entities.json`, so a narrowing of
        the catalogue leaves the meaning hash exactly where it was and a dry run
-       keyed on it told the officer that nothing closes (SUP-1412). */
+       keyed on it told the officer that nothing closes (SUP-1412). The
+       **evaluated** half, because that is the set an engine runs on and therefore
+       the hash an agreement recorded (SUP-1428). */
     const wouldClose = this.admitted.closeOtherThan(
-      { policyHash: compiled.set.hash, entitiesHash: compiled.entities.hash },
+      { policyHash: compiled.set.hash, entitiesHash: compiled.evaluated.hash },
       { dryRun: true },
     );
     return boundaryPreviewedSchema.parse({
@@ -176,8 +178,10 @@ export class BoundaryApplyService {
     /* Read before the append, which is what moves `inForce`. On the receipt beside
        `policy.previous_hash`, because a classes-only apply moves this and nothing
        else — a `session.closed` that named the meaning hash alone would name two
-       equal hashes as the reason an agreement stopped existing (SUP-1412). */
-    const previousEntitiesHash = this.state.inForce.entities.hash;
+       equal hashes as the reason an agreement stopped existing (SUP-1412). Off the
+       engine rather than off the state, because it is the **evaluated** set an
+       agreement recorded its half of the pair from (SUP-1428). */
+    const previousEntitiesHash = this.boundary.engine.entityStore.hash;
 
     /* What `build` produced, kept where the code after the append can read it.
        A local the closure writes rather than a field: two applies are serialised
@@ -233,7 +237,7 @@ export class BoundaryApplyService {
 
     const { generation } = appended;
     if (built === null) throw new Error(`generation ${generation} was appended without a set being built for it`);
-    const { set, entities } = built as BuiltGeneration;
+    const { set, entities, evaluated } = built as BuiltGeneration;
 
     // Only now: the generation is on the claim, so this receipt is a receipt of a
     // set that **is** in force (§2.2). The record is then re-sealed naming the
@@ -255,7 +259,7 @@ export class BoundaryApplyService {
     // Apply closes what was agreed under the old set (§4.2). Before the engine is
     // swapped, so there is no instant in which an agreement admitted under the old
     // boundary coexists with the new engine.
-    const closed = this.admitted.closeOtherThan({ policyHash: set.hash, entitiesHash: entities.hash });
+    const closed = this.admitted.closeOtherThan({ policyHash: set.hash, entitiesHash: evaluated.hash });
     for (const agreement of closed) {
       /* Into the **session** stream and not the ledger, which is where §4.2 puts
          it: "a reader of the rail sees why a run stopped half-way", and the rail
@@ -276,7 +280,7 @@ export class BoundaryApplyService {
           // because for a classes-only apply the policy pair above is one hash
           // twice and this is the pair that moved.
           'entities.previous_hash': previousEntitiesHash,
-          'entities.hash': entities.hash,
+          'entities.hash': evaluated.hash,
           'change.generation': generation,
         },
       });
@@ -329,6 +333,7 @@ export class BoundaryApplyService {
       files: signed.files,
       set,
       entities: compiled.entities,
+      evaluated: compiled.evaluated,
       slots: compiled.slots,
       summaries: request.summaries,
     };
@@ -400,6 +405,7 @@ export class BoundaryApplyService {
       assembled,
       set: reread,
       entities,
+      evaluated: await this.boundary.evaluatedOf(entities),
       files: assembled.files,
       slots: compiledSlotsOf({ set: reread, entities: entities.entities as never }),
     };
@@ -419,6 +425,16 @@ interface CompiledGeneration {
    * `classes` slot is in these bytes rather than in the policies (SUP-1412).
    */
   readonly entities: EntityStore;
+  /**
+   * The set this generation would be **evaluated** against: the store above plus
+   * the `Cohort::Agent` entities the trust in force approves (SUP-1428).
+   *
+   * The hash an agreement is held to is this one and not the signed store's,
+   * because this is the set the engine runs on and therefore the set whose hash a
+   * `handshake.policy.evaluate` receipt records. Composed by `BoundaryService`,
+   * which owns the one copy of that composition.
+   */
+  readonly evaluated: EntityStore;
   readonly files: ReadonlyMap<string, Buffer>;
   readonly slots: BoundarySlot[];
 }
@@ -428,6 +444,8 @@ interface BuiltGeneration {
   readonly files: ReadonlyMap<string, Buffer>;
   readonly set: PolicySet;
   readonly entities: EntityStore;
+  /** The signed store plus the agents the trust in force approves (SUP-1428). */
+  readonly evaluated: EntityStore;
   readonly slots: readonly BoundarySlot[];
   readonly summaries: Readonly<Record<string, string>>;
 }

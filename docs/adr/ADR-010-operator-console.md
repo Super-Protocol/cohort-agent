@@ -377,7 +377,12 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    deliberate reset by the organization and **wins**: the node archives the old chain under
    `superseded/<timestamp>/`, starts a new generation 0 from the pack, and emits `state.restored`
    with `reason: pack.superseded`. This is the out-of-band officer's emergency path and the only
-   path that discards applied state.
+   path that discards applied state. **Amended by SUP-1428**: "a different origin set" includes a
+   different **signed entity store**. The comparison was the meaning hash and the officer kid only,
+   so a pack re-signed with a corrected `entities.json` was not a superseded anchor and reached no
+   engine on a node with durable state — the five stand nodes each needed one no-op apply to pick
+   theirs up. A change to the entities the officer still signs is now a new origin; derived agents
+   are not in that file and never re-anchor anything (ADR-003, amendment item 6).
 5. **The evidence digest does not change with content.** The claim, its name and its mount are
    in the spec; its contents are not. `listing/tests/run.sh` gains the invariant "the state claim
    is the same object in both golden renders".

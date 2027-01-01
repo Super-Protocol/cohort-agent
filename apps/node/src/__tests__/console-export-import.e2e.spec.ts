@@ -24,7 +24,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ExportScheduleService } from '../archive/export-schedule.service.js';
 import { BoundaryService } from '../boundary/boundary.service.js';
 import { SealedState } from '../state/sealed-state.js';
-import { CLOUD_BUILD, Cohort, type FakeIdentityProvider, type Peer, startIdentityProvider } from '../testing/index.js';
+import {
+  CLOUD_BUILD,
+  Cohort,
+  type FakeIdentityProvider,
+  type Peer,
+  policySetNaming,
+  startIdentityProvider,
+} from '../testing/index.js';
 
 /**
  * An organization's applied state, exported and imported — end to end
@@ -61,11 +68,25 @@ import { CLOUD_BUILD, Cohort, type FakeIdentityProvider, type Peer, startIdentit
  * asserting the harness's own key generation and not the import.
  */
 describe('an organization’s applied state, exported and imported', () => {
+  /** The laboratory the officer added, named by the Clinic's officer and approved for nothing. */
+  const LAB_D = 'lab-d.conf-apps.superprotocol.dev';
   let cohort: Cohort;
   let clinic: Peer;
   let idp: FakeIdentityProvider;
   let stateDirectory: string;
   let stateKey: string;
+  /**
+   * The Clinic's set, with Laboratory D's organization named in its signed store
+   * (SUP-1428).
+   *
+   * Every derived agent is a child of the `Cohort::Organization` entry of its
+   * trust domain, so an add of a host the signed store describes nowhere is
+   * refused — and the committed set names the five of the storyboard. Built once
+   * and given to every start, because the import has to find the same anchor it
+   * was exported from: a second directory would be a second pack, and a second
+   * pack re-anchors the chain.
+   */
+  let policySet: string;
   /** The peer the officer added before the wipe, which the import has to bring back. */
   let added: { hostname: string; organization: string; displayName: string; cloud: string; cloudBuild: string };
 
@@ -81,6 +102,10 @@ describe('an organization’s applied state, exported and imported', () => {
     idp = await startIdentityProvider({ displayName: 'Clinic identity' });
     stateDirectory = mkdtempSync(join(tmpdir(), 'cohort-state-clinic-'));
     stateKey = randomBytes(32).toString('base64');
+    policySet = await policySetNaming({
+      organization: 'clinic',
+      organizations: [{ id: 'lab-d', trustDomain: LAB_D }],
+    });
     cohort = await start(stateDirectory);
 
     // ---- three applied generations and an applied peers list, so the archive is
@@ -129,7 +154,7 @@ describe('an organization’s applied state, exported and imported', () => {
        cloud with none — and a hostname is the one thing about a peer that is the
        same before and after the harness stands a cohort up again. */
     added = {
-      hostname: 'lab-d.conf-apps.superprotocol.dev',
+      hostname: LAB_D,
       organization: 'lab-d',
       displayName: 'Laboratory D',
       // A cloud this organization already pins a root for, read off the trust in
@@ -159,6 +184,7 @@ describe('an organization’s applied state, exported and imported', () => {
 
   async function start(directory: string): Promise<Cohort> {
     const run = await Cohort.start(['clinic'], {
+      policySets: { clinic: policySet },
       identityProviders: { clinic: idp.pack },
       oidcClientSecrets: { clinic: 'the-dashboards-secret' },
       stateDirectories: { clinic: directory },

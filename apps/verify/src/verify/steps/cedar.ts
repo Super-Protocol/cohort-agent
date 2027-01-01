@@ -1,11 +1,17 @@
 import { join } from 'node:path';
 import type { Entities } from '@cedar-policy/cedar-wasm/nodejs';
 import {
+  AGENT_TYPE,
+  type ApprovedDeployment,
   BoundaryEngine,
   buildStore,
+  derivedAgents,
+  type EntityStore,
   type EvaluationSide,
+  entityKey,
   loadPolicySet,
   MAPPING_VERSION,
+  POLICY_SET_FILE,
   type PolicySet,
   verifyPolicySet,
 } from '@cohort-agent/boundary';
@@ -478,6 +484,175 @@ function actorPresent(record: AppliedRecord): boolean {
   return actor.subjectHash.length > 0 && actor.tokenHash.length > 0 && actor.issuer.length > 0 && actor.role.length > 0;
 }
 
+/**
+ * Every version the published trust of one organization accounts for, with the
+ * role its officer gave that host — exactly the list the node derives its agents
+ * from (SUP-1428).
+ *
+ * The roles are read from the same signed section the node reads them from:
+ * `trust.peers[].role` for a peer and `trust.boundary.role` for this
+ * organization's own deployment. A section signed before `peers[].role` existed
+ * carries none, and `''` is then what the node would have derived too.
+ *
+ * And the node's **own** deployment under `trust.boundary.evidenceDigest`, which
+ * is the version it *runs* and which may deliberately differ from its entry in
+ * `approvedDigests`: Laboratory C of the storyboard attests a version its own pack
+ * does not approve, so that the refusal can be demonstrated on screen. Leaving it
+ * out read every bundle carrying a Laboratory C decision as a forged one. The
+ * hostname it is keyed on is the node's own, from the identity document step 3
+ * verified — not from the trust section, which carries no hostname because the
+ * chart renders it (ADR-007 item 5).
+ */
+function approvalsOf(trust: LoadedTrust, hostname: string | undefined): ApprovedDeployment[] {
+  const roles = new Map(trust.peers.map((peer) => [peer.hostname, peer.role ?? '']));
+  const own = trust.boundaryEvidenceDigest;
+  return [
+    ...trust.approvedEver.map((approval) => ({
+      hostname: approval.hostname,
+      digest: approval.digest,
+      role: roles.get(approval.hostname) ?? trust.boundaryRole ?? '',
+    })),
+    ...(hostname === undefined || own === undefined ? [] : [{ hostname, digest: own, role: trust.boundaryRole ?? '' }]),
+  ];
+}
+
+/**
+ * Rebuild the set this decision was taken against from the two published
+ * documents, and refuse a snapshot that is not it (SUP-1428, ADR-003 item 2 as
+ * amended).
+ *
+ * Since the `Cohort::Agent` entities are derived rather than signed, the snapshot
+ * in the bundle is the only place they are written down — and a snapshot is a file
+ * the node wrote about its own decision. What makes it evidence is that it is
+ * reproducible from documents somebody else signed: the **signed entity store**
+ * inside the archived policy set, under the officer's file manifest, and the
+ * **trust section**, under the officer's signature or an unbroken chain back to
+ * it. This rebuilds the evaluated set from those two and compares.
+ *
+ * Two different failures, said differently because they mean different things. A
+ * snapshot naming an agent no published section approves is the forged bundle the
+ * storyboard demonstrates — it is how a replay could be made to agree with an
+ * admission of a version nobody approved. A snapshot whose *other* entities are
+ * not the published store's is a swapped entity store, which the file manifest
+ * would already have caught inside the set and which this catches between the set
+ * and the snapshot.
+ *
+ * The approvals are every generation the bundle publishes and not the one in
+ * force at the end ({@link LoadedTrust.approvedEver}): a decision taken before an
+ * officer revoked a version was taken against the agent that version had, and
+ * holding it to the narrower section would read a correct bundle as a forged one.
+ * What that costs is stated rather than hidden — inside one session, this proves
+ * the agent was approved at *some* generation the bundle carries, not at the
+ * instant of the decision. The instant is what `entities.hash` on the receipt
+ * pins, and the receipt is signed.
+ *
+ * A bundle with no trust section for the organization is not failed here: step 2
+ * has already said so in its own words, and a second sentence about one missing
+ * file would be the same finding twice.
+ */
+async function rebuildsFromWhatIsPublished(args: {
+  step: StepRecorder;
+  trusts: readonly LoadedTrust[];
+  documents: ReadonlyMap<string, IdentityDocument>;
+  organization: string;
+  set: PolicySet;
+  store: EntityStore;
+  entitiesFile: string;
+  shown: string;
+}): Promise<boolean> {
+  const { step, organization, set, store, entitiesFile, shown } = args;
+  const trust = args.trusts.find((candidate) => candidate.organization === organization);
+  /* Nothing to rebuild from, and nothing said about it here. A bundle with no
+     officer-signed trust section or no verified identity document for this
+     organization has already been reported by steps 2 and 3 in their own words, and
+     the node's own agent is keyed on the hostname that document names — so without
+     it this check could only guess, and a guess here reads a correct bundle as a
+     forged one. */
+  if (trust === undefined) return true;
+  const hostname = args.documents.get(organization)?.hostname;
+  if (hostname === undefined) return true;
+
+  const signedBytes = set.files.read(POLICY_SET_FILE.entities);
+  if (signedBytes === undefined) {
+    step.fail(
+      `${entitiesFile}: the archived policy set of ${organization} carries no ${POLICY_SET_FILE.entities}, so there is no signed store to rebuild the evaluated set from`,
+      undefined,
+      fit(`${shown}: the archived policy set carries no signed entity store`),
+    );
+    return false;
+  }
+
+  let signed: EntityStore;
+  try {
+    signed = await buildStore(JSON.parse(signedBytes.toString('utf8')) as Entities);
+  } catch (cause) {
+    step.fail(
+      `${entitiesFile}: the signed entity store of ${organization} does not parse: ${messageOf(cause)}`,
+      undefined,
+      fit(`${shown}: the signed entity store of the archived policy set does not parse`),
+    );
+    return false;
+  }
+
+  /* The agents the published trust means, by id and by their whole canonical form.
+     Every approval of every generation the bundle publishes, and not the one in
+     force at the end: a decision taken before an officer revoked a version was
+     taken against the agent that version had, and holding it to the narrower
+     section would read a correct bundle as a forged one. */
+  const rebuilt = new Map(
+    derivedAgents(signed, approvalsOf(trust, hostname)).map((entity) => [entityKey(entity), jcs(entity as never)]),
+  );
+  const published = new Map(signed.entities.map((entity) => [entityKey(entity), jcs(entity as never)]));
+
+  for (const entity of store.entities) {
+    const key = entityKey(entity);
+    /* Signed verbatim: a pre-SUP-1428 set carries its agents inside `entities.json`
+       under the officer's file manifest, and for such a bundle the snapshot is the
+       signed store and nothing is derived. Those recordings have to keep verifying,
+       so what the officer signed is allowed whatever the trust says — the manifest
+       is what vouches for it. */
+    if (published.has(key)) continue;
+    const expected = rebuilt.get(key);
+    if (expected === undefined) {
+      step.fail(
+        `${entitiesFile}: it names ${key}, which neither the signed entity store of ${organization} nor its published trust accounts for`,
+        undefined,
+        fit(`${shown}: the archived entity set names an entity the published documents do not account for`),
+      );
+      return false;
+    }
+    if (jcs(entity as never) !== expected) {
+      step.fail(
+        `${entitiesFile}: the derived agent ${key} is ${jcs(entity as never)} and the published documents mean ${expected}`,
+        undefined,
+        fit(`${shown}: a derived agent is not the one the published trust and entity store mean`),
+      );
+      return false;
+    }
+  }
+
+  /* And nothing the officer signed may be missing. The direction above catches an
+     entity added to a snapshot; this catches one taken out of it — a dataset
+     dropped so that a `resource` pre-check would pass, or a narrowed class
+     catalogue replaced by the wider signed one. Agents excepted, because a
+     revoked version is legitimately absent from a snapshot the signed store of a
+     pre-SUP-1428 bundle still names. */
+  const taken = [...published.keys()]
+    .filter((key) => !key.startsWith(`${AGENT_TYPE}::`))
+    .filter((key) => !store.entities.some((entity) => entityKey(entity) === key))
+    .sort();
+  if (taken.length > 0) {
+    step.fail(
+      `${entitiesFile}: the signed entity store of ${organization} names ${taken.join(', ')} and the archived set does not`,
+      undefined,
+      fit(`${shown}: the archived entity set is missing an entity the signed store names`),
+    );
+    return false;
+  }
+
+  return true;
+}
+
 async function replay(
   args: CedarCheckParams & { receipt: Receipt; sets: ReadonlyMap<string, PolicySet[]> },
 ): Promise<boolean> {
@@ -572,6 +747,9 @@ async function replay(
   let decision: Awaited<ReturnType<BoundaryEngine['evaluate']>>;
   try {
     const store = await buildStore(entities);
+    if (!(await rebuildsFromWhatIsPublished({ ...args, organization, set, store, entitiesFile, shown }))) {
+      return false;
+    }
     if (store.hash !== text(receipt.attributes['entities.hash'])) {
       step.fail(
         `${where}: ${entitiesFile} hashes to ${store.hash} and the evaluation names ${String(receipt.attributes['entities.hash'])}`,

@@ -923,6 +923,17 @@ export const packPeerSchema = z
     hostname: hostnameSchema,
     organization: tokenSchema,
     displayName: z.string().min(1).max(40),
+    /**
+     * The role this organization's officer gives the peer (SUP-1428).
+     *
+     * The `role` attribute of every `Cohort::Agent` the node derives for an
+     * approved version of that host, and the word the Session Room names it by.
+     * Optional for the reason it is optional in `PackPeer`: a pack signed before
+     * it existed carries none, a stored `peers.applied` record written before it
+     * existed carries none, and no policy dereferences `principal.role` — so its
+     * absence is a label a screen renders as absent rather than a refusal.
+     */
+    role: tokenSchema.optional(),
     cloud: tokenSchema,
     cloudBuild: tokenSchema,
   })

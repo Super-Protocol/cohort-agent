@@ -100,10 +100,10 @@ type CedarEntities = Parameters<typeof buildStore>[0];
  * The node's applied state: the generations, their chain, and the one in force
  * (ADR-010 §3).
  *
- * Generation 0 **is the pack**, always: the officer-signed policy set and the
- * trust section the deployment was mounted with. Every later generation is a set
- * the node compiled and signed on an officer's authorized request, linked to the
- * one before it by `previousHash`. The chain is what makes a signing-key
+ * Generation 0 **is the pack**, always: the officer-signed policy set, its signed
+ * entity store and the trust section the deployment was mounted with. Every later
+ * generation is a set the node compiled and signed on an officer's authorized
+ * request, linked to the one before it by `previousHash`. The chain is what makes a signing-key
  * signature worth anything — a set signed by the signing key with no chain behind
  * it is not a set this node ever ran, and `verify` says so (§2.4).
  *
@@ -113,7 +113,7 @@ type CedarEntities = Parameters<typeof buildStore>[0];
  * |---|---|
  * | nothing | generation 0 is rebuilt from the pack; `console.initialised` with `state.found: false` |
  * | a chain whose generation 0 is this pack's set | the newest generation is loaded and put in force |
- * | a chain whose generation 0 is **another** officer's or another origin set | the chain is archived under `superseded/`, generation 0 is rebuilt, `state.restored` with `reason: pack.superseded` |
+ * | a chain whose generation 0 is **another** officer's, another origin set or another signed entity store | the chain is archived under `superseded/`, generation 0 is rebuilt, `state.restored` with `reason: pack.superseded` |
  * | bytes it cannot open, or a chain with a broken link | **the node refuses to start** |
  *
  * The third row is the out-of-band officer's emergency path and the only path
@@ -1174,7 +1174,11 @@ export class OrganizationStateService implements OnModuleInit {
     const origin = stored[0] as StoredGeneration;
     // The pack is the anchor. A pack re-signed with a different officer key or a
     // different origin set is a deliberate reset by the organization and wins.
-    if (origin.signed.record.policyHash !== anchor.hash || origin.signed.record.signerKid !== anchor.signerKid) {
+    if (
+      origin.signed.record.policyHash !== anchor.hash ||
+      origin.signed.record.signerKid !== anchor.signerKid ||
+      !(await this.#originEntitiesAreTheAnchors(origin))
+    ) {
       this.#log.warn(
         `the pack this deployment was mounted with is not the one generation 0 on the state volume was built from; archiving the applied chain and re-anchoring`,
       );
@@ -1237,6 +1241,40 @@ export class OrganizationStateService implements OnModuleInit {
       await sealed.reseal(appliedPath(generation), `superseded/${stamp}/${generation}.json`, generation);
     }
     this.#log.warn(`the applied chain of ${this.config.organization} was archived under superseded/${stamp}`);
+  }
+
+  /**
+   * Whether generation 0 on the claim was built from **this** pack's entity store
+   * (SUP-1428, from the stand repair on SUP-1417).
+   *
+   * The meaning hash and the officer kid answer the question for the policies and
+   * for who signed them, and for a long time that was taken to be the whole of
+   * "is this the same origin". It is not: `entities.json` is under the officer's
+   * signature and outside the meaning hash, so a pack re-signed with a corrected
+   * entity store was not a superseded anchor — it reached no engine at all on a
+   * node with durable state, because generation 0 was rebuilt from the claim's own
+   * copy. The five stand nodes each needed one no-op apply to pick up their
+   * corrected stores, and that workaround is what this retires.
+   *
+   * What counts as a change is what the officer still signs: the organizations,
+   * the datasets and the attribute classes. The derived agents are not in this
+   * file and never make an origin new — which is the whole point of deriving them,
+   * and why approving a version survives a restart with nothing re-anchored.
+   *
+   * A generation 0 carrying no readable entity store is treated as **not** this
+   * pack's and re-anchors: generation 0 always stores the set's files, so bytes
+   * that will not parse are not a chain this node wrote, and the alternative is
+   * keeping an origin nothing can be compared against.
+   */
+  async #originEntitiesAreTheAnchors(origin: StoredGeneration): Promise<boolean> {
+    const encoded = origin.files?.[POLICY_SET_FILE.entities];
+    if (encoded === undefined) return false;
+    try {
+      const entities = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as CedarEntities;
+      return (await buildStore(entities)).hash === (this.#anchorEntities as EntityStore).hash;
+    } catch {
+      return false;
+    }
   }
 
   /** Whether this start found applied state. `console.initialised` reports it. */

@@ -189,6 +189,45 @@ sealed store, never from a receipt. The token itself is not in a published
 bundle either: it is a bearer credential carrying personal data, so the receipt
 holds a hash of it and the organization can produce the token to its own auditor.
 
+## Who may ask, and under which version
+
+Two signed documents answer it, and since SUP-1428 each answers exactly one half.
+
+The **trust section** says which versions may ask: `trust.approvedDigests`, as the
+officer signed it in the pack, plus every generation an officer has applied on the
+console since. It also carries the officer's word about what each host *is* —
+`trust.boundary.role` for this deployment and `trust.peers[].role` for a peer.
+
+The **signed entity store** says what the cohort is made of: one
+`Cohort::Organization` per approved trust domain, the datasets and the attribute
+classes. It names **no agents**.
+
+The node puts the two together at load time. For each approved `(hostname, digest)`
+it synthesizes one `Cohort::Agent` — the id embeds the first twelve hex of the
+digest, the Cedar parent is the organization of that trust domain, the role is the
+one the officer gave it — and the set a Cedar decision is taken against is the
+signed store plus those agents.
+
+That is what makes *approve a version* a real operator action. An approval reaches
+the verifier and the engine in the same breath, so the peer that passes the digest
+check is a principal the engine knows; it survives a restart because it is on the
+applied chain; and it needs no officer signature, because the officer already signed
+what a role and an organization are. A revoke is the same fact backwards: the agent
+goes with the last approved digest of that host, and the peer's next handshake is
+BLOCKED at the digest stage rather than ERRORed at a pre-check.
+
+It is also why a listing re-pin is no longer a two-document edit. Before it, the
+trust section took the new digest and the entity store kept the old one, and every
+exchange of the recording stand was refused as a principal nobody had described —
+after all four attestation checks had passed (SUP-1417). A re-pin now needs a new
+pack and nothing re-signed by a human.
+
+What an officer still cannot do from the console is name a new organization. Adding
+a peer whose trust domain the signed store describes nowhere is refused with the
+field that is wrong, because the derived agent would have no organization to belong
+to — and which organization a host is part of is a fact about the cohort that only
+the officer can state, out of band, in a re-signed entity store.
+
 ## What `verify` proves about an authorization
 
 For every policy set in a bundle, `verify` resolves which key signed it. If the
@@ -207,6 +246,19 @@ deployment <digest>
 
 The applied **trust** section is its own chain, checked the same way, and prints
 its own line.
+
+Because the `Cohort::Agent` entities are derived rather than signed, the snapshot in
+the bundle is the only place they are written down — and a snapshot is a file the
+node wrote about its own decision. So `verify` rebuilds the evaluated set from the
+two documents somebody signed, the archived policy set's entity store and the
+published trust section, and compares it with the snapshot. A snapshot naming an
+agent no published section accounts for is FAILED; so is a derived agent that is not
+the one those documents mean, and so is a snapshot an entity the signed store names
+was taken out of. The approvals it rebuilds from are every generation the bundle
+publishes rather than the one in force at the end, because a decision taken before
+an officer revoked a version was taken against the agent that version had — and an
+agent the archived store names verbatim is allowed whatever the trust says, which is
+what keeps a recording made before SUP-1428 verifying.
 
 Three verdicts fall out of that, and the difference between them matters:
 

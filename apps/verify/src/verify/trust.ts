@@ -42,6 +42,40 @@ export interface LoadedTrust {
    * the bundle and is what anchors it, and it is what `officer` names.
    */
   applied?: AppliedTrustFacts;
+  /**
+   * Every version this organization approved at **any** generation the bundle
+   * publishes (SUP-1428).
+   *
+   * The officer-signed section's approvals plus those of each archived applied
+   * generation whose section hashes to the value the verified chain records for
+   * it. `approvedDigests` above is the one generation in force at the end of the
+   * session, and that is the wrong list to rebuild an entity set with: a decision
+   * taken before an officer revoked a version was taken against an agent derived
+   * from the section in force *then*, and holding its snapshot to the section in
+   * force *now* would report a correct bundle as a forged one.
+   *
+   * Equal to `approvedDigests` on a deployment that applies nothing.
+   */
+  approvedEver: readonly ApprovedDigest[];
+  /**
+   * The role this organization's officer gave its own deployment
+   * (`trust.boundary.role`), where the published section carries one.
+   *
+   * Beside `peers[].role`, because the two together are what a derived agent's
+   * `role` attribute comes from and `verify` rebuilds that set (SUP-1428).
+   */
+  boundaryRole?: string;
+  /**
+   * The digest this organization's own deployment attests to
+   * (`trust.boundary.evidenceDigest`), where the published section carries one.
+   *
+   * The node derives its own agent from this rather than from its entry in
+   * `approvedDigests`, because it is the version it *runs* and may deliberately
+   * differ — Laboratory C of the storyboard attests a version its own pack does not
+   * approve, so that the refusal can be demonstrated. `verify` rebuilds the same
+   * set and therefore needs the same number (SUP-1428).
+   */
+  boundaryEvidenceDigest?: string;
 }
 
 /** What an applied trust generation says about itself, once its chain has held. */
@@ -99,6 +133,12 @@ async function loadTrustSection(bundle: Bundle, organization: string): Promise<T
     roots: raw.trust.roots,
     peers: raw.trust.peers,
     approvedDigests: raw.trust.approvedDigests,
+    approvedEver: raw.trust.approvedDigests,
+    /* `PackTrust` declares only what `@cohort-agent/peer-attestation` reads, and
+       `boundary` is the node's own half of the same signed object — parsed there by
+       `packages/schemas`. Read defensively here, because this one comes out of a
+       bundle. */
+    ...boundaryFactsOf(raw.trust),
     modelEndpoint: raw.trust.modelEndpoint ?? null,
   };
 
@@ -114,6 +154,7 @@ async function loadTrustSection(bundle: Bundle, organization: string): Promise<T
       roots: applied.trust.roots,
       peers: applied.trust.peers,
       approvedDigests: applied.trust.approvedDigests,
+      approvedEver: mergeApprovals([raw.trust.approvedDigests, ...applied.approvedByGeneration]),
       modelEndpoint: applied.trust.modelEndpoint ?? officerSigned.modelEndpoint,
       applied: applied.facts,
     },
@@ -132,7 +173,14 @@ interface AppliedTrustDocument {
 }
 
 type AppliedLoad =
-  | { ok: true; trust: PackTrust; store: TrustStore; facts: AppliedTrustFacts }
+  | {
+      ok: true;
+      trust: PackTrust;
+      store: TrustStore;
+      facts: AppliedTrustFacts;
+      /** The approvals of each archived generation the chain vouches for (SUP-1428). */
+      approvedByGeneration: readonly (readonly ApprovedDigest[])[];
+    }
   | { ok: false; reason: string };
 
 /**
@@ -281,6 +329,7 @@ async function loadAppliedTrust(
     ok: true,
     trust,
     store,
+    approvedByGeneration: await approvalsOfEveryGeneration(bundle, organization, records),
     facts: {
       generation,
       trustHash: document.trustHash as string,
@@ -290,6 +339,70 @@ async function loadAppliedTrust(
         ? {}
         : { idpEvidenceDigest: newest.record.actor.idpEvidenceDigest }),
     },
+  };
+}
+
+/**
+ * The approvals of every applied trust generation this bundle archives, held to
+ * the chain the newest generation carries (SUP-1428).
+ *
+ * A node archives the document of each generation it applies during a session, so
+ * a bundle can hold several — and a decision taken under the second of three was
+ * taken against the agents the second approved. Each archived section is
+ * authentic iff it canonicalises to the `trustHash` the verified chain records
+ * for its generation, which is a hash comparison against a chain whose signatures
+ * this function's caller has already checked; there is no second signature to
+ * verify and no second anchor to walk back to.
+ *
+ * A generation whose document is absent or does not match is skipped rather than
+ * refused: the chain is what proves the trust, the documents are a convenience for
+ * replaying an entity set, and a missing one can only narrow what a snapshot is
+ * allowed to name.
+ */
+async function approvalsOfEveryGeneration(
+  bundle: Bundle,
+  organization: string,
+  records: readonly SignedTrustRecord[],
+): Promise<(readonly ApprovedDigest[])[]> {
+  const approvals: (readonly ApprovedDigest[])[] = [];
+  for (const generation of bundle.appliedTrustGenerations(organization)) {
+    const document = bundle.json<AppliedTrustDocument>(BUNDLE.appliedTrust(organization, generation));
+    const trust = document?.trust;
+    if (document === null || document === undefined || trust === undefined) continue;
+    const record = records[generation];
+    if (record?.record.generation !== generation) continue;
+    if ((await sha256OfText(jcs(trust as never))) !== record.record.trustHash) continue;
+    if (Array.isArray(trust.approvedDigests)) approvals.push(trust.approvedDigests);
+  }
+  return approvals;
+}
+
+/** Every approval of several sections, once each, in a stable order. */
+function mergeApprovals(lists: readonly (readonly ApprovedDigest[])[]): ApprovedDigest[] {
+  const merged = new Map<string, ApprovedDigest>();
+  for (const list of lists) {
+    for (const approval of list) merged.set(`${approval.hostname}::${approval.digest}`, approval);
+  }
+  // By code unit, not `localeCompare`: the order reaches a hashed entity set.
+  return [...merged.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, approval]) => approval);
+}
+
+/**
+ * The two fields of `trust.boundary` that `verify` rebuilds a derived agent from.
+ *
+ * `PackTrust` declares only what `@cohort-agent/peer-attestation` reads, and
+ * `boundary` is the node's own half of the same signed object — parsed there by
+ * `packages/schemas`. Read defensively, because this one comes out of a bundle,
+ * and absent rather than defaulted where it is not a string: an agent derived from
+ * a guess is an agent nothing published.
+ */
+function boundaryFactsOf(trust: PackTrust): { boundaryRole?: string; boundaryEvidenceDigest?: string } {
+  const boundary = (trust as { boundary?: { role?: unknown; evidenceDigest?: unknown } }).boundary;
+  return {
+    ...(typeof boundary?.role === 'string' ? { boundaryRole: boundary.role } : {}),
+    ...(typeof boundary?.evidenceDigest === 'string' ? { boundaryEvidenceDigest: boundary.evidenceDigest } : {}),
   };
 }
 

@@ -169,6 +169,15 @@ for your peers into `approvedDigests` — one entry per hostname and collecting
 cloud API build. Peers whose digest you have not approved are refused at the
 gate, which is the control working, not a misconfiguration.
 
+**The policy set is not touched by a digest.** The node derives the Cedar
+principal of each approved version from the trust section at load time, so a
+re-pin is a new pack and nothing re-signed by a human (ADR-003, amendment). What
+`entities.json` does have to name is one `Cohort::Organization` per host you
+approve a version for, with its `trustDomain`; `make-pack.mjs` refuses a pack
+whose store is missing one and the node refuses to start on it. Give each peer a
+`role` in `peers[]` beside its `displayName` — `laboratory`, `sponsor`,
+`clinic` — which is the word your screens name it by.
+
 ### 4. Reconfigure with the signed pack, and publish
 
 `unpublish` → `reconfigure` → `publish`. **Never `unpublish` → `publish`.**

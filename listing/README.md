@@ -478,6 +478,13 @@ after declaring it instead of trusting the file. The number is declared on
 `0.2.1-labc.2`; `labc.1` stays published on the stand, nothing deploys from it, and
 this repository names `labc.2`.
 
+> **Retired by SUP-1428.** What follows is what `0.2.2` was rolled out under and is
+> kept because it is what happened. From the version that carries SUP-1428 the
+> agents are derived from `trust.approvedDigests` at load time and `entities.json`
+> names none, so a re-pin is a new pack and **no** regenerated or re-signed policy
+> set. What the store still has to name is one `Cohort::Organization` per approved
+> trust domain, and the peers' roles moved into `trust.peers[].role`.
+
 **A re-pin is a regenerated entity store, and nothing in a pack says so.** This is
 SUP-1417, and it cost the stand the whole of `0.2.1`: `trust.approvedDigests` moved
 and `entities.json` did not, so every `Cohort::Agent` named the version before the

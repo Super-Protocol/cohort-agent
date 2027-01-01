@@ -1,4 +1,4 @@
-import { type JsonValue, jcs, sha256OfText } from '@cohort-agent/boundary';
+import { type JsonValue, jcs, sha256OfText, signedAgents } from '@cohort-agent/boundary';
 import { type PackTrust, TrustStore } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
@@ -499,6 +499,20 @@ export class StateArchiveService {
             );
           }
           throw new ArchiveRefused('generations', messageOf(cause));
+        }
+        /* An archive exported before SUP-1428, whose sets restate the agents of the
+           digests their trust section already carries. Refused here, before
+           anything is written, rather than at the swap that follows: the agents are
+           derived now, so a generation carrying both statements reaches no engine —
+           and an archive that landed on the claim and then failed would be a claim
+           the next start refuses to come up on. The answer is an export taken from
+           a deployment running this version. */
+        const restated = signedAgents(loaded.entities);
+        if (restated.length > 0) {
+          throw new ArchiveRefused(
+            'generations',
+            `generation ${entry.generation} of this archive names ${restated.length === 1 ? 'the agent' : 'the agents'} ${restated.join(', ')} in its entity store; since SUP-1428 the agents are derived from the approved digests and a signed store names none, so this archive was exported from an earlier version of this application — export again from a deployment running this one`,
+          );
         }
         carried = loaded;
         carriedFiles = files;

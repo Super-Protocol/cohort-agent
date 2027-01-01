@@ -64,7 +64,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildStore, missingAgentEntities } from '../packages/boundary/dist/entities.js';
+import { approvedWithoutOrganization, buildStore } from '../packages/boundary/dist/entities.js';
 import { guardrailsConfigHash, guardrailsConfigNames } from '../packages/peer-attestation/dist/guardrails-config.js';
 import { jcs } from '../packages/peer-attestation/dist/jcs.js';
 
@@ -163,38 +163,42 @@ function assertPolicySetSignedBy(directory, key) {
 }
 
 /**
- * The second mistake this script exists to catch: a trust section that approves
- * one version and an entity store that describes another (SUP-1417).
+ * The second mistake this script exists to catch: a trust section that approves a
+ * host the entity store names no organization for (SUP-1417, reduced by
+ * SUP-1428).
  *
- * The two halves of a pack are produced at different moments — a digest is read
- * back from a deployment, `entities.json` is written and signed with the rules —
- * and the id that joins them embeds the first twelve hex of the digest, so a
- * re-pinned listing silently leaves every `Cohort::Agent` naming the version
- * before it. Nothing downstream notices: the officer signs the pack, the node
- * starts, the console works, the four checks pass, and then every exchange is
- * refused at the Cedar pre-check as an unknown principal. That is how `0.2.1`
- * reached the recording stand and how the walkthrough lost its session chapters.
+ * The digests themselves are no longer restated in `entities.json` — the node
+ * derives one `Cohort::Agent` per approved `(hostname, digest)` at load time — so
+ * the pair that used to come apart on a re-pin cannot. What is left is the half
+ * only the officer can say: an approved trust domain needs a
+ * `Cohort::Organization` entry, because every agent derived for it is a child of
+ * that organization. An approved host without one gets no agent, and every
+ * exchange with it is refused at the Cedar pre-check as an unknown principal.
+ *
+ * The peer's **role** is checked nowhere, here or at start-up. It travels in the
+ * trust section beside `boundary.role` (`peers[].role`) and a pack signed before
+ * it existed carries none; no policy dereferences `principal.role`, so its absence
+ * costs a label on a screen and never a decision.
  *
  * Checked here rather than only at the node's start-up for the reason the officer
  * check is: this is where somebody can still regenerate `entities.json` and
  * re-sign the set, and there it is a cloud, twenty minutes later, with a message
- * somebody has to go and read.
+ * somebody has to go and read. One question, two places, one implementation
+ * (`approvedWithoutOrganization`).
  *
- * The **peers'** approvals, and not this organization's own entry in the same list.
- * A pack records a digest for its own host too, and that entry is about nobody: the
- * principal of an exchange this deployment requests is built from
- * `boundary.evidenceDigest`, which is the version it actually runs and which may
- * deliberately differ — Laboratory C of the storyboard attests a version its own
- * pack does not approve, so that the refusal can be demonstrated. The node holds
- * its own agent to `boundary.evidenceDigest` at start-up, where the hostname it
- * answers on is known; here only the peers can be checked exactly, and they are the
- * half a re-pin breaks.
+ * The **peers'** approvals, as the digest check it replaces also had it. A pack
+ * pins more than organizations in `approvedDigests` — the Confidential Router's
+ * endpoint and its own identity provider are in the same list — and neither of
+ * those ever asks this node anything, so neither is a Cedar principal and neither
+ * needs an organization. And this organization's own host is not a field of a
+ * spec: the hostname is rendered by the chart, so the node's start-up check is
+ * what holds its own entry, against the digest it actually runs.
  */
-async function assertEntityStoreNamesApprovedAgents(directory, spec) {
+async function assertEntityStoreNamesApprovedOrganizations(directory, spec) {
   const path = join(directory, 'entities.json');
   const store = await buildStore(JSON.parse(readFileSync(path, 'utf8')));
   const peers = new Set((spec.peers ?? []).map((peer) => peer.hostname));
-  const missing = missingAgentEntities(
+  const missing = approvedWithoutOrganization(
     store,
     spec.approvedDigests
       .filter((approved) => peers.has(approved.hostname))
@@ -202,12 +206,12 @@ async function assertEntityStoreNamesApprovedAgents(directory, spec) {
   );
   if (missing.length === 0) return;
   throw new Error(
-    `${path} does not name ${missing.length === 1 ? 'the agent' : 'the agents'} of ${missing.length === 1 ? 'a peer version' : 'peer versions'} this pack approves:\n` +
-      `${missing.map((id) => `  ${id}`).join('\n')}\n` +
-      `A Cedar principal embeds the first twelve hex of the deployment digest, so an approved version ` +
-      `with no agent entity is refused at the pre-check as an unknown principal and no exchange with ` +
-      `that host can be admitted. Regenerate the entity store for the digests this spec approves and ` +
-      `re-sign the set:\n` +
+    `${path} names no Cohort::Organization for ${missing.length === 1 ? 'a host' : 'hosts'} this pack approves a version for:\n` +
+      `${missing.map((hostname) => `  ${hostname}`).join('\n')}\n` +
+      `A node derives one Cohort::Agent per approved (hostname, digest), as a child of the ` +
+      `Cohort::Organization of that trust domain, so an approved host with no organization gets no ` +
+      `principal and no exchange with it can be admitted. Add the organization — a Cohort::Organization ` +
+      `whose trustDomain is that hostname — to the entity store and re-sign the set:\n` +
       `  node packages/boundary/dist/cli/main.js sign ${directory} --key <officer-key.json> ...`,
   );
 }
@@ -256,7 +260,7 @@ async function main(argv) {
   }
 
   assertPolicySetSignedBy(directory, key);
-  await assertEntityStoreNamesApprovedAgents(directory, spec);
+  await assertEntityStoreNamesApprovedOrganizations(directory, spec);
 
   // Every pinned root comes from `cohort-agent policy pin-root`, which writes
   // the entry with the quote verdict that made it pinnable. Nothing here may
