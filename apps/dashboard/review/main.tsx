@@ -99,7 +99,7 @@ function Review() {
   return (
     <div className="min-h-dvh bg-neutral-100 text-neutral-900">
       <header className="border-b border-neutral-300 bg-white px-6 py-8">
-        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">SUP-1389 · design review</p>
+        <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">SUP-1447 · design review</p>
         <h1 className="mt-1 text-3xl font-semibold">Cohort Agent — the operator console</h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-neutral-700">
           Every component and every state, each rendered twice: light above, dark below. The{' '}
