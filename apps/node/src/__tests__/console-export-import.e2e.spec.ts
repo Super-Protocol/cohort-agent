@@ -70,6 +70,11 @@ import {
 describe('an organization’s applied state, exported and imported', () => {
   /** The laboratory the officer added, named by the Clinic's officer and approved for nothing. */
   const LAB_D = 'lab-d.conf-apps.superprotocol.dev';
+  /* The two the one-token describe below adds. Named in the signed policy set
+     like `lab-d`, because since SUP-1428 a peers add is refused for an
+     organization the set does not name — the entity store is derived from it. */
+  const LAB_E = 'lab-e.conf-apps.superprotocol.dev';
+  const LAB_F = 'lab-f.conf-apps.superprotocol.dev';
   let cohort: Cohort;
   let clinic: Peer;
   let idp: FakeIdentityProvider;
@@ -104,7 +109,11 @@ describe('an organization’s applied state, exported and imported', () => {
     stateKey = randomBytes(32).toString('base64');
     policySet = await policySetNaming({
       organization: 'clinic',
-      organizations: [{ id: 'lab-d', trustDomain: LAB_D }],
+      organizations: [
+        { id: 'lab-d', trustDomain: LAB_D },
+        { id: 'lab-e', trustDomain: LAB_E },
+        { id: 'lab-f', trustDomain: LAB_F },
+      ],
     });
     cohort = await start(stateDirectory);
 
@@ -584,14 +593,14 @@ describe('an organization’s applied state, exported and imported', () => {
       };
       settingsGenerations = [await rename('Clinic, once'), await rename('Clinic, twice')];
 
-      const addPeer = async (organization: string): Promise<number> => {
+      const addPeer = async (organization: string, hostname: string): Promise<number> => {
         const trust = await appliedTrust();
         const response = await post(
           '/internal/console/peers/apply',
           {
             baseGeneration: trust.generation,
             add: {
-              hostname: `${organization}.conf-apps.superprotocol.dev`,
+              hostname,
               organization,
               displayName: organization,
               cloud: added.cloud,
@@ -604,7 +613,7 @@ describe('an organization’s applied state, exported and imported', () => {
         expect(response.status).toBe(200);
         return ((await response.json()) as PeersApplied).generation;
       };
-      trustGenerations = [await addPeer('lab-e'), await addPeer('lab-f')];
+      trustGenerations = [await addPeer('lab-e', LAB_E), await addPeer('lab-f', LAB_F)];
     }, 120_000);
 
     it('took a generation of its own for each, on each chain', () => {
@@ -642,6 +651,53 @@ describe('an organization’s applied state, exported and imported', () => {
       expect(authorized.length).toBeGreaterThan(settingsGenerations.length);
       expect(withPrivate.private?.tokens.map((entry) => entry.generation)).toEqual(authorized);
     }, 60_000);
+
+    /**
+     * The same failure on a timer, which is the half nobody presses a button for
+     * (§5.4).
+     *
+     * `ExportScheduleService.run` goes through the very `archive.export({
+     * includePrivate })` the route does, so an organization whose *Scheduled
+     * export* names the private store met this on every tick — and a tick's
+     * failure is caught in `onModuleInit` and logged as a warn, so it fell over
+     * inside the node's own log and nowhere an officer looks. The schedule's own
+     * case above runs with `includePrivate: false`, so until this one the
+     * scheduled private export had never been taken over a chain with two
+     * generations of one token in it. This runs last in this describe, deliberately:
+     * it is the archive of everything above.
+     */
+    it('writes the scheduled archive with the private store, which is this call on a timer', async () => {
+      const page = (await (await get('/internal/console/settings', await viewer())).json()) as ConsoleSettings;
+      const applied = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'organization',
+          value: { ...page.settings.organizationSettings, export: { schedule: 'daily', includePrivate: true } },
+          baseGeneration: page.generation,
+          reason: 'the scheduled export carries the private store',
+        },
+        await officer(),
+      );
+      expect(applied.status).toBe(200);
+
+      // Far enough on that one is due whatever the schedule's own cases left
+      // behind, which is the only thing `run` asks about the clock.
+      const scheduler = clinic.node.get(ExportScheduleService);
+      const run = await scheduler.run(new Date(Date.now() + 200 * 60 * 60 * 1000));
+      expect(run).toMatchObject({ wrote: true, reason: 'daily' });
+
+      const sealed = new SealedState(stateDirectory, stateKey);
+      const stored = await sealed.get<ConsoleExport>(run.path as string, 0);
+      expect(stored?.includesPrivate).toBe(true);
+      // The generations of the one-token session included: they are what the read
+      // of the earlier generation's envelope used to fail on.
+      expect(stored?.private?.tokens.map((entry) => entry.generation)).toEqual(
+        expect.arrayContaining(settingsGenerations),
+      );
+      expect(stored?.private?.trustTokens.map((entry) => entry.generation)).toEqual(
+        expect.arrayContaining(trustGenerations),
+      );
+    }, 120_000);
   });
 
   /**

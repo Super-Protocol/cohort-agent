@@ -802,9 +802,10 @@ export class OrganizationStateService implements OnModuleInit {
    *
    * Only ever reached through `?includePrivate=true`. The tokens are found by
    * walking the chain rather than by listing the directory, because what pairs a
-   * token with a generation is the record that names its `jti` — the file name
-   * carries no generation, and the sealed envelope's additional authenticated
-   * data is keyed on the pair, so a listing alone could not open one.
+   * token with a generation is the record that names its `jti`: the store is
+   * keyed on the pair ({@link tokenPath}), and one token authorizes every change
+   * of a console session, so a `jti` read off a file name says nothing about
+   * which generations it authorized.
    *
    * A `jti` the chain names and the store does not hold is skipped and not an
    * error: `#putToken` declines a `jti` that is not a file name and says so, and

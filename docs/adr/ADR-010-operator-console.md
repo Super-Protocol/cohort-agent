@@ -64,9 +64,12 @@ hash. Overwriting the set in place would have left half a session's decisions un
 only the first would have left the other half.
 
 **The sealed envelope defends the slot, not the head of the chain.** §3.2 and §6 said the AAD binds
-"path and generation" and read as a replay defence; the generation binds one thing — a token to the
-generation it authorized, the one slot with no generation in its name — and nothing else, because
-every other slot already carries it in the path or carries a constant 0. What the envelope does
+"path and generation" and read as a replay defence; the generation binds nothing the path does not
+already bind, in any slot. It used to bind one thing — a token to the generation it authorized, the
+then only slot with no generation in its name — and binding it *there alone* is what let the second
+apply of a console session seal over the first one's file and break the private export (SUP-1445);
+the pairing is in the path now, and every other slot always carried it in the path or carries a
+constant 0. What the envelope does
 not stop is **truncation** — removing the newest `applied/<N>.json`, or restoring an older copy of
 the volume, leaves a chain that opens and verifies all the way through and starts the node on the
 earlier, wider boundary. §3.2 and §6's residual now say so, and detection is named where it
