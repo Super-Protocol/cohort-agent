@@ -137,8 +137,8 @@ export function SessionsPage({
    * a dead button and a 403, beside the sentence saying they may not run a
    * session (ADR-010 §1.2, SUP-1344's rule).
    *
-   * The **role** half of it gates the confirmation as well; the session half
-   * deliberately does not — the second step below says why.
+   * It gates **this button** and nothing else. Neither half of it gates the
+   * confirmation the button opens — the second step below says why.
    */
   const mayStop = operatorMay && running !== undefined && running.stoppable !== false;
   const copy = operator.sessions;
@@ -202,15 +202,20 @@ export function SessionsPage({
         </section>
       ) : null}
 
-      {/* The role, and not {@link mayStop}: a session that stops being stoppable
-          under an open confirmation — a second tab, or the second operator this
-          card exists for — would take the confirmation away with `stage` still
-          `stopping`, which leaves no running card, no start and nothing to
-          cancel with. That is the state only a browser reload recovered from,
-          and the one the CTO review of PR #132 took off this screen. A second
-          step the node would now answer 409 is a sentence on the screen; a stop
-          offered to a role it answers 403 to is what may not be drawn at all. */}
-      {operatorMay && stage === 'stopping' && running !== undefined ? (
+      {/* The stage, and neither half of {@link mayStop}: this is the way back.
+          Both facts the button is gated on are **polled** — the list every five
+          seconds and `/api/whoami` every thirty (`useWhoAmI.ts`) — so either can
+          change under an open confirmation: a second tab stops the session, or
+          an officer takes the role away. A confirmation that vanished then would
+          leave `stage` at `stopping` with no running card (it needs `list`), no
+          start and nothing to cancel with, and nothing on this screen calls
+          `setStage('list')` — the reload-only state the CTO review of PR #132
+          took off this page. Confirming either one is the node's 409 or its 403,
+          which `LiveSessions` draws as the refusal panel and returns to the page
+          with. The entry control is what a role gates, the same way the template
+          stage above is reached only through a start a viewer is not drawn
+          (CTO review of PR #143). */}
+      {stage === 'stopping' && running !== undefined ? (
         <Confirm
           title={copy.stopTitle}
           {...(running.open === undefined

@@ -362,11 +362,19 @@ export const AsViewerRunning: Story = {
 };
 
 /**
- * The second step is the same capability as the first one.
+ * The role was lost under an open confirmation, and the way back is not gated.
  *
- * The stage is the container's, so a viewer may not be shown the confirmation
- * either: a *Stop the session* nobody can reach the first step of is a stop
- * offered to a role the node refuses.
+ * A viewer cannot reach this stage through the screen — the Stop is gone — so
+ * the only way to be here is to have been an operator a moment ago: `whoami` is
+ * re-read every thirty seconds (`useWhoAmI.ts`), which makes the role polled
+ * state exactly as the list's `stoppable` is. Gating the confirmation on it
+ * would leave `stage` at `stopping` with no running card, no start and nothing
+ * to cancel with, which is the reload-only state the CTO review of PR #132 took
+ * off this page (CTO review of PR #143).
+ *
+ * So *Let it run* is still here. What a confirmed stop gets is the node's 403,
+ * which `LiveSessions` draws as the refusal panel and returns to the page with —
+ * the same treatment the bootstrap session's 409 gets.
  */
 export const AsViewerStopping: Story = {
   args: {
@@ -380,8 +388,8 @@ export const AsViewerStopping: Story = {
     </Stage>
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.queryByRole('heading', { name: operator.sessions.stopTitle })).toBeNull();
-    await expect(canvas.queryByRole('button', { name: operator.sessions.stopConfirm })).toBeNull();
+    await expect(canvas.getByRole('heading', { name: operator.sessions.stopTitle })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.stopCancel })).toBeInTheDocument();
   },
 };
 
