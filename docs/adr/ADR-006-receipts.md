@@ -99,14 +99,17 @@ over the span object alone would not cover Resource attributes; and
       `requests/<exchangeHash>.json` and `entities/<org>/<exchangeHash>.json` against the policy
       set whose meaning hash it names, and the decision and matching policy ids agree;
    6. every passport chain verifies and narrows monotonically; the last link's `cnf.jkt` matches
-      the key that signed the stored `handshake/<peer>.prove.jws`, **where a node accepted the
-      chain**. A chain nobody accepted is not held to one: the requester mints the passport for the
-      round before the hello, `HandshakeHello` carries only the exchange hash, and the request body
-      travels with `HandshakeProve`, which is signed only after the callee answers that hello with a
-      challenge — so a leg turned away before the prove round leaves the minted chain archived and
-      no proof of it anywhere, in this bundle or any other. The absence is reported as a clause the
-      bundle cannot reach, counted on one line, and the chain is still verified, still held to
-      narrowing, and still judged at the instant the bundle names (SUP-1450). A proof's signer and a link's
+      the key that signed the stored `handshake/<peer>.prove.jws`, **where the bundle records the
+      chain being presented** — an acceptance, or a refusal, which the callee writes at the prove
+      round after it has archived the caller's proof. A chain with no such record is not held to a
+      proof: the requester mints the passport for the round before the hello, `HandshakeHello`
+      carries only the exchange hash, and the request body travels with `HandshakeProve`, which is
+      signed only after the callee answers that hello with a challenge — so a leg turned away before
+      the prove round leaves the minted chain archived and no proof of it anywhere, in this bundle
+      or any other. A chain a retry superseded before it was presented, and one the bundle says
+      nothing about, are that case; the absence is reported as a clause the bundle cannot reach,
+      counted on one line, and the chain is still verified, still held to narrowing, and still
+      judged at the instant the bundle names (SUP-1450). A proof's signer and a link's
       issuer are resolved across the identity key in force and `keys.retiredIdentity[]`: a
       deployment's `instance` segment comes from its chart (`listing/chart/values.yaml`) and is the
       same across every Pod of it, so the SVID does not name a lifetime and the `kid` does

@@ -50,12 +50,12 @@ interface ArchivedToken {
  * reason: an instant the bundle names beats one derived from the extent of unrelated spans
  * (SUP-1448). `clockOf` is the whole rule.
  *
- * The holder binding is asked of a chain a node **served**, for the same reason. A `HandshakeProve`
- * is signed only once the callee has answered the hello with a challenge, and `HandshakeHello`
- * carries the exchange *hash* while the request body travels with the proof (architecture 2.5) — so
- * a chain minted for a handshake that was turned away before the prove round exists with no proof
- * anywhere, in any bundle, for ever. Holding such a chain to one is a missing part no node could
- * supply; `proofFor` is where that line is drawn (SUP-1450).
+ * The holder binding is asked of a chain the bundle records being **presented**, for the same
+ * reason. A `HandshakeProve` is signed only once the callee has answered the hello with a challenge,
+ * and `HandshakeHello` carries the exchange *hash* while the request body travels with the proof
+ * (architecture 2.5) — so a chain minted for a handshake that was turned away before the prove round
+ * exists with no proof anywhere, in any bundle, for ever. Holding such a chain to one is a missing
+ * part no node could supply; `proofFor` is where that line is drawn (SUP-1450).
  */
 export async function checkPassports(params: PassportCheckParams): Promise<void> {
   const { step } = params;
@@ -109,14 +109,14 @@ export async function checkPassports(params: PassportCheckParams): Promise<void>
     );
   }
 
-  // And the one line the chains nobody presented fold to. Their own lines name the key and the
-  // exchange in `--verbose`; what a frame needs is that there are such chains and why no bundle
-  // will ever carry a proof for them (SUP-1450).
+  // And the one line the chains with no record of being presented fold to. Their own lines name the
+  // key and the exchange in `--verbose`; what a frame needs is that there are such chains and why no
+  // bundle will ever carry a proof for them (SUP-1450).
   if (unpresented > 0) {
     step.notProven(
-      `${unpresented} of ${chains.length} passport chain(s) carry no HandshakeProve signed by the key their leaf is bound to, and no node's acceptance of them either — the exchange request travels with the proof, so a chain turned away before the prove round was never presented and no proof for it was ever signed`,
+      `${unpresented} of ${chains.length} passport chain(s) carry no HandshakeProve signed by the key their leaf is bound to, and no record of them being presented either — the exchange request travels with the proof, so a chain turned away before the prove round was never presented and no proof for it was ever signed`,
       { unpresented, chains: chains.length },
-      fit(`${unpresented} passport chain(s) nobody presented, so no HandshakeProve was ever signed for them`),
+      fit(`${unpresented} passport chain(s) with no record of being presented, so no HandshakeProve was ever signed`),
       UNPRESENTED,
     );
   }
@@ -529,7 +529,7 @@ function endOfLifeAt(chain: readonly ArchivedToken[], receipts: readonly Receipt
   return earliest;
 }
 
-/** The fold the per-chain "nobody presented it" lines name, and the line that carries their count. */
+/** The fold the per-chain "no record of it being presented" lines name, and their counted line. */
 const UNPRESENTED = 'chains-never-presented';
 
 /**
@@ -542,22 +542,40 @@ const UNPRESENTED = 'chains-never-presented';
  * round of every handshake it opens, so the key alone does not identify a proof — a chain matched
  * on the key would be matched against whichever leg happened to be filed first.
  *
- * A chain **nobody accepted** is a different question, and demanding a proof of it was a finding no
- * bundle could ever settle (SUP-1450). The order of one leg is fixed by architecture 2.5: the
- * requester mints the passport for the round *before* the hello, `HandshakeHello` carries only the
- * exchange hash, and the request body travels with `HandshakeProve` — which is signed only after
- * the callee has answered that hello with a challenge. So a handshake turned away before the prove
- * round leaves the minted chain archived, as a refusal a reader can replay must be, and no proof
- * of it anywhere: not lost, never signed. On the recording stand's `s-cohort` that is Pharma's
- * three passports for one exchange, each a leg the Clinic refused at the hello because it could
- * not attest Pharma back, and each reported as a missing part of a bundle that was complete.
+ * A chain the bundle records **no presentation of** is a different question, and demanding a proof
+ * of it was a finding no bundle could ever settle (SUP-1450). The order of one leg is fixed by
+ * architecture 2.5: the requester mints the passport for the round *before* the hello
+ * (`outbound-handshake.service.ts` archives the chain, then posts the hello), `HandshakeHello`
+ * carries only the exchange hash, and the request body travels with `HandshakeProve` — which is
+ * signed and archived only after the callee has answered that hello with a challenge. So a
+ * handshake turned away before the prove round leaves the minted chain archived, as a refusal a
+ * reader can replay must be, and no proof of it anywhere: not lost, never signed. On the recording
+ * stand's `s-cohort` that is Pharma's three passports for one exchange, each a leg the Clinic
+ * refused at the hello because it could not attest Pharma back, and each reported as a missing part
+ * of a bundle that was complete.
  *
- * So the proof is required of the chains the bundle records an acceptance of, where the node that
- * served the chain archived the proof it was presented with, and the absence is a missing part as
- * before. For the rest it is a clause this bundle cannot reach, reported as one and folded into the
- * count in `checkPassports`. Nothing is taken on trust by that: the chain is still verified, still
- * held to narrowing, and still judged at the instant the bundle names — and a chain nobody accepted
- * is one no node acted on, so there is no grant for an unproven holder to have obtained.
+ * So the proof is required wherever the bundle records the chain reaching the prove round, and
+ * `Clock.from` is the record:
+ *
+ * - **accepted** and **refused** both say it was presented. The acceptance is self-evident; a
+ *   refusal is the callee's `passport.verify` with `narrowing.ok: false`, written by
+ *   `PassportService` *after* `inbound-handshake.service.ts` archived the caller's proof, so for a
+ *   refused chain the proof provably existed in two parts of the bundle and its absence is a lost
+ *   artefact of the SUP-1438 kind. Both stay a missing part. A refusal names no `token.jti`, so it
+ *   is matched on the exchange — and it lands on *this* chain only when no later issuance for that
+ *   exchange came between, because `endOfLifeAt` takes the earliest of the two and a chain
+ *   presented in another chain's place is a supersession. So a refused clock does say this chain
+ *   was the one presented.
+ * - **superseded** and **window** say nothing of the kind: a retry replaced the chain before it was
+ *   presented, or the bundle records nothing about it at all. There the absence is a clause this
+ *   bundle cannot reach, reported as one and folded into the count in `checkPassports`.
+ *
+ * Nothing is taken on trust by that: the chain is still verified, still held to narrowing, and still
+ * judged at the instant the bundle names — and a chain nothing records being presented is one no
+ * node acted on, so there is no grant for an unproven holder to have obtained. The residual is that
+ * dropping the acceptance or refusal span turns a missing part into a reported clause; it is not a
+ * new capability, because that span, the refusal and the proof file are written by the same node
+ * into the same manifest-hashed part, so whoever can drop one can drop the other (SUP-1450 review).
  */
 function proofFor(
   args: {
@@ -582,12 +600,12 @@ function proofFor(
     ? fit(`${shown}: no stored HandshakeProve for exchange ${handle(leaf.claims.exchange.hash)}`)
     : fit(`${shown}: no stored HandshakeProve signed by the key the leaf is bound to`);
 
-  if (args.clock.from === 'accepted') {
+  if (args.clock.from === 'accepted' || args.clock.from === 'refused') {
     args.step.missing(line, undefined, brief);
     return { unpresented: false };
   }
   args.step.notProven(
-    `${line}, and no node accepted this chain, so none was ever signed`,
+    `${line}, and nothing in this bundle records the chain being presented, so none was ever signed`,
     undefined,
     false,
     UNPRESENTED,
@@ -598,7 +616,7 @@ function proofFor(
 interface ChainOutcome {
   /** The leaf's delegation depth where the chain verified and narrowed, and nothing otherwise. */
   readonly depth?: number;
-  /** Whether this chain was the unpresented kind that carries no proof by construction (SUP-1450). */
+  /** Whether the bundle records no presentation of this chain, so it carries no proof (SUP-1450). */
   readonly unpresented: boolean;
 }
 

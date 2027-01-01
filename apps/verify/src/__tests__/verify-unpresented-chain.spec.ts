@@ -15,7 +15,8 @@ beforeAll(async () => {
 });
 
 /**
- * The holder binding of a chain nobody presented (SUP-1450, found on the 0.2.3 rollout).
+ * The holder binding of a chain the bundle records no presentation of (SUP-1450, found on the 0.2.3
+ * rollout).
  *
  * Step 6 held every chain to a stored `HandshakeProve` signed by the key its leaf is bound to. The
  * order of one leg makes that impossible for some of them: the requester mints the passport for the
@@ -27,12 +28,14 @@ beforeAll(async () => {
  * reported as a part the bundle has to carry and does not, and each making a complete assembly
  * INCOMPLETE.
  *
- * The line is drawn at the acceptance, the same fact SUP-1441 and SUP-1448 read the clock from: a
- * chain a node served must carry the proof it was served with, and a chain nobody served is a chain
- * no grant rests on. Nothing else about the chain is relaxed — it is still verified, still held to
+ * The line is drawn at **presented**, which `Clock.from` is the bundle's record of. An acceptance
+ * and a refusal both say the chain reached the prove round — the callee writes its refusal
+ * `passport.verify` after it has archived the caller's proof — so for either the proof belongs in
+ * the bundle and its absence stays a missing part. A supersession and the window fallback say
+ * nothing of the kind. Nothing else about the chain is relaxed: it is still verified, still held to
  * narrowing, and still judged at the instant the bundle names.
  */
-describe('a passport chain nobody presented', () => {
+describe('a passport chain with no record of being presented', () => {
   const findingsOf = async (dir: string): Promise<readonly Finding[]> => {
     const report = await verifyBundle(dir, { anchor });
     return report.steps.find((entry) => entry.id === 'passports')?.findings ?? [];
@@ -44,33 +47,30 @@ describe('a passport chain nobody presented', () => {
   /** Every `missing` and `failed` line that is about the holder binding rather than about the rest. */
   const aboutTheProof = (lines: readonly string[]): string[] => lines.filter((line) => line.includes('HandshakeProve'));
 
+  /** One chain, nothing in the bundle presenting it, and no proof of its holder key. */
+  const unpresented = { stoppedAfterSeconds: 0, acceptanceReceipt: false, handshakeProof: false } as const;
+
   it('is not reported as a part the bundle has to carry', async () => {
-    // The stand's shape, in the small: the peer refused the leg, so the bundle names where the
-    // chain's life ended, no node ever accepted it, and no proof for its key exists anywhere.
-    const session = await writeLateStopSession({
-      acceptanceReceipt: false,
-      refusedAfterSeconds: 60,
-      handshakeProof: false,
-    });
+    const session = await writeLateStopSession(unpresented);
 
     expect(aboutTheProof(await linesOf(session.dir, 'missing'))).toEqual([]);
     expect(await linesOf(session.dir, 'failed')).toEqual([]);
-    expect((await linesOf(session.dir, 'not-proven')).join('\n')).toContain('no stored HandshakeProve is signed by');
-    // And the chain itself still verifies and still narrows, at the instant the refusal names.
+    const notProven = (await linesOf(session.dir, 'not-proven')).join('\n');
+    expect(notProven).toContain('no stored HandshakeProve is signed by');
+    // The SUP-1448 fallback line is untouched beside it: the two are separate claims about the
+    // same chain, and a reader needs both.
+    expect(notProven).toContain('carry no passport.verify receipt accepting them and nothing in the bundle ends');
+    // And the chain itself still verifies and still narrows.
     expect((await linesOf(session.dir, 'ok')).join('\n')).toContain('1 link(s), depth 0');
   }, 30_000);
 
   it('counts them on one line, for a frame that holds no more', async () => {
-    const session = await writeLateStopSession({
-      acceptanceReceipt: false,
-      refusedAfterSeconds: 60,
-      handshakeProof: false,
-    });
+    const session = await writeLateStopSession(unpresented);
 
     const findings = await findingsOf(session.dir);
     const carrier = findings.find((finding) => finding.line.includes('carry no HandshakeProve'));
     expect(carrier?.line).toContain('1 of 1 passport chain(s)');
-    expect(carrier?.line).toContain('the exchange request travels with the proof');
+    expect(carrier?.line).toContain('no record of them being presented either');
     // The per-chain line folds into it: the frame carries the count, `--verbose` the key and the
     // exchange. The fold is named from both sides, so the carrier is checked and not assumed.
     expect(typeof carrier?.brief).toBe('string');
@@ -88,6 +88,24 @@ describe('a passport chain nobody presented', () => {
     expect(aboutTheProof(await linesOf(session.dir, 'missing')).join('\n')).toContain(
       'no stored HandshakeProve is signed by',
     );
+  }, 30_000);
+
+  it('is still a part the bundle has to carry where a peer refused the chain', async () => {
+    // A refusal is written at the prove round, after `inbound-handshake.service.ts` archived the
+    // caller's proof — so the proof provably existed in two parts of the bundle and its absence is
+    // a lost artefact, not a proof nobody signed. `refused` therefore stays on the strict side of
+    // the line with `accepted` (SUP-1450 review).
+    const session = await writeLateStopSession({
+      acceptanceReceipt: false,
+      refusedAfterSeconds: 60,
+      handshakeProof: false,
+    });
+
+    expect(aboutTheProof(await linesOf(session.dir, 'missing')).join('\n')).toContain(
+      'no stored HandshakeProve is signed by',
+    );
+    // And it is reported as a missing part rather than folded into the count.
+    expect(aboutTheProof(await linesOf(session.dir, 'not-proven'))).toEqual([]);
   }, 30_000);
 
   it('tells the two apart inside one bundle', async () => {
@@ -109,24 +127,8 @@ describe('a passport chain nobody presented', () => {
     );
   }, 30_000);
 
-  it('holds a chain with neither an acceptance nor a recorded end to the same rule', async () => {
-    // No acceptance, and nothing that ends the chain's life either, so the clock falls back to the
-    // end of the window. Nothing in the bundle says the chain was served, so the proof is not asked
-    // of it, and the fallback is reported as it was before.
-    const session = await writeLateStopSession({
-      stoppedAfterSeconds: 0,
-      acceptanceReceipt: false,
-      handshakeProof: false,
-    });
-
-    expect(aboutTheProof(await linesOf(session.dir, 'missing'))).toEqual([]);
-    const notProven = (await linesOf(session.dir, 'not-proven')).join('\n');
-    expect(notProven).toContain('no stored HandshakeProve is signed by');
-    expect(notProven).toContain('carry no passport.verify receipt accepting them and nothing in the bundle ends');
-  }, 30_000);
-
   it('says nothing at all about a bundle that carries its proofs', async () => {
-    const session = await writeLateStopSession({ acceptanceReceipt: false, refusedAfterSeconds: 60 });
+    const session = await writeLateStopSession({ acceptanceReceipt: false, supersededAfterSeconds: 5 * 60 });
 
     const complaints = (await findingsOf(session.dir))
       .filter((finding) => finding.status !== 'ok')
