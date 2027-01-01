@@ -882,6 +882,34 @@ export const operator = {
     failedTitle: 'The node did not sign it',
     failedNote:
       'Nothing has been read back yet. The node writes the generation, the signature and the receipt before it answers, so a failure half-way leaves the previous settings in force rather than a partial one — and an answer that was lost may have landed. Reading what is in force is what says which.',
+    /**
+     * Which hop answered, where the answer was not the node's (SUP-1446).
+     *
+     * Every route of this console answers JSON; a refusal with an HTML body in it
+     * came from something in front of the node — the cluster's ingress, a gateway,
+     * a proxy — and the node was never asked. Printed under {@link failedNote}
+     * rather than replacing it, because the sentence above stays true: a 502 or a
+     * 504 can sit over a write that did land, and the re-read is still what says
+     * which. What this line adds is the one thing an operator needs to know where
+     * to look, which is that the refusal is not the node's.
+     */
+    failedGateway:
+      'What refused it was not the node: something in front of it answered {http} with a page of its own, so nothing the node would have said reached this screen. An operator of this deployment is who can see which hop that was.',
+    /**
+     * A body refused for its size, in front of the node or by it (SUP-1446).
+     *
+     * Its own state and not {@link failedTitle}, whose sentence would be false in
+     * both directions here: the request was read far enough to be measured and
+     * then refused whole, so nothing was parsed, nothing was applied and nothing
+     * could have landed — and the re-read that panel offers would show the
+     * generation that never moved. The note says *where* rather than *what to
+     * press*, because on the stand this was the cluster's ingress refusing an
+     * archive at its own 1 MB default, which is neither the node's answer nor
+     * anything an officer can change from this screen.
+     */
+    tooLargeTitle: 'This was refused for its size',
+    tooLargeNote:
+      'The request was measured and refused whole, so nothing was parsed, nothing was applied, and the generation in force is the one that was in force before. An archive grows with every generation this organization has applied, and a deployment whose ingress or node caps the body below it will refuse the larger one every time — which makes this an operator’s to raise, not something to retry from here.',
     /** `editable: false`: a pack that names no provider applies nothing (§7.4). */
     readOnlyTitle: 'These settings are not changed from here',
     readOnlyNote:
@@ -1124,7 +1152,17 @@ export const operator = {
       'An archive this organization produced, here or on a deployment of the same pack. The node holds every key to its own thumbprint, checks every record’s signature, walks both chains and loads every generation’s set the way a start does — all before anything is in force. The newest generation of each chain is then applied as a new generation here, and the archive’s signing keys are adopted as retired ones of this node.',
     importFile: 'Archive file',
     importFileNote: 'One JSON document, as the download above produced it.',
-    importChosen: 'Ready to send: {file}.',
+    /**
+     * The file an officer chose, with its size (SUP-1446).
+     *
+     * The size is here because it is the one number that makes a refusal for size
+     * legible: an archive grows by roughly 150 kB per applied generation, a
+     * deployment caps the body it accepts, and an officer who met *this was
+     * refused for its size* with no idea how large their file is would have
+     * nothing to tell the operator who can raise the cap. Shown before the send
+     * rather than only after the refusal, so it reads as a fact about the file.
+     */
+    importChosen: 'Ready to send: {name}, {size}.',
     importAction: 'Import this archive',
     importActionNote: 'Your node verifies the whole archive, then signs and records the generation it applies.',
     importRole: 'Importing an archive is an officer’s. You are signed in as {role}.',

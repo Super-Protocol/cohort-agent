@@ -120,6 +120,31 @@ ingress:
   # Without this the Ingress is created, the cloud registers the hostname and
   # writes its DNS, and nothing serves it.
   className: nginx
+  # How large a request body the ingress lets through, and how long it waits for
+  # the answer (SUP-1446).
+  #
+  # Both defaults of the nginx ingress controller are smaller than this
+  # application's own console: `client_max_body_size` is 1 MB and
+  # `proxy_read_timeout` is 60 s, while `POST /api/console/import` carries the
+  # whole state archive — every generation with every signature that covers it,
+  # which on Laboratory A grows by roughly 150 kB per applied generation — and
+  # the node verifies all of it before it answers, which `IMPORT_TIMEOUT_MS`
+  # gives 120 s. A deployment that had been operated long enough to be worth
+  # restoring was the one whose archive the ingress refused with a 413, in front
+  # of the node, on the one control whose whole purpose is recovery.
+  #
+  # `bodySize` is the node's own `JSON_BODY_LIMIT` and not a round number above
+  # it: the ingress and the node have to refuse the same archive, and a ceiling
+  # here that was higher than the node's would move the 413 from a place nobody
+  # can see to a place that answers in the node's own words — while a lower one
+  # is the bug this fixes. Raising either is raising both.
+  #
+  # `readTimeoutSeconds` is above that 120 s rather than equal to it, because
+  # what it has to outlast is the node's own ceiling plus the relay around it: an
+  # ingress that gave up first would answer 504 for an import that was still
+  # verifying and did land.
+  bodySize: 16m
+  readTimeoutSeconds: 180
   annotations: {}
   tls:
     enabled: false

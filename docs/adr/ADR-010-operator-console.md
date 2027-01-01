@@ -458,6 +458,26 @@ Items 7 and 8 came out of the CTO's review of #112.
    node whose recovery path works until the first organization uses it. 16 MB, bounded because an
    unbounded body on a route that parses inside the enclave is an allocation a caller sizes.
 
+   **And the node's limit is only half of the bound.** The ingress in front of the dashboard has one
+   of its own, and the nginx controller's defaults — 1 MB of body, 60 s of answer — are both below
+   this route: Laboratory A's archive crossed the first after six applied generations and was refused
+   in front of the node, with an HTML page the console has no schema for and no `set.imported` span
+   on the ledger, because the request never arrived (SUP-1446). The chart therefore pins
+   `proxy-body-size` to the node's own figure — the two have to refuse the same archive, so raising
+   either is raising both — and the proxy timeouts above `IMPORT_TIMEOUT_MS`, since an ingress that
+   gave up first would answer 504 over an import that did land. Both annotations are in the evidence:
+   how large an archive a deployment accepts is this listing version's answer, not a per-deployment
+   one. What remains unfixed by any figure is that an archive grows without bound, which is an upload
+   that is not one JSON body in one request and is not this change.
+
+   The console's half of it is that **a refusal that is not the node's JSON is its own answer.** Every
+   route of this surface answers `Response.json`, so an HTML body came from a hop in front of the
+   node: a 413 from any of them is `too-large`, whose panel says nothing was parsed and offers no
+   re-read, and any other non-JSON refusal keeps the lost-answer panel with the status code printed on
+   it. The browser's writes also carry a ceiling of their own, above the relay's, because a request
+   that never answers was the one failure this screen could not draw — the officer who reported
+   SUP-1446 saw a screen that simply sat there.
+
 5. **An import re-signs the trust section and does not re-sign the set.** The boundary set crosses
    verbatim, under the source deployment's `signerKid`, because a set this node signed is a set this
    node applied and an import is the one change where that is not what happened — adopting the key as

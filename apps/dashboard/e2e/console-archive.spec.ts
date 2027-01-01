@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,7 +9,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { operator } from '../src/copy/operator';
-import { fill } from '../src/lib/product/compose';
+import { fill, formatBytes } from '../src/lib/product/compose';
 import { type Stand, startStand } from './stand';
 
 /**
@@ -247,7 +247,11 @@ describe('the archive, from one deployment of the Clinic to another', () => {
 
     await signInAs(target, 'officer');
     await page.locator('#archive-file').setInputFiles(archiveFile);
-    await page.getByText(fill(operator.organization.importChosen, { file: 'archive.json' }), { exact: true }).waitFor({
+    /* The name and the size, both from the file the other deployment produced: the
+       size is what an officer whose archive is refused for being one has to quote
+       to the operator who can raise the cap (SUP-1446). */
+    const chosen = { name: 'archive.json', size: formatBytes((await stat(archiveFile)).size) };
+    await page.getByText(fill(operator.organization.importChosen, chosen), { exact: true }).waitFor({
       timeout: 15_000,
     });
     await page.getByRole('button', { name: operator.organization.importAction }).click();
@@ -295,5 +299,55 @@ describe('the archive, from one deployment of the Clinic to another', () => {
 
     await page.getByText(operator.organization.importUnreadableTitle, { exact: true }).waitFor({ timeout: 30_000 });
     await expect(page.getByText(operator.settings.uncheckableTitle, { exact: true }).count()).resolves.toBe(0);
+  }, 180_000);
+
+  /**
+   * The refusal that is not the node's at all (SUP-1446).
+   *
+   * Laboratory A's archive crossed the ingress's own `client_max_body_size` after
+   * six applied generations, and nginx refused it in front of the node with an
+   * HTML page this surface has no schema for. The screen's answer was nothing: no
+   * receipt, no generation, no panel — on the one control whose whole purpose is
+   * recovery.
+   *
+   * The 413 is fulfilled by the browser rather than produced by a real ingress,
+   * because an ingress is not part of this stand and the bound itself is asserted
+   * where it lives — `listing/tests/run.sh` holds the chart to a body ceiling that
+   * is the node's own. What is under test here is the half that stays true
+   * whatever the ceiling is: when the answer to an import is not the node's, this
+   * screen says so, and it does not say that the archive may have landed.
+   */
+  it('says so when the answer to an import is not the node’s', async () => {
+    const nginx413 =
+      '<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n' +
+      '<center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n';
+
+    await page.route('**/api/console/import', async (route) => {
+      await route.fulfill({ status: 413, contentType: 'text/html', body: nginx413 });
+    });
+    try {
+      await page.locator('#archive-file').setInputFiles(archiveFile);
+      await page.getByRole('button', { name: operator.organization.importAction }).click();
+
+      await page.getByText(operator.settings.tooLargeTitle, { exact: true }).waitFor({ timeout: 60_000 });
+      /* Not the panel that says the node may have signed it: nothing was parsed,
+         nothing was applied, and the generation in force never moved. */
+      await expect(page.getByText(operator.settings.failedTitle, { exact: true }).count()).resolves.toBe(0);
+      await expect(
+        page.getByRole('button', { name: operator.settings.staleAction, exact: true }).count(),
+      ).resolves.toBe(0);
+      // And the size of the file that was refused, which is the number to quote.
+      await page
+        .getByText(
+          fill(operator.organization.importChosen, {
+            name: 'archive.json',
+            size: formatBytes((await stat(archiveFile)).size),
+          }),
+          { exact: true },
+        )
+        .waitFor({ timeout: 15_000 });
+    } finally {
+      await page.unroute('**/api/console/import');
+    }
   }, 180_000);
 });

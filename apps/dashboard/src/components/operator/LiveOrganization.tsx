@@ -13,7 +13,7 @@ import {
   rotateSigningKey,
 } from '@/lib/console-client';
 import type { Identity, OrganizationState } from '@/lib/operator';
-import { formatMoment } from '@/lib/product/compose';
+import { formatBytes, formatMoment } from '@/lib/product/compose';
 import { organizationStateOf } from '@/lib/settings-draft';
 import { type ImportState, OrganizationPage, type OrganizationStage } from './OrganizationPage';
 import type { SectionRefusal, SectionState } from './SettingsControl';
@@ -234,7 +234,7 @@ export function LiveOrganization({
       {...(rotateRefusal === undefined ? {} : { rotateRefusal })}
       exportHrefs={{ archive: exportHref(false), withPrivateStore: exportHref(true) }}
       importState={importState}
-      {...(archive === null ? {} : { importFile: archive.name })}
+      {...(archive === null ? {} : { importFile: { name: archive.name, size: formatBytes(archive.size) } })}
       signInHref={signInHref}
       onName={(value) => {
         setOrganizationState((before) => ({ ...before, stage: 'read' }));

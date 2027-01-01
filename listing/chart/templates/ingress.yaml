@@ -32,6 +32,19 @@ metadata:
     {{- if .Values.ingress.tls.enabled }}{{ $hosts = append $hosts "/spec/tls/0/hosts/0" }}{{ end }}
     {{- if and .Values.ingress.tls.enabled .Values.dashboard.enabled }}{{ $hosts = append $hosts "/spec/tls/0/hosts/1" }}{{ end }}
     swarm.io/exclude-evidence-fields: {{ join "," $hosts | quote }}
+    {{- /*
+    The body the console's own recovery control sends, and the time the node
+    takes to verify it (SUP-1446).
+
+    Not excluded from the evidence and not varied per deployment: both are this
+    version's decision about how large an archive a deployment of it accepts, so
+    two deployments of one listing version have to answer the same way. They are
+    rendered before `ingress.annotations` so a cluster that has to say something
+    else about either can, and so that what it said is visible in the render.
+    */}}
+    nginx.ingress.kubernetes.io/proxy-body-size: {{ .Values.ingress.bodySize | quote }}
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ .Values.ingress.readTimeoutSeconds | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: {{ .Values.ingress.readTimeoutSeconds | quote }}
     {{- with .Values.ingress.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

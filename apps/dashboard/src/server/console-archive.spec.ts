@@ -216,6 +216,28 @@ describe('the archive, back into the node', () => {
   });
 
   /**
+   * The node's own 413, which is the opposite fact from a lost answer
+   * (SUP-1446).
+   *
+   * An archive over `JSON_BODY_LIMIT` is refused by the node's body parser before
+   * a line of the import runs, in Nest's own shape with no `status` of the node's
+   * on it — so the code is what names it, and the message is what the screen
+   * prints. Folded into `unavailable` it would have told an officer that an
+   * import which was never parsed may have landed.
+   */
+  it('relays a body the node refused for its size as refused for its size', async () => {
+    const written = await importArchive(
+      CONFIG,
+      TOKEN,
+      {},
+      answering(413, { statusCode: 413, message: 'request entity too large', error: 'Payload Too Large' }),
+    );
+    expect(written).toEqual({
+      refused: { status: 'too-large', reason: 'request entity too large', http: 413 },
+    });
+  });
+
+  /**
    * An answer that was lost is the one case the screen may not read as "nothing
    * happened": an import whose answer never came back may have landed, and the
    * only honest next step is to read which generation is in force.

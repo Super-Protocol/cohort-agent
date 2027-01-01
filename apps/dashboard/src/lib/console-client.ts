@@ -48,16 +48,63 @@ export type Written =
    * the fact is what the screen shows.
    */
   | { kind: 'state'; reason?: string }
-  | { kind: 'unavailable' };
+  /**
+   * The request was refused for its size, before anything parsed it
+   * (SUP-1446).
+   *
+   * The archive import is the one write on this surface large enough to meet a
+   * body ceiling, and the ceiling it met on the stand was the **ingress**'s, in
+   * front of the node: nginx's own 1 MB default, which an archive crosses after
+   * about six applied generations. It is its own kind and not an `unavailable`
+   * because the two say opposite things — `unavailable` is a write that may have
+   * landed with its answer lost, and this one never reached the node at all.
+   *
+   * `reason` is the node's own sentence where the node is what refused: its body
+   * parser answers *request entity too large* over an archive above
+   * `JSON_BODY_LIMIT`. Its absence is the fact that matters — a refusal for size
+   * with no sentence behind it came from a hop in front of the node.
+   */
+  | { kind: 'too-large'; reason?: string }
+  /**
+   * Nothing came back, or what came back was not the node's answer at all.
+   *
+   * `http` is the status code where there was one — an ingress 413 has its own
+   * kind above, but a gateway 502, a proxy 504 and a balancer 503 all arrive
+   * here carrying somebody else's HTML, and the screen says which rather than
+   * attributing the silence to the node (SUP-1446). It is absent for a request
+   * that never produced a response: a connection refused, a reset mid-upload, or
+   * the ceiling below.
+   */
+  | { kind: 'unavailable'; http?: number };
+
+/**
+ * How long the browser waits for a relay route to answer.
+ *
+ * `fetch` has no timeout of its own, and a request that never answers is the one
+ * failure this surface cannot draw: the screen sits on *the node is verifying*
+ * with no receipt, no refusal and nothing to press, which is what an officer
+ * reported as the screen showing nothing (SUP-1446). So every write gets a
+ * ceiling, and crossing it is an answer — `unavailable`, whose panel says the
+ * write may have landed and offers the re-read, because at a timeout that is
+ * exactly what is true.
+ *
+ * The figure is the server relay's own ceiling plus a margin, never below it: the
+ * relay gives an apply 30 s (`WRITE_TIMEOUT_MS`) and an import 120 s
+ * (`IMPORT_TIMEOUT_MS`), and a browser that gave up first would discard an answer
+ * the server was still going to send.
+ */
+export const POST_TIMEOUT_MS = 35_000;
+export const IMPORT_POST_TIMEOUT_MS = 150_000;
 
 /** One write to a console relay route, with the node's own refusal kept whole. */
-export async function post(path: string, body: unknown): Promise<Written> {
+export async function post(path: string, body: unknown, timeoutMs: number = POST_TIMEOUT_MS): Promise<Written> {
   let response: Response;
   try {
     response = await fetch(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
   } catch {
@@ -65,13 +112,31 @@ export async function post(path: string, body: unknown): Promise<Written> {
   }
   if (response.ok) return { kind: 'ok', body: await response.json() };
 
-  const refused = (await response.json().catch(() => ({}))) as {
-    status?: string;
-    reason?: string;
-    field?: string;
-    requiredRole?: string;
-    currentGeneration?: number;
-  };
+  /* A refusal that is not JSON at all is not this surface's: every route of it
+     answers `Response.json`, so an HTML body came from something in front of the
+     node — the ingress, a gateway, a proxy — and the node was never heard from
+     (SUP-1446). It is kept as the absence it is rather than read as an empty
+     document, because the status code is still the node's surface's code and the
+     answers below are still the right ones for it; what changes is only that the
+     last of them can say who answered. */
+  const answered = (await response.json().catch(() => undefined)) as
+    | {
+        status?: string;
+        reason?: string;
+        field?: string;
+        requiredRole?: string;
+        currentGeneration?: number;
+      }
+    | undefined;
+  const refused = answered ?? {};
+
+  /* Refused for its size, by the ingress in front of the node or by the node's
+     own body parser, and the screen draws the same thing for both: nothing was
+     applied, nothing could have landed, and the remedy is a smaller archive or a
+     deployment whose ceiling is higher — never a re-read. */
+  if (response.status === 413 || refused.status === 'too-large') {
+    return { kind: 'too-large', ...(typeof refused.reason === 'string' ? { reason: refused.reason } : {}) };
+  }
   /* Two answers the node gives about a session's own state, each with its own
      sentence and neither of them a re-read (§5.1): the bootstrap session cannot
      end while everything unbound still files into it, and an id this node holds no
@@ -111,7 +176,11 @@ export async function post(path: string, body: unknown): Promise<Written> {
     return { kind: 'role', ...(isRole(refused.requiredRole) ? { requiredRole: refused.requiredRole } : {}) };
   }
   if (response.status === 401 || response.status === 403) return { kind: 'stale-auth' };
-  return { kind: 'unavailable' };
+  /* Whatever is left, with the code where the body was not this surface's: a 502
+     from a gateway, a 504 from a proxy, a 503 from a balancer. A refusal the
+     relay itself wrote carries no code, because that one *is* the node's answer
+     relayed and the panel's own sentence already says so. */
+  return { kind: 'unavailable', ...(answered === undefined ? { http: response.status } : {}) };
 }
 
 /** `POST /api/console/settings/apply` — one section, with the generation it was drawn against. */
@@ -180,7 +249,10 @@ export function exportHref(includePrivate: boolean): string {
  * field before the enforcement point had a chance to name it.
  */
 export async function importArchive(archive: unknown): Promise<Written> {
-  return await post('/api/console/import', archive);
+  /* The one write whose ceiling is not an apply's: the node holds every key to
+     its thumbprint, checks every record's signature and walks both chains before
+     it answers, which the relay gives 120 s (`IMPORT_TIMEOUT_MS`). */
+  return await post('/api/console/import', archive, IMPORT_POST_TIMEOUT_MS);
 }
 
 /**
@@ -195,6 +267,12 @@ export async function importArchive(archive: unknown): Promise<Written> {
  */
 export function refusalOf(answer: Exclude<Written, { kind: 'ok' }>): SectionRefusal {
   if (answer.kind === 'stale') return { kind: 'stale' };
+  /* Refused for its size in front of the node, which `failed` would describe
+     backwards: nothing was parsed, nothing was applied, and the re-read it offers
+     would show the generation that was already in force (SUP-1446). */
+  if (answer.kind === 'too-large') {
+    return { kind: 'too-large', ...(answer.reason === undefined ? {} : { reason: answer.reason }) };
+  }
   if (answer.kind === 'stale-auth') return { kind: 'stale-auth' };
   if (answer.kind === 'state') {
     return { kind: 'state', ...(answer.reason === undefined ? {} : { reason: answer.reason }) };
@@ -209,7 +287,11 @@ export function refusalOf(answer: Exclude<Written, { kind: 'ok' }>): SectionRefu
   if (answer.kind === 'role') {
     return { kind: 'forbidden', ...(answer.requiredRole === undefined ? {} : { requiredRole: answer.requiredRole }) };
   }
-  return { kind: 'failed' };
+  /* `http` where something in front of the node answered with a document that was
+     not the node's. The panel still says the write may have landed — over a 502 or
+     a 504 it may well have — and names the code, so the sentence is about the
+     hop that answered rather than about a node that was never heard from. */
+  return { kind: 'failed', ...(answer.http === undefined ? {} : { http: answer.http }) };
 }
 
 /** `GET /api/console/settings`, or nothing where the read did not answer. */

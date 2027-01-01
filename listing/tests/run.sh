@@ -183,6 +183,20 @@ assert_contains "$out/tls.yaml" 'swarm.io/exclude-evidence-fields: "/spec/rules/
 # hostname and writes its DNS, and nothing serves it.
 assert_contains "$out/clinic.yaml" 'ingressClassName: nginx' "the Ingress names an ingress class"
 
+# The console's archive import is one JSON body of every generation this
+# organization has applied, and the controller's own defaults — 1 MB of body and
+# 60 s of answer — are both below it (SUP-1446). Without these three annotations
+# the ingress refuses the archive of any deployment that has been operated long
+# enough to be worth restoring, in front of the node, where nothing the node says
+# reaches the screen. The body ceiling is asserted against the node's own
+# `JSON_BODY_LIMIT`: the two have to refuse the same archive.
+assert_contains "$out/clinic.yaml" 'nginx.ingress.kubernetes.io/proxy-body-size: "16m"' \
+  "the ingress accepts a body the node accepts"
+assert_contains "$out/clinic.yaml" 'nginx.ingress.kubernetes.io/proxy-read-timeout: "180"' \
+  "the ingress waits longer than the node's import ceiling"
+assert_contains "$out/clinic.yaml" 'nginx.ingress.kubernetes.io/proxy-send-timeout: "180"' \
+  "the ingress sends for longer than the node's import ceiling"
+
 # The node's localhost surface — the identity document the gate republishes, the
 # exchange decision and `handshake/initiate` — must not be routable.
 assert_absent "$out/clinic.yaml" '/internal' "no route to the node's internal surface"

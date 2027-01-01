@@ -389,6 +389,17 @@ over canonical text, and an import has to parse officer-supplied bytes inside th
 limit is 16 MB for this one route's sake; Express's own 100 kB is smaller than a four-generation
 archive.
 
+**The ceiling is the ingress's as much as the node's.** An archive grows with every generation this
+organization has applied — about 150 kB each on Laboratory A — so the deployment whose archive is
+worth restoring is the one that tests the bound. The nginx ingress controller's own
+`client_max_body_size` is 1 MB and its `proxy_read_timeout` is 60 s, both below what this route needs,
+and a refusal there happens in front of the node: nginx answers an HTML page, the node never hears the
+request, and nothing the node would have said reaches the screen. So the chart sets the body ceiling
+to the node's own 16 MB and the timeouts above the node's import ceiling, and the console names any
+refusal that did not arrive as the node's JSON — *This was refused for its size*, or the status code
+of whatever hop answered — rather than drawing the panel that says the write may have landed
+(SUP-1446).
+
 The import is anchored on **the officer, not on a signing-key id**: generation 0 of the archive has to
 verify against the officer key of the pack this node runs with. Then every key is held to its own
 thumbprint, every record's signature checked, every link of both chains walked, and every generation's

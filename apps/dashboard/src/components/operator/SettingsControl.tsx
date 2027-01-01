@@ -59,13 +59,22 @@ export interface SectionRefusal {
    * have landed — which is true of `failed` and false of this one twice over
    * (CTO review of PR #110). Its next step is the step-up, never a re-read.
    */
-  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed' | 'state';
+  kind: 'stale' | 'stale-auth' | 'uncheckable' | 'forbidden' | 'failed' | 'state' | 'too-large';
   /** The field a 422 names, as the node named it. */
   field?: string;
   /** The node's own sentence, rendered verbatim. */
   reason?: string;
   /** The role a 403 says the section needs. */
   requiredRole?: Role;
+  /**
+   * The status code something in front of the node answered with, on `failed`.
+   *
+   * Present only where the refusal carried a body this surface does not write —
+   * an HTML 502, 503 or 504 from a gateway or a proxy (SUP-1446). The panel names
+   * it rather than leaving the sentence reading as though the node had answered:
+   * a refusal with no JSON in it is one the node never saw.
+   */
+  http?: number;
 }
 
 export function SettingsControl({
@@ -295,6 +304,23 @@ export function SectionRefusalPanel({
       </Panel>
     );
   }
+  if (refusal.kind === 'too-large') {
+    /* Refused for its size before anything parsed it — on the stand, by the
+       ingress in front of the node, which an archive crosses after about six
+       applied generations (SUP-1446). Nothing was applied and nothing could have
+       landed, so there is no re-read and no sign-in to offer: what the panel owes
+       is the one fact that makes the next step obvious, which is *where* it was
+       refused. The node's own sentence is printed under it where the node is what
+       refused — its body parser answers `request entity too large` — and absent
+       where a hop in front of it answered HTML. */
+    return (
+      <Panel title={copy.tooLargeTitle} note={copy.tooLargeNote} alert>
+        {refusal.reason === undefined ? null : (
+          <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{refusal.reason}</p>
+        )}
+      </Panel>
+    );
+  }
   if (refusal.kind === 'stale') {
     return (
       <Panel title={copy.staleTitle} note={copy.staleNote} alert>
@@ -342,6 +368,13 @@ export function SectionRefusalPanel({
   }
   return (
     <Panel title={copy.failedTitle} note={copy.failedNote} alert>
+      {/* What answered, where it was not the node. A refusal carrying no JSON at
+          all came from a hop in front of the node — a gateway, a proxy, a
+          balancer — and saying so is what keeps the sentence above from reading
+          as an accusation against a node that was never asked (SUP-1446). */}
+      {refusal.http === undefined ? null : (
+        <p className="mt-3 max-w-[84ch] text-sm leading-relaxed">{fill(copy.failedGateway, { http: refusal.http })}</p>
+      )}
       {onReload === undefined ? (
         <Action tone="quiet" className="mt-4">
           {copy.staleAction}
