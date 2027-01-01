@@ -40,7 +40,7 @@ import { compactVerify } from 'jose';
 
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { LedgerService } from './ledger.service.js';
-import type { SealedState } from './sealed-state.js';
+import { type SealedState, SealedStateError } from './sealed-state.js';
 import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
 
 /**
@@ -1084,12 +1084,36 @@ export class OrganizationStateService implements OnModuleInit {
     return inForce.set.hash === replay.policyHash && inForce.entities.hash === replay.entitiesHash ? newest : undefined;
   }
 
-  /** The access token a generation was authorized by, for the organization's auditor. */
+  /**
+   * The access token a generation was authorized by, for the organization's
+   * auditor.
+   *
+   * Two paths, because the store used to file a token under its `jti` alone and
+   * the organizations on the stand have files there still: the current name
+   * carries the generation ({@link tokenPath}), and where it holds nothing the
+   * older name is tried under the same pairing. An envelope that will not open
+   * under it is one the collision this fixes already overwrote — the token itself
+   * is gone and no later read can bring it back — so it is said out loud and
+   * skipped, exactly as a `jti` the store never filed is (SUP-1445). The chain
+   * still records the change and `actor.token_hash` still identifies the token;
+   * refusing the whole archive over one unrecoverable entry is the failure this
+   * issue was.
+   */
   async tokenOf(jti: string, generation: number): Promise<string | undefined> {
     const sealed = this.keys.sealed;
     if (sealed === null) return undefined;
-    const stored = await sealed.get<{ token: string }>(tokenPath(jti), generation);
-    return stored?.token;
+    const stored = await sealed.get<{ token: string }>(tokenPath(jti, generation), generation);
+    if (stored !== undefined) return stored.token;
+
+    try {
+      return (await sealed.get<{ token: string }>(legacyTokenPath(jti), generation))?.token;
+    } catch (cause) {
+      if (!(cause instanceof SealedStateError)) throw cause;
+      this.#log.warn(
+        `the token that authorized generation ${generation} was filed under its jti alone and a later change of the same token sealed over it; the generation keeps its record and its token hash, and the token itself is not in the archive (SUP-1445)`,
+      );
+      return undefined;
+    }
   }
 
   /** Remember the display name a token carried. Console only; never published. */
@@ -1118,16 +1142,13 @@ export class OrganizationStateService implements OnModuleInit {
          still records the change and `actor.token_hash` still identifies the token,
          so what is missing is the token itself, and whoever later finds one
          generation with no token beside it is owed the reason here rather than a
-         gap. (Nothing reads the store yet — `tokenOf` is what §3.7's
-         `export?includePrivate=true` will serve, and that endpoint is not this
-         stage's. It is written now because the token exists now and will not
-         later.) */
+         gap — which is what `tokenOf` hands the archive for such a generation. */
       this.#log.warn(
         `generation ${generation} was authorized by a token whose jti is not a file name; it is recorded in the chain and the token itself is not kept`,
       );
       return;
     }
-    await sealed.put(tokenPath(jti), generation, { token });
+    await sealed.put(tokenPath(jti, generation), generation, { token });
   }
 
   #sealed(): SealedState {
@@ -1651,7 +1672,32 @@ function settingsPath(generation: number): string {
   return `${STATE_VERSION}/settings/${generation}.json`;
 }
 
-function tokenPath(jti: string): string {
+/**
+ * Where the token that authorized a generation is filed (§3.3).
+ *
+ * **The generation is in the name**, not only in the envelope's additional
+ * authenticated data. One access token authorizes every change an officer makes
+ * inside its five minutes — the replay guard above exists precisely because it
+ * does — so the store holds one entry per *pairing* and not one per token. Filed
+ * under the `jti` alone, the second apply of a token's life sealed a new envelope
+ * over the first one's file, and the export then found bytes that would not open
+ * under the earlier generation and answered 500: every organization that had
+ * applied more than one thing could no longer take the archive with the private
+ * store, which is the archive the documented procedure asks for before a version
+ * move (SUP-1445). {@link trustTokenPath} files the other chain's apart for the
+ * same reason between chains.
+ */
+function tokenPath(jti: string, generation: number): string {
+  return `${STATE_VERSION}/private/tokens/${generation}/${jti}.json`;
+}
+
+/**
+ * Where the store filed a token before the generation was in the name.
+ *
+ * Read and never written: the deployments on the stand hold these, and for the
+ * newest generation a token authorized the file is still the token (SUP-1445).
+ */
+function legacyTokenPath(jti: string): string {
   return `${STATE_VERSION}/private/tokens/${jti}.json`;
 }
 

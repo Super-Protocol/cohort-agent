@@ -264,16 +264,19 @@ export class SealedState {
  * from `applied/3.json` to `applied/4.json`, which is the one relocation a host
  * operator can perform on bytes it cannot read.
  *
- * The generation adds to that in **one** slot and in no other.
- * `private/tokens/<jti>.json` carries no generation in its name, so the AAD is the
- * only thing binding a token to the generation it authorized — which is the
- * pairing that store exists to record, and a reader has to name the generation to
- * get the token back. Everywhere else the generation is already in the path
- * (`applied/<N>.json`, `superseded/<stamp>/<N>.json`) or is a constant 0
- * (`keys.json`, `private/actors.json`), and there it is kept because it costs
- * nothing and because a slot a later version reuses across generations would need
- * it — not because it stops a replay the path does not already stop. Truncation,
- * which neither binding stops, is in the class comment.
+ * The generation adds to that in no slot at all, now that the private token
+ * stores name theirs (`private/tokens/<N>/<jti>.json`,
+ * `private/trust-tokens/<N>/<jti>.json`). They used to be the one exception — the
+ * AAD was the only thing binding a token to the generation it authorized — and
+ * that made the AAD the only thing *distinguishing* two generations one token
+ * authorized, so the second sealed over the first and the archive could not open
+ * what it found (SUP-1445). A pairing a store exists to record belongs in the
+ * name, where a second entry is a second file. Everywhere else the generation is
+ * already in the path (`applied/<N>.json`, `superseded/<stamp>/<N>.json`) or is a
+ * constant 0 (`keys.json`, `private/actors.json`), and it is kept here because it
+ * costs nothing and because a slot a later version reuses across generations
+ * would need it — not because it stops a relocation the path does not already
+ * stop. Truncation, which neither binding stops, is in the class comment.
  */
 function aadOf(relativePath: string, generation: number): Buffer {
   if (!Number.isInteger(generation) || generation < 0) {

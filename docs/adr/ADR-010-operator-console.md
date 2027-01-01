@@ -342,8 +342,14 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    generates (`tools/make-pack.mjs`), and the node writes the state as AES-256-GCM envelopes
    keyed by `HKDF(stateKey, "cohort-agent/state/v1")`, with **the file's own path** as additional
    authenticated data so an envelope cannot be moved into another slot. The generation number is in
-   the AAD beside it and is load-bearing in exactly one slot: `private/tokens/<jti>.json` carries no
-   generation in its name, so the AAD is what binds a token to the generation it authorized. In every
+   the AAD beside it and is load-bearing in no slot at all. It used to be in one — the private token
+   stores were `private/tokens/<jti>.json` and the AAD was what bound a token to the generation it
+   authorized — and that made the AAD the only thing *distinguishing* two generations one token
+   authorized: a console session spends one token on every apply of its five minutes, the second
+   write sealed over the first one's file, and the export of the earlier generation could not open
+   what it found there and answered 500 (corrected from the implementation, SUP-1445). A pairing a
+   store exists to record belongs in the **name**, where a second entry is a second file, so the
+   stores are now `private/tokens/<N>/<jti>.json` and `private/trust-tokens/<N>/<jti>.json`. In every
    other slot the generation is already in the path (`applied/<N>.json`,
    `superseded/<stamp>/<N>.json`) or is a constant 0 (`keys.json`, `private/actors.json`), and there
    it buys nothing — kept against a future layout that reuses a slot across generations, which the
@@ -365,8 +371,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    history screen only — the access token carries the username and no e-mail: the realm maps the
    e-mail into the ID token and userinfo alone (SUP-1397's realm contract), and the node records
    only what it verified;
-   `private/tokens/<jti>.jwt` — the tokens that authorized changes, for the organization's
-   auditor. Generations are monotonic and append-only; nothing is ever deleted.
+   `private/tokens/<generation>/<jti>.json` and `private/trust-tokens/<generation>/<jti>.json` — the
+   tokens that authorized changes, one entry per token-and-generation pairing because one token
+   authorizes every change of a console session (SUP-1445), for the organization's auditor. Generations are monotonic and append-only; nothing is ever deleted.
 4. **The pack is generation 0 and remains the anchor.** On first start with an empty claim the
    node bootstraps: the officer-signed policy set and the pack's `trust` section become
    generation 0, the signing key is generated, `console.initialised` is emitted. On every later
