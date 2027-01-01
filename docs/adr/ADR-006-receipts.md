@@ -101,8 +101,12 @@ over the span object alone would not cover Resource attributes; and
    6. every passport chain verifies and narrows monotonically; the last link's `cnf.jkt` matches
       the key that signed the stored `handshake/<peer>.prove.jws`. A proof's signer and a link's
       issuer are resolved across the identity key in force and `keys.retiredIdentity[]`: a
-      deployment's `instance` segment comes from its chart and is the same across every Pod of it,
-      so the SVID does not name a lifetime and the `kid` does (SUP-1430);
+      deployment's `instance` segment comes from its chart (`listing/chart/values.yaml`) and is the
+      same across every Pod of it, so the SVID does not name a lifetime and the `kid` does
+      (SUP-1430). ADR-005 item 1 describes that segment as per-process, and a Helm-deployed node's
+      is not — the disagreement is real, it is **not** settled here, and whether the instance should
+      become per-process is SUP-1436. Reading by `kid` is correct either way, which is why this step
+      does not wait on it;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two

@@ -131,8 +131,9 @@ export async function assembleBundle(params: AssembleParams): Promise<AssembleRe
         // So the deployment the document is about wins, whichever order the hosts were read in,
         // and a peer's copy of a document whose owner has already spoken is passed over without a
         // finding — it is an archive of an earlier lifetime, which is a thing a bundle is expected
-        // to carry and not a merge nobody can resolve. Current builds file those copies under
-        // `identity/<org>.<instance>.<hash>.json`, where they collide with nothing.
+        // to carry and not a merge nobody can resolve. Current builds file what a peer observed
+        // under `identity/observed/<org>-<identityHash12>.json` (SUP-1424), where it collides with
+        // nothing; this rule is what a part exported by an older build still needs.
         //
         // Exactly one of the two sides may own it. Two hosts both claiming to be one organization
         // is not a lifetime, it is two deployments under one name, and it stays the finding it has

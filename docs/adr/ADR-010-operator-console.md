@@ -717,11 +717,14 @@ fact on the record for why the agreement stopped existing.
    **public** halves it published are therefore kept on the sealed claim — beside `keys.json`, in
    `process-keys.json` — and published as `keys.retiredIdentity[]` and `keys.retiredReceipt[]`,
    each entry carrying the `kid`, the public JWK, the `instance` that served it and the `retiredAt`
-   of the start that observed the succession. The same shape as `keys.retiredSigning[]` and the
-   same rule over it: nothing is re-signed, nothing is invalidated, and `verify` resolves a signer
-   by `kid` across the key in force and these. Private halves are never kept, so the keys are still
-   per process in the only sense that matters — what a retired key can do is verify what it signed.
-   A deployment with no claim keeps no history and publishes neither list.
+   of the start that observed the succession — two fields more than a `keys.retiredSigning[]` entry,
+   which stays the `{kid, jwk}` pair it has always been. A signing key is not per process, so it has
+   no instance to name, and moving its published shape would move the bytes of every document a peer
+   has already observed. What the three lists do share is the rule over them: nothing is re-signed,
+   nothing is invalidated, and `verify` resolves a signer by `kid` across the key in force and
+   these. Private halves are never kept, so the keys are still per process in the only sense that
+   matters — what a retired key can do is verify what it signed. A deployment with no claim keeps no
+   history and publishes neither list.
 
 #### 5a. Amendment from the implementation (SUP-1425, 2027-01-01)
 
