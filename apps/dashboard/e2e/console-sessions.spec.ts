@@ -387,6 +387,41 @@ describe('sessions on the node, from the console', () => {
       await expect(response.json()).resolves.toMatchObject({ reason: 'role', requiredRole: 'operator' });
     });
 
+    /**
+     * The session the re-run above left running, read by somebody who may not end
+     * it (SUP-1443).
+     *
+     * The card is a fact about the node and a viewer reads it: the session is
+     * running whoever is looking, and the Session Room it opens is a read. The
+     * **stop** is the same `sessions.run` the start is, and this screen drew the
+     * button anyway — gated on the session's own `stoppable` and never on the
+     * role. Pressing it did nothing, and the node answered the same request 403.
+     *
+     * So both halves are asserted here, on one session: what the screen draws,
+     * and what the node answers a stop of that very id.
+     */
+    it('reads the running card, is offered no stop, and is refused that stop at the node', async () => {
+      const running = minted.at(-1) ?? '';
+      expect((await onTheNode()).sessions.find((session) => session.id === running)?.stoppedAt).toBeUndefined();
+
+      await page.getByRole('heading', { name: operator.sessions.running }).waitFor({ timeout: 30_000 });
+      await page.getByRole('link', { name: operator.sessions.open }).waitFor({ timeout: 15_000 });
+      await expect(page.getByRole('button', { name: operator.sessions.stop }).count()).resolves.toBe(0);
+      await page
+        .getByText(fill(operator.sessions.stopRole, { role: 'viewer' }), { exact: true })
+        .waitFor({ timeout: 15_000 });
+
+      const response = await fetch(`${stand.viewer.nodeOrigin}/internal/console/sessions/${running}/stop`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${await idp.token({ roles: ['viewer'] })}` },
+      });
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ reason: 'role', requiredRole: 'operator' });
+
+      // And the refused stop left the session exactly as it was.
+      expect((await onTheNode()).sessions.find((session) => session.id === running)?.stoppedAt).toBeUndefined();
+    });
+
     it('started nothing: every console-started row is one the operator started', async () => {
       const started = (await onTheNode()).sessions.filter((session) => session.parametersHash !== undefined);
 

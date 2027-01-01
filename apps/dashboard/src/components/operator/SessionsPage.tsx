@@ -125,6 +125,22 @@ export function SessionsPage({
   onReload?: () => void;
 }) {
   const operatorMay = may(identity.role, 'sessions.run');
+  /**
+   * Whether a stop of the session that is running is drawn at all (SUP-1443).
+   *
+   * Two facts, and the card used to be gated on one of them. `stoppable` is the
+   * node's answer about the **session** — the one this deployment falls back to
+   * has no end to write — and the role is the node's answer about the **person**:
+   * `POST /internal/console/sessions/<id>/stop` is the same `sessions.run` the
+   * start is, and a viewer is refused it with `requiredRole: operator` on the
+   * reason. So a viewer was drawn the one control on this console that was both
+   * a dead button and a 403, beside the sentence saying they may not run a
+   * session (ADR-010 §1.2, SUP-1344's rule).
+   *
+   * It gates **this button** and nothing else. Neither half of it gates the
+   * confirmation the button opens — the second step below says why.
+   */
+  const mayStop = operatorMay && running !== undefined && running.stoppable !== false;
   const copy = operator.sessions;
 
   return (
@@ -166,22 +182,39 @@ export function SessionsPage({
           )}
           <div className="mt-4 flex flex-wrap items-center gap-3">
             {roomHref === undefined ? null : <ActionLink href={roomHref}>{copy.open}</ActionLink>}
-            {running.stoppable === false ? null : (
+            {mayStop ? (
               <Action tone="undo" {...(onStop === undefined ? {} : { onClick: onStop })}>
                 {copy.stop}
               </Action>
-            )}
+            ) : null}
           </div>
           {/* A session that cannot be stopped says so where the control would have
               been, and says which session it is: the one everything unbound files
               into, which is a fact about this deployment and not a permission
-              (ADR-010 §5.1). */}
+              (ADR-010 §5.1). A role that may not stop anything reads the other
+              sentence — and never both, because there is one absent control and
+              the deployment's own reason for it is the stronger of the two. */}
           {running.stoppable === false ? (
             <p className="mt-4 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">{copy.notStoppable}</p>
-          ) : null}
+          ) : operatorMay ? null : (
+            <RoleNote className="mt-4" note={copy.stopRole} role={identity.role} />
+          )}
         </section>
       ) : null}
 
+      {/* The stage, and neither half of {@link mayStop}: this is the way back.
+          Both facts the button is gated on are **polled** — the list every five
+          seconds and `/api/whoami` every thirty (`useWhoAmI.ts`) — so either can
+          change under an open confirmation: a second tab stops the session, or
+          an officer takes the role away. A confirmation that vanished then would
+          leave `stage` at `stopping` with no running card (it needs `list`), no
+          start and nothing to cancel with, and nothing on this screen calls
+          `setStage('list')` — the reload-only state the CTO review of PR #132
+          took off this page. Confirming either one is the node's 409 or its 403,
+          which `LiveSessions` draws as the refusal panel and returns to the page
+          with. The entry control is what a role gates, the same way the template
+          stage above is reached only through a start a viewer is not drawn
+          (CTO review of PR #143). */}
       {stage === 'stopping' && running !== undefined ? (
         <Confirm
           title={copy.stopTitle}

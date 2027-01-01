@@ -740,6 +740,19 @@ export const operator = {
     startedNote: 'Your node minted {id} and is asking {asking}. Every participant files its receipts under that id.',
     open: 'Open the Session Room',
     stop: 'Stop',
+    /**
+     * Where the stop would have been for a role that may not take it
+     * (SUP-1443).
+     *
+     * `POST /internal/console/sessions/<id>/stop` is the same `sessions.run`
+     * the start is, so a viewer is refused it with `requiredRole: operator` —
+     * and the running card drew the button anyway, gated on the session's own
+     * `stoppable` and never on the person. Its own sentence rather than
+     * {@link startNote}: what is absent here is the end of a session, and a
+     * note about starting one standing under a card about stopping would
+     * explain the wrong control.
+     */
+    stopRole: 'Stopping a session is an operator’s. You are signed in as {role}.',
     /** ADR-010 §5.1: the one session that cannot end, and why. */
     notStoppable:
       'This is the session this deployment falls back to. Everything not bound to an exchange keeps filing into it — a start-up record, a malformed envelope’s refusal — so it has no end to write, and your node refuses to write one.',
