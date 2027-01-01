@@ -1,0 +1,944 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "cohort.session_id",
+            "value": {
+              "stringValue": "s-01MB82W43RSS5KA560Q2SZAYVM"
+            }
+          },
+          {
+            "key": "cohort.node.spiffe_id",
+            "value": {
+              "stringValue": "spiffe://cohort-rec-pharma.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0"
+            }
+          },
+          {
+            "key": "cohort.node.evidence_digest",
+            "value": {
+              "stringValue": "fe9ec6d4d6e0d541808802c2d6d8bc8696d47779556c30c144063c7e431008e8"
+            }
+          },
+          {
+            "key": "cohort.node.cloud_build",
+            "value": {
+              "stringValue": "api-pin-077ba74c"
+            }
+          },
+          {
+            "key": "cohort.node.evidence_host",
+            "value": {
+              "stringValue": "cohort-rec-pharma.conf-apps.superprotocol.dev"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "cohort-agent",
+            "version": "0.0.0"
+          },
+          "spans": [
+            {
+              "traceId": "9243c65d0b495cc7a2f09c77c04584d3",
+              "spanId": "46341044faddf689",
+              "name": "session.started",
+              "kind": 1,
+              "startTimeUnixNano": "1798789009541000000",
+              "endTimeUnixNano": "1798789009541025599",
+              "attributes": [
+                {
+                  "key": "cohort.session.id",
+                  "value": {
+                    "stringValue": "s-01MB82W43RSS5KA560Q2SZAYVM"
+                  }
+                },
+                {
+                  "key": "cohort.session.parameters_hash",
+                  "value": {
+                    "stringValue": "sha256/BtgpYv4YQ7Ts7Ojy7kWpxZ0gOKoq8V1CItpiZA6nGrU"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.change.generation",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.session.peers",
+                  "value": {
+                    "intValue": 1
+                  }
+                },
+                {
+                  "key": "cohort.actor.role",
+                  "value": {
+                    "stringValue": "operator"
+                  }
+                },
+                {
+                  "key": "cohort.actor.subject_hash",
+                  "value": {
+                    "stringValue": "sha256/B38ufMwup7X7Vf0YXszVGG0FoqRweKbmTFSW9o4A4oo"
+                  }
+                },
+                {
+                  "key": "cohort.actor.token_hash",
+                  "value": {
+                    "stringValue": "sha256/A4SeVx5_bb-pbPFp2jd9kwVhuM5rL1UGcubR4lYXAPU"
+                  }
+                },
+                {
+                  "key": "cohort.actor.token_jti",
+                  "value": {
+                    "stringValue": "07892256-0253-4b57-8fda-360195a77036"
+                  }
+                },
+                {
+                  "key": "cohort.actor.auth_time",
+                  "value": {
+                    "stringValue": "2027-01-01T07:36:47.000Z"
+                  }
+                },
+                {
+                  "key": "cohort.idp.issuer",
+                  "value": {
+                    "stringValue": "https://cohort-rec-pharma-idp.conf-apps.superprotocol.dev/realms/pharma"
+                  }
+                },
+                {
+                  "key": "cohort.idp.kid",
+                  "value": {
+                    "stringValue": "sDLahQhiJu8DLAlD3HE0QXEObEagkYtXKvIARk7zDZ4"
+                  }
+                },
+                {
+                  "key": "cohort.actor.acr",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "cohort.idp.evidence_digest",
+                  "value": {
+                    "stringValue": "8d3b33b3b00092e9e999235ad3afa9f1fb14e872af9aed4d1665dff14b94435e"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "a8eeb22553b64635db52484020343551",
+              "spanId": "5bd81c8fe1daab58",
+              "name": "handshake.policy.evaluate",
+              "kind": 1,
+              "startTimeUnixNano": "1798789009728000000",
+              "endTimeUnixNano": "1798789009728016899",
+              "attributes": [
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/BOqXx0xDtfhxyufYvrMi9J2g3u0vdUAnsWmYSS_BayQ"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.entities.hash",
+                  "value": {
+                    "stringValue": "sha256/26DkjR-g5RrBvcupdIicQC_BTLCic0l5vDSRDzBhE-0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.action",
+                  "value": {
+                    "stringValue": "Exchange"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.decision",
+                  "value": {
+                    "stringValue": "allow"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.diagnostics",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "clinic-aggregates"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.cedar.engine_version",
+                  "value": {
+                    "stringValue": "4.16.0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.lang_version",
+                  "value": {
+                    "stringValue": "4.7"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.mapping_version",
+                  "value": {
+                    "intValue": 1
+                  }
+                },
+                {
+                  "key": "cohort.evaluation.id",
+                  "value": {
+                    "stringValue": "pharma:requester:0"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "requester"
+                  }
+                },
+                {
+                  "key": "cohort.round",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.probe",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "705b9c870b75afc12aad66a3f23649a7",
+              "spanId": "a813aa929b8eb317",
+              "name": "handshake.outcome",
+              "kind": 1,
+              "startTimeUnixNano": "1798789010008000000",
+              "endTimeUnixNano": "1798789010008044897",
+              "attributes": [
+                {
+                  "key": "cohort.outcome",
+                  "value": {
+                    "stringValue": "ADMITTED"
+                  }
+                },
+                {
+                  "key": "cohort.stage",
+                  "value": {
+                    "stringValue": "boundary.admitted"
+                  }
+                },
+                {
+                  "key": "cohort.reason",
+                  "value": {
+                    "stringValue": "Permitted by clinic-aggregates."
+                  }
+                },
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/BOqXx0xDtfhxyufYvrMi9J2g3u0vdUAnsWmYSS_BayQ"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "requester"
+                  }
+                },
+                {
+                  "key": "cohort.peer.hostname",
+                  "value": {
+                    "stringValue": "cohort-rec-clinic.conf-apps.superprotocol.dev"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "3ecde50de72cd06f2c2461eb883a2686",
+              "spanId": "5673ecbfee06d931",
+              "name": "egress.message",
+              "kind": 1,
+              "startTimeUnixNano": "1798789010009000000",
+              "endTimeUnixNano": "1798789010009015599",
+              "attributes": [
+                {
+                  "key": "cohort.message.schema",
+                  "value": {
+                    "stringValue": "CohortCriteria"
+                  }
+                },
+                {
+                  "key": "cohort.message.hash",
+                  "value": {
+                    "stringValue": "d841599cba352477ef75ba67dc589da7ce97af30e0046537a32fdb7727307c87"
+                  }
+                },
+                {
+                  "key": "cohort.egress.k",
+                  "value": {
+                    "intValue": 10
+                  }
+                },
+                {
+                  "key": "cohort.egress.width",
+                  "value": {
+                    "intValue": 20
+                  }
+                },
+                {
+                  "key": "cohort.egress.suppressed",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "cohort.budget.remaining",
+                  "value": {
+                    "intValue": -1
+                  }
+                },
+                {
+                  "key": "cohort.egress.decision",
+                  "value": {
+                    "stringValue": "allow"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "9dfd15f1d0286a7e7257247f533d09e2",
+              "spanId": "17f20b6772be8fda",
+              "name": "passport.verify",
+              "kind": 1,
+              "startTimeUnixNano": "1798789112565000000",
+              "endTimeUnixNano": "1798789112565090895",
+              "attributes": [
+                {
+                  "key": "cohort.token.jti",
+                  "value": {
+                    "stringValue": "2b7c4b2995b7e6a4"
+                  }
+                },
+                {
+                  "key": "cohort.token.task_id",
+                  "value": {
+                    "stringValue": "0e29973a2fe675b9"
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_id",
+                  "value": {
+                    "stringValue": "2b7c4b2995b7e6a4"
+                  }
+                },
+                {
+                  "key": "cohort.token.depth",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.token.scope_hash",
+                  "value": {
+                    "stringValue": "sha256/SqN1zclJlpAtpYI7hePj3pCiR7qmHQCA91jQatZskdw"
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_jti",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "2b7c4b2995b7e6a4"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_scope_hash",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "sha256/SqN1zclJlpAtpYI7hePj3pCiR7qmHQCA91jQatZskdw"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.token.issuer",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-clinic.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.audience",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-pharma.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.subject",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-clinic.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.issuer_source",
+                  "value": {
+                    "stringValue": "caller"
+                  }
+                },
+                {
+                  "key": "cohort.token.expires_at",
+                  "value": {
+                    "stringValue": "2027-01-01T07:53:32.000Z"
+                  }
+                },
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.narrowing.ok",
+                  "value": {
+                    "boolValue": true
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "4b7b6c0436a228d1a05f69bbb6355241",
+              "spanId": "5c6678fa152ac234",
+              "name": "handshake.policy.evaluate",
+              "kind": 1,
+              "startTimeUnixNano": "1798789112568000000",
+              "endTimeUnixNano": "1798789112568020699",
+              "attributes": [
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.entities.hash",
+                  "value": {
+                    "stringValue": "sha256/26DkjR-g5RrBvcupdIicQC_BTLCic0l5vDSRDzBhE-0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.action",
+                  "value": {
+                    "stringValue": "Exchange"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.decision",
+                  "value": {
+                    "stringValue": "allow"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.diagnostics",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "clinic-aggregates"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.cedar.engine_version",
+                  "value": {
+                    "stringValue": "4.16.0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.lang_version",
+                  "value": {
+                    "stringValue": "4.7"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.mapping_version",
+                  "value": {
+                    "intValue": 1
+                  }
+                },
+                {
+                  "key": "cohort.evaluation.id",
+                  "value": {
+                    "stringValue": "pharma:responder:0"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "responder"
+                  }
+                },
+                {
+                  "key": "cohort.round",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.probe",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "a7dd771f3efc8c94d757289cba6838a7",
+              "spanId": "fb7da9dad347e93c",
+              "name": "handshake.outcome",
+              "kind": 1,
+              "startTimeUnixNano": "1798789112568000000",
+              "endTimeUnixNano": "1798789112568008199",
+              "attributes": [
+                {
+                  "key": "cohort.outcome",
+                  "value": {
+                    "stringValue": "ADMITTED"
+                  }
+                },
+                {
+                  "key": "cohort.stage",
+                  "value": {
+                    "stringValue": "boundary.admitted"
+                  }
+                },
+                {
+                  "key": "cohort.reason",
+                  "value": {
+                    "stringValue": "Permitted by clinic-aggregates."
+                  }
+                },
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "responder"
+                  }
+                },
+                {
+                  "key": "cohort.peer.hostname",
+                  "value": {
+                    "stringValue": "cohort-rec-clinic.conf-apps.superprotocol.dev"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "e5a27096b5c665e6d66d0f0c62f9fa02",
+              "spanId": "0d8a74c1a37bc629",
+              "name": "passport.verify",
+              "kind": 1,
+              "startTimeUnixNano": "1798789190037000000",
+              "endTimeUnixNano": "1798789190037077296",
+              "attributes": [
+                {
+                  "key": "cohort.token.jti",
+                  "value": {
+                    "stringValue": "a89526ef680bfb92"
+                  }
+                },
+                {
+                  "key": "cohort.token.task_id",
+                  "value": {
+                    "stringValue": "b8d9c38bcd48f6a3"
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_id",
+                  "value": {
+                    "stringValue": "a89526ef680bfb92"
+                  }
+                },
+                {
+                  "key": "cohort.token.depth",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.token.scope_hash",
+                  "value": {
+                    "stringValue": "sha256/KJKpvdJufoJSB6jfOgyUTMyJFjIDyMAgParRkh-ppp0"
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_jti",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "a89526ef680bfb92"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.token.chain_scope_hash",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "sha256/KJKpvdJufoJSB6jfOgyUTMyJFjIDyMAgParRkh-ppp0"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.token.issuer",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-clinic.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.audience",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-pharma.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.subject",
+                  "value": {
+                    "stringValue": "spiffe://cohort-rec-clinic.conf-apps.superprotocol.dev/cohort-agent/node/fe9ec6d4d6e0/i-01"
+                  }
+                },
+                {
+                  "key": "cohort.token.issuer_source",
+                  "value": {
+                    "stringValue": "caller"
+                  }
+                },
+                {
+                  "key": "cohort.token.expires_at",
+                  "value": {
+                    "stringValue": "2027-01-01T07:54:49.000Z"
+                  }
+                },
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.narrowing.ok",
+                  "value": {
+                    "boolValue": true
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "035b428ac0922e02c2d0e6027d86b0ff",
+              "spanId": "84e29460c28ac649",
+              "name": "handshake.policy.evaluate",
+              "kind": 1,
+              "startTimeUnixNano": "1798789190041000000",
+              "endTimeUnixNano": "1798789190041026399",
+              "attributes": [
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.policy.hash",
+                  "value": {
+                    "stringValue": "sha256/W18uro1hdYfTT8Ii8BASj5VwSapMzWEof-43nehBCXI"
+                  }
+                },
+                {
+                  "key": "cohort.entities.hash",
+                  "value": {
+                    "stringValue": "sha256/26DkjR-g5RrBvcupdIicQC_BTLCic0l5vDSRDzBhE-0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.action",
+                  "value": {
+                    "stringValue": "Exchange"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.decision",
+                  "value": {
+                    "stringValue": "allow"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.diagnostics",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "clinic-aggregates"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "cohort.cedar.engine_version",
+                  "value": {
+                    "stringValue": "4.16.0"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.lang_version",
+                  "value": {
+                    "stringValue": "4.7"
+                  }
+                },
+                {
+                  "key": "cohort.cedar.mapping_version",
+                  "value": {
+                    "intValue": 1
+                  }
+                },
+                {
+                  "key": "cohort.evaluation.id",
+                  "value": {
+                    "stringValue": "pharma:responder:0"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "responder"
+                  }
+                },
+                {
+                  "key": "cohort.round",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.probe",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "27e47360f162946d0dc221b642dcd77c",
+              "spanId": "77ca1f91e03fd3d4",
+              "name": "handshake.outcome",
+              "kind": 1,
+              "startTimeUnixNano": "1798789190041000000",
+              "endTimeUnixNano": "1798789190041011499",
+              "attributes": [
+                {
+                  "key": "cohort.outcome",
+                  "value": {
+                    "stringValue": "ADMITTED"
+                  }
+                },
+                {
+                  "key": "cohort.stage",
+                  "value": {
+                    "stringValue": "boundary.admitted"
+                  }
+                },
+                {
+                  "key": "cohort.reason",
+                  "value": {
+                    "stringValue": "Permitted by clinic-aggregates."
+                  }
+                },
+                {
+                  "key": "cohort.exchange.hash",
+                  "value": {
+                    "stringValue": "sha256/HFWUp07vWJq5Erl8dJIs07K3cXguulDx-E4fAjScQ2s"
+                  }
+                },
+                {
+                  "key": "cohort.side",
+                  "value": {
+                    "stringValue": "responder"
+                  }
+                },
+                {
+                  "key": "cohort.peer.hostname",
+                  "value": {
+                    "stringValue": "cohort-rec-clinic.conf-apps.superprotocol.dev"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            },
+            {
+              "traceId": "591de2bd86d796cf868fceb273063ce6",
+              "spanId": "bfb1afe1b85ad08a",
+              "name": "session.stopped",
+              "kind": 1,
+              "startTimeUnixNano": "1798790151857000000",
+              "endTimeUnixNano": "1798790151857041598",
+              "attributes": [
+                {
+                  "key": "cohort.session.id",
+                  "value": {
+                    "stringValue": "s-01MB82W43RSS5KA560Q2SZAYVM"
+                  }
+                },
+                {
+                  "key": "cohort.session.closed_agreements",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.session.closed_gate_sessions",
+                  "value": {
+                    "intValue": 0
+                  }
+                },
+                {
+                  "key": "cohort.actor.role",
+                  "value": {
+                    "stringValue": "operator"
+                  }
+                },
+                {
+                  "key": "cohort.actor.subject_hash",
+                  "value": {
+                    "stringValue": "sha256/B38ufMwup7X7Vf0YXszVGG0FoqRweKbmTFSW9o4A4oo"
+                  }
+                },
+                {
+                  "key": "cohort.actor.token_hash",
+                  "value": {
+                    "stringValue": "sha256/r-oA1eM3_b7-i7JzXnqQZmgMQp00SsElQIV6jtR7v6M"
+                  }
+                },
+                {
+                  "key": "cohort.actor.token_jti",
+                  "value": {
+                    "stringValue": "beaa0e1c-0ce8-4ed8-a493-1610876385b8"
+                  }
+                },
+                {
+                  "key": "cohort.actor.auth_time",
+                  "value": {
+                    "stringValue": "2027-01-01T07:55:50.000Z"
+                  }
+                },
+                {
+                  "key": "cohort.idp.issuer",
+                  "value": {
+                    "stringValue": "https://cohort-rec-pharma-idp.conf-apps.superprotocol.dev/realms/pharma"
+                  }
+                },
+                {
+                  "key": "cohort.idp.kid",
+                  "value": {
+                    "stringValue": "sDLahQhiJu8DLAlD3HE0QXEObEagkYtXKvIARk7zDZ4"
+                  }
+                },
+                {
+                  "key": "cohort.actor.acr",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "cohort.idp.evidence_digest",
+                  "value": {
+                    "stringValue": "8d3b33b3b00092e9e999235ad3afa9f1fb14e872af9aed4d1665dff14b94435e"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 257
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
