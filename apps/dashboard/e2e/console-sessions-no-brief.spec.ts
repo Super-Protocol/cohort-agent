@@ -8,6 +8,18 @@ import { fill } from '../src/lib/product/compose';
 import { type Stand, startStand } from './stand';
 
 /**
+ * The hint the dead-end form ended on, which is the one sentence this screen
+ * must never draw (SUP-1454).
+ *
+ * Read once, and read strictly: `missing` is a `Record<string, string>`, so a
+ * `?? ''` at the assertion would search the page for the empty string the day
+ * the key is renamed — and an assertion over a locator that matches everything
+ * is not the assertion it reads as.
+ */
+const CRITERIA_HINT = operator.sessions.missing.criteria;
+if (CRITERIA_HINT === undefined) throw new Error('operator.sessions.missing.criteria is what this screen must not say');
+
+/**
  * The sessions screen of an organization that states no study brief (SUP-1454).
  *
  * The Clinic's own console, which is the half of this cohort nobody had driven
@@ -112,7 +124,7 @@ describe('the sessions screen of a node with no study brief', () => {
     // nothing can enable.
     await expect(page.getByRole('heading', { name: operator.sessions.parameters }).count()).resolves.toBe(0);
     await expect(page.getByRole('button', { name: operator.sessions.launch }).count()).resolves.toBe(0);
-    await expect(page.getByText(operator.sessions.missing.criteria ?? '').count()).resolves.toBe(0);
+    await expect(page.getByText(CRITERIA_HINT, { exact: true }).count()).resolves.toBe(0);
     // Nor anything to run again: this deployment has no question to ask twice.
     await expect(page.getByText(operator.sessions.rerunNote).count()).resolves.toBe(0);
   });
