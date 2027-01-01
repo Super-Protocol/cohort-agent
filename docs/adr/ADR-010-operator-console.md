@@ -697,10 +697,13 @@ found by building it.
    bundle the section was left out of is indistinguishable from a bundle of a deployment that
    applied nothing. Where the chain names a generation whose section is not in the bundle,
    `verify` reports a missing part and the verdict is INCOMPLETE — and that organization decides
-   nothing else in the run: neither the per-peer digest check of step 2 nor the entity-set
-   rebuild of step 5 is taken against the list that is still there, because it is not the list
-   the node used and both answers it gives would be untrue (a peer admitted under the missing
-   generation failed as a tampered bundle, a peer it revoked passed as approved). A chain that is
+   nothing else in the run: the per-peer digest check of step 2, the entity-set rebuild of step 5
+   and the model-endpoint check of step 9 are none of them taken against the list that is still
+   there, because it is not the list the node used and every answer it gives would be untrue (a
+   peer admitted under the missing generation failed as a tampered bundle, a peer it revoked
+   passed as approved, a Router an imported section approved reported as one the pack declares
+   nowhere — `set.imported` appends another deployment's whole trust section, §3.7, so the
+   endpoint and the Router's digest are both things a generation can move). A chain that is
    broken, re-anchored or missing behind a section that *is* in the bundle still FAILS, as item 10
    says. A bundle with no chain at all is read exactly as before, which is what keeps every
    recording made before this version valid.
