@@ -780,13 +780,15 @@ Two things the screen says that it could not have said honestly any other way:
   refuses it as soon as a later generation added a slot, because a draft cannot say *this slot is
   not in that set at all*. The control is drawn for the officer alone and the editor it leads to
   checks the role again, because a URL is not a role.
-- **A receipt id and a change record have different lifetimes.** A receipt is signed by a key that
-  exists only in the node process that wrote it and the ledger's span store is emptied at start, so
-  the published ledger carries a `boundary.applied` span until the next restart; the signed record
-  of the change is on the state volume and outlives every restart. The console cannot know from a
-  screen which side of a restart a reader is on, so it says the thing that is true on both — beside
-  the span id on the applied screen, and as its own card on the history — rather than offering a
-  link that works today and resolves to nothing next week (ADR-010 §5, amended on SUP-1380).
+- **A receipt id and a change record are two things, no longer two lifetimes.** A receipt is signed
+  by a key that exists only in the node process that wrote it, and the published ledger keeps it
+  across restarts: the ledger's span store lives on the state claim and a start appends to it
+  (SUP-1431). The signed record of the change is on the state volume too and is what `verify`
+  replays. The console says both where the span id is — beside it on the applied screen, and as its
+  own card on the history — because a reader who takes an id away has to know what it is good for;
+  what it no longer says is that the id stops resolving at the next restart, which was true while
+  the store was emptied at start and would now send an officer to the history for a receipt the
+  ledger still serves (ADR-010 §5, amended on SUP-1380 and again on SUP-1431).
 
 **One thing it took away.** The Overview's `IETF RATS` row pointed at `/console#peers`, the fragment
 the read-only console's peer table answers to. A deployment with an identity provider now has the

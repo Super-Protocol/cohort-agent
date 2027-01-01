@@ -398,7 +398,7 @@ describe('the four refusals a settings apply can come back as', () => {
 
   it('names an applied change by its receipt, in the words the boundary uses', () => {
     expect(settings.receipt).toBe(operator.boundary.done.receipt);
-    expect(settings.receiptNote).toContain('until the next restart');
+    expect(settings.receiptNote).toContain('keeps it across restarts');
     expect(settings.receiptNote).toContain('outlives every restart');
   });
 

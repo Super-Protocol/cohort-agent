@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildIdentityDocument } from '../../identity.js';
-import { generateNodeKey } from '../../keys.js';
+import { generateNodeKey, type NodeKeyPair } from '../../keys.js';
 import { createReceiptRecorder, type ReceiptRecorder } from '../../tracer.js';
 
 export const NODE = 'clinic';
@@ -15,12 +15,20 @@ export interface Session {
   root: string;
 }
 
-/** A node as a session starts: keys generated inside the workload, identity.json published. */
-export async function startSession(sessionId = 'session-1'): Promise<Session> {
-  const root = await mkdtemp(join(tmpdir(), 'cohort-bundle-'));
-  const recorder = await createReceiptRecorder({
+/**
+ * A process opening the store at `root`: a receipt key of its own unless one is
+ * handed in, which is what a restart over a durable journal looks like from the
+ * store's side (SUP-1431).
+ */
+export async function openRecorder(
+  root: string,
+  sessionId: string,
+  receiptKey?: NodeKeyPair,
+): Promise<ReceiptRecorder> {
+  return await createReceiptRecorder({
     root,
     node: NODE,
+    ...(receiptKey === undefined ? {} : { receiptKey }),
     facts: {
       sessionId,
       spiffeId: `spiffe://${HOST}/cohort-agent/clinic/${DIGEST.slice(0, 12)}/instance-1`,
@@ -29,6 +37,12 @@ export async function startSession(sessionId = 'session-1'): Promise<Session> {
       evidenceHost: HOST,
     },
   });
+}
+
+/** A node as a session starts: keys generated inside the workload, identity.json published. */
+export async function startSession(sessionId = 'session-1'): Promise<Session> {
+  const root = await mkdtemp(join(tmpdir(), 'cohort-bundle-'));
+  const recorder = await openRecorder(root, sessionId);
 
   const identityKey = await generateNodeKey();
   const identity = await buildIdentityDocument({

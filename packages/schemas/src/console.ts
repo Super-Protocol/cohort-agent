@@ -437,11 +437,12 @@ export const importedSourceSchema = z
 /**
  * One generation's durable record — the signed half of a `*.applied` receipt.
  *
- * Signed by the organization signing key and kept in the node's sealed state, so
- * it survives the restart the receipt does not: a `boundary.applied` span is
- * signed by a receipt key that exists only in the process that wrote it
- * (ADR-006), and the chain `verify` step 5a walks has to be checkable years
- * later. The span id is named here so a reader can line the two up.
+ * Signed by the organization signing key and kept in the node's sealed state,
+ * which is what makes the chain `verify` step 5a walks checkable years later: a
+ * `boundary.applied` span is signed by a receipt key that exists only in the
+ * process that wrote it (ADR-006), while this key is persisted. The span itself
+ * is kept too, on the state claim and across restarts (SUP-1431), and the span id
+ * is named here so a reader can line the two up.
  *
  * `previousHash` is absent on generation 0 and present on every generation
  * after it, which is what makes the chain a chain.
@@ -807,7 +808,7 @@ export const consolePeerSchema = z
     /** The display name of whoever applied the generation that approved it, from the private store. */
     approvedBy: z.string().min(1).max(200).optional(),
     approvedAt: z.iso.datetime().optional(),
-    /** The `peers.applied` span that approved it, which resolves until the next restart. */
+    /** The `peers.applied` span that approved it, in the published ledger (SUP-1431). */
     receiptSpanId: z.string().min(1).max(64).optional(),
   })
   .strict();
