@@ -115,6 +115,14 @@ export class RecordingRecorders {
     await this.bundle.recordPolicySet(set, generation);
   }
 
+  async recordAppliedTrust(document: never): Promise<void> {
+    await this.bundle.recordAppliedTrust(document);
+  }
+
+  async recordTrustChain(records: never): Promise<void> {
+    await this.bundle.recordTrustChain(records);
+  }
+
   async recordGuardrails(guardrails: never): Promise<void> {
     await this.bundle.recordGuardrails(guardrails);
   }

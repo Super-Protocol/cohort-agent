@@ -161,6 +161,29 @@ runtime — is its own chain, checked the same way, and prints its own line. Who
 signs what, and what the chain is worth, is
 [Identity and authorization](identity-and-authorization.md).
 
+## What the bundle says about the trust in force
+
+A session opened *after* an officer applied a trust generation is admitted and
+refused by that generation, not by the officer pack it was deployed with. So its
+bundle carries the generation in force: `trust/<org>.applied-trust-g<N>.json` is
+the section itself, one file per generation the session could have decided under,
+and `trust/<org>.provenance.json` is the chain of records behind them — the trust
+chain, beside the boundary's `policies/<org>/provenance.json` and separate from it
+because the two link over different documents. `verify` prefers the newest applied
+generation over the pack's `trust.approvedDigests` wherever one is present, and
+step 2 says in so many words which of the two it checked the session's digest
+decisions against. The chain is what makes the absence of a section visible: where
+it names a generation whose file is not in the bundle, `verify` reports a missing
+part and the verdict is INCOMPLETE — never a clean verdict reached against the
+pack, and never a failure either. That organization then decides **nothing** about
+a digest or an entity set: the list still in the bundle is not the one the node
+used, so a peer it admitted under the missing generation is not failed as though
+the bundle had been tampered with, and a peer that generation revoked is not
+passed as approved. A stripped bundle and a forged one are different accusations,
+and a chain that is broken, re-anchored or absent behind a section that *is* here
+still FAILS. A bundle that carries no chain at all is a bundle from a deployment
+that applies nothing, where the officer's own section is the whole of its trust.
+
 ## A session older than the Pod that started it
 
 A node's receipt store is on a volume that survives its Pod, so a long recording

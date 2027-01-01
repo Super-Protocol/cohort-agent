@@ -602,9 +602,9 @@ Items 7 and 8 came out of the CTO's review of #112.
    gate session lifetime and then refuses — a gate that cannot reach its node fails closed to
    the officer's original list, never open.
 
-#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31)
+#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31; item 11 SUP-1452, 2027-01-01)
 
-Ten things §4.4 and the appendix decided needed changing or pinning down. They are recorded
+Eleven things §4.4 and the appendix decided needed changing or pinning down. They are recorded
 here rather than edited into §4, so that a reader can see which of them were design and which were
 found by building it.
 
@@ -682,6 +682,28 @@ found by building it.
    A section with no chain is FAILED, not "not proven", for the reason an applied policy set with
    no chain is. Without this a digest approved through the console would have made every bundle of
    that session unverifiable, which §4.4 did not state and the implementation had to.
+11. **The generation in force is a node-level document, and the chain travels with it**
+   (SUP-1452, found by QA on the `0.2.4` re-test). Item 10 is about a bundle that *carries* an
+   applied section; through `0.2.4` the node wrote those sections into the bootstrap bundle alone,
+   so a session a hello or the console opened **after** an apply carried only the officer pack's
+   section. Such a session is admitted and refused by the generation in force, and `verify` over
+   its bundle checked the exchange against the pack — which reads a peer admitted under generation
+   N whose digest the pack does not name as `digest.not-approved` over a node that acted
+   correctly, and a peer generation N revoked as clean. So both writes go through the session
+   registry, like the identity document and every applied policy set: into every store that is
+   open and replayed into every store opened afterwards. And the chain travels beside them as
+   `trust/<org>.provenance.json` — the ledger's `trust-provenance.json` of item 1, per
+   organization — because it is what says a generation was in force **at all**: without it a
+   bundle the section was left out of is indistinguishable from a bundle of a deployment that
+   applied nothing. Where the chain names a generation whose section is not in the bundle,
+   `verify` reports a missing part and the verdict is INCOMPLETE — and that organization decides
+   nothing else in the run: neither the per-peer digest check of step 2 nor the entity-set
+   rebuild of step 5 is taken against the list that is still there, because it is not the list
+   the node used and both answers it gives would be untrue (a peer admitted under the missing
+   generation failed as a tampered bundle, a peer it revoked passed as approved). A chain that is
+   broken, re-anchored or missing behind a section that *is* in the bundle still FAILS, as item 10
+   says. A bundle with no chain at all is read exactly as before, which is what keeps every
+   recording made before this version valid.
 
 Two further corrections, both outside §4, were forced by writing the suite:
 

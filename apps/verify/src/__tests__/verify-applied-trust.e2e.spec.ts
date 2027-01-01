@@ -41,14 +41,30 @@ import { verifyBundle } from '../verify/verify.js';
  */
 describe('verify over a peer list an officer applied', () => {
   const SESSION_ID = 's-cohort-applied-trust';
+  /**
+   * A session opened **after** the apply — the case SUP-1452 is about.
+   *
+   * The bootstrap session above was already open when the officer applied, so both
+   * generations reached its bundle as they were recorded. This one is opened by a
+   * hello that carries its id, which is what a console-started act and a mid-arc
+   * leg do, and through `0.2.4` such a session's bundle carried the officer pack's
+   * trust section and nothing else.
+   *
+   * `s-<ULID>`, because that is what a node mints and what the gate forwards: an
+   * id of any other shape is dropped as a filing hint and the responder files
+   * under its own session (`sessionIdSchema`, `requesterSessionIdOf`).
+   */
+  const AFTER_SESSION_ID = 's-01JQ0000000000000000000000';
 
   let cohort: Cohort;
   let clinic: Peer;
   let lab: Peer;
   let idp: FakeIdentityProvider;
   let bundleDir: string;
+  let afterDir: string;
   let anchor: TrustAnchor;
   let report: VerifyReport;
+  let afterReport: VerifyReport;
   let applied: PeersApplied;
 
   const stepOf = (id: StepId) => report.steps.find((step) => step.id === id);
@@ -101,6 +117,21 @@ describe('verify over a peer list an officer applied', () => {
     });
     expect(decision.outcome).toBe('ADMITTED');
 
+    // And the same exchange again under a session opened after the apply, which
+    // makes both nodes open a store of their own for it: the responder files under
+    // the requester's id, so Laboratory A's half of this session is a bundle whose
+    // every document was replayed into it rather than written while it was open.
+    const after = await clinic.handshake.initiate({
+      peerOrganization: 'lab-a',
+      datasetId: 'clinic-records',
+      // A proposal of its own, so this is a second exchange and not the first one
+      // answered again: the responder opens a store for the session a hello names,
+      // and a hello nothing new is asked in never goes out.
+      proposal: { ...CLINIC_PROPOSAL, minSampleSize: 12 },
+      requesterSessionId: AFTER_SESSION_ID,
+    });
+    expect(after.outcome).toBe('ADMITTED');
+
     for (const peer of [clinic, lab]) await peer.receipts.flush();
 
     bundleDir = await mkdtemp(join(tmpdir(), 'cohort-verify-trust-'));
@@ -111,6 +142,15 @@ describe('verify over a peer list an officer applied', () => {
       fetcher: gateFetcher([clinic, lab]),
     });
     expect(assembled.problems).toEqual([]);
+
+    afterDir = await mkdtemp(join(tmpdir(), 'cohort-verify-trust-after-'));
+    const assembledAfter = await assembleBundle({
+      hosts: [clinic.hostname, lab.hostname],
+      sessionId: AFTER_SESSION_ID,
+      out: afterDir,
+      fetcher: gateFetcher([clinic, lab]),
+    });
+    expect(assembledAfter.problems).toEqual([]);
 
     const anchorDir = await mkdtemp(join(tmpdir(), 'cohort-anchor-trust-'));
     for (const peer of [clinic, lab]) {
@@ -123,6 +163,7 @@ describe('verify over a peer list an officer applied', () => {
     }
     anchor = await loadTrustAnchor(anchorDir);
     report = await verifyBundle(bundleDir, { anchor });
+    afterReport = await verifyBundle(afterDir, { anchor });
   }, 300_000);
 
   afterAll(async () => {
@@ -142,6 +183,78 @@ describe('verify over a peer list an officer applied', () => {
     await expect(readFile(join(bundleDir, 'trust', 'lab-a.approved-digests.json'), 'utf8')).resolves.toContain(
       '"trustSignature"',
     );
+
+    // And the chain on its own path, which is what says a generation was in force
+    // at all (SUP-1452): the section above is one generation's, and a bundle it
+    // was left out of would otherwise read as a bundle of a deployment that
+    // applied nothing.
+    const chain = JSON.parse(await readFile(join(bundleDir, 'trust', 'lab-a.provenance.json'), 'utf8')) as {
+      records: { record: { generation: number } }[];
+    };
+    expect(chain.records.map((signed) => signed.record.generation)).toEqual([...Array(applied.generation + 1).keys()]);
+  });
+
+  /**
+   * The session opened after the apply — the defect, and the fix (SUP-1452).
+   *
+   * Nothing about this session was written while the officer was applying:
+   * Laboratory A's store for it was created by the hello that carried its id,
+   * minutes later, and every node-level document in its bundle was replayed into
+   * it by the session registry. Through `0.2.4` the applied generation and its
+   * chain were not among them, so `verify` read a bundle whose digest decisions
+   * were taken under generation 1 and checked them against the officer pack.
+   */
+  describe('a session opened after the apply', () => {
+    const appliedTrustKey = () => join('trust', `lab-a.applied-trust-g${applied.generation}.json`);
+    const afterStep = (id: StepId) => afterReport.steps.find((step) => step.id === id);
+
+    it('carries the generation in force and the chain behind it', async () => {
+      const document = JSON.parse(await readFile(join(afterDir, appliedTrustKey()), 'utf8')) as {
+        generation: number;
+        trustHash: string;
+      };
+
+      expect(document.generation).toBe(applied.generation);
+      expect(document.trustHash).toBe(applied.trustHash);
+      const chain = JSON.parse(await readFile(join(afterDir, 'trust', 'lab-a.provenance.json'), 'utf8')) as {
+        records: { record: { generation: number } }[];
+      };
+      expect(chain.records.map((signed) => signed.record.generation)).toEqual([
+        ...Array(applied.generation + 1).keys(),
+      ]);
+    });
+
+    it('is checked against that generation, and the step does not fail', () => {
+      const lines = afterStep('evidence')?.findings.map((finding) => finding.line) ?? [];
+
+      expect(lines.some((line) => line.includes(`trust of lab-a at generation ${applied.generation}`))).toBe(true);
+      expect(afterStep('evidence')?.status, renderText(afterReport, { verbose: true })).not.toBe('failed');
+      expect(afterReport.verdict, renderText(afterReport, { verbose: true })).not.toBe('FAILED');
+    });
+
+    it('is incomplete with the generation taken out, not verified against the pack', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'cohort-verify-trust-stripped-'));
+      await cp(afterDir, dir, { recursive: true });
+      /* The shape QA found, reproduced as an edit to a bundle that is otherwise
+         exactly what the node wrote: what is gone is the section this session's
+         digest decisions were taken under. A reader told nothing would check them
+         against the officer pack, which the node stopped using at the apply. */
+      await rm(join(dir, appliedTrustKey()));
+      await rehash(dir);
+
+      const stripped = await verifyBundle(dir, { anchor });
+
+      expect(
+        stripped.missing.some((line) =>
+          line.includes(`lab-a records trust generation ${applied.generation} in trust/lab-a.provenance.json`),
+        ),
+        renderText(stripped, { verbose: true }),
+      ).toBe(true);
+      // Incomplete and not wrong: a stripped bundle and a tampered one are
+      // different accusations, and nothing here was checked and found false.
+      expect(stripped.steps.find((step) => step.id === 'evidence')?.status).toBe('missing');
+      expect(stripped.verdict).not.toBe('VERIFIED');
+    }, 60_000);
   });
 
   it('verifies the digest decisions against the generation in force, and says who applied it', () => {

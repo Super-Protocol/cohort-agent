@@ -11,7 +11,13 @@ import {
   type ReceiptStore,
   SPAN,
 } from '@cohort-agent/receipts';
-import type { ArchivedGuardrails, SettingsDocument, SignedRecord } from '@cohort-agent/schemas';
+import type {
+  AppliedTrust,
+  ArchivedGuardrails,
+  SettingsDocument,
+  SignedRecord,
+  SignedTrustRecord,
+} from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { SessionProjection } from '../session/session-projection.service.js';
@@ -118,8 +124,9 @@ type BundleWrite = (bundle: SessionBundleService) => Promise<void>;
  *
  * ## Node-level documents
  *
- * The identity document, the officer-signed trust section, the policy sets, the
- * rails configuration, the applied chain and the settings are facts about the
+ * The identity document, the officer-signed trust section, the applied trust
+ * generations and the chain behind them, the policy sets and the chain behind
+ * *them*, the rails configuration and the settings are facts about the
  * **node**, not about a session, and every session's bundle needs them to be
  * checkable on its own. They are therefore recorded through this registry rather
  * than into one bundle: each write goes to every store that is open and is
@@ -475,7 +482,8 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
 
     // Everything a reader needs to check this session's spans on their own, in the
     // order it was recorded: the identity document, the trust section, every
-    // policy set generation, the rails configuration, the chain and the settings.
+    // applied trust generation and the chain behind it, every policy set
+    // generation, the rails configuration, the chain and the settings.
     for (const write of this.#nodeDocuments) await write(bundle);
 
     this.#sessions.set(sessionId, session);
@@ -546,10 +554,10 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
    * Named methods rather than one `recordNodeDocument(write)` at each call site,
    * so a reader of `BoundaryService` still sees "the set in force is archived"
    * and not a closure. Which documents are node-level and which belong to one
-   * session is the split this class exists to make: these six are facts about the
-   * deployment — what it is, whom its officer trusts, which Cedar it ran, which
-   * rails, which chain, which settings — and every session's bundle has to carry
-   * them to be checkable on its own.
+   * session is the split this class exists to make: these are facts about the
+   * deployment — what it is, whom its officer trusts, which versions it has
+   * approved since, which Cedar it ran, which rails, which chains, which settings
+   * — and every session's bundle has to carry them to be checkable on its own.
    */
   async recordIdentity(document: IdentityDocument): Promise<void> {
     await this.recordNodeDocument((bundle) => bundle.recordIdentity(document));
@@ -568,6 +576,31 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
    */
   async recordPolicySet(set: PolicySet, generation = 0): Promise<void> {
     await this.recordNodeDocument((bundle) => bundle.recordPolicySet(set, generation));
+  }
+
+  /**
+   * One applied generation of the trust section, and the chain behind it.
+   *
+   * Through the registry, like every other node-level document, and that is the
+   * whole of SUP-1452: these two used to be written into the bootstrap bundle
+   * alone, so a session a hello opened *after* an officer applied a generation
+   * carried only the officer pack's section — and `verify` then checked that
+   * session's digest decisions against the pack rather than against the
+   * generation the node actually admitted its peers under.
+   *
+   * Replayed in order, so a session opened later carries every generation the
+   * deployment has applied, exactly as it carries every applied policy set.
+   */
+  async recordAppliedTrust(document: AppliedTrust): Promise<void> {
+    await this.recordNodeDocument((bundle) => bundle.recordAppliedTrust(document));
+  }
+
+  async recordTrustChain(records: readonly SignedTrustRecord[]): Promise<void> {
+    // Copied, because the caller's array is the chain it keeps appending to: a
+    // closure over the live array would replay whatever the chain had become by
+    // the time a later session opened, which is not what this write recorded.
+    const chain = [...records];
+    await this.recordNodeDocument((bundle) => bundle.recordTrustChain(chain));
   }
 
   async recordGuardrails(guardrails: ArchivedGuardrails): Promise<void> {

@@ -1222,6 +1222,31 @@ export const trustRecordSchema = z
 export const signedTrustRecordSchema = z.object({ record: trustRecordSchema, signature: z.string().min(1) }).strict();
 
 /**
+ * The applied **trust** chain, as the ledger publishes it and as every session
+ * bundle carries it (ADR-010 §3.3, §4.4a item 1).
+ *
+ * The same shape as {@link provenanceSchema} with trust records in it, and a
+ * document of its own for the reason the chains are two: a boundary record links
+ * to the one before it by `policyHash` and a trust record by the hash of a trust
+ * section's canonical form, so a reader walking one file never has to decide per
+ * entry which document a link is about.
+ *
+ * In a session bundle it travels as `trust/<org>.provenance.json`, beside
+ * `policies/<org>/provenance.json`, and it is what tells a reader that a
+ * generation was in force at all: the applied section of generation N travels in
+ * `trust/<org>.applied-trust-gN.json`, and without this file a bundle from which
+ * that one is missing reads as a bundle from a deployment that applied nothing
+ * (SUP-1452).
+ */
+export const trustProvenanceSchema = z
+  .object({
+    version: z.literal('1'),
+    organization: tokenSchema,
+    records: z.array(signedTrustRecordSchema),
+  })
+  .strict();
+
+/**
  * One agreement an applied generation closed, as the document the gate pulls
  * lists it (ADR-010 §4.2, §4.4).
  *
@@ -1700,6 +1725,7 @@ export type RootImported = z.infer<typeof rootImportedSchema>;
 export type TrustChange = z.infer<typeof trustChangeSchema>;
 export type TrustRecord = z.infer<typeof trustRecordSchema>;
 export type SignedTrustRecord = z.infer<typeof signedTrustRecordSchema>;
+export type TrustProvenance = z.infer<typeof trustProvenanceSchema>;
 export type ClosedAgreement = z.infer<typeof closedAgreementSchema>;
 export type AppliedTrust = z.infer<typeof appliedTrustSchema>;
 export type PeerCheck = z.infer<typeof peerCheckSchema>;
@@ -2600,13 +2626,7 @@ export const consoleExportSchema = z
     trust: z.array(exportedTrustGenerationSchema).min(1),
     /** The chain as the ledger and every session bundle publish it. */
     provenance: provenanceSchema,
-    trustProvenance: z
-      .object({
-        version: z.literal('1'),
-        organization: tokenSchema,
-        records: z.array(signedTrustRecordSchema),
-      })
-      .strict(),
+    trustProvenance: trustProvenanceSchema,
     /** The published ledger bundle — `manifest.json`, `spans/`, `signatures/`, `identity/` — base64. */
     ledger: z.record(z.string().min(1), z.string()),
     /** `true` where {@link consoleExportSchema.shape.private} is present, said rather than inferred. */

@@ -197,6 +197,26 @@ function anchorTrustSections(params: EvidenceCheckParams): void {
       `trust section of ${trust.organization} signed by officer ${trust.officer.kid}, published in ${anchor.directory}`,
     );
 
+    /* Which of the two the digest decisions below were checked against, said
+       rather than left to be inferred from the presence of the line after it
+       (SUP-1452). A bundle from a deployment that applies nothing is the normal
+       case and the officer's own section is the whole of its trust; a reader is
+       owed the difference in one word either way. */
+    const incomplete = trust.incomplete;
+    if (incomplete !== undefined) {
+      step.missing(
+        `${trust.organization} records trust generation ${incomplete.generation} in ${BUNDLE.trustProvenance(trust.organization)} and ${incomplete.key} is not in the bundle, so the trust this session's digest decisions were taken under is not here`,
+        undefined,
+        fit(
+          `${params.names.ofNode(trust.organization)}: the trust generation in force during this session is not in the bundle`,
+        ),
+      );
+    } else if (trust.applied === undefined) {
+      step.pass(
+        `digest decisions of ${trust.organization} checked against the officer-signed section: this deployment applied no trust generation`,
+      );
+    }
+
     /* An organization that approved or revoked a version through its console
        (ADR-010 §4.4). The section the digests below were checked against is that
        generation, and `loadTrustSections` has already held it to an unbroken
@@ -566,6 +586,19 @@ async function checkNode(
   }
   let approvedAnywhere = false;
   for (const trust of admitters) {
+    /* An organization whose trust in force is not in the bundle decides nothing
+       here (SUP-1452).
+
+       The list that *is* in the bundle is not the one this node took its digest
+       decisions under, so neither answer it gives may be reported: a peer
+       admitted under the missing generation would be failed as though the bundle
+       had been tampered with, and a peer that generation revoked would be passed
+       as approved. `anchorTrustSections` has already written the one true
+       sentence — the generation in force is not here — and that is a missing part,
+       not a refuted claim. A forged or broken chain is a different thing and
+       still FAILS, because `loadTrustSections` refuses such a section outright
+       rather than reporting a gap. */
+    if (trust.incomplete !== undefined) continue;
     const entry = peerEntry(trust, hostname);
     if (entry === undefined) continue;
     if (matched !== undefined && entry.cloud !== matched.cloud) {

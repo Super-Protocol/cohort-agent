@@ -6,6 +6,7 @@ export interface RecordedArtifact {
   kind:
     | 'trust'
     | 'applied-trust'
+    | 'trust-chain'
     | 'identity'
     | 'policy-set'
     | 'guardrails'
@@ -39,6 +40,10 @@ export class RecordingBundle {
 
   async recordAppliedTrust(document: { generation: number }): Promise<void> {
     this.artifacts.push({ kind: 'applied-trust', subject: String(document.generation) });
+  }
+
+  async recordTrustChain(records: { length: number }): Promise<void> {
+    this.artifacts.push({ kind: 'trust-chain', subject: String(records.length) });
   }
 
   async recordIdentity(): Promise<void> {

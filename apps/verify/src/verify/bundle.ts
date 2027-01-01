@@ -286,6 +286,22 @@ export const BUNDLE = {
   approvedDigests: (organization: string) => `trust/${organization}.approved-digests.json`,
   /** One applied trust generation, beside the officer's own section (ADR-010 §4.4). */
   appliedTrust: (organization: string, generation: number) => `trust/${organization}.applied-trust-g${generation}.json`,
+  /**
+   * The chain of applied trust records, beside the generations it vouches for
+   * (ADR-010 §3.3, §4.4a item 1).
+   *
+   * Its own file rather than rows in {@link BUNDLE.provenance}, because the two
+   * chains link over different documents — a boundary record by `policyHash`, a
+   * trust record by the hash of a trust section's canonical form — and step 5a
+   * walks the boundary's link by link.
+   *
+   * It is what says a generation was **in force**. The section of generation N
+   * travels in {@link BUNDLE.appliedTrust}, and a bundle missing that file with
+   * nothing naming the generation reads as a bundle of a deployment that applied
+   * nothing, so `verify` would hold the session's digest decisions to the officer
+   * pack (SUP-1452).
+   */
+  trustProvenance: (organization: string) => `trust/${organization}.provenance.json`,
   policySet: (organization: string) => `policies/${organization}`,
   /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
   guardrails: (organization: string) => `settings/${organization}.guardrails.json`,
