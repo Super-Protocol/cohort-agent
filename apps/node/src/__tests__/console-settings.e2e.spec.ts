@@ -451,6 +451,50 @@ describe('settings an officer and an operator applied', () => {
       expect(response.status).toBe(422);
       expect(await response.json()).toMatchObject({ status: 'uncheckable', field: 'model.hostname' });
     });
+
+    /**
+     * The same refusal, attributed to the half of the pair that moved (SUP-1427).
+     *
+     * The approved digests are looked up by hostname and cloud build together, so
+     * the one refusal answers two different drafts. An officer who moved the build
+     * and is pointed at `model.hostname` goes and reads a field that is already
+     * right, and the message — which names the build — has already told them
+     * otherwise.
+     */
+    it('names the cloud build when the cloud build is what the draft moved', async () => {
+      const page = await settingsPage();
+      const response = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'model.endpoint',
+          value: { ...nonNull(page.settings.model), cloudBuild: 'router-qa' },
+          baseGeneration: page.generation,
+          reason: 'move the Router to its QA build',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ status: 'uncheckable', field: 'model.cloudBuild' });
+    });
+
+    /** Both halves moved is not a field, and the hostname is the one named. */
+    it('names the hostname when both halves of the pair moved', async () => {
+      const page = await settingsPage();
+      const response = await post(
+        '/internal/console/settings/apply',
+        {
+          section: 'model.endpoint',
+          value: { ...nonNull(page.settings.model), hostname: 'router-two.test', cloudBuild: 'router-qa' },
+          baseGeneration: page.generation,
+          reason: 'move the Router to its sibling’s QA build',
+        },
+        await officer(),
+      );
+
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ status: 'uncheckable', field: 'model.hostname' });
+    });
   });
 
   /**
