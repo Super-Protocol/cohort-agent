@@ -929,6 +929,27 @@ export const packPeerSchema = z
   .strict();
 
 /**
+ * How long the certificate in a pinned-root document may be, in characters.
+ *
+ * A Swarm cloud root is not a plain CA certificate: the TEE quote is embedded in
+ * it, which is the whole reason `pin-root` exists. On the `tdx-azure` clouds the
+ * evidence extension carries the quote, the Azure HCL report, Intel's PCK chain
+ * and the Azure vTPM CA chain — 14,680 of the root's 15,833 DER bytes on
+ * `cohort-rec-lab-a`, 21,495 characters as PEM. The 20,000 this bound used to be
+ * therefore refused every document `pin-root` has ever written, on every cloud,
+ * and the one import path ADR-010 §4.4 gives an officer refused 100 % of its
+ * input (SUP-1442).
+ *
+ * 64 KiB is three times the largest document measured, and the headroom is what
+ * the extension's contents need: the measurement log and the two certificate
+ * chains inside it differ per host and per CA generation, and none of that is
+ * this repository's to predict. It is still a bound — a field refused here is
+ * refused long before the node's 16 MB body limit, and the certificate is parsed
+ * and fingerprinted before any other field of the document is read.
+ */
+export const ROOT_PEM_MAX_CHARS = 65_536;
+
+/**
  * A cloud root a human pinned, as `cohort-agent policy pin-root` writes the file
  * (ADR-010 §4.4, ADR-001 item 4).
  *
@@ -952,7 +973,7 @@ export const pinnedRootSchema = z
     cloud: tokenSchema,
     /** The certificate's subject, as the tool read it off the root. */
     name: z.string().min(1).max(200),
-    pem: z.string().min(1).max(20_000),
+    pem: z.string().min(1).max(ROOT_PEM_MAX_CHARS),
     /** `sha256/<base64url>` over the root certificate DER. */
     fingerprint: sha256Schema,
     quoteVerdict: z

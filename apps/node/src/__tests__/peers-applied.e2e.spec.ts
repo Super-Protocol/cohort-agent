@@ -654,6 +654,17 @@ describe('a version an officer approved on the console', () => {
     /** A cloud this organization's pack pins nothing for. */
     const cloud = 'swarm-eu-2';
     const newcomer = 'lab-e.conf-apps.superprotocol.dev';
+    /**
+     * What the TEE evidence extension measures on the recording stand's
+     * `tdx-azure` roots — 14,680 of the certificate's 15,833 DER bytes.
+     *
+     * The root carries the quote, which is the whole reason a root is pinned by
+     * hand, and it is where nearly all of a real root's size is. A fixture root
+     * without it is a twentieth of the length of the documents this route is
+     * given, which is how `pinnedRootSchema` came to cap the certificate below
+     * every one of them with a green suite (SUP-1442).
+     */
+    const ROOT_QUOTE_BYTES = 14_680;
     let pinned: PinnedRootDocument;
     let imported: RootImported;
 
@@ -684,7 +695,10 @@ describe('a version an officer approved on the console', () => {
       );
 
     beforeAll(async () => {
-      const pki = await buildPki('control-plane.swarm-eu-2.test', { rootName: 'swarm-eu-2-root' });
+      const pki = await buildPki('control-plane.swarm-eu-2.test', {
+        rootName: 'swarm-eu-2-root',
+        rootTeeEvidenceBytes: ROOT_QUOTE_BYTES,
+      });
       pinned = {
         cloud,
         name: pki.root.cert.subject,
@@ -766,6 +780,10 @@ describe('a version an officer approved on the console', () => {
     });
 
     it('pins it as a generation of the trust chain, with a receipt that says the CLI verified the quote', async () => {
+      // The document is the length a pinned root is, over the twenty thousand
+      // characters `pinnedRootSchema` used to cap the certificate at and refuse
+      // every real one on (SUP-1442).
+      expect(pinned.pem.length).toBeGreaterThan(20_000);
       const before = clinic.node.get(AppliedTrustService).generation;
       const response = await importRoot(await officer());
 

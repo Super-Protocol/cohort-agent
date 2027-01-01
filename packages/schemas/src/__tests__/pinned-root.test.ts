@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pinnedRootSchema, rootImportSchema, trustRecordSchema } from '../console.js';
+import { pinnedRootSchema, ROOT_PEM_MAX_CHARS, rootImportSchema, trustRecordSchema } from '../console.js';
 
 /**
  * The pinned-root document as a contract (ADR-010 §4.4, SUP-1419).
@@ -15,6 +15,21 @@ import { pinnedRootSchema, rootImportSchema, trustRecordSchema } from '../consol
  */
 const FINGERPRINT = `sha256/${'A'.repeat(43)}`;
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+
+/**
+ * A certificate of `length` characters, in the shape a PEM has — the body's size
+ * is the only thing these tests read off it, because the bound is the only thing
+ * the schema says about it.
+ */
+const pemOf = (length: number): string => {
+  const head = '-----BEGIN CERTIFICATE-----\n';
+  const tail = '-----END CERTIFICATE-----\n';
+  const body = length - head.length - tail.length;
+  const lines = Math.ceil(body / 65);
+  return `${head}${Array.from({ length: lines }, () => 'A'.repeat(64))
+    .join('\n')
+    .slice(0, body - 1)}\n${tail}`;
+};
 
 const ROOT = {
   cloud: 'swarm-eu-2',
@@ -50,6 +65,26 @@ describe('the pinned-root document the command-line tool writes', () => {
   it('admits a clause the verifier did not evaluate, and nothing else in its place', () => {
     const checks = { 'tcb.up-to-date': 'skipped' };
     expect(pinnedRootSchema.safeParse({ ...ROOT, quoteVerdict: { ...ROOT.quoteVerdict, checks } }).success).toBe(false);
+  });
+
+  /* The document this route exists for, at the size it actually has. A Swarm
+     cloud root carries the TEE quote inside the certificate — on the recording
+     stand's `tdx-azure` clouds that extension is 14,680 of the root's 15,833 DER
+     bytes — so every file `pin-root` writes is over twenty thousand characters,
+     and the bound that used to stand there refused all of them (SUP-1442). */
+  it('parses a root the size a quote-carrying one is: 21,495 characters, as measured on the stand', () => {
+    const pem = pemOf(21_495);
+
+    expect(pem).toHaveLength(21_495);
+    expect(pinnedRootSchema.safeParse({ ...ROOT, pem }).success).toBe(true);
+  });
+
+  /* Raised, not removed: the node parses this certificate and hashes it before it
+     reads another field, and a field with no bound at all is one the parser can
+     be made to work through. */
+  it('still refuses a certificate past the bound', () => {
+    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: pemOf(ROOT_PEM_MAX_CHARS) }).success).toBe(true);
+    expect(pinnedRootSchema.safeParse({ ...ROOT, pem: pemOf(ROOT_PEM_MAX_CHARS + 1) }).success).toBe(false);
   });
 
   it('refuses a fingerprint that is not sha256/<base64url>, which the node compares against the certificate', () => {
