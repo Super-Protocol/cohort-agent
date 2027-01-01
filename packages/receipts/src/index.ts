@@ -28,7 +28,10 @@ export { jcs, sha256Hex } from './jcs.js';
 export { type DetachedVerification, RECEIPT_JWS_TYP, signDetached, verifyDetached } from './jws.js';
 export { generateNodeKey, importPublicKey, type NodeKeyPair, RECEIPT_KEY_ALG } from './keys.js';
 export {
+  type DecodedReceipt,
+  decodeReceipt,
   fromOtlpRequest,
+  type ReceiptAttribute,
   type ReceiptPayload,
   spanIdOf,
   toOtlpRequest,
