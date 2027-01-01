@@ -124,15 +124,31 @@ export class StateArchiveService {
       throw new PrivateExportForbidden();
     }
 
-    // Flushed before the bundle is taken, so the ledger the archive carries ends
-    // at the span the chain's newest record names rather than one short of it.
-    await this.ledger.flush();
-    const ledger = await this.ledger.export();
     const includePrivate = options.includePrivate;
-    const generations = await this.state.exportGenerations({ includePrivate });
-    const trust = await this.applied.exportGenerations({ includePrivate });
+    const ledger = await this.#part('ledger', includePrivate, async () => {
+      // Flushed before the bundle is taken, so the ledger the archive carries ends
+      // at the span the chain's newest record names rather than one short of it.
+      await this.ledger.flush();
+      return await this.ledger.export();
+    });
+    const generations = await this.#part(
+      'generations',
+      includePrivate,
+      async () => await this.state.exportGenerations({ includePrivate }),
+    );
+    const trust = await this.#part(
+      'trust',
+      includePrivate,
+      async () => await this.applied.exportGenerations({ includePrivate }),
+    );
+    const store = includePrivate
+      ? await this.#part('private', includePrivate, async () => ({
+          ...(await this.state.exportPrivateStore()),
+          trustTokens: await this.applied.exportTokens(),
+        }))
+      : undefined;
 
-    const archive = consoleExportSchema.parse({
+    const document = {
       version: '1',
       organization: this.config.organization,
       exportedAt: new Date().toISOString(),
@@ -168,25 +184,49 @@ export class StateArchiveService {
       },
       ledger: Object.fromEntries([...ledger].map(([name, bytes]) => [name, bytes.toString('base64')])),
       includesPrivate: includePrivate,
-      ...(includePrivate
-        ? {
-            private: {
-              ...(await this.state.exportPrivateStore()),
-              trustTokens: await this.applied.exportTokens(),
-            },
-          }
-        : {}),
+      ...(store === undefined ? {} : { private: store }),
       /* No `satisfies`, for the reason `AppliedTrustService.append` has none: the
          trust sections and the JWKs here come from interfaces (`PackTrust`,
          jose's `JWK`) whose fields are wider than the schema's, and a `satisfies`
          would be a second description of them that has to be kept in step. The
-         `parse` above is the check. */
-    });
+         `parse` below is the check. */
+    };
+    const archive = await this.#part('archive', includePrivate, () => consoleExportSchema.parse(document));
 
     this.#log.log(
       `exported ${this.config.organization} at generation ${archive.source.generation} / trust ${archive.source.trustGeneration}${includePrivate ? ' with the private store' : ''}`,
     );
     return archive;
+  }
+
+  /**
+   * One part of the assembly, with a failure named rather than thrown bare
+   * (SUP-1449).
+   *
+   * Everything above reads the claim and parses what it finds, and every one of
+   * those reads can fail on state this node did not write: a slot a host operator
+   * removed, an envelope a build before SUP-1445 sealed over, a record whose
+   * private field is outside the bound the archive carries it under. Thrown as
+   * itself, each of them left the route answering Nest's own `500 Internal server
+   * error` — which is what the officer of Laboratory A saw, and what made one
+   * unreadable token in a private store indistinguishable from a chain that is
+   * gone (SUP-1445).
+   *
+   * So the cause is **logged here, whole** — it names sealed paths and, on a Zod
+   * failure over the private store, the values themselves, none of which belongs
+   * in an answer — and what crosses the wire is the part that failed and what the
+   * officer can do about it.
+   */
+  async #part<T>(field: ArchiveNotBuilt['field'], includePrivate: boolean, read: () => T | Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (cause) {
+      if (cause instanceof ArchiveUnavailable || cause instanceof PrivateExportForbidden) throw cause;
+      this.#log.error(
+        `the state archive of ${this.config.organization}${includePrivate ? ' with the private store' : ''} could not be assembled at ${field} — ${messageOf(cause)}`,
+      );
+      throw new ArchiveNotBuilt(field, { cause });
+    }
   }
 
   /**
@@ -782,6 +822,41 @@ export class ArchiveRefused extends Error {
   ) {
     super(message);
     this.name = 'ArchiveRefused';
+  }
+}
+
+/**
+ * The archive could not be assembled, and the answer says which part and what is
+ * still there (500, SUP-1449).
+ *
+ * A 500 because it is: nothing the officer sent is wrong and nothing they can
+ * retry differently will change it — what failed is this deployment reading its
+ * own claim. But a 500 is not a reason to answer *Internal server error*, which
+ * is what this route answered on Laboratory A while one envelope of its private
+ * token store would not open (SUP-1445). An officer who clicks *Download it with
+ * the private store* and is told nothing has no next step; one who is told that
+ * the private store is the part that failed takes the published archive instead,
+ * which is the half that carries the durability, and hands the sentence to
+ * whoever operates the deployment.
+ *
+ * What it deliberately does **not** carry is the cause's own message: it names
+ * sealed paths, and a Zod failure over the private store quotes the value it
+ * refused — a display name, or an access token. That goes to the node's log.
+ */
+export class ArchiveNotBuilt extends Error {
+  readonly reason = 'archive-failed' as const;
+  constructor(
+    /** Which part of the assembly failed — the vocabulary the answer carries. */
+    readonly field: 'ledger' | 'generations' | 'trust' | 'private' | 'archive',
+    options: { cause: unknown },
+  ) {
+    super(
+      field === 'private'
+        ? 'this deployment could not assemble the private store of its state archive; the published archive does not read it at all — the same file without ?includePrivate=true carries every generation and signature — so take that one, and give this sentence to whoever operates the deployment'
+        : `this deployment could not assemble its state archive at ${field}; nothing applied has been lost — the chain is on the state volume and in the published ledger — and the node's log names what failed, so give this sentence to whoever operates the deployment`,
+      options,
+    );
+    this.name = 'ArchiveNotBuilt';
   }
 }
 

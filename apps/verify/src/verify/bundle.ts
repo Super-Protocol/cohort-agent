@@ -249,6 +249,66 @@ export class Bundle {
     return this.files.filter((key) => key.startsWith(head) && key.endsWith('.json')).sort();
   }
 
+  /**
+   * Where this bundle's copy of a node's Deployment Evidence is, and the TLS leaf
+   * it was fetched over (SUP-1453).
+   *
+   * `evidence/<node>.bundle.json` where a part carries it — the copy the node that
+   * **initiated** to this one pinned — and otherwise the latest of the
+   * observations a responder archived of it calling in. A peer that only ever
+   * called in during a session has nothing but the second kind, and before
+   * SUP-1453 it had neither: a session that stopped before the responder answered
+   * read `INCOMPLETE` for a participant whose evidence had been fetched and
+   * checked four seconds earlier.
+   *
+   * The two names are apart for the reason {@link BUNDLE.observedIdentity} is
+   * apart from {@link BUNDLE.identity}: a producer re-signs a deployment's
+   * evidence every 60 s, so two hosts that fetched one organization minutes apart
+   * hold different bytes of the same claim, and under one name the merge of their
+   * parts has no answer — `assembleBundle` reports a path published by more than
+   * one host with different bytes, and step 1 then fails a session in which
+   * nothing went wrong. Named by a digest of the bytes, identical copies merge and
+   * different ones sit beside each other, which is what they are.
+   *
+   * Latest by the `issuedAt` the bundles themselves carry, as
+   * {@link Bundle.identityKeyOf} orders documents, so a session that saw the peer
+   * redeployed reads the deployment that was serving last and the answer is the
+   * same on every run over the same directory. The leaf is taken from the same
+   * stem and never resolved on its own: a bundle and a leaf from two different
+   * observations would be a pair nothing served.
+   *
+   * Falls back to the own keys when there is neither, so a caller reporting "not in
+   * the bundle" names the file a reader would look for.
+   */
+  evidenceKeysOf(node: string): { bundle: string; leaf: string } {
+    const own = BUNDLE.evidenceBundle(node);
+    if (this.text(own) !== undefined) return { bundle: own, leaf: BUNDLE.evidenceTlsLeaf(node) };
+    let latest: { stem: string; issuedAt: number } | undefined;
+    for (const key of this.observedEvidence(node)) {
+      const stem = key.slice(0, -'.bundle.json'.length);
+      const archived = this.json<{ issuedAt?: unknown }>(key);
+      const issuedAt = typeof archived?.issuedAt === 'string' ? Date.parse(archived.issuedAt) : Number.NaN;
+      const at = Number.isNaN(issuedAt) ? Number.NEGATIVE_INFINITY : issuedAt;
+      if (latest === undefined || at >= latest.issuedAt) latest = { stem, issuedAt: at };
+    }
+    if (latest === undefined) return { bundle: own, leaf: BUNDLE.evidenceTlsLeaf(node) };
+    return { bundle: `${latest.stem}.bundle.json`, leaf: `${latest.stem}.tls-leaf.pem` };
+  }
+
+  /**
+   * Every archived **observation** of a node's Deployment Evidence, in sorted
+   * order (SUP-1453).
+   *
+   * What a responder fetched over the channel it pinned for that node calling in,
+   * one file per set of bytes observed. None in a bundle from before the
+   * observations had a name of their own, where a responder archived nothing at
+   * all and {@link BUNDLE.evidenceBundle} is the only copy there ever was.
+   */
+  observedEvidence(node: string): string[] {
+    const head = `evidence/observed/${node}-`;
+    return this.files.filter((key) => key.startsWith(head) && key.endsWith('.bundle.json')).sort();
+  }
+
   get tokenJtis(): string[] {
     return this.under('tokens')
       .filter((key) => key.endsWith('.jwt'))
@@ -281,11 +341,42 @@ export const BUNDLE = {
   observedIdentity: (node: string, identityHashHex: string) => `identity/observed/${node}-${identityHashHex}.json`,
   evidenceBundle: (node: string) => `evidence/${node}.bundle.json`,
   evidenceTlsLeaf: (node: string) => `evidence/${node}.tls-leaf.pem`,
+  /**
+   * One node's Deployment Evidence as a **responder** fetched it over the channel
+   * it pinned for that node calling in (SUP-1453).
+   *
+   * Apart from {@link BUNDLE.evidenceBundle} for the reason
+   * {@link BUNDLE.observedIdentity} is apart from {@link BUNDLE.identity}, and a
+   * sharper one: a producer re-signs a deployment's evidence every 60 s, so two
+   * parts that fetched one organization minutes apart carry different bytes of the
+   * same claim and under one name neither the merge nor a reader can choose.
+   * `Bundle.evidenceKeysOf` is how they are read.
+   */
+  observedEvidenceBundle: (node: string, bundleHashHex: string) =>
+    `evidence/observed/${node}-${bundleHashHex}.bundle.json`,
+  observedEvidenceTlsLeaf: (node: string, bundleHashHex: string) =>
+    `evidence/observed/${node}-${bundleHashHex}.tls-leaf.pem`,
   root: (name: string) => `trust/${name}.root.pem`,
   rootQuote: (name: string) => `trust/${name}.root-quote.json`,
   approvedDigests: (organization: string) => `trust/${organization}.approved-digests.json`,
   /** One applied trust generation, beside the officer's own section (ADR-010 §4.4). */
   appliedTrust: (organization: string, generation: number) => `trust/${organization}.applied-trust-g${generation}.json`,
+  /**
+   * The chain of applied trust records, beside the generations it vouches for
+   * (ADR-010 §3.3, §4.4a item 1).
+   *
+   * Its own file rather than rows in {@link BUNDLE.provenance}, because the two
+   * chains link over different documents — a boundary record by `policyHash`, a
+   * trust record by the hash of a trust section's canonical form — and step 5a
+   * walks the boundary's link by link.
+   *
+   * It is what says a generation was **in force**. The section of generation N
+   * travels in {@link BUNDLE.appliedTrust}, and a bundle missing that file with
+   * nothing naming the generation reads as a bundle of a deployment that applied
+   * nothing, so `verify` would hold the session's digest decisions to the officer
+   * pack (SUP-1452).
+   */
+  trustProvenance: (organization: string) => `trust/${organization}.provenance.json`,
   policySet: (organization: string) => `policies/${organization}`,
   /** The rails configuration a node's model calls were made under (ADR-010 §8.3). */
   guardrails: (organization: string) => `settings/${organization}.guardrails.json`,

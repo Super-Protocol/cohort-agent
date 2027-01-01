@@ -467,6 +467,23 @@ Items 7 and 8 came out of the CTO's review of #112.
    strictly — `true` or `1` — because "present at all" is the reading that hands somebody a token
    file on `?includePrivate=false`.
 
+   **And an archive this deployment cannot assemble is an answer too.** Every part of an export is a
+   read of the claim — which §6 says in so many words a host operator can truncate and rewrite — and
+   each of those reads used to reach the route as Nest's own `500 Internal server error`: no status,
+   no field, nothing. That is what an officer of Laboratory A was given while one envelope of its
+   private token store would not open (SUP-1445), and it is why the cause took a diagnosis rather than
+   a reading. The route now answers `archive-failed` with the part of the assembly that failed —
+   `ledger`, `generations`, `trust`, `private` or `archive` — and a sentence naming what is still
+   there: where the private store is the part that failed, the published archive is unaffected and is
+   the half that carries the durability, so that is the next step and the answer says so. The cause
+   itself stays in the node's log and is never served: it names sealed paths, and a schema failure
+   over the private store quotes the value it refused — a display name, or an access token (SUP-1449).
+
+   The code stays 500, because the failure is this deployment's and not the request's; a 500 is not a
+   reason to answer nothing. The relay keeps it as the node's own status rather than folding it into
+   `unavailable`, which would say the opposite of all three facts: that the node was never heard from,
+   that something may have landed, and that the next step is a re-read.
+
 4. **The node's JSON body limit is a decision, not a default.** Express allows 100 kB, which is
    ample for every console write there has ever been and **smaller than an archive**: the Clinic's
    own, after four generations, is 118 kB. A node that answered 413 to its own export would be a
@@ -585,9 +602,9 @@ Items 7 and 8 came out of the CTO's review of #112.
    gate session lifetime and then refuses — a gate that cannot reach its node fails closed to
    the officer's original list, never open.
 
-#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31)
+#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31; item 11 SUP-1452, 2027-01-01)
 
-Ten things §4.4 and the appendix decided needed changing or pinning down. They are recorded
+Eleven things §4.4 and the appendix decided needed changing or pinning down. They are recorded
 here rather than edited into §4, so that a reader can see which of them were design and which were
 found by building it.
 
@@ -665,6 +682,31 @@ found by building it.
    A section with no chain is FAILED, not "not proven", for the reason an applied policy set with
    no chain is. Without this a digest approved through the console would have made every bundle of
    that session unverifiable, which §4.4 did not state and the implementation had to.
+11. **The generation in force is a node-level document, and the chain travels with it**
+   (SUP-1452, found by QA on the `0.2.4` re-test). Item 10 is about a bundle that *carries* an
+   applied section; through `0.2.4` the node wrote those sections into the bootstrap bundle alone,
+   so a session a hello or the console opened **after** an apply carried only the officer pack's
+   section. Such a session is admitted and refused by the generation in force, and `verify` over
+   its bundle checked the exchange against the pack — which reads a peer admitted under generation
+   N whose digest the pack does not name as `digest.not-approved` over a node that acted
+   correctly, and a peer generation N revoked as clean. So both writes go through the session
+   registry, like the identity document and every applied policy set: into every store that is
+   open and replayed into every store opened afterwards. And the chain travels beside them as
+   `trust/<org>.provenance.json` — the ledger's `trust-provenance.json` of item 1, per
+   organization — because it is what says a generation was in force **at all**: without it a
+   bundle the section was left out of is indistinguishable from a bundle of a deployment that
+   applied nothing. Where the chain names a generation whose section is not in the bundle,
+   `verify` reports a missing part and the verdict is INCOMPLETE — and that organization decides
+   nothing else in the run: the per-peer digest check of step 2, the entity-set rebuild of step 5
+   and the model-endpoint check of step 9 are none of them taken against the list that is still
+   there, because it is not the list the node used and every answer it gives would be untrue (a
+   peer admitted under the missing generation failed as a tampered bundle, a peer it revoked
+   passed as approved, a Router an imported section approved reported as one the pack declares
+   nowhere — `set.imported` appends another deployment's whole trust section, §3.7, so the
+   endpoint and the Router's digest are both things a generation can move). A chain that is
+   broken, re-anchored or missing behind a section that *is* in the bundle still FAILS, as item 10
+   says. A bundle with no chain at all is read exactly as before, which is what keeps every
+   recording made before this version valid.
 
 Two further corrections, both outside §4, were forced by writing the suite:
 

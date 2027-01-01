@@ -144,6 +144,9 @@ describe('sessions on the node, from the console', () => {
       await signInAs('operator', '/console/sessions');
 
       expect(new URL(page.url()).pathname).toBe('/console/sessions');
+      /* This node carries a brief, so the screen is the form and says nothing
+         about a deployment that states none (SUP-1454). */
+      await expect(page.getByText(operator.sessions.noBriefNote).count()).resolves.toBe(0);
       await page.getByRole('button', { name: operator.sessions.start }).click();
       await page.getByRole('heading', { name: operator.sessions.parameters }).waitFor({ timeout: 30_000 });
 

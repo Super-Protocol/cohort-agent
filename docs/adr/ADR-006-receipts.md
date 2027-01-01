@@ -67,7 +67,12 @@ over the span object alone would not cover Resource attributes; and
    recorded seeing served there, one file per document observed — the two are
    different claims and one name for both is a merge with no answer, SUP-1424);
    `evidence/<node>.bundle.json` and
-   `evidence/<node>.tls-leaf.pem` as fetched at session time; `trust/<cloud>.root.pem` and
+   `evidence/<node>.tls-leaf.pem` as the node that **called** it fetched them, and
+   `evidence/observed/<node>-<bundleHash>.bundle.json` with its `.tls-leaf.pem` as a **responder**
+   fetched them for a caller — two names because the platform re-signs a deployment's evidence
+   every 60 s, so two parts that pinned one organization minutes apart hold different bytes of one
+   claim and under a single name the merge has no answer, the same contest the observed identity
+   documents above settle (SUP-1453); `trust/<cloud>.root.pem` and
    `trust/<cloud>.root-quote.json` (pin-time verdict and the collateral used);
    `trust/<org>.approved-digests.json` (the pack's approved list, officer-signed);
    `policies/<org>/…` with `policy-set.sig`; `requests/<exchangeHash>.json` (the canonical AuthZEN
@@ -99,7 +104,17 @@ over the span object alone would not cover Resource attributes; and
       `requests/<exchangeHash>.json` and `entities/<org>/<exchangeHash>.json` against the policy
       set whose meaning hash it names, and the decision and matching policy ids agree;
    6. every passport chain verifies and narrows monotonically; the last link's `cnf.jkt` matches
-      the key that signed the stored `handshake/<peer>.prove.jws`. A proof's signer and a link's
+      the key that signed the stored `handshake/<peer>.prove.jws`, **where the bundle records the
+      chain being presented** — an acceptance, or a refusal, which the callee writes at the prove
+      round after it has archived the caller's proof. A chain with no such record is not held to a
+      proof: the requester mints the passport for the round before the hello, `HandshakeHello`
+      carries only the exchange hash, and the request body travels with `HandshakeProve`, which is
+      signed only after the callee answers that hello with a challenge — so a leg turned away before
+      the prove round leaves the minted chain archived and no proof of it anywhere, in this bundle
+      or any other. A chain a retry superseded before it was presented, and one the bundle says
+      nothing about, are that case; the absence is reported as a clause the bundle cannot reach,
+      counted on one line, and the chain is still verified, still held to narrowing, and still
+      judged at the instant the bundle names (SUP-1450). A proof's signer and a link's
       issuer are resolved across the identity key in force and `keys.retiredIdentity[]`: a
       deployment's `instance` segment comes from its chart (`listing/chart/values.yaml`) and is the
       same across every Pod of it, so the SVID does not name a lifetime and the `kid` does
@@ -112,8 +127,13 @@ over the span object alone would not cover Resource attributes; and
       a session an operator stops by hand is open for longer than that, so one late
       `session.stopped` expired every chain in the bundle (SUP-1441). The receiving side's
       acceptance and never the issuer's `passport.issue`, which sits at `iat` and would make a
-      chain unexpirable at its own issuance. Where no acceptance names a chain it is held to the
-      end of the window, which is the stricter instant, and the step says so;
+      chain unexpirable at its own issuance. A chain **no node accepted** — one a peer refused, one
+      a retry superseded before it was ever presented — records no acceptance by construction, and
+      is judged where the bundle records its life **ending**: the refusal `passport.verify` for its
+      exchange, or the `passport.issue` of the passport that replaced it, whichever is earlier, and
+      never a span naming a link of the chain itself (SUP-1448). Where the bundle names neither an
+      acceptance nor an end the chain is held to the end of the window, which is the stricter
+      instant, and the step counts both groups;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two

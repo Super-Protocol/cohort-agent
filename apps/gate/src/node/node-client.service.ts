@@ -20,6 +20,13 @@ export interface AdmittedCaller {
   instance: string;
   /** That document, exactly as it was fetched over the pinned channel. */
   identity: unknown;
+  /**
+   * The caller's Deployment Evidence and the TLS leaf the channel was pinned to,
+   * both as the gate read them, so the node can archive them into the session
+   * bundle wherever the verdict was reached (SUP-1453).
+   */
+  evidenceBundleJson: string;
+  tlsLeafPem: string;
   policyHash: string;
   policySigner: string;
   exchangeHash: string;

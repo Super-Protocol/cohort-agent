@@ -6,11 +6,12 @@ export interface RecordedArtifact {
   kind:
     | 'trust'
     | 'applied-trust'
+    | 'trust-chain'
     | 'identity'
     | 'policy-set'
     | 'guardrails'
     | 'peer'
-    | 'caller-identity'
+    | 'caller'
     | 'model-endpoint'
     | 'exchange'
     | 'proof'
@@ -41,6 +42,10 @@ export class RecordingBundle {
     this.artifacts.push({ kind: 'applied-trust', subject: String(document.generation) });
   }
 
+  async recordTrustChain(records: { length: number }): Promise<void> {
+    this.artifacts.push({ kind: 'trust-chain', subject: String(records.length) });
+  }
+
   async recordIdentity(): Promise<void> {
     this.artifacts.push({ kind: 'identity' });
   }
@@ -57,8 +62,8 @@ export class RecordingBundle {
     this.artifacts.push({ kind: 'peer', subject: peer.hostname });
   }
 
-  async recordCallerIdentity(hostname: string): Promise<void> {
-    this.artifacts.push({ kind: 'caller-identity', subject: hostname });
+  async recordCaller(caller: { hostname: string }): Promise<void> {
+    this.artifacts.push({ kind: 'caller', subject: caller.hostname });
   }
 
   async recordModelEndpoint(endpoint: { hostname: string }): Promise<void> {

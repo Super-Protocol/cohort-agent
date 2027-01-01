@@ -1,5 +1,7 @@
+import { X509Certificate } from 'node:crypto';
+
 import { BoundaryError, exchangeHash, proposeCounter } from '@cohort-agent/boundary';
-import { type IdentityDocument, identityHashOf, svidOf } from '@cohort-agent/peer-attestation';
+import { type IdentityDocument, identityHashOf, sha256Of, svidOf } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
 import type {
   AdmittedCaller,
@@ -150,15 +152,20 @@ export class InboundHandshakeService {
 
     // Everything this side will be asked to justify, archived before it decides anything: the
     // canonical request and the entity set it is about to be evaluated with, the caller's identity
-    // document as the gate fetched it, the proof the caller signed, and the chain it presented
-    // (ADR-006 decision 5). Archived even for a request that is about to be refused — a refusal a
-    // reader cannot replay is a refusal they have to take on trust.
+    // document and Deployment Evidence as the gate fetched them, the proof the caller signed, and
+    // the chain it presented (ADR-006 decision 5). Archived even for a request that is about to be
+    // refused — a refusal a reader cannot replay is a refusal they have to take on trust.
+    //
+    // The evidence is archived here and not only where this node verifies the same peer on the way
+    // out, because a session may never call it back: the arc SUP-1453 was found on stopped when the
+    // responder could not gather from a laboratory, so the sponsor it had just admitted was the one
+    // participant its bundle could not be re-checked for.
     await session.bundle.recordExchange({
       exchangeHash: hash,
       request: exchangeRequest,
       entities: engine.entityStore.entities,
     });
-    await session.bundle.recordCallerIdentity(caller.hostname, caller.identity);
+    await session.bundle.recordCaller(caller);
     await session.bundle.recordProof(caller.hostname, caller.proofJws);
     await session.bundle.recordPassports(caller.passportChain);
 
@@ -321,6 +328,31 @@ export class InboundHandshakeService {
     const hash = await identityHashOf(identity as unknown as IdentityDocument);
     if (hash !== caller.identityHash) {
       return `the forwarded identity document hashes to ${hash} and the envelope names ${caller.identityHash}`;
+    }
+    /*
+     * And the leaf the evidence travelled over is the leaf the envelope
+     * fingerprinted (SUP-1453).
+     *
+     * Checked here because the pair is archived into the session bundle and
+     * `verify` re-checks exactly this binding — an archived leaf whose fingerprint
+     * is not the one the receipts name is a FAILED verdict on a reader's machine,
+     * days later, for a session nothing was wrong with. A mismatch is a bug in this
+     * Pod, so it is better said now.
+     *
+     * The evidence bundle's own bytes are **not** re-derived here. What
+     * `evidenceDigest` names is the measured deployment inside a JWS the cloud's
+     * PKI signed, and re-deriving it would mean this node verifying attestation —
+     * which is `PeerVerifier`'s work and the gate's place in the chain
+     * (architecture 2.4).
+     */
+    let fingerprint: string;
+    try {
+      fingerprint = await sha256Of(new Uint8Array(new X509Certificate(caller.tlsLeafPem).raw));
+    } catch (cause) {
+      return `the forwarded TLS leaf of ${caller.hostname} does not parse: ${cause instanceof Error ? cause.message : String(cause)}`;
+    }
+    if (fingerprint !== caller.tlsFingerprint) {
+      return `the forwarded TLS leaf fingerprints to ${fingerprint} and the envelope names ${caller.tlsFingerprint}`;
     }
     return undefined;
   }

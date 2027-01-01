@@ -30,6 +30,8 @@ const meta = {
     review: {
       order: [
         'List',
+        'NoBrief',
+        'NoBriefAsViewer',
         'Template',
         'TemplateIncomplete',
         'Starting',
@@ -67,6 +69,58 @@ export const List: Story = {
     </Stage>
   ),
   play: (context) => expectNothingCropped({ ...context, scrolls: ['main'] }),
+};
+
+/**
+ * A node whose pack carries no study brief (SUP-1454).
+ *
+ * Every laboratory of a cohort is in this state: a published vocabulary, and no
+ * question of its own to spend it on. The screen used to offer *Start a session*
+ * here, and the form behind it drew an empty *What to ask about* over a *Start
+ * the session* that nothing could enable — the sentence under it telling the
+ * operator to choose a criterion the fieldset never offered. There is no start
+ * and no form; the screen says which deployment this is.
+ */
+export const NoBrief: Story = {
+  args: { brief: false },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.queryByRole('button', { name: operator.sessions.start })).toBeNull();
+    await expect(canvas.getByText(operator.sessions.noBriefNote)).toBeInTheDocument();
+    // The list is the half of this screen such a deployment does have: it answers
+    // the sessions its peers start, and every one of them is a row here.
+    await expect(canvas.getByRole('heading', { name: operator.sessions.title, level: 1 })).toBeInTheDocument();
+    // And nothing to run again: a deployment with no question to ask has none to
+    // ask a second time.
+    await expect(canvas.queryByText(operator.sessions.rerunNote)).toBeNull();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/**
+ * The same node, read by somebody who may not start a session anywhere.
+ *
+ * One absent control, so one sentence — the deployment's own, which is the
+ * stronger of the two: a laboratory's viewer is not short of a permission to
+ * start the question this organization does not ask. The same rule the running
+ * card follows for a session that cannot be stopped.
+ */
+export const NoBriefAsViewer: Story = {
+  args: { brief: false, identity: viewer },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(operator.sessions.noBriefNote)).toBeInTheDocument();
+    await expect(canvas.queryByText(fill(operator.sessions.startNote, { role: 'viewer' }))).toBeNull();
+  },
 };
 
 /** The four questions, each with the bound it has, on the label beside it. */

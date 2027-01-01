@@ -30,6 +30,10 @@ import { BUNDLE } from '../../verify/bundle.js';
 /**
  * A session that stayed open after its exchange was over (SUP-1441, found on SUP-1421).
  *
+ * It carries the shape SUP-1448 left open as well: a chain **nobody accepted** — one a peer
+ * refused, or one a retry superseded before it was ever presented — which records no acceptance by
+ * construction and was therefore still held to the end of the window.
+ *
  * The shape of the defect: an operator starts a session on camera, the arc finishes in minutes,
  * and the Stop control is pressed when the chapter is — which writes a `session.stopped` span
  * tens of minutes after the last passport was presented. A passport link lives fifteen minutes,
@@ -89,6 +93,25 @@ export interface LateStopOptions {
    * so a later exchange of a link above it is not this chain's.
    */
   reissuedRootAfterSeconds?: number;
+  /**
+   * Write the peer's refusal of the chain this many seconds in: a `passport.verify` carrying
+   * `narrowing.ok: false` and no `token.jti`, which is what `refusedAttributes` puts on one. The
+   * chain was presented then and never after, so this is where its life ended (SUP-1448).
+   */
+  refusedAfterSeconds?: number;
+  /**
+   * Mint a second root passport for the **same exchange** this many seconds in, accepted by the
+   * peer a second later: the retry that supersedes the first chain, which is why that first chain
+   * carries no acceptance of its own. Pharma's three passports for one exchange hash on the
+   * recording stand are this shape (SUP-1448).
+   */
+  supersededAfterSeconds?: number;
+  /**
+   * Write the root's `HandshakeProve`. Turned off for the one shape the holder binding cannot be
+   * asked of: a leg the callee turned away before the prove round, where the requester minted and
+   * archived the passport and no proof was ever signed by anybody (SUP-1450).
+   */
+  handshakeProof?: boolean;
 }
 
 export interface LateStopSession {
@@ -101,6 +124,8 @@ export interface LateStopSession {
   expiresAt: number;
   /** The end of the session window the signed spans fix, in milliseconds. */
   endedAt: number;
+  /** The passport that superseded the chain, where one was minted. */
+  supersededByJti?: string;
 }
 
 export async function writeLateStopSession(options: LateStopOptions = {}): Promise<LateStopSession> {
@@ -109,6 +134,9 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
   const passportReceipts = options.passportReceipts ?? true;
   const acceptanceReceipt = passportReceipts && (options.acceptanceReceipt ?? true);
   const reissuedRootAfter = options.reissuedRootAfterSeconds ?? 0;
+  const refusedAfter = options.refusedAfterSeconds ?? 0;
+  const supersededAfter = options.supersededAfterSeconds ?? 0;
+  const handshakeProof = options.handshakeProof ?? true;
 
   const [clinicKeys, labKeys] = await Promise.all([generateNodeKeys(), generateNodeKeys()]);
 
@@ -175,11 +203,44 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
       })
     : undefined;
 
+  // The retry: a second root passport for the same request, minted while the first is still
+  // inside its fifteen minutes, which is what leaves the first one with no acceptance of its own.
+  const superseding =
+    supersededAfter > 0
+      ? await issueRootPassport({
+          issuer: {
+            svid: svidOf(clinicDocument),
+            key: clinicKeys.identity,
+            policy: { hash: `sha256/${'e'.repeat(43)}`, signer: 'officer-clinic' },
+          },
+          audience: svidOf(labDocument),
+          scope: {
+            attributeClasses: ['dx.c50'],
+            outputKinds: ['range'],
+            kMin: 10,
+            kMax: 20,
+            roundingWidthMin: 20,
+            notAfter: '2026-12-28T09:00:00.000Z',
+          },
+          purpose: 'cohort-feasibility',
+          exchangeHash: EXCHANGE_HASH,
+          now: new Date(STARTED_AT + supersededAfter * SECOND),
+        })
+      : undefined;
+
   const token = { 'token.jti': passport.claims.jti };
   const leafToken = { 'token.jti': delegated?.claims.jti ?? passport.claims.jti };
   // What `verifiedAttributes` puts on an acceptance, which is what the clock reads: the link, the
   // request it was served for, and the narrowing the receiver checked before it served anything.
   const accepted = { ...token, 'exchange.hash': EXCHANGE_HASH, 'narrowing.ok': true };
+  // What `issueAttributes` puts on an issuance. The exchange and the issuer are what tell a retry
+  // for the same request from an unrelated delegation, which is what supersedes a chain.
+  const issued = { ...token, 'exchange.hash': EXCHANGE_HASH, 'token.issuer': svidOf(clinicDocument) };
+  const leafIssued = {
+    ...leafToken,
+    'exchange.hash': delegated === undefined ? EXCHANGE_HASH : DELEGATED_EXCHANGE_HASH,
+    'token.issuer': svidOf(delegated === undefined ? clinicDocument : labDocument),
+  };
   const leafAccepted = {
     ...leafToken,
     'exchange.hash': delegated === undefined ? EXCHANGE_HASH : DELEGATED_EXCHANGE_HASH,
@@ -188,8 +249,23 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
   const clinicSpans: ReceiptPayload[] = [
     span({ node: 'clinic', name: SPAN.policyLoaded, index: 1, at: STARTED_AT }),
     ...(passportReceipts
-      ? [span({ node: 'clinic', name: SPAN.passportIssue, index: 2, at: STARTED_AT + SECOND, attributes: token })]
+      ? [span({ node: 'clinic', name: SPAN.passportIssue, index: 2, at: STARTED_AT + SECOND, attributes: issued })]
       : []),
+    ...(superseding === undefined
+      ? []
+      : [
+          span({
+            node: 'clinic',
+            name: SPAN.passportIssue,
+            index: 11,
+            at: STARTED_AT + supersededAfter * SECOND,
+            attributes: {
+              'token.jti': superseding.claims.jti,
+              'exchange.hash': EXCHANGE_HASH,
+              'token.issuer': svidOf(clinicDocument),
+            },
+          }),
+        ]),
     span({ node: 'clinic', name: SPAN.handshakeOutcome, index: 3, at: STARTED_AT + 2 * SECOND }),
     ...(acceptanceReceipt && delegated !== undefined
       ? [
@@ -210,7 +286,7 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
             name: SPAN.passportIssue,
             index: 9,
             at: STARTED_AT + reissuedRootAfter * SECOND,
-            attributes: token,
+            attributes: issued,
           }),
         ]
       : []),
@@ -259,10 +335,43 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
             name: SPAN.passportIssue,
             index: 10,
             at: STARTED_AT + 5 * SECOND,
-            attributes: leafToken,
+            attributes: leafIssued,
           }),
         ]
       : []),
+    // The refusal, as `refusedAttributes` writes it: the exchange, the stage and the reason, and
+    // no `token.jti` at all.
+    ...(refusedAfter > 0
+      ? [
+          span({
+            node: 'lab-a',
+            name: SPAN.passportVerify,
+            index: 12,
+            at: STARTED_AT + refusedAfter * SECOND,
+            attributes: {
+              'exchange.hash': EXCHANGE_HASH,
+              'passport.stage': 'request',
+              'passport.reason': 'passport.request-outside-scope',
+              'narrowing.ok': false,
+            },
+          }),
+        ]
+      : []),
+    ...(superseding === undefined
+      ? []
+      : [
+          span({
+            node: 'lab-a',
+            name: SPAN.passportVerify,
+            index: 13,
+            at: STARTED_AT + (supersededAfter + 1) * SECOND,
+            attributes: {
+              'token.jti': superseding.claims.jti,
+              'exchange.hash': EXCHANGE_HASH,
+              'narrowing.ok': true,
+            },
+          }),
+        ]),
   ];
 
   const archiveKey = BUNDLE.observedIdentity('clinic', hexDigest(await identityHashOf(clinicDocument)).slice(0, 12));
@@ -274,8 +383,16 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
     'identity/clinic.json': `${jcs(clinicDocument as never)}\n`,
     'identity/lab-a.json': `${jcs(labDocument as never)}\n`,
     [archiveKey]: `${jcs(clinicDocument as never)}\n`,
-    [`handshake/clinic-${createHash('sha256').update(proof, 'utf8').digest('hex').slice(0, 12)}.prove.jws`]: `${proof}\n`,
+    ...(handshakeProof
+      ? {
+          [`handshake/clinic-${createHash('sha256')
+            .update(proof, 'utf8')
+            .digest('hex')
+            .slice(0, 12)}.prove.jws`]: `${proof}\n`,
+        }
+      : {}),
     [`tokens/${passport.claims.jti}.jwt`]: `${passport.token}\n`,
+    ...(superseding === undefined ? {} : { [`tokens/${superseding.claims.jti}.jwt`]: `${superseding.token}\n` }),
     ...(delegated === undefined
       ? {}
       : {
@@ -293,7 +410,9 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
     await mkdir(join(path, '..'), { recursive: true });
     await writeFile(path, contents, 'utf8');
   }
-  const endedAt = STARTED_AT + Math.max(stoppedAfter, acceptedAfter, reissuedRootAfter, 5) * SECOND;
+  const endedAt =
+    STARTED_AT +
+    Math.max(stoppedAfter, acceptedAfter, reissuedRootAfter, refusedAfter, supersededAfter + 1, 5) * SECOND;
   const manifest: BundleManifest = {
     sessionId: SESSION_ID,
     participants: ['clinic', 'lab-a'],
@@ -307,6 +426,7 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
     dir,
     jti: passport.claims.jti,
     ...(delegated === undefined ? {} : { leafJti: delegated.claims.jti }),
+    ...(superseding === undefined ? {} : { supersededByJti: superseding.claims.jti }),
     expiresAt: (delegated ?? passport).claims.exp,
     endedAt,
   };

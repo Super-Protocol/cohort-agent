@@ -294,6 +294,14 @@ is shown on its row and cannot be chosen: being told *your boundary does not
 declare this* is the point, and a row that quietly disappeared would leave you
 looking for it.
 
+**An organization that states no study brief is offered no question at all.** The
+question a session asks is your brief's, and a laboratory's pack carries none —
+its node publishes a criterion vocabulary and nothing to spend it on. The screen
+says which deployment this is where *Start a session* would have been, rather
+than opening a form whose *What to ask about* is empty and whose *Start the
+session* nothing can enable. Such a node answers a start `no-study-brief`
+whoever asks it, and answers the sessions its peers start instead.
+
 **Smallest group is stated and not asked.** It is your study brief's floor — the
 number the boundary tests before anything leaves — and the passport bound beside
 it is what your pack grants a request of its own. Lowering either is a boundary
@@ -337,9 +345,10 @@ somebody who was not the person who pressed Start.
   `operator` your node names in the refusal, so the page draws neither control
   and says so where each would have been — and an authentication your node wants
   proved again is its own panel with the step-up on it.
-- **Nothing started** is an answer and not a fault: a deployment with no study
-  brief has no question to ask, and a node already running an act runs one at a
-  time.
+- **Nothing started** is an answer and not a fault: a node runs one act at a
+  time, so the second one while the first is in flight is declined rather than
+  queued. A deployment with no study brief answers the same way, which is why
+  this screen says so before the control rather than offering one.
 
 ## 6. Bind a dataset
 

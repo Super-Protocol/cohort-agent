@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
-import type { Provenance, SignedRecord, SignedTrustRecord } from '@cohort-agent/schemas';
+import type { Provenance, SignedRecord, SignedTrustRecord, TrustProvenance } from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
@@ -264,21 +264,6 @@ export const LEDGER_SESSION_ID = 'ledger';
 export const PROVENANCE_FILE = 'provenance.json';
 /** The applied trust chain, beside it (ADR-010 §3.3). */
 export const TRUST_PROVENANCE_FILE = 'trust-provenance.json';
-
-/**
- * `trust-provenance.json` — the applied trust chain a bundle carries.
- *
- * The same shape as `provenanceSchema` with trust records in it. Declared here
- * rather than in `packages/schemas` because nothing parses it on the way in yet:
- * `verify` reads the applied trust **document** out of `trust/<org>.applied-trust.json`,
- * which carries its own copy of the chain, and this file is the ledger's published
- * view of the same records for a reader who has no session bundle.
- */
-export interface TrustProvenance {
-  version: '1';
-  organization: string;
-  records: SignedTrustRecord[];
-}
 
 /**
  * One file of the exported bundle, or `undefined` where it is gone.

@@ -214,6 +214,27 @@ export const admittedCallerSchema = z
      * gate cannot summarise into a field travels whole (ADR-005 item 4).
      */
     identity: identityDocumentSchema,
+    /**
+     * The caller's Deployment Evidence, byte for byte as the gate fetched it at
+     * `/.well-known/swarm-evidence`, and the TLS leaf the channel it was fetched
+     * over was pinned to (SUP-1453).
+     *
+     * Here for the same reason `identity` is: the gate summarises what it checked
+     * into `evidenceDigest` and `tlsFingerprint`, and a digest is not a document a
+     * sceptic can re-check. The node archives these two into the session's bundle
+     * the moment an inbound verdict is reached, so a peer that only ever called
+     * **in** during a session is still re-checkable offline — before SUP-1453 its
+     * evidence was archived only where the node verified it on the way out, and an
+     * arc cut short before the responder answered published a bundle that read
+     * `INCOMPLETE` for a reason that had nothing to do with what went wrong.
+     *
+     * Required, unlike `requesterSessionId` below: this envelope never crosses an
+     * organization boundary — the gate and the node are two containers of one
+     * deployment, released together — so there is no older writer of it to stay
+     * compatible with.
+     */
+    evidenceBundleJson: z.string().min(1),
+    tlsLeafPem: z.string().min(1),
     policyHash: z.string().min(1),
     policySigner: z.string().min(1),
     exchangeHash: sha256Schema,

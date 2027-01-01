@@ -871,8 +871,9 @@ receipts/<session-id>/
   signatures/<node>.jsonl           # {spanId, jws} per span; payload = JCS({resource, scope, span})
   identity/<node>.json              # identity.json, as that node publishes it about itself
   identity/observed/<node>-<hash>.json # identity.json as another node saw it served, by its digest
-  evidence/<node>.bundle.json       # /.well-known/swarm-evidence as fetched at session time
-  evidence/<node>.tls-leaf.pem      # the TLS leaf observed on the pinned channel
+  evidence/<node>.bundle.json       # /.well-known/swarm-evidence as the node that called it fetched it
+  evidence/<node>.tls-leaf.pem      # the TLS leaf that channel was pinned to
+  evidence/observed/<node>-<bundleHash12>.{bundle.json,tls-leaf.pem}  # the same, as a responder fetched it for a caller
   trust/<cloud>.root.pem            # pinned roots
   trust/<cloud>.root-quote.json     # pin-time quote verdict and the collateral used
   trust/<org>.approved-digests.json # the approved-digest list from the pack, officer-signed
