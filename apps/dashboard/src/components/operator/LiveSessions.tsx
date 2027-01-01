@@ -7,6 +7,7 @@ import { readSessionList, readSessionTemplate, refusalOf, startSession, stopSess
 import type { Identity, SessionTemplate } from '@/lib/operator';
 import { sessionSummariesOf } from '@/lib/product/compose';
 import {
+  hasBrief,
   parametersBody,
   templateOf,
   withClass,
@@ -161,10 +162,29 @@ export function LiveSessions({
      answered with on the server render. */
   const room = started?.id ?? roomSessionId;
 
+  /**
+   * Whether this node has a question to ask at all (SUP-1454).
+   *
+   * The question a session asks is the study brief's, and a node whose pack
+   * carries none serves no `parameters` — which is every laboratory of a cohort.
+   * The node already answers a start on such a deployment with `accepted: false`
+   * and `no-study-brief` ({@link reasonOf}), and this is the same fact read off
+   * the catalogue before the control is pressed: no start, and the screen's own
+   * sentence rather than a form whose *Start the session* nothing can enable.
+   *
+   * A catalogue the node did **not** answer is not that claim: it says nothing
+   * about what this organization's pack carries, and a screen that read *no
+   * study brief* out of a failed read would be stating a deployment's contents
+   * from a network error.
+   */
+  const brief = catalogue === null || hasBrief(catalogue);
+
   /** The form, opened on the catalogue the node is running against. */
   const open = useCallback((): void => {
     if (catalogue === null) return;
-    setDraft(templateOf(catalogue));
+    const template = templateOf(catalogue);
+    if (template === undefined) return;
+    setDraft(template);
     setRefusal(undefined);
     setStarted(undefined);
     setStage('template');
@@ -263,6 +283,7 @@ export function LiveSessions({
     <SessionsPage
       identity={identity}
       sessions={sessions}
+      brief={brief}
       stage={stage}
       {...(draft === undefined ? {} : { template: draft })}
       {...(subject === undefined

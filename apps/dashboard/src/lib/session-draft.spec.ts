@@ -1,7 +1,9 @@
 import type { ConsoleSessionTemplate } from '@cohort-agent/schemas';
 import { describe, expect, it } from 'vitest';
 
+import type { SessionTemplate } from './operator';
 import {
+  hasBrief,
   missingOf,
   parametersBody,
   templateOf,
@@ -49,9 +51,23 @@ const DOCUMENT: ConsoleSessionTemplate = {
   passportScope: { kMin: 10, kMax: 20 },
 };
 
+/**
+ * The form the fixture's own brief opens, which every case below but the
+ * brief-less one is about.
+ *
+ * `templateOf` answers `undefined` where the node serves no brief at all
+ * (SUP-1454), so the narrowing is taken once here: a suite that asserted through
+ * a `!` would be asserting against whatever `undefined` did next.
+ */
+function form(document: ConsoleSessionTemplate = DOCUMENT): SessionTemplate {
+  const template = templateOf(document);
+  if (template === undefined) throw new Error('this document carries a brief');
+  return template;
+}
+
 describe('templateOf', () => {
   it('opens on the brief’s own question, inside the node’s own catalogue', () => {
-    const template = templateOf(DOCUMENT);
+    const template = form();
 
     expect(template.outputKind).toBe('range');
     expect(template.outputKinds).toEqual(['aggregate', 'range']);
@@ -79,7 +95,7 @@ describe('templateOf', () => {
    * refuse it on `parameters.attributeClasses`.
    */
   it('keeps a class the entity set does not declare, and a peer the pack does not approve', () => {
-    const template = templateOf({
+    const template = form({
       ...DOCUMENT,
       parameters: {
         ...(DOCUMENT.parameters as NonNullable<ConsoleSessionTemplate['parameters']>),
@@ -98,7 +114,7 @@ describe('templateOf', () => {
   });
 
   it('offers the members of a closed domain, and marks what the brief asks for', () => {
-    const [dx, age] = templateOf(DOCUMENT).criteria;
+    const [dx, age] = form().criteria;
 
     expect(dx).toMatchObject({ id: 'dx.primary', op: 'eq', selected: true, named: true });
     expect(dx?.values).toEqual([
@@ -110,7 +126,7 @@ describe('templateOf', () => {
 
   /** A criterion the published vocabulary does not name is a 422, whatever is chosen under it. */
   it('marks a criterion the vocabulary does not name, and offers it no members', () => {
-    const template = templateOf({
+    const template = form({
       ...DOCUMENT,
       parameters: {
         ...(DOCUMENT.parameters as NonNullable<ConsoleSessionTemplate['parameters']>),
@@ -129,7 +145,7 @@ describe('templateOf', () => {
    * narrowing that changes what is being compared.
    */
   it('shows a range as the brief states it rather than as members', () => {
-    const template = templateOf({
+    const template = form({
       ...DOCUMENT,
       parameters: {
         ...(DOCUMENT.parameters as NonNullable<ConsoleSessionTemplate['parameters']>),
@@ -140,21 +156,30 @@ describe('templateOf', () => {
     expect(template.criteria.at(0)).toMatchObject({ op: 'between', values: [], literal: '45–64' });
   });
 
-  it('has no floor and no question on a deployment that carries no brief', () => {
+  /**
+   * A laboratory's own console: a published vocabulary and no brief (SUP-1454).
+   *
+   * It used to be a form — the catalogue's classes and peers, and an empty *What
+   * to ask about* over a *Start the session* `missingOf` answered `'criteria'`
+   * for ever, because the criteria rows are the brief's own and there was no
+   * brief. There is no form: the question a session asks is the brief's, and
+   * this organization states none.
+   */
+  it('is no form at all on a deployment that carries no brief', () => {
     const { parameters: _parameters, minSampleSize: _floor, ...laboratory } = DOCUMENT;
-    const template = templateOf(laboratory);
 
-    expect(template.minimum).toBeUndefined();
-    expect(template.criteria).toEqual([]);
-    expect(template.classes.every((attribute) => !attribute.selected)).toBe(true);
-    // The first kind the set permits, so the radio group has a value at all.
-    expect(template.outputKind).toBe('aggregate');
+    expect(hasBrief(DOCUMENT)).toBe(true);
+    expect(hasBrief(laboratory)).toBe(false);
+    expect(templateOf(laboratory)).toBeUndefined();
+    // And the vocabulary is still published: the node has the words, and its
+    // organization has no question of its own to spend them on.
+    expect(laboratory.criteria.map((criterion) => criterion.id)).toEqual(['dx.primary', 'age.band', 'therapy.line']);
   });
 });
 
 describe('parametersBody', () => {
   it('sends what is selected, in the shape the node signs', () => {
-    expect(parametersBody(templateOf(DOCUMENT))).toEqual({
+    expect(parametersBody(form())).toEqual({
       peerOrganizations: ['clinic'],
       attributeClasses: ['dx.c50', 'age.band'],
       outputKind: 'range',
@@ -175,15 +200,15 @@ describe('parametersBody', () => {
    * nobody and answered by an empty cohort.
    */
   it('turns one member into eq and several into in', () => {
-    const one = withCriterionValue(templateOf(DOCUMENT), 'age.band', '55-64', false);
+    const one = withCriterionValue(form(), 'age.band', '55-64', false);
     expect(parametersBody(one)?.criteria.at(1)).toEqual({ id: 'age.band', op: 'eq', value: '45-54' });
 
-    const many = withCriterionValue(templateOf(DOCUMENT), 'dx.primary', 'c34', true);
+    const many = withCriterionValue(form(), 'dx.primary', 'c34', true);
     expect(parametersBody(many)?.criteria.at(0)).toEqual({ id: 'dx.primary', op: 'in', value: ['c50', 'c34'] });
   });
 
   it('keeps the brief’s own value for a criterion with no members to choose among', () => {
-    const template = templateOf({
+    const template = form({
       ...DOCUMENT,
       parameters: {
         ...(DOCUMENT.parameters as NonNullable<ConsoleSessionTemplate['parameters']>),
@@ -205,7 +230,7 @@ describe('parametersBody', () => {
   it('drops a criterion whose every member was unchecked', () => {
     const none = ['35-44', '45-54', '55-64', '65-74'].reduce(
       (template, member) => withCriterionValue(template, 'age.band', member, false),
-      templateOf(DOCUMENT),
+      form(),
     );
 
     expect(parametersBody(none)?.criteria).toEqual([{ id: 'dx.primary', op: 'eq', value: 'c50' }]);
@@ -222,23 +247,21 @@ describe('missingOf', () => {
    * a sentence — which is the one refusal on this surface a person cannot act on.
    */
   it('names the field a body would be refused on, and nothing once it is complete', () => {
-    expect(missingOf(templateOf(DOCUMENT))).toBeUndefined();
-    expect(missingOf(withPeer(templateOf(DOCUMENT), 'clinic', false))).toBe('peers');
+    expect(missingOf(form())).toBeUndefined();
+    expect(missingOf(withPeer(form(), 'clinic', false))).toBe('peers');
+    expect(missingOf(['dx.c50', 'age.band'].reduce((template, id) => withClass(template, id, false), form()))).toBe(
+      'classes',
+    );
     expect(
-      missingOf(['dx.c50', 'age.band'].reduce((template, id) => withClass(template, id, false), templateOf(DOCUMENT))),
-    ).toBe('classes');
-    expect(
-      missingOf(
-        ['dx.primary', 'age.band'].reduce((template, id) => withCriterion(template, id, false), templateOf(DOCUMENT)),
-      ),
+      missingOf(['dx.primary', 'age.band'].reduce((template, id) => withCriterion(template, id, false), form())),
     ).toBe('criteria');
-    expect(parametersBody(withPeer(templateOf(DOCUMENT), 'clinic', false))).toBeUndefined();
+    expect(parametersBody(withPeer(form(), 'clinic', false))).toBeUndefined();
   });
 });
 
 describe('one field at a time', () => {
   it('cannot select a class the set does not declare or a peer the pack does not approve', () => {
-    const template = templateOf({
+    const template = form({
       ...DOCUMENT,
       parameters: {
         ...(DOCUMENT.parameters as NonNullable<ConsoleSessionTemplate['parameters']>),
@@ -252,7 +275,7 @@ describe('one field at a time', () => {
   });
 
   it('changes one field and leaves the rest of the draft alone', () => {
-    const template = templateOf(DOCUMENT);
+    const template = form();
     const next = withOutputKind(withClass(template, 'biomarker.x.presence', true), 'aggregate');
 
     expect(next.outputKind).toBe('aggregate');
