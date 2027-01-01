@@ -140,6 +140,40 @@ describe('the archive, out of the node', () => {
     );
   });
 
+  /**
+   * An archive the node could not assemble, which is not a node that went quiet
+   * (SUP-1449).
+   *
+   * The node answers its own 500 with the part of the assembly that failed and a
+   * sentence naming what is still there. `unavailable` would say the opposite of
+   * all three: that nothing was heard from the node, and that the next step is to
+   * re-read. So the status is relayed as the node's, and the sentence with it —
+   * it is the only thing on this screen an officer whose private archive will not
+   * come can act on.
+   */
+  it('relays an archive the node could not assemble as the node\u2019s own failure', async () => {
+    const read = await readArchive(
+      CONFIG,
+      TOKEN,
+      true,
+      answering(500, {
+        status: 'archive-failed',
+        field: 'private',
+        reason:
+          'this deployment could not assemble the private store of its state archive; the published archive is unaffected',
+      }),
+    );
+    expect(read).toEqual({
+      refused: {
+        status: 'archive-failed',
+        field: 'private',
+        reason:
+          'this deployment could not assemble the private store of its state archive; the published archive is unaffected',
+        http: 500,
+      },
+    });
+  });
+
   it('is unavailable, and not empty, when the node does not answer', async () => {
     const failing: typeof fetch = (async () => {
       throw new Error('ECONNREFUSED');
