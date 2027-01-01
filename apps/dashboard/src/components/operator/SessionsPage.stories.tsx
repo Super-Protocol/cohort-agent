@@ -3,6 +3,7 @@ import { expect } from 'storybook/test';
 import { operator } from '../../copy/operator';
 import { officer, operatorIdentity, sessionTemplate, viewer } from '../../fixtures/operator';
 import { sessions } from '../../fixtures/product';
+import { fill } from '../../lib/product/compose';
 import { expectNothingCropped } from '../../test/narrow';
 import { Stage } from '../../test/stage';
 import { SessionsPage } from './SessionsPage';
@@ -35,12 +36,14 @@ const meta = {
         'Running',
         'NotStoppable',
         'Stopping',
+        'StoppingNoLongerStoppable',
         'Refused',
         'RerunDeclined',
         'Rerunning',
         'Many',
         'Laptop1440',
         'AsViewer',
+        'AsViewerRunning',
         'Empty',
       ],
     },
@@ -185,6 +188,33 @@ export const Stopping: Story = {
 };
 
 /**
+ * The session stopped being stoppable under an open confirmation (SUP-1443).
+ *
+ * A second tab, or the second operator this card exists for: the list is polled,
+ * so `stoppable` can go false while somebody is reading the sentence about what
+ * the stop closes. The confirmation stays — *Let it run* is the only way back to
+ * the page from this stage, and taking it away leaves a screen with no running
+ * card, no start and nothing to cancel with, which is the state only a reload
+ * recovered from (CTO review of PR #132). What the node would answer such a stop
+ * is a 409, drawn as the state it is.
+ */
+export const StoppingNoLongerStoppable: Story = {
+  args: {
+    stage: 'stopping',
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: false, open: { agreements: 2, gateSessions: 1 } },
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('heading', { name: operator.sessions.stopTitle })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: operator.sessions.stopCancel })).toBeInTheDocument();
+  },
+};
+
+/**
  * A parameter the signed set makes uncheckable: the node's own sentence and the
  * field it is on, with the question still on screen.
  */
@@ -293,6 +323,65 @@ export const AsViewer: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.queryByRole('button', { name: operator.sessions.start })).toBeNull();
+  },
+};
+
+/**
+ * A viewer, with a session running in front of them (SUP-1443).
+ *
+ * The card is a fact about the node and every role reads it — the session is
+ * running whoever is looking, and the room it opens is a read. The **stop** is
+ * not: `POST /internal/console/sessions/<id>/stop` is the same `sessions.run`
+ * the start is, and this screen drew the button to a viewer anyway, gated on the
+ * session's `stoppable` alone. It did nothing and the node answered the same
+ * request 403 — the one control on this console that was both.
+ */
+export const AsViewerRunning: Story = {
+  args: {
+    identity: viewer,
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+    roomHref: '/',
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async (context) => {
+    const { canvas } = context;
+    await expect(canvas.getByRole('heading', { name: operator.sessions.running })).toBeInTheDocument();
+    // The read stays; the write is gone, rather than drawn and disabled.
+    await expect(canvas.getByRole('link', { name: operator.sessions.open })).toBeInTheDocument();
+    await expect(canvas.queryByRole('button', { name: operator.sessions.stop })).toBeNull();
+    // And the sentence stands where the control was, naming the role they have.
+    await expect(
+      canvas.getByText(fill(operator.sessions.stopRole, { role: 'viewer' }), { exact: true }),
+    ).toBeInTheDocument();
+    await expectNothingCropped({ ...context, scrolls: ['main'] });
+  },
+};
+
+/**
+ * The second step is the same capability as the first one.
+ *
+ * The stage is the container's, so a viewer may not be shown the confirmation
+ * either: a *Stop the session* nobody can reach the first step of is a stop
+ * offered to a role the node refuses.
+ */
+export const AsViewerStopping: Story = {
+  args: {
+    identity: viewer,
+    stage: 'stopping',
+    running: { id: 's-0042', startedAt: '14:02 UTC', stoppable: true, open: { agreements: 2, gateSessions: 1 } },
+  },
+  render: (args) => (
+    <Stage>
+      <SessionsPage {...args} />
+    </Stage>
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole('heading', { name: operator.sessions.stopTitle })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: operator.sessions.stopConfirm })).toBeNull();
   },
 };
 
