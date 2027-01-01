@@ -65,13 +65,19 @@ export interface LateStopOptions {
    * a late span at all, which is the only shape that ever verified.
    */
   stoppedAfterSeconds?: number;
-  /** When the audience wrote its `passport.verify`, in seconds after the passport was issued. */
-  presentedAfterSeconds?: number;
+  /** When the receiving node wrote its `passport.verify`, in seconds after the link was issued. */
+  acceptedAfterSeconds?: number;
   /**
    * Write the `passport.issue` and `passport.verify` receipts that name the link. Turned off to
    * hold a bundle whose spans say nothing about when the chain was used.
    */
   passportReceipts?: boolean;
+  /**
+   * Write the receiving side's `passport.verify`. Turned off for a bundle that carries the
+   * issuer's side of the exchange and not the acceptance — the shape a chain must not be judged
+   * at its own issuance for.
+   */
+  acceptanceReceipt?: boolean;
   /**
    * Delegate the root once, so the chain has a parent as well as a leaf: the laboratory brings
    * the Clinic in on the same task, and the chain that is checked is two links long.
@@ -99,8 +105,9 @@ export interface LateStopSession {
 
 export async function writeLateStopSession(options: LateStopOptions = {}): Promise<LateStopSession> {
   const stoppedAfter = options.stoppedAfterSeconds ?? 20 * 60;
-  const presentedAfter = options.presentedAfterSeconds ?? 60;
+  const acceptedAfter = options.acceptedAfterSeconds ?? 60;
   const passportReceipts = options.passportReceipts ?? true;
+  const acceptanceReceipt = passportReceipts && (options.acceptanceReceipt ?? true);
   const reissuedRootAfter = options.reissuedRootAfterSeconds ?? 0;
 
   const [clinicKeys, labKeys] = await Promise.all([generateNodeKeys(), generateNodeKeys()]);
@@ -170,20 +177,28 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
 
   const token = { 'token.jti': passport.claims.jti };
   const leafToken = { 'token.jti': delegated?.claims.jti ?? passport.claims.jti };
+  // What `verifiedAttributes` puts on an acceptance, which is what the clock reads: the link, the
+  // request it was served for, and the narrowing the receiver checked before it served anything.
+  const accepted = { ...token, 'exchange.hash': EXCHANGE_HASH, 'narrowing.ok': true };
+  const leafAccepted = {
+    ...leafToken,
+    'exchange.hash': delegated === undefined ? EXCHANGE_HASH : DELEGATED_EXCHANGE_HASH,
+    'narrowing.ok': true,
+  };
   const clinicSpans: ReceiptPayload[] = [
     span({ node: 'clinic', name: SPAN.policyLoaded, index: 1, at: STARTED_AT }),
     ...(passportReceipts
       ? [span({ node: 'clinic', name: SPAN.passportIssue, index: 2, at: STARTED_AT + SECOND, attributes: token })]
       : []),
     span({ node: 'clinic', name: SPAN.handshakeOutcome, index: 3, at: STARTED_AT + 2 * SECOND }),
-    ...(passportReceipts && delegated !== undefined
+    ...(acceptanceReceipt && delegated !== undefined
       ? [
           span({
             node: 'clinic',
             name: SPAN.passportVerify,
             index: 8,
-            at: STARTED_AT + presentedAfter * SECOND,
-            attributes: leafToken,
+            at: STARTED_AT + acceptedAfter * SECOND,
+            attributes: leafAccepted,
           }),
         ]
       : []),
@@ -226,14 +241,14 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
       at: STARTED_AT,
       attributes: { 'peer.hostname': CLINIC_HOST, 'peer.tls_fingerprint': `sha256/${'d'.repeat(43)}` },
     }),
-    ...(passportReceipts
+    ...(acceptanceReceipt
       ? [
           span({
             node: 'lab-a',
             name: SPAN.passportVerify,
             index: 7,
-            at: STARTED_AT + presentedAfter * SECOND,
-            attributes: token,
+            at: STARTED_AT + acceptedAfter * SECOND,
+            attributes: accepted,
           }),
         ]
       : []),
@@ -278,7 +293,7 @@ export async function writeLateStopSession(options: LateStopOptions = {}): Promi
     await mkdir(join(path, '..'), { recursive: true });
     await writeFile(path, contents, 'utf8');
   }
-  const endedAt = STARTED_AT + Math.max(stoppedAfter, presentedAfter, reissuedRootAfter, 5) * SECOND;
+  const endedAt = STARTED_AT + Math.max(stoppedAfter, acceptedAfter, reissuedRootAfter, 5) * SECOND;
   const manifest: BundleManifest = {
     sessionId: SESSION_ID,
     participants: ['clinic', 'lab-a'],
@@ -307,7 +322,7 @@ function span(args: {
   index: number;
   /** Milliseconds; the span is an instant, so it starts and ends at the same one. */
   at: number;
-  attributes?: Record<string, string>;
+  attributes?: Record<string, string | boolean>;
 }): ReceiptPayload {
   const nanos = `${BigInt(args.at) * 1_000_000n}`;
   const host = args.node === 'clinic' ? CLINIC_HOST : LAB_HOST;
@@ -332,8 +347,8 @@ function span(args: {
   };
 }
 
-function keyValue(key: string, value: string): unknown {
-  return { key, value: { stringValue: value } };
+function keyValue(key: string, value: string | boolean): unknown {
+  return { key, value: typeof value === 'boolean' ? { boolValue: value } : { stringValue: value } };
 }
 
 async function signAll(payloads: readonly ReceiptPayload[], key: NodeKeys['receipt']): Promise<string[]> {

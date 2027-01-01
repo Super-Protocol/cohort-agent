@@ -106,12 +106,14 @@ over the span object alone would not cover Resource attributes; and
       (SUP-1430). ADR-005 item 1 describes that segment as per-process, and a Helm-deployed node's
       is not — the disagreement is real, it is **not** settled here, and whether the instance should
       become per-process is SUP-1436. Reading by `kid` is correct either way, which is why this step
-      does not wait on it. A chain is judged **at the exchange the bundle records it in** — the
-      last `passport.issue` or `passport.verify` span naming one of its links — and not at the end
-      of the session window: a link lives fifteen minutes, and a session an operator stops by hand
-      is open for longer than that, so one late `session.stopped` expired every chain in the
-      bundle (SUP-1441). Where no receipt names a chain, the end of the window is still what it is
-      held to, and the absent receipts are reported;
+      does not wait on it. A chain is judged **at the instant a node accepted it** — the last
+      `passport.verify` span naming its leaf, carrying the leaf's exchange hash and
+      `narrowing.ok` — and not at the end of the session window: a link lives fifteen minutes, and
+      a session an operator stops by hand is open for longer than that, so one late
+      `session.stopped` expired every chain in the bundle (SUP-1441). The receiving side's
+      acceptance and never the issuer's `passport.issue`, which sits at `iat` and would make a
+      chain unexpirable at its own issuance. Where no acceptance names a chain it is held to the
+      end of the window, which is the stricter instant, and the step says so;
    7. every `egress.message` span's hash matches a stored message that validates against its schema
       and respects `k` and width;
    8. `psi.run` result hashes match the `CohortResult` provenance. `verify` compares the two

@@ -272,9 +272,9 @@ without one. A forger can copy a public officer key; it cannot sign a trust
 section with one. The same reasoning puts the session window in the signed span
 timestamps rather than in the manifest: the manifest is not signed, and a reader
 who could widen the window could make any evidence fresh and any passport
-unexpired. A passport chain is then judged at the exchange those spans record it
-in, not at the end of the window — a link lives fifteen minutes, and a session
-stays open as long as its operator leaves it open.
+unexpired. A passport chain is then judged at the instant one of those spans
+records a node accepting it, not at the end of the window — a link lives fifteen
+minutes, and a session stays open as long as its operator leaves it open.
 
 ## Why was one laboratory `BLOCKED` and another `DECLINED`?
 
