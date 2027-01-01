@@ -103,6 +103,21 @@ describe('a session whose store outlived the process that opened it', () => {
     // and is therefore the same in both lifetimes — so what names the lifetime is the `kid`.
     expect(await failuresOf(bundle.dir, 'passports')).toEqual([]);
   }, 30_000);
+
+  it('does not ask an unpresented chain of that lifetime for a proof nobody signed', async () => {
+    // What the stand's `s-cohort` carries after a restart (SUP-1450): a passport bound to the
+    // retired lifetime's identity key, minted for a leg the callee turned away before the prove
+    // round, so there is no `HandshakeProve` of that key in this bundle or in any other. The
+    // document publishes the key as retired and step 3 verifies that lifetime's spans against it —
+    // the only thing missing is a proof the handshake never got as far as signing.
+    const bundle = await writeTwoLifetimes({ handshakeProof: false });
+
+    expect(await linesOf(bundle.dir, 'passports', 'missing')).toEqual([]);
+    expect((await linesOf(bundle.dir, 'passports', 'not-proven')).join('\n')).toContain(
+      `no stored HandshakeProve is signed by ${bundle.first.keys.identity.kid}`,
+    );
+    expect(await failuresOf(bundle.dir, 'passports')).toEqual([]);
+  }, 30_000);
 });
 
 /**
