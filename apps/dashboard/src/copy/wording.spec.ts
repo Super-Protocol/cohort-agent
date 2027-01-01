@@ -165,6 +165,44 @@ describe('the wording ADR-010 §2.6 fixes', () => {
 });
 
 /**
+ * The door's own promise about what it does not hide (SUP-1418).
+ *
+ * The sentence under **What stays public** is the one sentence of this product a
+ * reader meets before they have any reason to trust it, and it used to be wrong
+ * twice over: it offered "the proofs, the receipts and verify" as needing no
+ * sign-in, when every page of this console — `/receipts`, `/sessions`, `/verify`
+ * — is behind the door, `viewer` included. The proofs are real and they are
+ * public; they are served by the node, on the node's own hostname.
+ *
+ * So the copy has to do two things a banned-phrase list cannot check: name the
+ * hostname, and not claim anything about this one.
+ */
+describe('what the sign-in page says is public', () => {
+  const door = operator.signIn;
+
+  it('says the proofs are not on this hostname, and that the node publishes them', () => {
+    expect(door.publicNote).toContain('not on this hostname');
+    expect(door.publicNote).toContain('the node publishes them on its own');
+  });
+
+  it('does not offer a page of this console as the thing that needs no sign-in', () => {
+    expect(door.publicNote).not.toMatch(/\bverify\b/i);
+    expect(door.publicNote).not.toMatch(/below|on this page|this console is public/i);
+  });
+
+  it('says the console is shut to reading too, and not only to writing', () => {
+    // "Everything that changes something is behind this door" was the old half
+    // of the claim, and it read as an invitation to come and read the rest.
+    expect(door.publicNote).toContain('reading included');
+  });
+
+  it('names the hostname under the button rather than leaving it to be guessed', () => {
+    expect(door.publicActionNote).toContain('{hostname}');
+    expect(door.publicAction).not.toMatch(/\{hostname\}/);
+  });
+});
+
+/**
  * The standards table's own promise, which is about **this** release (SUP-1387).
  *
  * The lede is the sentence that says the table makes no claims, so it is the one

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { operator } from '../src/copy/operator';
 import { product } from '../src/copy/product';
 import { fill } from '../src/lib/product/compose';
+import { PUBLIC_RECEIPTS_PATH } from '../src/lib/public-proofs';
 import { type Stand, startStand } from './stand';
 
 /**
@@ -79,6 +80,53 @@ describe('signing in to the operator console', () => {
     await page
       .getByRole('link', { name: fill(operator.signIn.action, { provider: 'Clinic identity' }) })
       .waitFor({ timeout: 15_000 });
+  });
+
+  /**
+   * The one promise this screen makes to somebody who has not signed in, and the
+   * bug it shipped with (SUP-1418).
+   *
+   * The button under *What stays public* pointed at `/receipts` — a page of this
+   * console, which the gate redirects a signed-out browser off, to the very screen
+   * the button is on. The proofs are public; they are the **node's**, on the
+   * node's own hostname, and that is where this now goes.
+   *
+   * Both halves are asserted here rather than in the story, because both are facts
+   * about the running deployment: the hostname comes out of the gate's public
+   * status page, and the redirect that made the old link a lie is this server's.
+   */
+  it('offers the proofs on the node hostname, which is where they are served', async () => {
+    await signOut();
+    await page.goto(`${stand.url}/sign-in`, { waitUntil: 'domcontentloaded' });
+
+    const link = page.getByRole('link', { name: operator.signIn.publicAction });
+    const href = await link.getAttribute('href', { timeout: 15_000 });
+    expect(href).toBe(`https://${stand.viewer.hostname}${PUBLIC_RECEIPTS_PATH}`);
+
+    // Not a path on the board: whatever this console serves, it serves behind the
+    // door. The hostname is named on screen too, so the reader knows where the
+    // button is taking them before they press it.
+    expect(new URL(href ?? '').host).not.toBe(new URL(stand.url).host);
+    await page
+      .getByText(fill(operator.signIn.publicActionNote, { hostname: stand.viewer.hostname }), { exact: true })
+      .waitFor({ timeout: 15_000 });
+  });
+
+  /**
+   * Why the link above cannot be a path on this origin, stated as the redirect it
+   * would meet.
+   *
+   * `docs/operate-your-organization.md` describes this as designed — everything on
+   * the board is behind the sign-in — so the gate is right and the old button was
+   * wrong. A regression that pointed it back at a console path would be caught by
+   * this landing on `/sign-in` again.
+   */
+  it('turns a signed-out browser away from the console path that button used to carry', async () => {
+    await signOut();
+    await page.goto(`${stand.url}/receipts`, { waitUntil: 'domcontentloaded' });
+
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/sign-in');
+    expect(new URL(page.url()).searchParams.get('next')).toBe('/receipts');
   });
 
   it('answers an API route with a status rather than a page', async () => {

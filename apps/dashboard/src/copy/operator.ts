@@ -70,13 +70,22 @@ export const operator = {
     /** After `/auth/logout`: the provider ended the session too. */
     signedOutTitle: 'You are signed out',
     signedOutNote:
-      'This browser no longer holds a session, and {provider} ended its own. The public pages below never needed one.',
+      'This browser no longer holds a session, and {provider} ended its own. What the node publishes below never needed one.',
     signedOutAction: 'Sign in again',
-    /** What a person may still do without an identity. */
+    /**
+     * What a person may still do without an identity — **and where it is**.
+     *
+     * It is not here, and saying otherwise was SUP-1418: every page of the board
+     * is behind the door, `/receipts` included, so the sentence that promised
+     * public receipts sat above a button that sent the reader to this very
+     * screen. What is public is served by the node on its own hostname, so the
+     * note names that hostname and the button goes there.
+     */
     publicTitle: 'What stays public',
     publicNote:
-      'The proofs, the receipts and verify need no sign-in: anybody can check a session this organization took part in. Everything that changes something is behind this door.',
-    publicAction: 'Verify a session without signing in',
+      'The proofs need no sign-in, and they are not on this hostname: the node publishes them on its own — the receipts of every session this organization took part in, the ledger of every change its officer applied, and the identity document a peer reads before it trusts anything here. Everything on this console is behind this door, reading included.',
+    publicAction: 'Read the published receipts',
+    publicActionNote: 'Served by the node itself, on {hostname}, to anybody who asks.',
     errors: {
       noRole: {
         title: 'Your account has no role here',
@@ -85,7 +94,7 @@ export const operator = {
       },
       unreachable: {
         title: '{provider} did not answer',
-        note: 'The node could not reach the identity provider, so it cannot check anybody’s token and will not let anybody in. Nothing is wrong with the organization’s own data, and the public pages below still work.',
+        note: 'The node could not reach the identity provider, so it cannot check anybody’s token and will not let anybody in. Nothing is wrong with the organization’s own data, and what the node publishes is unaffected.',
         action: 'Try again',
       },
       rejected: {
