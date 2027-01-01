@@ -50,6 +50,10 @@ const ENDED = {
   outcomes: { admitted: 2, declined: 1, blocked: 1 },
   startedAt: '2026-12-28T20:34:08.000Z',
   endedAt: '2026-12-28T20:41:50.000Z',
+  // A session that reached its end holds nothing open, and was stoppable while it
+  // ran — `stoppedAt` is what would say an operator ended it (ADR-010 §5.1).
+  open: { agreements: 0, gateSessions: 0 },
+  stoppable: true,
 };
 
 /** The row both `PolicyEvaluate` stories read, as `fixtures/product.ts` carries it. */

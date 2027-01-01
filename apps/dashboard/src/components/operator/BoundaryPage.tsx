@@ -303,10 +303,10 @@ export function BoundaryPage({
             {receiptSpanId === undefined ? null : (
               <>
                 <p className="mt-2 text-sm text-muted-foreground">{fill(copy.done.receipt, { span: receiptSpanId })}</p>
-                {/* How long that id resolves for, said where the id is (ADR-010
-                    §5, amended on SUP-1380): the receipt is in the published
-                    ledger until the next restart, the signed record of the change
-                    is on the state volume and outlives it. */}
+                {/* What that id resolves to, said where the id is (ADR-010 §5,
+                    amended on SUP-1380 and again on SUP-1431): the receipt stays
+                    in the published ledger across restarts, and the signed record
+                    of the change on the state volume is what verify replays. */}
                 <p className="mt-1.5 max-w-[84ch] text-sm leading-relaxed text-muted-foreground">
                   {copy.done.receiptNote}
                 </p>

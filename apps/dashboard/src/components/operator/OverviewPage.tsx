@@ -43,8 +43,17 @@ export function OverviewPage({
 }: {
   identity: Identity;
   facts: readonly StandardFact[];
-  /** The three figures the page opens with, as the node serves them. */
-  deployment?: { generation: string; peers: string; sessions: string };
+  /**
+   * The figures the page opens with, as the node serves them — **each one
+   * separately**, because each has its own endpoint and its own absence.
+   *
+   * A figure is drawn only where there is something true to put in it: this page
+   * opened with none of them for that reason, and `Sessions recorded` is the
+   * first to be filled now that the node holds a row per session rather than one
+   * (ADR-010 §5.1, SUP-1420). A `0` under a label the node serves no count for
+   * would be a claim; an absent card is the absence (SUP-1344).
+   */
+  deployment?: { generation?: string; peers?: string; sessions?: string };
   evidenceDigest?: string;
   /** The node has not answered yet. */
   loading?: boolean;
@@ -57,10 +66,16 @@ export function OverviewPage({
       <PageHead title={copy.title} lede={copy.lede} />
 
       {deployment === undefined ? null : (
+        /* Four columns at this width whatever is in them, so the cards stay the
+           size the rest of the console's cards are: a row of one figure stretched
+           across the page would read as the page's subject rather than as one
+           count at the top of it. */
         <dl className="grid grid-cols-4 gap-5 *:min-w-0">
-          <Figure label={copy.generation} value={deployment.generation} />
-          <Figure label={copy.peers} value={deployment.peers} />
-          <Figure label={copy.sessions} value={deployment.sessions} />
+          {deployment.generation === undefined ? null : (
+            <Figure label={copy.generation} value={deployment.generation} />
+          )}
+          {deployment.peers === undefined ? null : <Figure label={copy.peers} value={deployment.peers} />}
+          {deployment.sessions === undefined ? null : <Figure label={copy.sessions} value={deployment.sessions} />}
           <div className="rounded-xl border border-border bg-surface-1 p-4">
             <dt className="text-eyebrow font-semibold uppercase text-faint-foreground">{copy.evidence}</dt>
             <dd className="mt-2">

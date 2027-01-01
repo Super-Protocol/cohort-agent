@@ -510,6 +510,8 @@ describe('verifyClaimOf', () => {
     end: 'none',
     outcomes: { admitted: 1, declined: 0, blocked: 0 },
     startedAt: '2026-12-28T20:34:08.000Z',
+    open: { agreements: 1, gateSessions: 1 },
+    stoppable: true,
   };
   const finished: SessionSummaryView = { ...open, end: 'range', endedAt: '2026-12-28T20:41:50.000Z' };
 
@@ -616,6 +618,8 @@ describe('sessionSummariesOf', () => {
     end: 'range' as const,
     outcomes: { admitted: 2, declined: 1, blocked: 1 },
     startedAt: '2026-12-28T20:39:04.000Z',
+    open: { agreements: 0, gateSessions: 0 },
+    stoppable: true,
   };
 
   it('renders the start on the node’s clock and the length from both ends', () => {

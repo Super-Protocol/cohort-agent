@@ -20,19 +20,33 @@ import type { SessionSummary } from '@/lib/room';
 export function SessionsList({
   sessions,
   hrefs = {},
+  heading = true,
   className,
 }: {
   sessions: readonly SessionSummary[];
   /** Where each session opens, by session id. A session with no entry is not a link. */
   hrefs?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Whether this table carries its own title (SUP-1420).
+   *
+   * `false` where a page already said it: the operator console's sessions screen
+   * opens with `PageHead` reading *Sessions*, and a table that drew its own `h1`
+   * under it gave that page two first-level headings with the same word in them —
+   * which a screen reader announces as two screens and a reader reads as a
+   * duplication. The table is still a named `region`, by the same word, so it is
+   * no less reachable for not repeating it.
+   */
+  heading?: boolean;
   className?: string;
 }) {
   return (
-    <section className={cn('grid gap-3', className)}>
-      <div>
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight">{product.console.sessionsTitle}</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">{product.console.sessionsLede}</p>
-      </div>
+    <section className={cn('grid gap-3', className)} aria-label={heading ? undefined : product.console.sessionsTitle}>
+      {heading ? (
+        <div>
+          <h1 className="text-2xl leading-tight font-semibold tracking-tight">{product.console.sessionsTitle}</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">{product.console.sessionsLede}</p>
+        </div>
+      ) : null}
       {sessions.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border-strong bg-surface-2 p-8 text-center">
           <p className="text-base font-semibold">{product.console.sessionsEmpty}</p>

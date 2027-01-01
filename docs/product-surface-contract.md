@@ -115,6 +115,7 @@ rendering both.
 | `GET /internal/session/receipts` | viewer | `sessionReceiptStreamSchema` | this node's own receipts |
 | `GET /internal/session` | viewer | `nodeSessionSchema` | this node's own receipts and signed pack |
 | `GET /internal/console/sessions` | viewer | `sessionListSchema` | the receipts of every session this node holds, plus the result that crossed |
+| `GET /internal/console/sessions/template` | viewer | `consoleSessionTemplateSchema` | what a start may be built out of: the four catalogues a parameter is checked against |
 | `POST /internal/console/sessions` | operator | `sessionStartSchema` | mints `s-<ulid>`, signs `sessions/<id>.json`, runs the act with the parameters |
 | `POST /internal/console/sessions/:id/stop` | operator | `sessionStoppedSchema` | closes this node's agreements for that session |
 | `GET /internal/console/boundary` | viewer | `consoleBoundarySchema` | the signed Cedar set |
@@ -207,9 +208,45 @@ row about a session another organization started says nothing about the other pa
   session learnt from a caller's hello carries parameters that caller signed, not this one.
 - `stoppedAt` is when an operator stopped it. A stopped session keeps its store, its bundle and its
   row — it happened, and its receipts stay published — so "open" is the absence of a stop.
+- `open` is what is open **under** this session right now — the agreements this node holds bound to
+  it, and how many gate sessions they are driving — which is what a stop would close. Served beside
+  the row for the reason `ConsolePeer.open` is: the confirmation an operator reads says *this closes
+  two agreements and stops one run*, and the number has to come from the very store the stop will
+  empty rather than from a screen's arithmetic. `gateSessions` and not `sessions`, beside an `id`
+  that means the other thing entirely (SUP-1420).
+- `stoppable` is whether a stop of this session is one the node would carry out. `false` for exactly
+  one row — `COHORT_SESSION_ID`, which cannot end while everything unbound keeps filing into it —
+  and served so the console draws the control where the enforcement point would admit the write,
+  which is the same reason `editableBy` travels with the settings document. A stopped session stays
+  `true`: it was stoppable, and `stoppedAt` is what says it was stopped.
 - **There is no `verdict`.** A verdict is what `verify` concluded over a published bundle, and a node
   that reported its own session VERIFIED would be asserting the one thing the whole proof surface
   exists not to take on trust. The console fills that column from a `verify` run.
+
+### `GET /internal/console/sessions/template` — what a start may be built out of
+
+The four catalogues `POST /internal/console/sessions` checks a parameter against, read off the very
+documents it checks them against (ADR-010 §5.1, SUP-1420): `attributeClasses` are what the signed
+entity set declares, `outputKinds` are the kinds some permit policy of the set in force names for
+anybody, `peers` are the ones the officer-signed pack approves, and `criteria` are the criterion ids
+the published vocabulary carries, each with its closed domain where this build declares one.
+
+Served rather than published as a contract for a console to copy, for the reason `editableBy` is
+served with the settings: the node is the enforcement point, and a form assembled from a second
+catalogue offers the value this one answers 422 to — the person filling it in learning their own
+organization's rule by being refused by it.
+
+`parameters` is the signed brief's own, which is what a start that names none runs with and therefore
+what a form opens on; it is absent on a deployment that carries no brief, whose start answers
+`accepted: false` with `no-study-brief`. Two fields beside them are **not** parameters and are served
+because the screen *says* them rather than asks them: `minSampleSize`, the brief's floor, and
+`passportScope`, the root passport this node may issue for a request of its own — the bound `k` sits
+inside. An operator who could move either from a session screen would be editing the boundary from
+it, so the form states the bound and offers no field.
+
+A `viewer`'s read, not an `operator`'s: the screen it fills is a screen every role reads, and
+nothing in it sits behind a control the way the data-source list does — every field is already in the
+signed pack or the set in force, both of which a viewer reads elsewhere on this surface.
 
 ### `GET /internal/console/boundary` — the sentence and the Cedar beside it
 
@@ -537,6 +574,11 @@ subject hash, and runs the opening act **with those parameters** (ADR-010 §5.1)
 every responder in `HandshakeHello.requesterSessionId`, so each of them files its half of the
 exchange under it and `verify --from` merges the parts without five deployments having been
 configured with one `COHORT_SESSION_ID`.
+
+`requestedBy` is optional and the operator console sends none (SUP-1420): who started a session is
+the token's subject, as an opaque hash the node takes off the token it verified, and a name in this
+body would be the one field §2.3 keeps out of the record appearing in the request that makes it. It
+stays for the clients that already send it.
 
 `parameters` is optional and its absence means the signed brief's own, which is the act a deployment
 runs at bootstrap. What it carries is the four things an operator chooses — `peerOrganizations`,

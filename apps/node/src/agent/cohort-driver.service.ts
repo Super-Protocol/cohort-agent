@@ -19,7 +19,6 @@ import { type InitiateArgs, OutboundHandshakeService } from '../handshake/outbou
 import { PsiRunGate } from '../psi/psi-run.gate.js';
 import { type PsiRun, PsiSessionService } from '../psi/psi-session.service.js';
 import { SessionRecorders } from '../receipts/session-recorders.service.js';
-import { SessionProjection } from '../session/session-projection.service.js';
 import { CHANNEL_OPTIONS, type ChannelOptionsFactory } from '../trust/trust.module.js';
 import { ClinicAgentService } from './clinic-agent.service.js';
 import type { CohortAssessment } from './contracts.js';
@@ -70,7 +69,9 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     @Inject(PsiRunGate) private readonly psiRunGate: PsiRunGate,
     @Inject(PharmaAgentService) private readonly pharma: PharmaAgentService,
     @Inject(SessionStateService) private readonly sessions: SessionStateService,
-    @Inject(SessionProjection) private readonly projection: SessionProjection,
+    // The registry and not a `SessionProjection`: every number this driver states about a run
+    // belongs to the projection of the session that run's exchange is bound to, and an injected
+    // projection can only ever be the bootstrap one (SUP-1434).
     @Inject(SessionRecorders) private readonly recorders: SessionRecorders,
   ) {}
 
@@ -324,8 +325,11 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     this.sessions.recordAssessment(assessment);
     // How many notes stayed inside, for the perimeter frame of the node's own screen (SUP-1249).
     // No span counts them: `agent.tool.call` names a tool and two hashes, so the number is the
-    // node's to state.
-    this.projection.countInside('note', assessment.notesRead);
+    // node's to state. Filed in the projection of the session this exchange belongs to, like every
+    // span of the arc around it (ADR-010 §5.1): on a session an operator started from the console
+    // the bootstrap projection is somebody else's frame, and the count would be missing from the
+    // one holding the receipts it belongs to (SUP-1434).
+    this.recorders.forExchange(args.session.exchangeHash).projection.countInside('note', assessment.notesRead);
     if (assessment.decision === 'needs-lab') {
       await this.#withLaboratory(args.session, assessment);
       return assessment;
@@ -485,7 +489,9 @@ export class CohortDriverService implements OnApplicationBootstrap, OnApplicatio
     // it — `psi.run` records its hash, because the number is what the egress gateway rounds and
     // thresholds before anything may carry it out (architecture 5.4) — so the side the protocol
     // gives it to is the side that has to state it (SUP-1284).
-    this.projection.psiMatched(answered.cardinality);
+    // Same session as the arc it is part of, read off the exchange rather than the injected
+    // bootstrap projection (SUP-1434): `sessionId` above is already that session.
+    this.recorders.forSession(sessionId).projection.psiMatched(answered.cardinality);
     await this.#reportCohortResult(inbound, assessment, {
       count: answered.cardinality,
       psiResultHash: answered.resultHash,

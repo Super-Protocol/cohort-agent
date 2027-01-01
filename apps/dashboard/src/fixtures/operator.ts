@@ -330,9 +330,49 @@ export const sessionTemplate: SessionTemplate = {
   kMin: 10,
   kMax: 50,
   peers: [
-    { name: 'Lab A', hostname: 'lab-a.conf-apps.superprotocol.dev', selected: true, approved: true },
-    { name: 'Lab B', hostname: 'lab-b.conf-apps.superprotocol.dev', selected: true, approved: true },
-    { name: 'Lab D', hostname: 'lab-d.conf-apps.superprotocol.dev', selected: false, approved: false },
+    { name: 'Lab A', organization: 'lab-a', selected: true, approved: true },
+    { name: 'Lab B', organization: 'lab-b', selected: true, approved: true },
+    { name: 'Lab D', organization: 'lab-d', selected: false, approved: false },
+  ],
+  /* The three shapes a criterion takes on this screen: members of a closed
+     domain, a range the brief states and the form does not rewrite, and an id the
+     published vocabulary no longer names — which cannot be asked at all. */
+  criteria: [
+    {
+      id: 'dx.primary',
+      op: 'eq',
+      selected: true,
+      named: true,
+      value: 'c50',
+      values: [
+        { value: 'c50', selected: true },
+        { value: 'c34', selected: false },
+        { value: 'c18', selected: false },
+        { value: 'c61', selected: false },
+      ],
+    },
+    {
+      id: 'age.band',
+      op: 'in',
+      selected: true,
+      named: true,
+      value: ['45-54', '55-64'],
+      values: [
+        { value: '35-44', selected: false },
+        { value: '45-54', selected: true },
+        { value: '55-64', selected: true },
+        { value: '65-74', selected: false },
+      ],
+    },
+    {
+      id: 'enrolment.window',
+      op: 'between',
+      selected: true,
+      named: false,
+      value: { low: 2026, high: 2027 },
+      values: [],
+      literal: '2026–2027',
+    },
   ],
 };
 

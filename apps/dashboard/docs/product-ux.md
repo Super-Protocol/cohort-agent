@@ -780,16 +780,102 @@ Two things the screen says that it could not have said honestly any other way:
   refuses it as soon as a later generation added a slot, because a draft cannot say *this slot is
   not in that set at all*. The control is drawn for the officer alone and the editor it leads to
   checks the role again, because a URL is not a role.
-- **A receipt id and a change record have different lifetimes.** A receipt is signed by a key that
-  exists only in the node process that wrote it and the ledger's span store is emptied at start, so
-  the published ledger carries a `boundary.applied` span until the next restart; the signed record
-  of the change is on the state volume and outlives every restart. The console cannot know from a
-  screen which side of a restart a reader is on, so it says the thing that is true on both — beside
-  the span id on the applied screen, and as its own card on the history — rather than offering a
-  link that works today and resolves to nothing next week (ADR-010 §5, amended on SUP-1380).
+- **A receipt id and a change record are two things, no longer two lifetimes.** A receipt is signed
+  by a key that exists only in the node process that wrote it, and the published ledger keeps it
+  across restarts: the ledger's span store lives on the state claim and a start appends to it
+  (SUP-1431). The signed record of the change is on the state volume too and is what `verify`
+  replays. The console says both where the span id is — beside it on the applied screen, and as its
+  own card on the history — because a reader who takes an id away has to know what it is good for;
+  what it no longer says is that the id stops resolving at the next restart, which was true while
+  the store was emptied at start and would now send an officer to the history for a receipt the
+  ledger still serves (ADR-010 §5, amended on SUP-1380 and again on SUP-1431).
 
 **One thing it took away.** The Overview's `IETF RATS` row pointed at `/console#peers`, the fragment
 the read-only console's peer table answers to. A deployment with an identity provider now has the
 boundary editor on that path and no peer table on it, so the row draws no link until SUP-1381's
 peers screen exists — a label that sends a reader looking for something is the thing SUP-1387
 removed.
+
+## What SUP-1420 mounted (the Sessions screen on the node)
+
+SUP-1389 drew the screen, SUP-1403 built the endpoints, and `0.2.1` shipped with the two not joined
+up: the Sessions screen listed nothing and started nothing. This is the wiring, and it keeps the
+division the design was reviewed on — **`SessionsPage` holds no state**. Every control takes its
+handler as a prop, a handler that is absent is a frame, and the conversation with the node lives in
+`components/operator/LiveSessions.tsx`.
+
+| Screen | Route | What it reads and writes |
+|---|---|---|
+| `app/console/sessions/page.tsx` | `/console/sessions` | the list and the template read **on the server**, so the screen opens on the sessions that exist; `/api/console/sessions`, `…/sessions/template` and `…/sessions/<id>/stop` for everything after that |
+
+The nav's `sessions` key pointed at `/sessions` — the read-only product's own list, which is a
+different screen and always was. It points at `/console/sessions` now; a deployment with no identity
+provider still lands on `/sessions`, unchanged.
+
+Five decisions worth naming, because each is a thing the screen could have got wrong:
+
+1. **The catalogue is the node's, and that is a new endpoint.** `GET
+   /internal/console/sessions/template` serves the four things a start is checked against — the
+   classes the signed entity set declares, the output kinds a permit policy of the set in force
+   names, the peers the pack approves, the criterion ids the published vocabulary carries — plus the
+   brief's own parameters, which is what the form opens on. A form built from a catalogue this
+   surface assembled itself is a form that offers the value the node answers 422 to, which is the
+   same fault `editableBy` exists to prevent on the settings screens. A template the node did not
+   answer is a screen with the list on it and **no start**.
+2. **The smallest group is stated, not asked.** The approved frame drew a number field for it inside
+   the passport's floor and ceiling. `sessionParametersSchema` carries no `minSampleSize`, on
+   purpose — it is the floor the boundary tests, and an operator who could lower it on the way into
+   a session would be editing the boundary from the session screen. So the card says what the floor
+   is, beside the passport bound that holds it, and offers no control: the same answer the agent
+   settings gave the `Set` / `Not set` badge the node serves nothing behind.
+3. **Criteria are chosen, not composed.** The rows are the brief's own criteria, in the brief's
+   order. What an operator chooses is which of them this session asks and — where the vocabulary
+   closes a criterion's domain — which members of each. How a criterion is compared is the study's:
+   a `between 35 and 44` is shown as the brief states it and never rewritten into members, because
+   that would change what is being compared. One member chosen sends `eq` and several send `in`,
+   which is how the node's own matcher reads them; a draft that kept `in` for one member would be a
+   criterion nothing can satisfy, refused by nobody.
+4. **Running is a fact, not a stage.** It was a `stage` in the approved frame, and a stage is
+   exactly what a reload loses. The card is drawn from the list — the newest session with no stop on
+   it — so an operator who reopens the console, or who was never the person who pressed Start, sees
+   the session that is running and can end it. The start stays on the head beside it, because a
+   session whose act has finished is still open and the next question is a real one.
+5. **What a stop closes is counted by the node.** `sessionSummarySchema` gained `open` — the
+   agreements held under that session and the runs they are driving — so the confirmation reads
+   *this closes 2 agreements and stops 1 run half-way* out of the very store the stop will empty. It
+   also gained `stoppable`, which is `false` for exactly one row: the session everything unbound
+   keeps filing into. The control is not drawn for it and the reason is on the screen, which is the
+   node's own answer rather than this console's guess at which id that is — and the 409 stays as the
+   second gate, drawn as a state (`SectionRefusal.kind: 'state'`) and never as *the screen moved*.
+
+6. **A refusal lands on the screen it came from, and a re-run came from the page.**
+   The two starts this screen has are not the same screen. One is the form, where
+   the draft is still on screen, the operator is going to change one field and
+   press again, and `starting` is that form's own busy state. The other is the
+   re-run, which has **no draft at all** — it asks the parameters this screen
+   already asked with. Sending its refusal to the form left the screen in a state
+   it cannot draw: no form, because there is no draft behind one; no running card
+   and no *Start a session*, because both are the page's; and the refusal panel's
+   re-read does not move a stage. Only a browser reload recovered it, and the node
+   produces that refusal for the most ordinary reason there is — pressing *Ask the
+   same question again* while the first act is still in flight, which a node that
+   runs one act at a time answers `already-running`. So the stage a start returns
+   to is an argument, the re-run's busy state is its own control's, and both the
+   declined re-run and the one in flight are stories (CTO review of PR #132).
+
+**Two things it does not do**, and both are the node's answers rather than omissions:
+
+- **A row does not open an arbitrary Session Room.** The room is the room of the session the node
+  reports as in force — the newest one it has written a receipt in — so a start lands on the new
+  `s-<ulid>` and the header carries that id. Every other row stays a row rather than a link to the
+  wrong room (SUP-1344). A room per session id is a node change: `GET /internal/session` and its
+  receipt stream are each **one** document about the session in force.
+- **A re-run is offered for the question this screen asked, and no other.** The node publishes a
+  session's parameters as a hash, not as a document, so a row this browser did not start has nothing
+  to re-run from — and a reload loses the control, which the end-to-end suite asserts rather than
+  leaves to a reader's surprise. The note on the card says so.
+
+**One thing it took away.** The sessions table drew its own `h1` reading *Sessions* under a
+`PageHead` reading *Sessions*: two first-level headings with one word between them, which a screen
+reader announces as two screens. `SessionsList` takes `heading={false}` inside the console and stays
+a named region by the same word; the read-only console is unchanged.

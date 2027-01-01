@@ -26,17 +26,33 @@ running provider and it was not — the pinned digest was read and stamped onto 
 — and §6a.1 records the check as built, its cadence, what a receipt now carries, and the residual
 that is left — including, from the CTO's review of PR #128, what `verify` compares that number
 against, the invariant that pinned evidence implies an observed digest, and why a provider that
-answers the evidence path with a 4xx is not an outage.
+answers the evidence path with a 4xx is not an outage. Amended an eighth time the same day
+(SUP-1431): the ledger's span store is durable, and the paragraph below records what changed and
+why.
 
-**What SUP-1380 settled that §3.8 left open.** The ledger's `spans/` and `signatures/` are **this
-process's** receipts and the store is emptied at start; what survives a restart is
-`provenance.json`, the chain of generation records signed by the *organization signing key*, which
-is persisted. The reason is ADR-006 item 3: a span is signed by the receipt key, which exists only
-in the process that wrote it and which `identity.json` publishes for that process alone — a journal
-kept across restarts would publish spans signed by keys no document lists, which is a signature
-nobody can check and therefore worse than an absence. Step 5a reads `provenance.json`, so nothing
-the record claims rests on the span store being durable. Publishing retired *receipt* keys, which
-would make the span journal durable too, is a follow-up and not this stage's.
+**What SUP-1380 settled that §3.8 left open, and what SUP-1431 reversed.** SUP-1380 made the
+ledger's `spans/` and `signatures/` **this process's** receipts and emptied the store at start; what
+survived a restart was `provenance.json`, the chain of generation records signed by the
+*organization signing key*, which is persisted. The reason was ADR-006 item 3: a span is signed by
+the receipt key, which exists only in the process that wrote it and which `identity.json` published
+for that process alone — a journal kept across restarts would publish spans signed by keys no
+document lists, which is a signature nobody can check and therefore worse than an absence. Step 5a
+reads `provenance.json`, so nothing the record claims rested on the span store being durable.
+
+What the recording stand then showed (SUP-1417, SUP-1431) is that the absence is not neutral either:
+a restarted Pharma served `provenance.json` with the whole chain `g0…g5` beside a
+`ledger/spans/pharma.otlp.json` of 26 bytes — an empty OTLP request. A chain of records with no
+receipt to go with any of them is the one shape a reader cannot tell apart from a node that invented
+its chain, and "every change to this boundary is a receipt" is the claim the ledger exists to
+support. So the store now lives on the state claim like the session stores beside it, append-only
+across restarts, and what it publishes is what the **organization** has recorded rather than what
+this process has. The key a span was signed under still dies with its process, which is why the
+keys are published as a history (`keys.retiredReceipt[]`, SUP-1430) for a reader to resolve a
+signer against; the storage move did not wait for that, because a span nobody can check yet is
+still evidence a reader can hold, hash and check later, where a span that was deleted is gone. The
+ledger's `manifest.json` carries `durable` so a reader need not infer which of the two it has: a
+deployment whose pack names no identity provider has no claim, no apply and no ledger at all, and
+the gate answers `no-ledger` for it rather than serving an empty bundle.
 
 **A session bundle carries every generation its receipts name.** §3.8 says a bundle copies the slice
 of the ledger its policy set depends on; what it did not say is that a session which saw an officer
@@ -260,9 +276,10 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
      `provenance.json` and nothing else for this: a span is signed by the receipt key, which exists
      only in the process that wrote it, so the chain a reader years later checks has to rest on the
      key that is persisted (the fourth amendment above). A record names the receipt it was emitted
-     as in `receiptSpanId`, and that id resolves in the published ledger **only until the next
-     restart** — the console's "This change is receipt `<span id>`" has to render that honestly
-     rather than as a permanent link. The line is
+     as in `receiptSpanId`, and since SUP-1431 that id resolves in the published ledger **across
+     restarts**: the ledger store is on the claim and a start appends to it, so the console's "This
+     change is receipt `<span id>`" is a link a reader can still follow after the process that
+     wrote it has ended. The line is
      `boundary <hash>: applied through the console by an officer, authorized by <issuer>
      (identity attested by the identity provider, not by hardware); signed inside deployment
      <digest>`. A set signed by the signing key with no chain is FAILED; a chain whose origin the
@@ -395,7 +412,9 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    unauthenticated, because "every change is a receipt" is a claim a peer must be able to check.
    They carry hashes, opaque subject hashes, roles and timestamps, and nothing a person is
    identified by. A session bundle copies the slice of the ledger its policy set depends on into
-   `policies/<org>/provenance.json`, so a bundle stays self-contained.
+   `policies/<org>/provenance.json`, so a bundle stays self-contained. The store is on the claim
+   with the session stores and is append-only across restarts, and `manifest.json` says so in
+   `durable` (SUP-1431, and the eighth amendment above).
 
 #### 3a. Amendments from the implementation (SUP-1404, 2026-12-31)
 
