@@ -2516,11 +2516,11 @@ export const exportedTrustGenerationSchema = z
  * which is why asking for it is a separate query parameter and a fresh
  * authentication.
  *
- * The tokens carry the generation they authorized beside them because that is
- * what binds them: `private/tokens/<jti>.json` has no generation in its name, so
- * the sealed envelope's additional authenticated data is the only thing pairing
- * the two, and an archive that dropped the number would be an archive nothing
- * could file back.
+ * The tokens carry the generation they authorized beside them because the pairing
+ * is what the store records — one access token authorizes every change an officer
+ * makes inside its five minutes, so a token without its generation is a token an
+ * import could not file back, and a store keyed on the `jti` alone could not hold
+ * the second pairing at all (SUP-1445).
  */
 export const exportedPrivateStoreSchema = z
   .object({

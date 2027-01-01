@@ -25,7 +25,7 @@ import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
 import { ADMITTED_EXCHANGE_TTL_MS } from '../handshake/admitted-exchange.store.js';
 import { SessionBundleService } from '../receipts/session-bundle.service.js';
 import { LedgerService } from './ledger.service.js';
-import type { SealedState } from './sealed-state.js';
+import { type SealedState, SealedStateError } from './sealed-state.js';
 import { SigningKeyService, STATE_VERSION } from './signing-key.service.js';
 
 /**
@@ -452,11 +452,31 @@ export class AppliedTrustService implements OnModuleInit {
     return jcs(recorded as unknown as JsonValue) === jcs(args.change as unknown as JsonValue) ? newest : undefined;
   }
 
-  /** The access token a generation was authorized by, for the organization's auditor. */
+  /**
+   * The access token a generation was authorized by, for the organization's
+   * auditor.
+   *
+   * Two paths, for the reason `OrganizationStateService.tokenOf` has two: the
+   * current name carries the generation, the older one did not, and an envelope
+   * under the older name that will not open is one a later change of the same
+   * token sealed over — unrecoverable, so it is said out loud and skipped rather
+   * than failing the archive (SUP-1445).
+   */
   async tokenOf(jti: string, generation: number): Promise<string | undefined> {
     const sealed = this.keys.sealed;
     if (sealed === null) return undefined;
-    return (await sealed.get<{ token: string }>(trustTokenPath(jti), generation))?.token;
+    const stored = await sealed.get<{ token: string }>(trustTokenPath(jti, generation), generation);
+    if (stored !== undefined) return stored.token;
+
+    try {
+      return (await sealed.get<{ token: string }>(legacyTrustTokenPath(jti), generation))?.token;
+    } catch (cause) {
+      if (!(cause instanceof SealedStateError)) throw cause;
+      this.#log.warn(
+        `the token that authorized trust generation ${generation} was filed under its jti alone and a later change of the same token sealed over it; the generation keeps its record and its token hash, and the token itself is not in the archive (SUP-1445)`,
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -768,7 +788,7 @@ export class AppliedTrustService implements OnModuleInit {
       );
       return;
     }
-    await sealed.put(trustTokenPath(jti), generation, { token });
+    await sealed.put(trustTokenPath(jti, generation), generation, { token });
   }
 
   #sealed(): SealedState {
@@ -807,15 +827,23 @@ function trustPath(generation: number): string {
 }
 
 /**
- * The tokens that authorized a **trust** change, filed apart from the boundary's.
+ * The tokens that authorized a **trust** change, filed apart from the boundary's
+ * and under the generation they authorized.
  *
- * Apart, because the envelope's additional authenticated data binds a token to
- * the generation it authorized and the two chains number their generations
- * independently: one access token can authorize a boundary apply and a peers
- * apply inside its five minutes, and one slot would have the second write make
- * the first unreadable (§3.2).
+ * Apart, because the two chains number their generations independently: one
+ * access token can authorize a boundary apply and a peers apply inside its five
+ * minutes, and one slot would have the second write make the first unreadable
+ * (§3.2). Under the generation, because that is the same collision *within* one
+ * chain — two peers applies by one token — and filing by `jti` alone let the
+ * second seal over the first, which is what made the private archive answer 500
+ * on every organization that had applied more than one thing (SUP-1445).
  */
-function trustTokenPath(jti: string): string {
+function trustTokenPath(jti: string, generation: number): string {
+  return `${STATE_VERSION}/private/trust-tokens/${generation}/${jti}.json`;
+}
+
+/** Where this store filed a token before the generation was in the name (SUP-1445). */
+function legacyTrustTokenPath(jti: string): string {
   return `${STATE_VERSION}/private/trust-tokens/${jti}.json`;
 }
 
