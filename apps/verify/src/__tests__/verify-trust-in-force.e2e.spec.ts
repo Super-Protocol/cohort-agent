@@ -174,6 +174,15 @@ describe('verify over a session whose peer only the applied generation approves'
     const dir = await mkdtemp(join(tmpdir(), 'cohort-verify-in-force-stripped-'));
     await cp(bundleDir, dir, { recursive: true });
     await rm(join(dir, 'trust', `clinic.applied-trust-g${applied.generation}.json`));
+    /* Out of both places it travels, since SUP-1458: the chain document publishes
+       the section of every generation inline, which is the one file that can be
+       complete for a store spanning a re-signed pack. Taking only the `gN` file
+       out leaves the section in the bundle, and a bundle that has it is not a
+       bundle it was left out of. */
+    const chainPath = join(dir, 'trust', 'clinic.provenance.json');
+    const chain = JSON.parse(await readFile(chainPath, 'utf8')) as { sections?: { generation: number }[] };
+    chain.sections = (chain.sections ?? []).filter((section) => section.generation !== applied.generation);
+    await writeFile(chainPath, `${JSON.stringify(chain)}\n`, 'utf8');
     await rehash(dir);
 
     const stripped = await verifyBundle(dir, { anchor });

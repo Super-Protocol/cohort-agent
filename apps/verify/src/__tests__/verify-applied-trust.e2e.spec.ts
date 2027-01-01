@@ -240,6 +240,14 @@ describe('verify over a peer list an officer applied', () => {
          digest decisions were taken under. A reader told nothing would check them
          against the officer pack, which the node stopped using at the apply. */
       await rm(join(dir, appliedTrustKey()));
+      /* Out of both places it travels, since SUP-1458: the chain document
+         publishes the section of every generation inline, because that is the one
+         file that can be complete for a store spanning a re-signed pack. Taking
+         only the `gN` file out leaves the section in the bundle. */
+      const chainPath = join(dir, 'trust', 'lab-a.provenance.json');
+      const chain = JSON.parse(await readFile(chainPath, 'utf8')) as { sections?: { generation: number }[] };
+      chain.sections = (chain.sections ?? []).filter((section) => section.generation !== applied.generation);
+      await writeFile(chainPath, `${JSON.stringify(chain)}\n`, 'utf8');
       await rehash(dir);
 
       const stripped = await verifyBundle(dir, { anchor });

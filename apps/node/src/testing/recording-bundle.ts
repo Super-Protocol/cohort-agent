@@ -42,8 +42,14 @@ export class RecordingBundle {
     this.artifacts.push({ kind: 'applied-trust', subject: String(document.generation) });
   }
 
-  async recordTrustChain(records: { length: number }): Promise<void> {
-    this.artifacts.push({ kind: 'trust-chain', subject: String(records.length) });
+  async recordTrustChain(chain: { records: { length: number }; superseded?: { length: number } }): Promise<void> {
+    /* The number of records **and** of superseded chains, because a suite that
+       asserted on the first alone would pass over a node that published a
+       re-anchored chain and dropped the one it replaced (SUP-1458). */
+    this.artifacts.push({
+      kind: 'trust-chain',
+      subject: `${chain.records.length}+${chain.superseded?.length ?? 0}`,
+    });
   }
 
   async recordIdentity(): Promise<void> {

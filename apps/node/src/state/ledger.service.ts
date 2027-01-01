@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createReceiptRecorder, exportBundle, jcs, MANIFEST_FILE, type ReceiptRecorder } from '@cohort-agent/receipts';
-import type { Provenance, SignedRecord, SignedTrustRecord, TrustProvenance } from '@cohort-agent/schemas';
+import type { Provenance, PublishedTrustChain, SignedRecord, TrustProvenance } from '@cohort-agent/schemas';
 import { provenanceSchema } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
@@ -176,13 +176,21 @@ export class LedgerService {
    * `previousHash` is a trust hash would be a link that step cannot follow. A
    * reader of the published ledger gets both files and knows which is which from
    * their names.
+   *
+   * The whole history since SUP-1458: the section of every generation of the
+   * chain in force and every chain a re-signed pack superseded, because the
+   * receipts of a superseded lifetime are published and the chain they were taken
+   * under has to be too.
    */
-  async publishTrust(records: readonly SignedTrustRecord[]): Promise<void> {
+  async publishTrust(chain: PublishedTrustChain): Promise<void> {
     const recorder = this.#recorder;
     const provenance: TrustProvenance = {
       version: '1',
       organization: this.config.organization,
-      records: [...records],
+      records: [...chain.records],
+      officer: chain.officer,
+      sections: [...chain.sections],
+      superseded: [...chain.superseded],
     };
     this.#trustProvenance = provenance;
     if (recorder === null) return;

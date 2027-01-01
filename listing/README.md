@@ -647,7 +647,15 @@ Six facts worth keeping.
   previous *and* the new digest for every peer, so a migrated node is never BLOCKED
   at `attestation.digest` by a peer that has not moved yet; the second drops the
   old one. Lab C's own digest was never approved by anybody, in any pass — that is
-  the scene.
+  the scene. Each pass re-anchors every node's applied trust chain: the pack's trust
+  section hashes differently, the old chain is archived and a new generation 0 is
+  built from the new pack (ADR-010 §3.4). A store that was already open keeps the
+  officer-signed section of the pass it was opened in, and `s-cohort` — the opening
+  act every node re-opens at start-up — is always such a store. Since SUP-1458 the
+  node publishes the superseded chain beside the live one and `verify` lines the two
+  up; on an image **without** that fix, `verify --from <the five> --session s-cohort`
+  is NOT VERIFIED on every round after the second pass, with one "its trust section
+  does not load" per organization and no signature reached.
 - **`allowLocalhost` is off on all five identity deployments**, as the hand-off on
   SUP-1378 asked, and it is **digest-neutral**: the chart renders `CLIENT_ORIGINS`
   into a Secret, which the marketplace lifts out of the manifests, so all five still

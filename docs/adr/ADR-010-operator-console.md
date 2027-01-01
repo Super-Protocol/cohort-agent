@@ -393,6 +393,24 @@ Facts that shape the decision, read from `main` at `6bbc2e8`:
    engine on a node with durable state — the five stand nodes each needed one no-op apply to pick
    theirs up. A change to the entities the officer still signs is now a new origin; derived agents
    are not in that file and never re-anchor anything (ADR-003, amendment item 6).
+
+   **Amended by SUP-1458.** The archived chain is archived **and published beside the live one**.
+   "The only path that discards applied state" was read as a licence to publish nothing about it,
+   and it is not one: the receipts the node took under the superseded chain stay published, and a
+   session store is append-only and outlives a re-anchoring — the opening act every node re-opens at
+   start-up is such a store on every deployment. Through `0.2.5` that store held the officer-signed
+   section of the lifetime it was opened in beside a chain beginning at the new pack's generation 0,
+   and since SUP-1452 `verify` compares the two, so the node's own opening act became unverifiable
+   the moment a rollout's second pass landed — ten failures over five nodes, not one signature
+   reached, and a verdict that read like a forgery over a bookkeeping gap. So
+   `trust-provenance.json` now carries every chain this deployment has run under, each with the
+   section of each of its generations and the officer key that anchored it, newest last, with the
+   `supersededAt` of the start that observed the re-signing — the same honesty rule as `retiredAt`
+   in §5 item 5. Nothing is re-signed, nothing is dropped, and the list grows once per re-signing
+   and is not capped. A chain the claim will not open, or whose links or signatures do not hold,
+   stops the start exactly as the live one does: it is a document this node publishes and vouches
+   for. The boundary chain has the identical gap after a policy-set re-signing and no rollout
+   touches it, so it stays latent and is filed as SUP-1459.
 5. **The evidence digest does not change with content.** The claim, its name and its mount are
    in the spec; its contents are not. `listing/tests/run.sh` gains the invariant "the state claim
    is the same object in both golden renders".
@@ -602,9 +620,9 @@ Items 7 and 8 came out of the CTO's review of #112.
    gate session lifetime and then refuses — a gate that cannot reach its node fails closed to
    the officer's original list, never open.
 
-#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31; item 11 SUP-1452, 2027-01-01)
+#### 4a. Amendments from the implementation (SUP-1381, 2026-12-31; item 11 SUP-1452 and item 12 SUP-1458, 2027-01-01)
 
-Eleven things §4.4 and the appendix decided needed changing or pinning down. They are recorded
+Twelve things §4.4 and the appendix decided needed changing or pinning down. They are recorded
 here rather than edited into §4, so that a reader can see which of them were design and which were
 found by building it.
 
@@ -707,6 +725,47 @@ found by building it.
    broken, re-anchored or missing behind a section that *is* in the bundle still FAILS, as item 10
    says. A bundle with no chain at all is read exactly as before, which is what keeps every
    recording made before this version valid.
+
+12. **A session is judged against the generation in force when it ran, across a re-signed pack
+   too** (SUP-1458, found on the live `0.2.5` stand). Item 11 established the rule for a session
+   that saw an apply; a session whose store outlives a **re-signing** of the pack ran under two
+   chains, and nothing lined them up. The node now publishes the whole history (§3.4 as amended),
+   and three things follow for `verify`. First, the bundle's officer-signed section is matched
+   against the generation 0 of **any** chain the node has published, not against the chain in force
+   alone — a bundle whose section anchors none of them is still a FAIL, and a broken link inside any
+   chain is still a FAIL. What keeps a published history from being a node agreeing with itself is
+   the repository, and it has to be asked about **every** chain: each one is anchored at an officer
+   key the node publishes beside it, and a chain checked against the very key it came with proves
+   nothing, while its sections reach `approvedEver`, the peers and roots a step reads, and the
+   generations a digest decision is resolved over. So step 2 holds each epoch's officer to the
+   officer the anchor publishes for that organization, exactly as it holds the bundle's own section
+   (corrected from the implementation, CTO review of #158). On a deployment that re-signs with the
+   same officer — every rollout — all the epochs share one key and this says nothing new. Second, a generation is resolved **by its `trustHash`** and not by its
+   number: each chain restarts at 0, so `trust/<org>.applied-trust-g1.json` of two lifetimes is one
+   name over two documents and the append-only store keeps the first — which is why the sections
+   travel inside the chain document, the one file that can be complete for such a store. Those
+   files stay and are still held to what item 10 holds them to, because a file of an append-only
+   bundle that contradicts the chain it names is tampering whichever lifetime it belongs to; a
+   recording made before this version reads exactly as it did. Third, the per-peer digest check of
+   step 2 is taken against the generations in force while the evidence could have been presented,
+   and `approvedEver` and the peers and roots a step may read widen to every generation of every
+   chain — a peer admitted, or a root pinned, under the earlier
+   pack is not a peer the later one failed to list. SUP-1452's `incomplete` semantics are
+   unchanged: a generation the session ran under whose section is reachable nowhere is a gap
+   reported as such, never a forgery verdict and never a pass. A **span** and not an instant,
+   because the two ends of that comparison are two clocks: the evidence's `issuedAt` is the checked
+   node's, written when its producer minted the bundle, and a generation's `at` is the admitting
+   organization's, written when its officer applied. Neither converts to the other, and `issuedAt`
+   alone is up to the producer's re-signing interval older than the moment the peer saw it — around
+   a re-signed pack that is enough to pick the chain the node had already left. The span is
+   `issuedAt` to `issuedAt + 5 min`, the age at which a deployment's own verifier refuses an
+   evidence bundle (`pin-root.ts`, `maxBundleAge`): nothing was ever admitted on evidence staler
+   than that, so nothing outside the span can have been the list in force for the exchange. It is
+   bounded, which is what makes it narrower than "approved at some point in this deployment's
+   history" — an approval the organization had already withdrawn when the evidence was minted, and
+   one it only made later, are both outside it. The residual is stated rather than hidden: the
+   resolution trusts the node's own signed `at`, which is the trust the chain already places in it,
+   and what catches a back-dated record is the ledger its peers observed over time.
 
 Two further corrections, both outside §4, were forced by writing the suite:
 
@@ -1373,6 +1432,12 @@ be established is absent rather than defaulted.
   no provider. Extended and not replaced matters twice over: that schema is what the gate's
   admitted-caller envelope carries a caller's document in, and it is `.strict()`, so a field a
   build does not know about refuses every handshake whose caller has it.
+- `trustProvenanceSchema` gains `officer`, `sections[]` and `superseded[]`, all optional, and the
+  version stays `'1'` for the reason `identity.json`'s additions leave it there: every recording
+  made before SUP-1458 and every export archive carries a document without them, and a reader that
+  finds only `records` reads it exactly as it did. What is **not** optional is a node that has them
+  publishing them — `PublishedTrustChain` is the shape both publishers take, with the three
+  required.
 - `HandshakeHello` gains an optional `requesterSessionId`; a responder that receives none, or a
   `0.1.8` gate that drops it, files under its configured id as today. The proof binding is
   unchanged until the Q23 bump.

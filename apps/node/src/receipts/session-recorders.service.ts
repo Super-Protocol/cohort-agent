@@ -14,9 +14,9 @@ import {
 import type {
   AppliedTrust,
   ArchivedGuardrails,
+  PublishedTrustChain,
   SettingsDocument,
   SignedRecord,
-  SignedTrustRecord,
 } from '@cohort-agent/schemas';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { NODE_CONFIG, type NodeConfig } from '../config/node-config.js';
@@ -595,11 +595,16 @@ export class SessionRecorders implements OnModuleInit, OnModuleDestroy {
     await this.recordNodeDocument((bundle) => bundle.recordAppliedTrust(document));
   }
 
-  async recordTrustChain(records: readonly SignedTrustRecord[]): Promise<void> {
-    // Copied, because the caller's array is the chain it keeps appending to: a
-    // closure over the live array would replay whatever the chain had become by
+  async recordTrustChain(published: PublishedTrustChain): Promise<void> {
+    // Copied, because the caller's arrays are the chain it keeps appending to: a
+    // closure over the live ones would replay whatever the chain had become by
     // the time a later session opened, which is not what this write recorded.
-    const chain = [...records];
+    const chain: PublishedTrustChain = {
+      records: [...published.records],
+      sections: [...published.sections],
+      officer: published.officer,
+      superseded: [...published.superseded],
+    };
     await this.recordNodeDocument((bundle) => bundle.recordTrustChain(chain));
   }
 
