@@ -1,14 +1,27 @@
 import { hexDigest, type IdentityDocument } from '@cohort-agent/peer-attestation';
 import { SPAN } from '@cohort-agent/receipts';
-import type { PublicNodeStatus, SessionList, SessionStart, SessionStopped, SignedSession } from '@cohort-agent/schemas';
+import type {
+  NodeSessionState,
+  PublicNodeStatus,
+  SessionList,
+  SessionStart,
+  SessionStopped,
+  SignedSession,
+} from '@cohort-agent/schemas';
 import { signedSessionSchema } from '@cohort-agent/schemas';
 import { importJWK, jwtVerify } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DeterministicModel } from '../agent/__tests__/deterministic-model.js';
-import { CLINIC_DATASET, LAB_A_DATASET, PHARMA_BRIEF } from '../agent/__tests__/local-records.js';
+import {
+  CLINIC_DATASET,
+  LAB_A_DATASET,
+  LAB_A_SHARED_WITH_CLINIC,
+  PHARMA_BRIEF,
+} from '../agent/__tests__/local-records.js';
 import { AdmittedExchangeStore } from '../handshake/admitted-exchange.store.js';
 import { SessionRecorders } from '../receipts/session-recorders.service.js';
+import type { SessionProjection } from '../session/session-projection.service.js';
 import {
   CLINIC_PROPOSAL,
   Cohort,
@@ -233,6 +246,54 @@ describe('a session started from the operator console', () => {
         expect(index.sessions.at(0)).toBe(started.sessionId);
         expect(index.sessions).toContain(peer.sessionId);
       }
+    });
+  });
+
+  /**
+   * The two numbers of the perimeter frame that no span carries: how many notes the
+   * agent read, and what the intersection returned (SUP-1249, SUP-1284). Both are
+   * the node's own state, so nothing routes them to a session but the call site
+   * that states them — and a call site writing into the projection it was injected
+   * with files them under the bootstrap session however this arc was started, which
+   * is a count on the frame of a session that did nothing and missing from the frame
+   * of the session holding the receipts it belongs to (SUP-1434).
+   */
+  describe('the perimeter counts this arc produced', () => {
+    /** The Clinic's synthetic corpus, every note of it read (`data/synthetic/clinic-records`). */
+    const CLINIC_NOTES_READ = 120;
+
+    const projectionOf = (peer: Peer, sessionId: string): SessionProjection | undefined =>
+      peer.node.get(SessionRecorders).get(sessionId)?.projection;
+
+    it('are on the session the exchange belongs to, and not on the bootstrap one', () => {
+      const session = projectionOf(clinic, started.sessionId);
+      const bootstrap = projectionOf(clinic, clinic.sessionId);
+
+      // The Clinic read its notes answering *this* session's criteria, and brought
+      // Lab A in for the attribute class those notes do not record — so both numbers
+      // belong beside the `agent.tool.call` and `psi.run` receipts, which are here.
+      expect(session?.inside.get('note')).toBe(CLINIC_NOTES_READ);
+      expect(session?.psiMatches).toBe(LAB_A_SHARED_WITH_CLINIC);
+
+      // And neither is on the store that holds this deployment's start-up and nothing
+      // of this session: the bootstrap projection *is* the session's on a node whose
+      // console nobody touches, which is what hid this until a session was started.
+      expect(bootstrap?.inside.has('note')).toBe(false);
+      expect(bootstrap?.psiMatches).toBeNull();
+    });
+
+    it('is what the Clinic’s own session document reports', async () => {
+      const document = await get<NodeSessionState>(clinic, '/internal/session');
+
+      // `/internal/session` is the session in force, which on the Clinic is the one
+      // the sponsor's hello named: the frame its operator reads is this session's.
+      expect(document.sessionId).toBe(started.sessionId);
+      expect(document.perimeter?.inside).toContainEqual({
+        kind: 'note',
+        label: 'Clinical notes read',
+        count: CLINIC_NOTES_READ,
+      });
+      expect(document.perimeter?.psiMatches).toBe(LAB_A_SHARED_WITH_CLINIC);
     });
   });
 
